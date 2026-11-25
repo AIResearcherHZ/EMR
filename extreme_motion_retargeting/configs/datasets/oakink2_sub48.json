@@ -1,0 +1,578 @@
+{
+ "dataset": "oakink2",
+ "root_env": "EMR_OAKINK2_DIR",
+ "selection": "single-object primitives of 2-12 s with a mesh (object_repair, else object_raw), annotation pickle <= 100 MB, every frame of the window +- 0.5 s annotated; 16 rh_main (right hand), 16 lh_main (left hand), 8 bh_main (both hands, same object); per group round-robin over primitive names in sha1(sequence:start) order, one clip per sequence, distinct objects per group; groups interleaved",
+ "source_fps": 120.0,
+ "num_clips": 40,
+ "num_hand_clips": 48,
+ "clips": [
+  {
+   "id": "s01_O001_7415df22_1352_assemble",
+   "sequence": "scene_01__O001++seq__7415df221fded77cf598__2023-04-13-20-38-59",
+   "start": 1352,
+   "stop": 2189,
+   "seconds": 6.975,
+   "primitive": "assemble",
+   "mode": "rh_main",
+   "object": "O02@0094@00004",
+   "sides": [
+    "right"
+   ],
+   "object_name": "bread"
+  },
+  {
+   "id": "s01_A003_ab9750a9_2110_assemble",
+   "sequence": "scene_01__A003++seq__ab9750a9667f80a27e93__2023-04-15-10-43-33",
+   "start": 2110,
+   "stop": 2834,
+   "seconds": 6.033,
+   "primitive": "assemble",
+   "mode": "lh_main",
+   "object": "O02@0094@00004",
+   "sides": [
+    "left"
+   ],
+   "object_name": "bread"
+  },
+  {
+   "id": "s01_A007_e87413a2_1647_assemble",
+   "sequence": "scene_01__A007++seq__e87413a2e162e82f91f9__2023-04-21-10-40-02",
+   "start": 1647,
+   "stop": 2523,
+   "seconds": 7.3,
+   "primitive": "assemble",
+   "mode": "bh_main",
+   "object": "O02@0094@00001",
+   "sides": [
+    "right",
+    "left"
+   ],
+   "object_name": "bread"
+  },
+  {
+   "id": "s02_A004_ce34397d_8526_brush_whiteboard",
+   "sequence": "scene_02__A004++seq__ce34397dc4962c9ad138__2023-05-07-19-57-53",
+   "start": 8526,
+   "stop": 9486,
+   "seconds": 8.0,
+   "primitive": "brush_whiteboard",
+   "mode": "rh_main",
+   "object": "O02@0055@00002",
+   "sides": [
+    "right"
+   ],
+   "object_name": "whiteboard eraser"
+  },
+  {
+   "id": "s01_A003_cf6a1b8b_6771_cap",
+   "sequence": "scene_01__A003++seq__cf6a1b8be3e5bada2b23__2023-04-18-09-44-44",
+   "start": 6771,
+   "stop": 7334,
+   "seconds": 4.692,
+   "primitive": "cap",
+   "mode": "lh_main",
+   "object": "O02@0015@00019",
+   "sides": [
+    "left"
+   ],
+   "object_name": "gray-green porcelain bottle cap"
+  },
+  {
+   "id": "s01_A008_61886a64_8348_close_gate",
+   "sequence": "scene_01__A008++seq__61886a6456bb8cad10b4__2023-05-09-19-17-58",
+   "start": 8348,
+   "stop": 9189,
+   "seconds": 7.008,
+   "primitive": "close_gate",
+   "mode": "bh_main",
+   "object": "O02@0039@00002",
+   "sides": [
+    "right",
+    "left"
+   ],
+   "object_name": "microwave oven gate"
+  },
+  {
+   "id": "s01_A007_183cec0d_643_cap",
+   "sequence": "scene_01__A007++seq__183cec0dfbabf5b6eeb7__2023-04-21-10-22-47",
+   "start": 643,
+   "stop": 1094,
+   "seconds": 3.758,
+   "primitive": "cap",
+   "mode": "rh_main",
+   "object": "O02@0013@00004",
+   "sides": [
+    "right"
+   ],
+   "object_name": "teapot cap"
+  },
+  {
+   "id": "s02_A004_380a3846_4345_cap_the_pen",
+   "sequence": "scene_02__A004++seq__380a384622fbf36ca0f1__2023-04-26-20-50-19",
+   "start": 4345,
+   "stop": 5326,
+   "seconds": 8.175,
+   "primitive": "cap_the_pen",
+   "mode": "lh_main",
+   "object": "O02@0029@00012",
+   "sides": [
+    "left"
+   ],
+   "object_name": "whiteboard pen cap"
+  },
+  {
+   "id": "s02_A005_fb9699b5_2357_close_laptop_lid",
+   "sequence": "scene_02__A005++seq__fb9699b5af2e75883b2a__2023-04-25-18-34-18",
+   "start": 2357,
+   "stop": 2841,
+   "seconds": 4.033,
+   "primitive": "close_laptop_lid",
+   "mode": "bh_main",
+   "object": "O02@0053@00001",
+   "sides": [
+    "right",
+    "left"
+   ],
+   "object_name": "laptop lid"
+  },
+  {
+   "id": "s01_O001_f55d18cb_2445_close_gate",
+   "sequence": "scene_01__O001++seq__f55d18cbf3be7dc01feb__2023-04-13-19-46-30",
+   "start": 2445,
+   "stop": 2745,
+   "seconds": 2.5,
+   "primitive": "close_gate",
+   "mode": "rh_main",
+   "object": "O02@0039@00002",
+   "sides": [
+    "right"
+   ],
+   "object_name": "microwave oven gate"
+  },
+  {
+   "id": "s01_A004_95a63dbb_6706_close_gate",
+   "sequence": "scene_01__A004++seq__95a63dbb3016c9502247__2023-04-28-19-33-36",
+   "start": 6706,
+   "stop": 7235,
+   "seconds": 4.408,
+   "primitive": "close_gate",
+   "mode": "lh_main",
+   "object": "O02@0039@00002",
+   "sides": [
+    "left"
+   ],
+   "object_name": "microwave oven gate"
+  },
+  {
+   "id": "s02_A001_cebe9903_4713_hold",
+   "sequence": "scene_02__A001++seq__cebe99032fc48d6e5bd9__2023-04-15-19-59-32",
+   "start": 4713,
+   "stop": 5021,
+   "seconds": 2.567,
+   "primitive": "hold",
+   "mode": "bh_main",
+   "object": "O02@0053@00002",
+   "sides": [
+    "right",
+    "left"
+   ],
+   "object_name": "laptop base"
+  },
+  {
+   "id": "s02_A004_9cf44842_1057_close_laptop_lid",
+   "sequence": "scene_02__A004++seq__9cf448429878c58036ef__2023-05-07-18-47-31",
+   "start": 1057,
+   "stop": 1749,
+   "seconds": 5.767,
+   "primitive": "close_laptop_lid",
+   "mode": "rh_main",
+   "object": "O02@0053@00001",
+   "sides": [
+    "right"
+   ],
+   "object_name": "laptop lid"
+  },
+  {
+   "id": "s02_A001_6c4203e3_1388_close_laptop_lid",
+   "sequence": "scene_02__A001++seq__6c4203e3d43f1e8f9ff7__2023-04-15-18-51-22",
+   "start": 1388,
+   "stop": 2681,
+   "seconds": 10.775,
+   "primitive": "close_laptop_lid",
+   "mode": "lh_main",
+   "object": "O02@0053@00001",
+   "sides": [
+    "left"
+   ],
+   "object_name": "laptop lid"
+  },
+  {
+   "id": "s02_A008_2b7ed1f7_1318_place_inside",
+   "sequence": "scene_02__A008++seq__2b7ed1f7a9245e3b56d3__2023-04-23-09-58-53",
+   "start": 1318,
+   "stop": 1826,
+   "seconds": 4.233,
+   "primitive": "place_inside",
+   "mode": "bh_main",
+   "object": "O02@0047@00001",
+   "sides": [
+    "right",
+    "left"
+   ],
+   "object_name": "usb hub"
+  },
+  {
+   "id": "s01_A007_26fd908a_820_cut",
+   "sequence": "scene_01__A007++seq__26fd908ae5324a664d27__2023-04-21-10-57-35",
+   "start": 820,
+   "stop": 1533,
+   "seconds": 5.942,
+   "primitive": "cut",
+   "mode": "rh_main",
+   "object": "S20005",
+   "sides": [
+    "right"
+   ],
+   "object_name": "orange cleaver knife"
+  },
+  {
+   "id": "s04_A004_f7817277_3008_flip_close_tooth_paste_cap",
+   "sequence": "scene_04__A004++seq__f7817277459e9a992723__2023-04-26-18-57-36",
+   "start": 3008,
+   "stop": 3324,
+   "seconds": 2.633,
+   "primitive": "flip_close_tooth_paste_cap",
+   "mode": "lh_main",
+   "object": "O02@0003@00004",
+   "sides": [
+    "left"
+   ],
+   "object_name": "cap of toothpaste"
+  },
+  {
+   "id": "s01_A005_cd0aeb52_2809_pour",
+   "sequence": "scene_01__A005++seq__cd0aeb52231c8eb7e6d2__2023-04-24-20-01-27",
+   "start": 2809,
+   "stop": 4242,
+   "seconds": 11.942,
+   "primitive": "pour",
+   "mode": "bh_main",
+   "object": "O02@0015@00005",
+   "sides": [
+    "right",
+    "left"
+   ],
+   "object_name": "large white bottle body"
+  },
+  {
+   "id": "s04_A007_ca288224_2838_flip_close_tooth_paste_cap",
+   "sequence": "scene_04__A007++seq__ca28822445da7795e0c4__2023-04-20-15-25-20",
+   "start": 2838,
+   "stop": 3354,
+   "seconds": 4.3,
+   "primitive": "flip_close_tooth_paste_cap",
+   "mode": "rh_main",
+   "object": "O02@0003@00004",
+   "sides": [
+    "right"
+   ],
+   "object_name": "cap of toothpaste"
+  },
+  {
+   "id": "s03_A004_f25e354e_1856_heat_beaker",
+   "sequence": "scene_03__A004++seq__f25e354e1a4d821c6388__2023-04-22-19-56-14",
+   "start": 1856,
+   "stop": 2329,
+   "seconds": 3.942,
+   "primitive": "heat_beaker",
+   "mode": "lh_main",
+   "object": "O02@0206@00002",
+   "sides": [
+    "left"
+   ],
+   "object_name": "alcohol burner"
+  },
+  {
+   "id": "s02_A004_988f4765_2404_put_on_lid",
+   "sequence": "scene_02__A004++seq__988f47650371f35d6001__2023-04-26-20-39-46",
+   "start": 2404,
+   "stop": 3025,
+   "seconds": 5.175,
+   "primitive": "put_on_lid",
+   "mode": "bh_main",
+   "object": "O02@0018@00001",
+   "sides": [
+    "right",
+    "left"
+   ],
+   "object_name": "box lid"
+  },
+  {
+   "id": "s03_A004_64908678_3253_heat_beaker",
+   "sequence": "scene_03__A004++seq__6490867837c3654b8150__2023-04-22-20-28-38",
+   "start": 3253,
+   "stop": 3782,
+   "seconds": 4.408,
+   "primitive": "heat_beaker",
+   "mode": "rh_main",
+   "object": "O02@0011@00003",
+   "sides": [
+    "right"
+   ],
+   "object_name": "beaker"
+  },
+  {
+   "id": "s02_O003_b4972805_1215_hold",
+   "sequence": "scene_02__O003++seq__b4972805ad797ac38b6f__2023-04-12-11-05-36",
+   "start": 1215,
+   "stop": 2314,
+   "seconds": 9.158,
+   "primitive": "hold",
+   "mode": "lh_main",
+   "object": "O02@0053@00002",
+   "sides": [
+    "left"
+   ],
+   "object_name": "laptop base"
+  },
+  {
+   "id": "s02_A002_2d16964f_4378_rearrange",
+   "sequence": "scene_02__A002++seq__2d16964fcd4c9bf292fe__2023-04-17-14-39-28",
+   "start": 4378,
+   "stop": 4666,
+   "seconds": 2.4,
+   "primitive": "rearrange",
+   "mode": "bh_main",
+   "object": "O02@0045@00002",
+   "sides": [
+    "right",
+    "left"
+   ],
+   "object_name": "lamp head"
+  },
+  {
+   "id": "s03_A004_f5a3d206_4193_heat_test_tube",
+   "sequence": "scene_03__A004++seq__f5a3d2061cdb3e4516dc__2023-04-26-18-48-39",
+   "start": 4193,
+   "stop": 5293,
+   "seconds": 9.167,
+   "primitive": "heat_test_tube",
+   "mode": "rh_main",
+   "object": "O02@0203@00001",
+   "sides": [
+    "right"
+   ],
+   "object_name": "test tube holder"
+  },
+  {
+   "id": "s02_A007_95c93c4a_4115_insert_pencil",
+   "sequence": "scene_02__A007++seq__95c93c4a703875a021a3__2023-05-15-19-50-37",
+   "start": 4115,
+   "stop": 4695,
+   "seconds": 4.833,
+   "primitive": "insert_pencil",
+   "mode": "lh_main",
+   "object": "O02@0029@00007",
+   "sides": [
+    "left"
+   ],
+   "object_name": "pencil"
+  },
+  {
+   "id": "s02_A005_39c30d86_2337_hold",
+   "sequence": "scene_02__A005++seq__39c30d86600d4b2e4581__2023-04-25-18-43-06",
+   "start": 2337,
+   "stop": 2701,
+   "seconds": 3.033,
+   "primitive": "hold",
+   "mode": "rh_main",
+   "object": "O02@0053@00002",
+   "sides": [
+    "right"
+   ],
+   "object_name": "laptop base"
+  },
+  {
+   "id": "s02_A005_788108ba_3255_insert_usb",
+   "sequence": "scene_02__A005++seq__788108ba88cdeb93f1bb__2023-04-25-18-26-40",
+   "start": 3255,
+   "stop": 4164,
+   "seconds": 7.575,
+   "primitive": "insert_usb",
+   "mode": "lh_main",
+   "object": "O02@0047@00002",
+   "sides": [
+    "left"
+   ],
+   "object_name": "usb stick"
+  },
+  {
+   "id": "s03_A007_f72edc44_762_ignite_alcohol_lamp",
+   "sequence": "scene_03__A007++seq__f72edc4492dbc0cef7e9__2023-04-20-14-45-08",
+   "start": 762,
+   "stop": 1683,
+   "seconds": 7.675,
+   "primitive": "ignite_alcohol_lamp",
+   "mode": "rh_main",
+   "object": "O02@0200@00001",
+   "sides": [
+    "right"
+   ],
+   "object_name": "ignitor"
+  },
+  {
+   "id": "s02_A007_e2f2dbbe_690_open_book",
+   "sequence": "scene_02__A007++seq__e2f2dbbe5087e85904d9__2023-04-19-10-00-27",
+   "start": 690,
+   "stop": 1046,
+   "seconds": 2.967,
+   "primitive": "open_book",
+   "mode": "lh_main",
+   "object": "O02@0060@00001",
+   "sides": [
+    "left"
+   ],
+   "object_name": "book"
+  },
+  {
+   "id": "s02_A001_49fa85b2_1448_insert_pencil",
+   "sequence": "scene_02__A001++seq__49fa85b297be7e5b11a7__2023-04-15-19-01-29",
+   "start": 1448,
+   "stop": 2745,
+   "seconds": 10.808,
+   "primitive": "insert_pencil",
+   "mode": "rh_main",
+   "object": "O02@0029@00007",
+   "sides": [
+    "right"
+   ],
+   "object_name": "pencil"
+  },
+  {
+   "id": "s03_A007_a41a34ed_742_place_asbestos_mesh",
+   "sequence": "scene_03__A007++seq__a41a34ed89fef1760486__2023-04-20-15-42-09",
+   "start": 742,
+   "stop": 1278,
+   "seconds": 4.467,
+   "primitive": "place_asbestos_mesh",
+   "mode": "lh_main",
+   "object": "O02@0205@00001",
+   "sides": [
+    "left"
+   ],
+   "object_name": "asbestos mesh"
+  },
+  {
+   "id": "s02_O003_5a9d8e3c_663_insert_usb",
+   "sequence": "scene_02__O003++seq__5a9d8e3c8f9bcb540c6f__2023-04-12-09-39-15",
+   "start": 663,
+   "stop": 1241,
+   "seconds": 4.817,
+   "primitive": "insert_usb",
+   "mode": "rh_main",
+   "object": "O02@0047@00002",
+   "sides": [
+    "right"
+   ],
+   "object_name": "usb stick"
+  },
+  {
+   "id": "s02_A005_5e99cda3_2722_place_inside",
+   "sequence": "scene_02__A005++seq__5e99cda328f2ad6eb66f__2023-04-25-18-52-10",
+   "start": 2722,
+   "stop": 3274,
+   "seconds": 4.6,
+   "primitive": "place_inside",
+   "mode": "lh_main",
+   "object": "O02@0081@00001",
+   "sides": [
+    "left"
+   ],
+   "object_name": "flower"
+  },
+  {
+   "id": "s03_A004_e177c541_3250_place_asbestos_mesh",
+   "sequence": "scene_03__A004++seq__e177c5412c3306d7d46b__2023-04-26-18-21-01",
+   "start": 3250,
+   "stop": 3650,
+   "seconds": 3.333,
+   "primitive": "place_asbestos_mesh",
+   "mode": "rh_main",
+   "object": "O02@0205@00001",
+   "sides": [
+    "right"
+   ],
+   "object_name": "asbestos mesh"
+  },
+  {
+   "id": "s03_A004_70bf7db1_4689_place_on_test_tube_rack",
+   "sequence": "scene_03__A004++seq__70bf7db171a7430a59a3__2023-04-22-20-30-56",
+   "start": 4689,
+   "stop": 4946,
+   "seconds": 2.142,
+   "primitive": "place_on_test_tube_rack",
+   "mode": "lh_main",
+   "object": "O02@0202@00001",
+   "sides": [
+    "left"
+   ],
+   "object_name": "test tube"
+  },
+  {
+   "id": "s02_A007_87c3c230_3524_place_inside",
+   "sequence": "scene_02__A007++seq__87c3c230a6020d994fe6__2023-05-15-18-59-33",
+   "start": 3524,
+   "stop": 3921,
+   "seconds": 3.308,
+   "primitive": "place_inside",
+   "mode": "rh_main",
+   "object": "O02@0029@00011",
+   "sides": [
+    "right"
+   ],
+   "object_name": "whiteboard pen body"
+  },
+  {
+   "id": "s01_A003_74204866_867_place_onto",
+   "sequence": "scene_01__A003++seq__74204866e2c7e3308258__2023-04-16-11-26-40",
+   "start": 867,
+   "stop": 1472,
+   "seconds": 5.042,
+   "primitive": "place_onto",
+   "mode": "lh_main",
+   "object": "C12001",
+   "sides": [
+    "left"
+   ],
+   "object_name": "bowl"
+  },
+  {
+   "id": "s03_A004_1dc5157e_4031_place_on_test_tube_rack",
+   "sequence": "scene_03__A004++seq__1dc5157e27ae5157e3bf__2023-04-22-19-25-58",
+   "start": 4031,
+   "stop": 4324,
+   "seconds": 2.442,
+   "primitive": "place_on_test_tube_rack",
+   "mode": "rh_main",
+   "object": "O02@0202@00002",
+   "sides": [
+    "right"
+   ],
+   "object_name": "test tube"
+  },
+  {
+   "id": "s01_A007_70ca2910_712_pour",
+   "sequence": "scene_01__A007++seq__70ca2910d70064f96b6b__2023-04-21-10-28-44",
+   "start": 712,
+   "stop": 2113,
+   "seconds": 11.675,
+   "primitive": "pour",
+   "mode": "lh_main",
+   "object": "O02@0011@00001",
+   "sides": [
+    "left"
+   ],
+   "object_name": "little green cup"
+  }
+ ]
+}

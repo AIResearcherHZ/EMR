@@ -1,0 +1,32 @@
+{
+ "dataset": "arctic",
+ "root_env": "EMR_ARCTIC_DIR",
+ "selection": "every 'use' sequence of subject s01 (the articulated objects being operated, both hands; the subject DexMachina uses); sorted by name",
+ "num_clips": 24,
+ "sequences": [
+  "s01/box_use_01",
+  "s01/box_use_02",
+  "s01/capsulemachine_use_01",
+  "s01/capsulemachine_use_02",
+  "s01/espressomachine_use_01",
+  "s01/espressomachine_use_02",
+  "s01/ketchup_use_01",
+  "s01/ketchup_use_02",
+  "s01/laptop_use_01",
+  "s01/laptop_use_02",
+  "s01/laptop_use_03",
+  "s01/laptop_use_04",
+  "s01/microwave_use_01",
+  "s01/microwave_use_02",
+  "s01/mixer_use_01",
+  "s01/mixer_use_02",
+  "s01/notebook_use_01",
+  "s01/notebook_use_02",
+  "s01/phone_use_01",
+  "s01/phone_use_02",
+  "s01/scissors_use_01",
+  "s01/scissors_use_02",
+  "s01/waffleiron_use_01",
+  "s01/waffleiron_use_02"
+ ]
+}

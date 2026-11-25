@@ -1,0 +1,299 @@
+"""extreme_motion_retargeting.tasks.dexterous: the Eq. 1 objective solved with frax.
+
+FK and objective parity with the torch model (robots.RobotHand, tasks.dexterous.costs), the
+analytic Jacobian against JAX's jvp, the feasible box, and a short synthetic episode end to end.
+All on the CPU in float64.
+"""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+import torch
+
+from extreme_motion_retargeting.eval.bench import cut_clip, evaluate_clip, make_clip  # noqa: E402
+from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig, frax_settings  # noqa: E402
+from extreme_motion_retargeting.tasks.dexterous.costs import FrameTargets, evaluate_costs  # noqa: E402
+from extreme_motion_retargeting.robots import RobotHand  # noqa: E402
+
+from extreme_motion_retargeting.tasks.dexterous import model as M  # noqa: E402  (configures JAX before it is imported)
+from extreme_motion_retargeting.tasks.dexterous import solver as FS  # noqa: E402
+
+import jax  # noqa: E402
+import jax.numpy as jnp  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def robot64() -> RobotHand:
+    return RobotHand.from_config("sharpa_wave", dtype=torch.float64)
+
+
+@pytest.fixture(scope="module")
+def frax(robot64):
+    return FS.FraxRetargeter(robot64, SolverConfig())
+
+
+@pytest.fixture(scope="module")
+def clip():
+    """A 16-frame window of the tripod pinch (glove-like contact) with anchors on most frames."""
+    full = make_clip("tripod_sphere", 0, "pressure")
+    ep, anchors = cut_clip(full.episode, full.anchors, slice(24, 40))
+    return type(full)(full.preset, full.seed, full.mode, ep, anchors)
+
+
+@pytest.fixture(scope="module")
+def data(frax, clip):
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*thumb map.*")
+        return frax.frame_data(clip.hand, clip.anchors)
+
+
+def random_poses(robot, q_ref: np.ndarray, n: int, seed: int = 0) -> np.ndarray:
+    """Poses around ``q_ref`` (wrist +-1 cm / 0.2 rad, joints uniform within the limits)."""
+    rng = np.random.default_rng(seed)
+    lo, hi = robot.q_lower.double().numpy(), robot.q_upper.double().numpy()
+    q = np.repeat(q_ref[None], n, 0)
+    q[:, :3] += rng.uniform(-0.01, 0.01, (n, 3))
+    q[:, 3:6] += rng.uniform(-0.2, 0.2, (n, 3))
+    q[:, 6:] = rng.uniform(lo, hi, (n, len(lo)))
+    return q
+
+
+def card_targets(robot, cfg, frax, data, t, q_prev, prev_s, prev_active):
+    pads = data["pads"]
+    hand_terms = data["fr"]
+    return FrameTargets.build(
+        robot, cfg, c=pads["c"][t], d=pads["d"][t], force=pads["force"][t], active=pads["active"][t], u=pads["u"][t],
+        prev_s_local=prev_s, prev_active=prev_active, apex_h=hand_terms["apex_h"][t],
+        normal_h=hand_terms["normal_h"][t], axis_h=hand_terms["axis_h"][t], q_prev=q_prev,
+        object_fn=data["object_sdf"].for_frame(t), w_obj=data["w_obj"])
+
+
+def jax_ref(frax, data, t, q_prev, prev_s, prev_active):
+    fr = {k: jnp.asarray(v[t]) for k, v in data["fr"].items() if k in FS.REF_KEYS}
+    has_prev = 0.0 if q_prev is None else 1.0
+    qp = jnp.zeros(6 + frax.model.n_joints) if q_prev is None else jnp.asarray(q_prev)
+    return FS.frame_ref(fr, qp, jnp.asarray(np.nan_to_num(prev_s)), jnp.asarray(prev_active, float),
+                        jnp.asarray(has_prev), frax.model, data["cfg"])
+
+
+def test_fk_parity(robot64, frax, data):
+    q = random_poses(robot64, data["fr"]["q_init"][5], 16)
+    with torch.no_grad():
+        ref = robot64.link_poses(torch.as_tensor(q)).numpy()
+    ours = np.stack([np.asarray(jax.jit(frax.model.poses_card)(jnp.asarray(qi))) for qi in q])
+    assert np.abs(ours - ref).max() < 1e-9
+
+
+def perturbed_init(robot, q_init: np.ndarray, seed: int = 2) -> np.ndarray:
+    """A smooth trajectory near ``q^init`` but off the frax solver's own fixed points: the
+    initializer's poses plus noise (wrist +-2 mm / 0.05 rad, joints +-0.1 rad within the limits)."""
+    rng = np.random.default_rng(seed)
+    lo, hi = robot.q_lower.double().numpy(), robot.q_upper.double().numpy()
+    q = np.array(q_init, np.float64, copy=True)
+    q[:, :3] += rng.uniform(-0.002, 0.002, q[:, :3].shape)
+    q[:, 3:6] += rng.uniform(-0.05, 0.05, q[:, 3:6].shape)
+    q[:, 6:] = np.clip(q[:, 6:] + rng.uniform(-0.1, 0.1, q[:, 6:].shape), lo, hi)
+    return q
+
+
+@pytest.mark.parametrize("kind", ["random", "perturbed_init", "solved"])
+def test_objective_parity(robot64, frax, data, clip, kind):
+    """Every Eq. 1 term, the penetration depth and the palm gap match ``evaluate_costs``, on random
+    poses, on a perturbed q^init trajectory (not produced by the frax solver) and on the frax
+    solver's per-frame trajectory, each with its sequential state."""
+    cfg = SolverConfig()
+    F = len(robot64.pad_links)
+    T = len(data["fr"]["q_init"])
+    if kind == "solved":
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=".*thumb map.*")
+            q_all = frax.retarget(clip.hand, clip.anchors).q_raw
+    elif kind == "perturbed_init":
+        q_all = perturbed_init(robot64, data["fr"]["q_init"])
+    else:
+        q_all = random_poses(robot64, data["fr"]["q_init"][T // 2], T, seed=1)
+    cost = jax.jit(lambda q, ref: M.card_cost(frax.model, q, ref, data["cfg"]))
+    q_prev, prev_s, prev_active = None, np.full((F, 3), np.nan), np.zeros(F, bool)
+    worst = {}
+    for t in range(T):
+        q = q_all[t]
+        tg = card_targets(robot64, cfg, frax, data, t, q_prev, prev_s, prev_active)
+        with torch.no_grad():
+            ct = evaluate_costs(robot64, torch.as_tensor(q[None]), tg, cfg)
+        jt = cost(jnp.asarray(q), jax_ref(frax, data, t, q_prev, prev_s, prev_active))
+        for k in ("reach", "cone", "anti_slip", "style_tip", "style_normal", "style_bone", "smooth", "collision_self",
+                  "collision_obj", "total", "max_penetration_mm"):
+            a, b = float(getattr(ct, k)[0]), float(jt[k])
+            worst[k] = max(worst.get(k, 0.0), abs(a - b) / max(1.0, abs(a)))
+        # Palm-finger gap: exact below 8 mm (CARD's coarse capsule bound refined on the samples);
+        # above, the coarse lower bound is kept (both clear the 6 mm test).
+        a, b = float(ct.min_palm_gap_mm[0]), float(jt["palm_gap_lb_mm"])
+        if min(a, b) < 8.0:
+            worst["palm_gap"] = max(worst.get("palm_gap", 0.0), abs(a - b))
+        assert (a >= cfg.m_mm) == (b >= cfg.m_mm)
+        idx = tg.pads.numpy()
+        new_s = np.full((F, 3), np.nan)
+        new_s[idx] = ct.s_star_local[0].numpy()
+        q_prev, prev_s, prev_active = q, new_s, data["pads"]["active"][t].copy()
+    assert max(worst.values()) < 1e-6, worst
+
+
+def test_jacobian_matches_jvp(frax, data):
+    """Analytic rows Jacobian vs ``jax.linearize`` of the same rows (selection held fixed)."""
+    fm, model, cfg = frax.fm, frax.model, {**data["cfg"], "w_orient": 50.0}  # orientation rows on too
+    st = frax.settings
+    step, _ = FS.make_engine(fm, cfg, st)
+    ev = jax.jit(step.evaluate)
+    q_init = data["fr"]["q_init"]
+    F = model.n_pad
+    worst = 0.0
+    for t in (3, 8, 12):
+        ref = jax_ref(frax, data, t, q_init[t - 1], np.zeros((F, 3)), data["pads"]["active"][t - 1])
+        ref.update(prior_q=jnp.asarray(q_init[t - 1]), prior_wt=jnp.asarray(20.0), prior_wr=jnp.asarray(5.0),
+                   prior_wj=jnp.asarray(0.5), orient_g=jnp.linspace(0.2, 1.0, model.n_pad))
+        x = M.card_to_x(jnp.asarray(q_init[t] + 0.003))
+        _, _, sel = ev(x, ref)
+
+        def rows(x):
+            a, b, c = M.merged_rows(model, x, ref, cfg, sel, st.margin_mm)
+            return jnp.concatenate([a, b, c])
+
+        E = model.robot.velocity_to_qdot_map(x)
+        _, jvp = jax.linearize(rows, x)
+        J_ref = np.asarray(jax.vmap(jvp, out_axes=1)(E.T))
+        J = np.asarray(jnp.concatenate(jax.jit(lambda x: fm.jacobian(x, ref, cfg, sel, st.margin_mm))(x)))
+        worst = max(worst, np.abs(J - J_ref).max() / max(1.0, np.abs(J_ref).max()))
+    assert worst < 1e-8
+
+
+def test_episode_box_and_result(robot64, clip):
+    """Short synthetic episode: a RetargetResult with every per-frame pose inside the feasible box
+    (joint limits, velocity caps around the previous solution), all frames pass the hard tests, and
+    the merit's objective equals the Eq. 1 term breakdown."""
+    cfg = SolverConfig()
+    fx = FS.FraxRetargeter(robot64, cfg, variant="fast")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*thumb map.*")
+        res = fx.retarget(clip.hand, clip.anchors)
+    T = clip.num_frames
+    assert res.q.shape == res.q_raw.shape == (T, robot64.dof)
+    assert np.isfinite(res.q).all() and len(res.cost_log) == T
+    lo, hi = robot64.q_lower.numpy(), robot64.q_upper.numpy()
+    q = res.q_raw
+    assert (q[:, 6:] >= lo - 1e-9).all() and (q[:, 6:] <= hi + 1e-9).all()
+    step = np.abs(np.diff(q, axis=0))
+    assert step[:, :3].max() <= cfg.vel_cap_t_m + 1e-9
+    assert step[:, 6:].max() <= cfg.vel_cap_theta_rad + 1e-9
+    assert res.diagnostics["feasible_frames"] == 1.0
+    assert res.diagnostics["merit_vs_card_total_maxrel"] < 1e-6
+    for k in ("init_s", "setup_s", "solve_s", "fps", "filter_s", "total_s", "compile_s"):
+        assert k in res.timing
+    act = res.active_pads
+    assert np.isnan(res.s_star_local[~act]).all() and np.isfinite(res.s_star_local[act]).all()
+
+
+def test_polish_pass_stays_in_its_box(robot64, clip):
+    """The polish pass re-solves every frame inside its box around the filtered trajectory (joint
+    limits kept) and its time is part of the solve time."""
+    from dataclasses import replace
+
+    cfg = SolverConfig()
+    st = replace(FS.frax_settings("fast"), polish=True, polish_sg_window=0)  # no final filter: the box is exact
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*thumb map.*")
+        plain = FS.FraxRetargeter(robot64, cfg, settings=replace(st, polish=False)).retarget(clip.hand, clip.anchors)
+        pol = FS.FraxRetargeter(robot64, cfg, settings=st).retarget(clip.hand, clip.anchors)
+    np.testing.assert_allclose(pol.q_raw, plain.q_raw)
+    d = np.abs(pol.q - plain.q)
+    assert d[:, :3].max() <= st.polish_t_m + 1e-9
+    assert d[:, 6:].max() <= st.polish_joint_rad + 1e-9
+    lo, hi = robot64.q_lower.numpy(), robot64.q_upper.numpy()
+    assert (pol.q[:, 6:] >= lo - 1e-9).all() and (pol.q[:, 6:] <= hi + 1e-9).all()
+    assert pol.timing["polish_s"] > 0 and pol.timing["solve_s"] >= pol.timing["polish_s"]
+
+
+def test_free_weight_ramps_away_from_contact():
+    active = np.zeros((12, 3), bool)
+    active[5:7, 1] = True
+    w = FS.free_weight(active, 4)
+    np.testing.assert_allclose(w, [1, 1, 0.75, 0.5, 0.25, 0, 0, 0.25, 0.5, 0.75, 1, 1])
+    np.testing.assert_allclose(FS.free_weight(np.zeros((3, 2), bool), 4), [1, 1, 1])
+
+
+def test_speedups_keep_the_trajectory(robot64, frax, clip):
+    """The exact speedups of ``fast`` (cluster-count buckets, tighter hull-plane padding, the lazy merit,
+    the clustered Eq. 2 search) solve to the same trajectory as ``fast`` without them, with the same
+    iterations."""
+    from dataclasses import replace
+
+    plain = replace(frax_settings("fast"), cull_min=0, plane_buckets=False, lazy_merit=False, pad_clusters=0)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*thumb map.*")
+        ref = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast", settings=plain).retarget(clip.hand, clip.anchors)
+        res = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast").retarget(clip.hand, clip.anchors)
+    assert np.abs(res.q_raw - ref.q_raw).max() < 1e-9
+    assert res.diagnostics["iterations_mean"] == ref.diagnostics["iterations_mean"]
+
+
+def test_plane_bucket():
+    assert [FS.plane_bucket(n) for n in (1, 16, 17, 24, 25, 33, 49, 65, 97, 129)] == \
+        [16, 16, 24, 24, 32, 48, 64, 96, 128, 192]
+
+
+def test_compiled_sets_are_bounded(frax, data):
+    """At most ``MAX_COMPILED`` compiled sets per retargeter (each maps ~10k memory regions)."""
+    for H in range(FS.MAX_COMPILED + 2):
+        frax.compiled(data["cfg"], 1000 + H)  # builds (traces lazily); never run
+        assert len(frax._compiled) <= FS.MAX_COMPILED
+
+
+def test_room_for_compiled(monkeypatch):
+    """Compiled sets are kept up to the count cap and, on Linux, while memory maps stay below the cap's
+    share of vm.max_map_count."""
+    import sys
+
+    from extreme_motion_retargeting.solvers import jax_setup as JS
+
+    assert JS.room_for_compiled(0, 8) and not JS.room_for_compiled(8, 8)
+    if sys.platform.startswith("linux"):
+        assert JS.room_for_compiled(1, 8)
+        monkeypatch.setattr(JS, "MAP_FRACTION", 0.0)
+        assert JS.room_for_compiled(0, 8) and not JS.room_for_compiled(1, 8)
+
+
+def test_float32_robot_and_metrics(clip):
+    """The benches' float32 robot works (the solver rebuilds a float64 model) and CARD's App. G
+    metrics grade the result."""
+    robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*thumb map.*")
+        res = FS.FraxRetargeter(robot, SolverConfig()).retarget(clip.hand, clip.anchors)
+    assert res.q.shape == (clip.num_frames, robot.dof) and res.fps > 0
+    assert evaluate_clip(robot, res.q, clip).summary()["contact_rate"] is not None
+
+
+def test_orient_gate_follows_the_human_contact_side(robot64, clip):
+    """1 where the push direction is the region's palmar normal, 0 where it is lateral, 0 off contact."""
+    from dataclasses import replace as dc_replace
+
+    from extreme_motion_retargeting.contact.anchors import region_charts
+
+    rot, _ = region_charts(clip.hand)
+    A = clip.anchors
+    pad_d = dc_replace(A, d=np.where(A.active[..., None], rot[..., 2], 0.0))  # pressing with the pad
+    side_d = dc_replace(A, d=np.where(A.active[..., None], rot[..., 1], 0.0))  # pushing sideways (chart y)
+    g_pad = FS.orient_gate(clip.hand, pad_d, robot64, 0.5, 0.8)
+    g_side = FS.orient_gate(clip.hand, side_d, robot64, 0.5, 0.8)
+    names = list(A.region_names)
+    on = np.zeros_like(g_pad, bool)
+    for f, regs in robot64.pad_regions.items():
+        idx = [names.index(r) for r in regs if r in names]
+        if idx:
+            on[:, f] = A.active[:, idx].any(1)
+    assert on.any()
+    np.testing.assert_allclose(g_pad[on], 1.0)
+    np.testing.assert_allclose(g_side[on], 0.0, atol=1e-9)
+    assert (g_pad[~on] == 0).all()
