@@ -1,0 +1,116 @@
+{
+ "name": "hoi_smoke6",
+ "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence, tags and window",
+ "source": "the HOI small validation batch: GRAB and ARCTIC clips stratified by category and by the tertiles of a per-clip difficulty score",
+ "fps": 30.0,
+ "window_note": "window = [start, stop) in source frames (GRAB 120 fps, ARCTIC 30 fps): the span from the first to the last contact of either hand +- 0.5 s; stop = the window's last source frame + 1",
+ "tags_note": "category (rigid / articulated), tier (easy / medium / hard) and both; one_hand / bimanual (any frame with both hands in contact); transfer (hand-to-hand); head (head-phase frames); smoke (in hoi_smoke6)",
+ "description": "The six smoke clips of hoi_small17 (rigid easy / medium / hard x2, articulated easy / medium) for quick checks before a hoi_small17 run.",
+ "num_clips": 6,
+ "clips": [
+  {
+   "dataset": "grab",
+   "sequence": "s1/camera_pass_1",
+   "tags": [
+    "rigid",
+    "easy",
+    "rigid_easy",
+    "one_hand",
+    "smoke"
+   ],
+   "window": [
+    140,
+    670
+   ],
+   "why": "one hand, small object, lift and hand over",
+   "difficulty": 0.91
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/mug_pass_1",
+   "tags": [
+    "rigid",
+    "medium",
+    "rigid_medium",
+    "one_hand",
+    "smoke"
+   ],
+   "window": [
+    132,
+    794
+   ],
+   "why": "one hand, handle grasp, far reach",
+   "difficulty": 1.15
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/cup_drink_1",
+   "tags": [
+    "rigid",
+    "hard",
+    "rigid_hard",
+    "one_hand",
+    "head",
+    "smoke"
+   ],
+   "window": [
+    132,
+    1018
+   ],
+   "why": "object to the mouth (head phase)",
+   "difficulty": 2.44
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/eyeglasses_wear_1",
+   "tags": [
+    "rigid",
+    "hard",
+    "rigid_hard",
+    "bimanual",
+    "head",
+    "smoke"
+   ],
+   "window": [
+    156,
+    1286
+   ],
+   "why": "two hands at the face",
+   "difficulty": 3.56
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/scissors_use_02",
+   "tags": [
+    "articulated",
+    "easy",
+    "articulated_easy",
+    "bimanual",
+    "smoke"
+   ],
+   "window": [
+    30,
+    654
+   ],
+   "why": "small object, 58 deg, mostly one hand at a time",
+   "difficulty": 1.7
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/microwave_use_01",
+   "tags": [
+    "articulated",
+    "medium",
+    "articulated_medium",
+    "bimanual",
+    "smoke"
+   ],
+   "window": [
+    35,
+    603
+   ],
+   "why": "door opened 99 deg, two hands",
+   "difficulty": 2.89
+  }
+ ]
+}

@@ -1,0 +1,231 @@
+{
+ "fps": 30.0,
+ "crop": "contact (both hands' GRAB contact windows, +- 0.5 s)",
+ "name": "hoi_grab22",
+ "description": "GRAB-22: 15 development clips (10 development + 5 held-out, chosen by a written selection rule) and 7 further clips with head-height / in-air intents plus one table-only control.",
+ "groups": {
+  "development": [
+   "grab:s1/apple_eat_1",
+   "grab:s1/camera_pass_1",
+   "grab:s1/cup_pass_1",
+   "grab:s1/cylindersmall_pass_1",
+   "grab:s1/cylindermedium_pass_1",
+   "grab:s1/mug_pass_1",
+   "grab:s1/spheremedium_inspect_1",
+   "grab:s1/spheresmall_inspect_1",
+   "grab:s1/toothpaste_squeeze_1",
+   "grab:s1/bowl_drink_1",
+   "grab:s1/cubesmall_pass_1",
+   "grab:s1/waterbottle_pass_1",
+   "grab:s1/wineglass_drink_2",
+   "grab:s1/flashlight_on_1",
+   "grab:s1/flute_play_1"
+  ],
+  "fresh": [
+   "grab:s1/cup_drink_1",
+   "grab:s1/alarmclock_see_1",
+   "grab:s1/eyeglasses_wear_1",
+   "grab:s1/train_play_1",
+   "grab:s1/teapot_pour_1",
+   "grab:s1/bowl_drink_2",
+   "grab:s1/doorknob_use_1"
+  ],
+  "bimanual": [
+   "grab:s1/eyeglasses_wear_1",
+   "grab:s1/bowl_drink_1",
+   "grab:s1/flute_play_1",
+   "grab:s1/toothpaste_squeeze_1"
+  ]
+ },
+ "num_clips": 22,
+ "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence and tags",
+ "tags_note": "rigid / articulated; one_hand / bimanual (both hands on the object >= 2 s); head: the object comes within 0.30 m of the head (drinking, wearing, playing, eating, seeing); worn (the object is worn on the head, e.g. eyeglasses_wear: the G1 head cannot carry it; a tag only)",
+ "clips": [
+  {
+   "dataset": "grab",
+   "sequence": "s1/apple_eat_1",
+   "tags": [
+    "rigid",
+    "one_hand",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/camera_pass_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/cup_pass_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/cylindersmall_pass_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/cylindermedium_pass_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/mug_pass_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/spheremedium_inspect_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/spheresmall_inspect_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/toothpaste_squeeze_1",
+   "tags": [
+    "rigid",
+    "bimanual"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/bowl_drink_1",
+   "tags": [
+    "rigid",
+    "bimanual",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/cubesmall_pass_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/waterbottle_pass_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/wineglass_drink_2",
+   "tags": [
+    "rigid",
+    "one_hand",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/flashlight_on_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/flute_play_1",
+   "tags": [
+    "rigid",
+    "bimanual",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/cup_drink_1",
+   "tags": [
+    "rigid",
+    "one_hand",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/alarmclock_see_1",
+   "tags": [
+    "rigid",
+    "one_hand",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/eyeglasses_wear_1",
+   "tags": [
+    "rigid",
+    "bimanual",
+    "head",
+    "worn"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/train_play_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/teapot_pour_1",
+   "tags": [
+    "rigid",
+    "one_hand",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/bowl_drink_2",
+   "tags": [
+    "rigid",
+    "one_hand",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/doorknob_use_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  }
+ ]
+}

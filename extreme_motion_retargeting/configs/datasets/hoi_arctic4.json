@@ -1,0 +1,41 @@
+{
+ "name": "hoi_arctic4",
+ "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence and tags",
+ "description": "Four ARCTIC s01 'use' clips (articulated objects operated with both hands: a box lid, a laptop screen, a microwave door, scissors) for quick checks of articulated-object handling. 30 fps, cut to both hands' proximity window +- 0.5 s.",
+ "fps": 30.0,
+ "num_clips": 4,
+ "clips": [
+  {
+   "dataset": "arctic",
+   "sequence": "s01/box_use_01",
+   "tags": [
+    "articulated",
+    "bimanual"
+   ]
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/laptop_use_01",
+   "tags": [
+    "articulated",
+    "bimanual"
+   ]
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/microwave_use_01",
+   "tags": [
+    "articulated",
+    "bimanual"
+   ]
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/scissors_use_01",
+   "tags": [
+    "articulated",
+    "bimanual"
+   ]
+  }
+ ]
+}

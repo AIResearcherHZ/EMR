@@ -1,0 +1,14 @@
+{
+ "name": "hoi_humoto5",
+ "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence and tags",
+ "description": "Five HUMOTO clips with one rigid hand-held object, a check of the HUMOTO loader: a mug held by its handle, a whisk carried in the right hand, a cutting board carried in the right hand, an organizer tray and a basket carried with both hands. Converted by scripts/data/hoi/humoto_to_smplx.py (30 fps), cut to both hands' proximity window (1 cm) +- 0.5 s; convex parts from scripts/data/hoi/humoto_object_parts.py.",
+ "fps": 30.0,
+ "num_clips": 5,
+ "clips": [
+  {"dataset": "humoto", "sequence": "drinking_from_mug_with_right_hand-815", "tags": ["rigid", "one_hand"]},
+  {"dataset": "humoto", "sequence": "carrying_whisk_with_right_hand-037", "tags": ["rigid", "one_hand"]},
+  {"dataset": "humoto", "sequence": "carrying_cutting_board_with_right_hand-213", "tags": ["rigid", "one_hand"]},
+  {"dataset": "humoto", "sequence": "carry_organizer_with_both_hands_at_chest_height-436", "tags": ["rigid", "bimanual"]},
+  {"dataset": "humoto", "sequence": "lifting_and_checking_basket_90-215", "tags": ["rigid", "bimanual"]}
+ ]
+}

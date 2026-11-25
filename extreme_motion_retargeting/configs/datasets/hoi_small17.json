@@ -1,0 +1,329 @@
+{
+ "name": "hoi_small17",
+ "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence, tags and window",
+ "source": "the HOI small validation batch: GRAB and ARCTIC clips stratified by category and by the tertiles of a per-clip difficulty score",
+ "fps": 30.0,
+ "window_note": "window = [start, stop) in source frames (GRAB 120 fps, ARCTIC 30 fps): the span from the first to the last contact of either hand +- 0.5 s; stop = the window's last source frame + 1",
+ "tags_note": "category (rigid / articulated), tier (easy / medium / hard) and both; one_hand / bimanual (any frame with both hands in contact); transfer (hand-to-hand); head (head-phase frames); smoke (in hoi_smoke6); worn (the object is worn on the head, e.g. eyeglasses_wear: the G1 head cannot carry it; a tag only)",
+ "description": "The small validation batch: 11 GRAB clips (rigid: 3 easy, 4 medium, 4 hard) and 6 ARCTIC clips (articulated: 2 / 2 / 2), tiers from the tertiles of the per-clip difficulty score.",
+ "num_clips": 17,
+ "clips": [
+  {
+   "dataset": "grab",
+   "sequence": "s1/camera_pass_1",
+   "tags": [
+    "rigid",
+    "easy",
+    "rigid_easy",
+    "one_hand",
+    "smoke"
+   ],
+   "window": [
+    140,
+    670
+   ],
+   "why": "one hand, small object, lift and hand over",
+   "difficulty": 0.91
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/stapler_staple_1",
+   "tags": [
+    "rigid",
+    "easy",
+    "rigid_easy",
+    "one_hand"
+   ],
+   "window": [
+    132,
+    830
+   ],
+   "why": "one hand, press a tool on the table",
+   "difficulty": 0.79
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/teapot_pour_1",
+   "tags": [
+    "rigid",
+    "easy",
+    "rigid_easy",
+    "one_hand"
+   ],
+   "window": [
+    100,
+    958
+   ],
+   "why": "one hand, large object by its handle, pour in the air",
+   "difficulty": 0.73
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/mug_pass_1",
+   "tags": [
+    "rigid",
+    "medium",
+    "rigid_medium",
+    "one_hand",
+    "smoke"
+   ],
+   "window": [
+    132,
+    794
+   ],
+   "why": "one hand, handle grasp, far reach",
+   "difficulty": 1.15
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/spheresmall_lift",
+   "tags": [
+    "rigid",
+    "medium",
+    "rigid_medium",
+    "one_hand"
+   ],
+   "window": [
+    116,
+    1010
+   ],
+   "why": "fingertip-only grasp of a 7 cm object",
+   "difficulty": 1.32
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/toothpaste_squeeze_1",
+   "tags": [
+    "rigid",
+    "medium",
+    "rigid_medium",
+    "bimanual"
+   ],
+   "window": [
+    144,
+    1218
+   ],
+   "why": "second hand joins, in-hand rotation",
+   "difficulty": 1.42
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/waterbottle_pass_1",
+   "tags": [
+    "rigid",
+    "medium",
+    "rigid_medium",
+    "one_hand"
+   ],
+   "window": [
+    104,
+    742
+   ],
+   "why": "stepping while holding, far reach",
+   "difficulty": 1.59
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/cup_drink_1",
+   "tags": [
+    "rigid",
+    "hard",
+    "rigid_hard",
+    "one_hand",
+    "head",
+    "smoke"
+   ],
+   "window": [
+    132,
+    1018
+   ],
+   "why": "object to the mouth (head phase)",
+   "difficulty": 2.44
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/eyeglasses_wear_1",
+   "tags": [
+    "rigid",
+    "hard",
+    "rigid_hard",
+    "bimanual",
+    "head",
+    "smoke",
+    "worn"
+   ],
+   "window": [
+    156,
+    1286
+   ],
+   "why": "two hands at the face",
+   "difficulty": 3.56
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/wineglass_offhand_1",
+   "tags": [
+    "rigid",
+    "hard",
+    "rigid_hard",
+    "bimanual",
+    "transfer",
+    "head"
+   ],
+   "window": [
+    108,
+    1222
+   ],
+   "why": "hand-to-hand transfer, head phase",
+   "difficulty": 3.41
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/phone_call_1",
+   "tags": [
+    "rigid",
+    "hard",
+    "rigid_hard",
+    "one_hand",
+    "head"
+   ],
+   "window": [
+    180,
+    1898
+   ],
+   "why": "walking 0.57 m while holding, phone at the ear",
+   "difficulty": 3.42
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/scissors_use_02",
+   "tags": [
+    "articulated",
+    "easy",
+    "articulated_easy",
+    "bimanual",
+    "smoke"
+   ],
+   "window": [
+    30,
+    654
+   ],
+   "why": "small object, 58 deg, mostly one hand at a time",
+   "difficulty": 1.7
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/microwave_grab_01",
+   "tags": [
+    "articulated",
+    "easy",
+    "articulated_easy",
+    "bimanual"
+   ],
+   "window": [
+    34,
+    705
+   ],
+   "why": "large object carried with two hands, joint not used",
+   "difficulty": 1.82
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/microwave_use_01",
+   "tags": [
+    "articulated",
+    "medium",
+    "articulated_medium",
+    "bimanual",
+    "smoke"
+   ],
+   "window": [
+    35,
+    603
+   ],
+   "why": "door opened 99 deg, two hands",
+   "difficulty": 2.89
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s02/espressomachine_use_02",
+   "tags": [
+    "articulated",
+    "medium",
+    "articulated_medium",
+    "bimanual"
+   ],
+   "window": [
+    24,
+    637
+   ],
+   "why": "lever, 55 deg, two hands, second subject",
+   "difficulty": 2.33
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/ketchup_use_02",
+   "tags": [
+    "articulated",
+    "hard",
+    "articulated_hard",
+    "bimanual",
+    "transfer"
+   ],
+   "window": [
+    24,
+    715
+   ],
+   "why": "small bottle, cap opened 138 deg with the fingers, hand-to-hand transfer",
+   "difficulty": 3.79
+  },
+  {
+   "dataset": "arctic",
+   "sequence": "s01/laptop_use_03",
+   "tags": [
+    "articulated",
+    "hard",
+    "articulated_hard",
+    "bimanual",
+    "transfer"
+   ],
+   "window": [
+    26,
+    735
+   ],
+   "why": "lid 133 deg, hand-to-hand transfer, large thin object",
+   "difficulty": 4.34
+  }
+ ],
+ "groups": {
+  "rigid_easy": [
+   "grab:s1/camera_pass_1",
+   "grab:s1/stapler_staple_1",
+   "grab:s1/teapot_pour_1"
+  ],
+  "rigid_medium": [
+   "grab:s1/mug_pass_1",
+   "grab:s1/spheresmall_lift",
+   "grab:s1/toothpaste_squeeze_1",
+   "grab:s1/waterbottle_pass_1"
+  ],
+  "rigid_hard": [
+   "grab:s1/cup_drink_1",
+   "grab:s1/eyeglasses_wear_1",
+   "grab:s1/wineglass_offhand_1",
+   "grab:s1/phone_call_1"
+  ],
+  "articulated_easy": [
+   "arctic:s01/scissors_use_02",
+   "arctic:s01/microwave_grab_01"
+  ],
+  "articulated_medium": [
+   "arctic:s01/microwave_use_01",
+   "arctic:s02/espressomachine_use_02"
+  ],
+  "articulated_hard": [
+   "arctic:s01/ketchup_use_02",
+   "arctic:s01/laptop_use_03"
+  ]
+ }
+}

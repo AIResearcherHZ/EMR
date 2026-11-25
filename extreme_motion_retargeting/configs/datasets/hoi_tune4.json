@@ -1,0 +1,46 @@
+{
+ "fps": 30.0,
+ "crop": "contact (both hands' GRAB contact windows, +- 0.5 s)",
+ "name": "hoi_tune4",
+ "description": "Four GRAB-22 clips for quick checks before a full run: a drink to the mouth (cup_drink_1), a one-hand tool (flashlight_on_1), a bimanual head clip (eyeglasses_wear_1) and a pass (mug_pass_1).",
+ "num_clips": 4,
+ "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence and tags",
+ "tags_note": "rigid / articulated; one_hand / bimanual (both hands on the object >= 2 s); head: the object comes within 0.30 m of the head (drinking, wearing, playing, eating, seeing); worn (the object is worn on the head, e.g. eyeglasses_wear: the G1 head cannot carry it; a tag only)",
+ "clips": [
+  {
+   "dataset": "grab",
+   "sequence": "s1/cup_drink_1",
+   "tags": [
+    "rigid",
+    "one_hand",
+    "head"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/flashlight_on_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/eyeglasses_wear_1",
+   "tags": [
+    "rigid",
+    "bimanual",
+    "head",
+    "worn"
+   ]
+  },
+  {
+   "dataset": "grab",
+   "sequence": "s1/mug_pass_1",
+   "tags": [
+    "rigid",
+    "one_hand"
+   ]
+  }
+ ]
+}
