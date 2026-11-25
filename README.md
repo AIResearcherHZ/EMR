@@ -112,13 +112,6 @@ uv run pytest -q
 
 Coming soon.
 
-## Acknowledgements
-
-EMR's layout follows [GMR](https://github.com/YanjieZe/GMR). The dexterous objective is that of CARD
-(Contact-Anchored Retargeting for Dexterous Manipulation); CARD's own solver is not part of EMR. The
-Keypoints + Object mesh mode follows TopoRetarget's interaction mesh. SOMA is NVIDIA's
-[SOMA-X](https://github.com/NVlabs/SOMA-X) body model.
-
 ## Licence
 
 EMR's code is released under the [Apache License 2.0](LICENSE). Datasets, body models and robot models
