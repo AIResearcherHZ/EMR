@@ -1,0 +1,92 @@
+# Getting started
+
+Install EMR, the robot models and the data first ([INSTALL.md](INSTALL.md)). Every script prints its
+options with `--help`.
+
+## Locomotion: SOMA / SMPL-X to a humanoid
+
+```bash
+# retarget a folder of clips (or one .npz) to the G1, batched over 4 CPU devices
+uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder or .npz> --devices 4
+# add self-collision avoidance
+uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <clip.npz> --self-collision
+# render a result next to the human skeleton
+uv run python scripts/visualize/locomotion.py --result <run folder>/<clip>.npz --human --out <video.mp4>
+# evaluate runs against their human motions
+uv run python scripts/eval/locomotion.py --run g1=<run folder> --out <eval folder>
+```
+
+SOMA files are recognised by content; SMPL-X files are AMASS-style `.npz`. Each result stores the
+robot's base pose and joint positions per frame (`q`: base position, base wxyz quaternion, the joints
+in `joint_names` order).
+
+In Python:
+
+```python
+from extreme_motion_retargeting.human.soma import load_soma_npz
+from extreme_motion_retargeting.tasks.locomotion import LocomotionRetargeter
+
+motion = load_soma_npz("path/to/clip.npz")
+result = LocomotionRetargeter("unitree_g1").retarget(motion)   # result.q: [T, 7 + 29]
+```
+
+## Dexterous manipulation: a MANO hand and an object to a robot hand
+
+```bash
+# GRAB benchmark clips, Hand mesh + Object mesh (the main mode); <parts folder>/<object>/ holds the
+# object's convex parts. One process, one core; split --clips over processes to run in parallel.
+uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder>
+# Keypoints + Object mesh
+uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder> --methods interaction_mesh
+# Unitree Dex5-1; both hands of ARCTIC clips
+uv run python scripts/retarget/dexterous.py --robot unitree_dex5 --hand-template subject --object-parts <parts folder>
+uv run python scripts/retarget/dexterous.py --dataset arctic --sides right left --object-parts <ARCTIC parts folder>
+# compare runs; render human hand vs robot hand
+uv run python scripts/eval/compare_dexterous_runs.py --run "emr=<run folder>:contact_surface" --out <folder>
+uv run python scripts/visualize/dexterous.py --run-dir <run folder> --methods contact_surface
+```
+
+Methods (`--methods`):
+
+| Method | Mode |
+|---|---|
+| `contact_surface` | Hand mesh + Object mesh: the robot's finger pads go to the contact points of the human hand mesh, starting from the Keypoints + Object mesh solution, with the hand at most about 1 mm inside the object |
+| `contact_surface_strict` | the same with no penetration band |
+| `interaction_mesh` | Keypoints + Object mesh: only the 21 hand keypoints and the object |
+| `contact_frax` | Hand mesh only, without object geometry |
+
+In Python:
+
+```python
+from extreme_motion_retargeting.robots import RobotHand
+from extreme_motion_retargeting.tasks.dexterous import DexterousPipeline, clip_object
+
+robot = RobotHand.from_config("sharpa_wave")
+# clip: hand, contact anchors, object mesh and poses (e.g. eval.grab_bench.make_grab_clip)
+run = DexterousPipeline(robot).retarget_clip(clip, "surface", clip_object(clip, parts_folder))
+q = run.q                                                                # [T, 6 + joints]
+```
+
+## Human-object interaction: whole body with hands
+
+```bash
+# one GRAB clip (id with its frame window) to the G1 with SHARPA Wave hands
+uv run python scripts/retarget/hoi.py --robot unitree_g1_sharpa_wave \
+    --clips grab:s1/cup_drink_1@132-1018 --object-parts <GRAB parts folder>
+# the 17-clip benchmark list, one pinned process per core on cores 8-11
+uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 8-11 \
+    --object-parts <GRAB parts folder> --arctic-parts <ARCTIC parts folder>
+# score and render
+uv run python scripts/eval/hoi.py --run emr=hoi/hand_first --clips hoi_small17 --out hoi/tables/small17
+uv run python scripts/visualize/hoi.py --result hoi/hand_first/s1_cup_drink_1.npz --out hoi/videos/cup_drink_1.mp4
+```
+
+`--robot` is one of `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave` and
+`unitree_h2_dex5`. The method is `hand_first` (`--method decoupled` solves body and hands
+independently). Method settings can be changed with `--set key=value`.
+
+## Benchmarks
+
+[benchmarks/](benchmarks/README.md) describes the datasets and splits, the result format every
+method's output is converted to, how results are scored, and how each baseline was run. Speed is
+reported for solving only (no start-up, compilation, preprocessing or writing).

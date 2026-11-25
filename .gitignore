@@ -8,6 +8,8 @@ GEMINI.md
 # docs/ holds local notes; only the listed documents are tracked
 /docs/*
 !/docs/ASSETS.md
+!/docs/INSTALL.md
+!/docs/GETTING_STARTED.md
 !/docs/benchmarks/
 worktrees/
 .worktrees/
