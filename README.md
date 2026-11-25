@@ -75,21 +75,31 @@ Every task's commands (retargeting, evaluation, videos), its methods and the Pyt
 ## Repository layout
 
 ```text
-extreme_motion_retargeting/   the package
-  configs/                    robot configs, human-to-robot task configs, clip lists and splits
-  human/  robots/             human models (SOMA, SMPL-X, MANO) and robot models
-  tasks/                      locomotion, dexterous, hoi
-  eval/                       metrics and the shared result format
-  geometry/  contact/  solvers/  vis/  datasets/
-scripts/
-  setup/                      fetch robot assets, derive robot models, fit collision spheres and thumb maps
-  data/                       dataset conversion, one folder per task
-  retarget/                   locomotion.py, dexterous.py, hoi.py
-  eval/                       evaluation and run comparison
-  visualize/                  videos
-  tools/                      diagnostics (exact vs certified geometry)
-docs/                         installation, usage, assets, benchmark documents
-tests/
+.
+├── extreme_motion_retargeting/   # the package
+│   ├── configs/                  # robot and task configs, clip lists, splits
+│   ├── human/                    # human models: SOMA, SMPL-X, MANO
+│   ├── robots/                   # robot hands, humanoids, humanoids with hands
+│   ├── tasks/                    # locomotion, dexterous, hoi
+│   ├── eval/                     # metrics and the shared result format
+│   ├── datasets/                 # GRAB, ARCTIC, OakInk2, HUMOTO loaders
+│   ├── geometry/                 # meshes, convex parts, signed distances
+│   ├── contact/                  # contact extraction and anchors
+│   ├── solvers/                  # JAX set-up and block programs
+│   └── vis/                      # CPU rasterizer, video writers
+├── scripts/
+│   ├── setup/                    # robot assets, collision spheres, thumb maps
+│   ├── data/                     # dataset conversion, one folder per task
+│   ├── retarget/                 # locomotion.py, dexterous.py, hoi.py
+│   ├── eval/                     # evaluation and run comparison
+│   ├── visualize/                # videos
+│   └── tools/                    # diagnostics
+├── docs/                         # install, usage, assets, benchmarks
+└── tests/
+```
+
+```bash
+uv run pytest -q
 ```
 
 ## Citation
