@@ -1,0 +1,1801 @@
+{
+ "dataset": "100style",
+ "role": "tuning",
+ "fps": 30,
+ "description": "100STYLE tuning set, disjoint from bench800's frames: 10 s windows (600 source frames at 60 fps) outside the bench800 window of every second style (styles[1::2], 8 types; first 10 s of the Frame_Cuts span, else the last 10 s; skipped if neither fits), plus the middle 10 s of the TR2 / TR3 clips (not in bench800).",
+ "clips": [
+  "Akimbo_BR",
+  "Akimbo_BW",
+  "Akimbo_FR",
+  "Akimbo_FW",
+  "Akimbo_SR",
+  "Akimbo_SW",
+  "Akimbo_TR1",
+  "ArmsAboveHead_BR",
+  "ArmsAboveHead_BW",
+  "ArmsAboveHead_FR",
+  "ArmsAboveHead_FW",
+  "ArmsAboveHead_SR",
+  "ArmsAboveHead_SW",
+  "ArmsAboveHead_TR1",
+  "ArmsBySide_BR",
+  "ArmsBySide_BW",
+  "ArmsBySide_FR",
+  "ArmsBySide_FW",
+  "ArmsBySide_SR",
+  "ArmsBySide_SW",
+  "ArmsBySide_TR1",
+  "Balance_BR",
+  "Balance_BW",
+  "Balance_FR",
+  "Balance_FW",
+  "Balance_SR",
+  "Balance_SW",
+  "Balance_TR1",
+  "BentForward_BR",
+  "BentForward_BW",
+  "BentForward_FR",
+  "BentForward_FW",
+  "BentForward_SR",
+  "BentForward_SW",
+  "BentForward_TR1",
+  "BigSteps_BR",
+  "BigSteps_BW",
+  "BigSteps_FR",
+  "BigSteps_FW",
+  "BigSteps_SR",
+  "BigSteps_SW",
+  "BigSteps_TR1",
+  "BouncyLeft_TR2",
+  "BouncyRight_BR",
+  "BouncyRight_BW",
+  "BouncyRight_FR",
+  "BouncyRight_FW",
+  "BouncyRight_SR",
+  "BouncyRight_SW",
+  "BouncyRight_TR1",
+  "BouncyRight_TR2",
+  "Chicken_BR",
+  "Chicken_BW",
+  "Chicken_FR",
+  "Chicken_FW",
+  "Chicken_SR",
+  "Chicken_SW",
+  "Chicken_TR1",
+  "Crouched_BR",
+  "Crouched_BW",
+  "Crouched_FR",
+  "Crouched_FW",
+  "Crouched_SR",
+  "Crouched_SW",
+  "Crouched_TR1",
+  "Depressed_BR",
+  "Depressed_BW",
+  "Depressed_FR",
+  "Depressed_FW",
+  "Depressed_SR",
+  "Depressed_SW",
+  "Depressed_TR1",
+  "DragLeftLeg_BR",
+  "DragLeftLeg_BW",
+  "DragLeftLeg_FR",
+  "DragLeftLeg_FW",
+  "DragLeftLeg_SR",
+  "DragLeftLeg_SW",
+  "DragLeftLeg_TR1",
+  "Drunk_BR",
+  "Drunk_BW",
+  "Drunk_FR",
+  "Drunk_FW",
+  "Drunk_SR",
+  "Drunk_SW",
+  "Drunk_TR1",
+  "Elated_BR",
+  "Elated_BW",
+  "Elated_FR",
+  "Elated_FW",
+  "Elated_SW",
+  "Elated_TR1",
+  "Flapping_BR",
+  "Flapping_BW",
+  "Flapping_FR",
+  "Flapping_FW",
+  "Flapping_SR",
+  "Flapping_SW",
+  "Flapping_TR1",
+  "Followed_BR",
+  "Followed_BW",
+  "Followed_FR",
+  "Followed_FW",
+  "Followed_SR",
+  "Followed_SW",
+  "Followed_TR1",
+  "HandsBetweenLegs_BR",
+  "HandsBetweenLegs_BW",
+  "HandsBetweenLegs_FR",
+  "HandsBetweenLegs_FW",
+  "HandsBetweenLegs_SR",
+  "HandsBetweenLegs_SW",
+  "HandsBetweenLegs_TR1",
+  "HandsBetweenLegs_TR2",
+  "Heavyset_BR",
+  "Heavyset_BW",
+  "Heavyset_FR",
+  "Heavyset_FW",
+  "Heavyset_SW",
+  "Heavyset_TR1",
+  "InTheDark_BR",
+  "InTheDark_BW",
+  "InTheDark_FR",
+  "InTheDark_FW",
+  "InTheDark_SR",
+  "InTheDark_SW",
+  "InTheDark_TR1",
+  "Kick_BR",
+  "Kick_BW",
+  "Kick_FR",
+  "Kick_FW",
+  "Kick_SR",
+  "Kick_SW",
+  "Kick_TR1",
+  "LeanBack_BR",
+  "LeanBack_BW",
+  "LeanBack_FR",
+  "LeanBack_FW",
+  "LeanBack_SR",
+  "LeanBack_SW",
+  "LeanBack_TR1",
+  "LeanRight_BR",
+  "LeanRight_BW",
+  "LeanRight_FR",
+  "LeanRight_FW",
+  "LeanRight_SR",
+  "LeanRight_SW",
+  "LeanRight_TR1",
+  "LeftHop_TR2",
+  "LegsApart_BR",
+  "LegsApart_BW",
+  "LegsApart_FR",
+  "LegsApart_FW",
+  "LegsApart_SR",
+  "LegsApart_SW",
+  "LegsApart_TR1",
+  "LimpRight_BR",
+  "LimpRight_BW",
+  "LimpRight_FR",
+  "LimpRight_FW",
+  "LimpRight_SR",
+  "LimpRight_SW",
+  "LimpRight_TR1",
+  "Lunge_BR",
+  "Lunge_BW",
+  "Lunge_FR",
+  "Lunge_FW",
+  "Lunge_SR",
+  "Lunge_SW",
+  "Lunge_TR1",
+  "Monk_BR",
+  "Monk_BW",
+  "Monk_FR",
+  "Monk_FW",
+  "Monk_SR",
+  "Monk_SW",
+  "Monk_TR1",
+  "Neutral_BR",
+  "Neutral_BW",
+  "Neutral_FR",
+  "Neutral_FW",
+  "Neutral_SR",
+  "Neutral_SW",
+  "Neutral_TR1",
+  "OnHeels_BR",
+  "OnHeels_BW",
+  "OnHeels_FR",
+  "OnHeels_FW",
+  "OnHeels_SR",
+  "OnHeels_SW",
+  "OnHeels_TR1",
+  "OnPhoneRight_BR",
+  "OnPhoneRight_BW",
+  "OnPhoneRight_FR",
+  "OnPhoneRight_FW",
+  "OnPhoneRight_SR",
+  "OnPhoneRight_SW",
+  "OnPhoneRight_TR1",
+  "OnToesCrouched_BR",
+  "OnToesCrouched_BW",
+  "OnToesCrouched_FR",
+  "OnToesCrouched_FW",
+  "OnToesCrouched_SR",
+  "OnToesCrouched_SW",
+  "OnToesCrouched_TR1",
+  "Penguin_BR",
+  "Penguin_BW",
+  "Penguin_FR",
+  "Penguin_FW",
+  "Penguin_SR",
+  "Penguin_SW",
+  "Penguin_TR1",
+  "Proud_BR",
+  "Proud_BW",
+  "Proud_FR",
+  "Proud_FW",
+  "Proud_SR",
+  "Proud_SW",
+  "Proud_TR1",
+  "Quail_BR",
+  "Quail_BW",
+  "Quail_FR",
+  "Quail_FW",
+  "Quail_SR",
+  "Quail_SW",
+  "Quail_TR1",
+  "RaisedRightArm_BR",
+  "RaisedRightArm_BW",
+  "RaisedRightArm_FR",
+  "RaisedRightArm_FW",
+  "RaisedRightArm_SR",
+  "RaisedRightArm_SW",
+  "RaisedRightArm_TR1",
+  "RightHop_TR2",
+  "Roadrunner_BR",
+  "Roadrunner_BW",
+  "Roadrunner_FR",
+  "Roadrunner_FW",
+  "Roadrunner_SR",
+  "Roadrunner_SW",
+  "Roadrunner_TR1",
+  "Rocket_BR",
+  "Rocket_BW",
+  "Rocket_FR",
+  "Rocket_FW",
+  "Rocket_SR",
+  "Rocket_SW",
+  "Rocket_TR1",
+  "ShieldedLeft_BR",
+  "ShieldedLeft_BW",
+  "ShieldedLeft_FR",
+  "ShieldedLeft_FW",
+  "ShieldedLeft_SR",
+  "ShieldedLeft_SW",
+  "ShieldedLeft_TR1",
+  "Skip_BR",
+  "Skip_BW",
+  "Skip_FR",
+  "Skip_FW",
+  "Skip_SR",
+  "Skip_SW",
+  "Skip_TR1",
+  "SpinAntiClock_BR",
+  "SpinAntiClock_BW",
+  "SpinAntiClock_FR",
+  "SpinAntiClock_FW",
+  "SpinAntiClock_SR",
+  "SpinAntiClock_SW",
+  "SpinAntiClock_TR1",
+  "SpinAntiClock_TR2",
+  "SpinAntiClock_TR3",
+  "SpinClock_TR2",
+  "SpinClock_TR3",
+  "Star_BR",
+  "Star_BW",
+  "Star_FR",
+  "Star_FW",
+  "Star_SR",
+  "Star_SW",
+  "Star_TR1",
+  "Stiff_BR",
+  "Stiff_BW",
+  "Stiff_FR",
+  "Stiff_FW",
+  "Stiff_SR",
+  "Stiff_SW",
+  "Stiff_TR1",
+  "Superman_BR",
+  "Superman_BW",
+  "Superman_FR",
+  "Superman_FW",
+  "Superman_SR",
+  "Superman_SW",
+  "Superman_TR1",
+  "Sweep_BR",
+  "Sweep_BW",
+  "Sweep_FR",
+  "Sweep_FW",
+  "Sweep_SR",
+  "Sweep_SW",
+  "Sweep_TR1",
+  "SwingArmsRound_BR",
+  "SwingArmsRound_BW",
+  "SwingArmsRound_FR",
+  "SwingArmsRound_FW",
+  "SwingArmsRound_SR",
+  "SwingArmsRound_SW",
+  "SwingArmsRound_TR1",
+  "Teapot_BR",
+  "Teapot_BW",
+  "Teapot_FR",
+  "Teapot_FW",
+  "Teapot_SR",
+  "Teapot_SW",
+  "Teapot_TR1",
+  "TogetherStep_BR",
+  "TogetherStep_BW",
+  "TogetherStep_FR",
+  "TogetherStep_FW",
+  "TogetherStep_SR",
+  "TogetherStep_SW",
+  "TogetherStep_TR1",
+  "WalkingStickLeft_BR",
+  "WalkingStickLeft_BW",
+  "WalkingStickLeft_FR",
+  "WalkingStickLeft_FW",
+  "WalkingStickLeft_SR",
+  "WalkingStickLeft_SW",
+  "WalkingStickLeft_TR1",
+  "Waving_BR",
+  "Waving_BW",
+  "Waving_FR",
+  "Waving_FW",
+  "Waving_SR",
+  "Waving_SW",
+  "Waving_TR1",
+  "WhirlArms_TR2",
+  "WideLegs_BR",
+  "WideLegs_BW",
+  "WideLegs_FR",
+  "WideLegs_FW",
+  "WideLegs_SR",
+  "WideLegs_SW",
+  "WideLegs_TR1",
+  "WildArms_BR",
+  "WildArms_BW",
+  "WildArms_FR",
+  "WildArms_FW",
+  "WildArms_SR",
+  "WildArms_SW",
+  "WildArms_TR1",
+  "Zombie_BR",
+  "Zombie_BW",
+  "Zombie_FR",
+  "Zombie_FW",
+  "Zombie_SR",
+  "Zombie_SW",
+  "Zombie_TR1"
+ ],
+ "windows_60fps": {
+  "Akimbo_BR": [
+   425,
+   1025
+  ],
+  "Akimbo_BW": [
+   388,
+   988
+  ],
+  "Akimbo_FR": [
+   347,
+   947
+  ],
+  "Akimbo_FW": [
+   384,
+   984
+  ],
+  "Akimbo_SR": [
+   330,
+   930
+  ],
+  "Akimbo_SW": [
+   376,
+   976
+  ],
+  "Akimbo_TR1": [
+   351,
+   951
+  ],
+  "ArmsAboveHead_BR": [
+   470,
+   1070
+  ],
+  "ArmsAboveHead_BW": [
+   349,
+   949
+  ],
+  "ArmsAboveHead_FR": [
+   306,
+   906
+  ],
+  "ArmsAboveHead_FW": [
+   536,
+   1136
+  ],
+  "ArmsAboveHead_SR": [
+   322,
+   922
+  ],
+  "ArmsAboveHead_SW": [
+   436,
+   1036
+  ],
+  "ArmsAboveHead_TR1": [
+   364,
+   964
+  ],
+  "ArmsBySide_BR": [
+   389,
+   989
+  ],
+  "ArmsBySide_BW": [
+   358,
+   958
+  ],
+  "ArmsBySide_FR": [
+   421,
+   1021
+  ],
+  "ArmsBySide_FW": [
+   350,
+   950
+  ],
+  "ArmsBySide_SR": [
+   407,
+   1007
+  ],
+  "ArmsBySide_SW": [
+   366,
+   966
+  ],
+  "ArmsBySide_TR1": [
+   331,
+   931
+  ],
+  "Balance_BR": [
+   316,
+   916
+  ],
+  "Balance_BW": [
+   399,
+   999
+  ],
+  "Balance_FR": [
+   321,
+   921
+  ],
+  "Balance_FW": [
+   541,
+   1141
+  ],
+  "Balance_SR": [
+   348,
+   948
+  ],
+  "Balance_SW": [
+   401,
+   1001
+  ],
+  "Balance_TR1": [
+   451,
+   1051
+  ],
+  "BentForward_BR": [
+   424,
+   1024
+  ],
+  "BentForward_BW": [
+   458,
+   1058
+  ],
+  "BentForward_FR": [
+   373,
+   973
+  ],
+  "BentForward_FW": [
+   387,
+   987
+  ],
+  "BentForward_SR": [
+   390,
+   990
+  ],
+  "BentForward_SW": [
+   409,
+   1009
+  ],
+  "BentForward_TR1": [
+   359,
+   959
+  ],
+  "BigSteps_BR": [
+   296,
+   896
+  ],
+  "BigSteps_BW": [
+   353,
+   953
+  ],
+  "BigSteps_FR": [
+   295,
+   895
+  ],
+  "BigSteps_FW": [
+   311,
+   911
+  ],
+  "BigSteps_SR": [
+   378,
+   978
+  ],
+  "BigSteps_SW": [
+   312,
+   912
+  ],
+  "BigSteps_TR1": [
+   322,
+   922
+  ],
+  "BouncyLeft_TR2": [
+   3178,
+   3778
+  ],
+  "BouncyRight_BR": [
+   372,
+   972
+  ],
+  "BouncyRight_BW": [
+   389,
+   989
+  ],
+  "BouncyRight_FR": [
+   384,
+   984
+  ],
+  "BouncyRight_FW": [
+   623,
+   1223
+  ],
+  "BouncyRight_SR": [
+   376,
+   976
+  ],
+  "BouncyRight_SW": [
+   508,
+   1108
+  ],
+  "BouncyRight_TR1": [
+   374,
+   974
+  ],
+  "BouncyRight_TR2": [
+   2960,
+   3560
+  ],
+  "Chicken_BR": [
+   624,
+   1224
+  ],
+  "Chicken_BW": [
+   512,
+   1112
+  ],
+  "Chicken_FR": [
+   574,
+   1174
+  ],
+  "Chicken_FW": [
+   579,
+   1179
+  ],
+  "Chicken_SR": [
+   552,
+   1152
+  ],
+  "Chicken_SW": [
+   426,
+   1026
+  ],
+  "Chicken_TR1": [
+   612,
+   1212
+  ],
+  "Crouched_BR": [
+   374,
+   974
+  ],
+  "Crouched_BW": [
+   441,
+   1041
+  ],
+  "Crouched_FR": [
+   410,
+   1010
+  ],
+  "Crouched_FW": [
+   430,
+   1030
+  ],
+  "Crouched_SR": [
+   377,
+   977
+  ],
+  "Crouched_SW": [
+   503,
+   1103
+  ],
+  "Crouched_TR1": [
+   493,
+   1093
+  ],
+  "Depressed_BR": [
+   485,
+   1085
+  ],
+  "Depressed_BW": [
+   561,
+   1161
+  ],
+  "Depressed_FR": [
+   383,
+   983
+  ],
+  "Depressed_FW": [
+   410,
+   1010
+  ],
+  "Depressed_SR": [
+   404,
+   1004
+  ],
+  "Depressed_SW": [
+   510,
+   1110
+  ],
+  "Depressed_TR1": [
+   495,
+   1095
+  ],
+  "DragLeftLeg_BR": [
+   370,
+   970
+  ],
+  "DragLeftLeg_BW": [
+   444,
+   1044
+  ],
+  "DragLeftLeg_FR": [
+   327,
+   927
+  ],
+  "DragLeftLeg_FW": [
+   429,
+   1029
+  ],
+  "DragLeftLeg_SR": [
+   423,
+   1023
+  ],
+  "DragLeftLeg_SW": [
+   366,
+   966
+  ],
+  "DragLeftLeg_TR1": [
+   411,
+   1011
+  ],
+  "Drunk_BR": [
+   390,
+   990
+  ],
+  "Drunk_BW": [
+   395,
+   995
+  ],
+  "Drunk_FR": [
+   331,
+   931
+  ],
+  "Drunk_FW": [
+   417,
+   1017
+  ],
+  "Drunk_SR": [
+   374,
+   974
+  ],
+  "Drunk_SW": [
+   369,
+   969
+  ],
+  "Drunk_TR1": [
+   453,
+   1053
+  ],
+  "Elated_BR": [
+   521,
+   1121
+  ],
+  "Elated_BW": [
+   348,
+   948
+  ],
+  "Elated_FR": [
+   274,
+   874
+  ],
+  "Elated_FW": [
+   482,
+   1082
+  ],
+  "Elated_SW": [
+   314,
+   914
+  ],
+  "Elated_TR1": [
+   516,
+   1116
+  ],
+  "Flapping_BR": [
+   418,
+   1018
+  ],
+  "Flapping_BW": [
+   544,
+   1144
+  ],
+  "Flapping_FR": [
+   400,
+   1000
+  ],
+  "Flapping_FW": [
+   430,
+   1030
+  ],
+  "Flapping_SR": [
+   428,
+   1028
+  ],
+  "Flapping_SW": [
+   582,
+   1182
+  ],
+  "Flapping_TR1": [
+   436,
+   1036
+  ],
+  "Followed_BR": [
+   310,
+   910
+  ],
+  "Followed_BW": [
+   405,
+   1005
+  ],
+  "Followed_FR": [
+   269,
+   869
+  ],
+  "Followed_FW": [
+   318,
+   918
+  ],
+  "Followed_SR": [
+   280,
+   880
+  ],
+  "Followed_SW": [
+   366,
+   966
+  ],
+  "Followed_TR1": [
+   370,
+   970
+  ],
+  "HandsBetweenLegs_BR": [
+   545,
+   1145
+  ],
+  "HandsBetweenLegs_BW": [
+   437,
+   1037
+  ],
+  "HandsBetweenLegs_FR": [
+   523,
+   1123
+  ],
+  "HandsBetweenLegs_FW": [
+   499,
+   1099
+  ],
+  "HandsBetweenLegs_SR": [
+   560,
+   1160
+  ],
+  "HandsBetweenLegs_SW": [
+   463,
+   1063
+  ],
+  "HandsBetweenLegs_TR1": [
+   598,
+   1198
+  ],
+  "HandsBetweenLegs_TR2": [
+   488,
+   1088
+  ],
+  "Heavyset_BR": [
+   590,
+   1190
+  ],
+  "Heavyset_BW": [
+   549,
+   1149
+  ],
+  "Heavyset_FR": [
+   622,
+   1222
+  ],
+  "Heavyset_FW": [
+   566,
+   1166
+  ],
+  "Heavyset_SW": [
+   624,
+   1224
+  ],
+  "Heavyset_TR1": [
+   819,
+   1419
+  ],
+  "InTheDark_BR": [
+   319,
+   919
+  ],
+  "InTheDark_BW": [
+   470,
+   1070
+  ],
+  "InTheDark_FR": [
+   307,
+   907
+  ],
+  "InTheDark_FW": [
+   461,
+   1061
+  ],
+  "InTheDark_SR": [
+   460,
+   1060
+  ],
+  "InTheDark_SW": [
+   457,
+   1057
+  ],
+  "InTheDark_TR1": [
+   479,
+   1079
+  ],
+  "Kick_BR": [
+   498,
+   1098
+  ],
+  "Kick_BW": [
+   466,
+   1066
+  ],
+  "Kick_FR": [
+   463,
+   1063
+  ],
+  "Kick_FW": [
+   490,
+   1090
+  ],
+  "Kick_SR": [
+   451,
+   1051
+  ],
+  "Kick_SW": [
+   571,
+   1171
+  ],
+  "Kick_TR1": [
+   574,
+   1174
+  ],
+  "LeanBack_BR": [
+   390,
+   990
+  ],
+  "LeanBack_BW": [
+   417,
+   1017
+  ],
+  "LeanBack_FR": [
+   313,
+   913
+  ],
+  "LeanBack_FW": [
+   450,
+   1050
+  ],
+  "LeanBack_SR": [
+   458,
+   1058
+  ],
+  "LeanBack_SW": [
+   357,
+   957
+  ],
+  "LeanBack_TR1": [
+   519,
+   1119
+  ],
+  "LeanRight_BR": [
+   426,
+   1026
+  ],
+  "LeanRight_BW": [
+   381,
+   981
+  ],
+  "LeanRight_FR": [
+   427,
+   1027
+  ],
+  "LeanRight_FW": [
+   365,
+   965
+  ],
+  "LeanRight_SR": [
+   575,
+   1175
+  ],
+  "LeanRight_SW": [
+   420,
+   1020
+  ],
+  "LeanRight_TR1": [
+   485,
+   1085
+  ],
+  "LeftHop_TR2": [
+   1083,
+   1683
+  ],
+  "LegsApart_BR": [
+   408,
+   1008
+  ],
+  "LegsApart_BW": [
+   438,
+   1038
+  ],
+  "LegsApart_FR": [
+   516,
+   1116
+  ],
+  "LegsApart_FW": [
+   490,
+   1090
+  ],
+  "LegsApart_SR": [
+   358,
+   958
+  ],
+  "LegsApart_SW": [
+   396,
+   996
+  ],
+  "LegsApart_TR1": [
+   530,
+   1130
+  ],
+  "LimpRight_BR": [
+   398,
+   998
+  ],
+  "LimpRight_BW": [
+   368,
+   968
+  ],
+  "LimpRight_FR": [
+   333,
+   933
+  ],
+  "LimpRight_FW": [
+   317,
+   917
+  ],
+  "LimpRight_SR": [
+   390,
+   990
+  ],
+  "LimpRight_SW": [
+   321,
+   921
+  ],
+  "LimpRight_TR1": [
+   278,
+   878
+  ],
+  "Lunge_BR": [
+   437,
+   1037
+  ],
+  "Lunge_BW": [
+   461,
+   1061
+  ],
+  "Lunge_FR": [
+   300,
+   900
+  ],
+  "Lunge_FW": [
+   386,
+   986
+  ],
+  "Lunge_SR": [
+   443,
+   1043
+  ],
+  "Lunge_SW": [
+   465,
+   1065
+  ],
+  "Lunge_TR1": [
+   599,
+   1199
+  ],
+  "Monk_BR": [
+   642,
+   1242
+  ],
+  "Monk_BW": [
+   524,
+   1124
+  ],
+  "Monk_FR": [
+   612,
+   1212
+  ],
+  "Monk_FW": [
+   450,
+   1050
+  ],
+  "Monk_SR": [
+   561,
+   1161
+  ],
+  "Monk_SW": [
+   554,
+   1154
+  ],
+  "Monk_TR1": [
+   598,
+   1198
+  ],
+  "Neutral_BR": [
+   338,
+   938
+  ],
+  "Neutral_BW": [
+   380,
+   980
+  ],
+  "Neutral_FR": [
+   357,
+   957
+  ],
+  "Neutral_FW": [
+   327,
+   927
+  ],
+  "Neutral_SR": [
+   340,
+   940
+  ],
+  "Neutral_SW": [
+   354,
+   954
+  ],
+  "Neutral_TR1": [
+   304,
+   904
+  ],
+  "OnHeels_BR": [
+   404,
+   1004
+  ],
+  "OnHeels_BW": [
+   340,
+   940
+  ],
+  "OnHeels_FR": [
+   381,
+   981
+  ],
+  "OnHeels_FW": [
+   384,
+   984
+  ],
+  "OnHeels_SR": [
+   353,
+   953
+  ],
+  "OnHeels_SW": [
+   368,
+   968
+  ],
+  "OnHeels_TR1": [
+   440,
+   1040
+  ],
+  "OnPhoneRight_BR": [
+   360,
+   960
+  ],
+  "OnPhoneRight_BW": [
+   387,
+   987
+  ],
+  "OnPhoneRight_FR": [
+   346,
+   946
+  ],
+  "OnPhoneRight_FW": [
+   400,
+   1000
+  ],
+  "OnPhoneRight_SR": [
+   369,
+   969
+  ],
+  "OnPhoneRight_SW": [
+   397,
+   997
+  ],
+  "OnPhoneRight_TR1": [
+   338,
+   938
+  ],
+  "OnToesCrouched_BR": [
+   435,
+   1035
+  ],
+  "OnToesCrouched_BW": [
+   434,
+   1034
+  ],
+  "OnToesCrouched_FR": [
+   446,
+   1046
+  ],
+  "OnToesCrouched_FW": [
+   409,
+   1009
+  ],
+  "OnToesCrouched_SR": [
+   449,
+   1049
+  ],
+  "OnToesCrouched_SW": [
+   484,
+   1084
+  ],
+  "OnToesCrouched_TR1": [
+   485,
+   1085
+  ],
+  "Penguin_BR": [
+   438,
+   1038
+  ],
+  "Penguin_BW": [
+   563,
+   1163
+  ],
+  "Penguin_FR": [
+   509,
+   1109
+  ],
+  "Penguin_FW": [
+   490,
+   1090
+  ],
+  "Penguin_SR": [
+   389,
+   989
+  ],
+  "Penguin_SW": [
+   389,
+   989
+  ],
+  "Penguin_TR1": [
+   526,
+   1126
+  ],
+  "Proud_BR": [
+   551,
+   1151
+  ],
+  "Proud_BW": [
+   430,
+   1030
+  ],
+  "Proud_FR": [
+   485,
+   1085
+  ],
+  "Proud_FW": [
+   497,
+   1097
+  ],
+  "Proud_SR": [
+   505,
+   1105
+  ],
+  "Proud_SW": [
+   364,
+   964
+  ],
+  "Proud_TR1": [
+   426,
+   1026
+  ],
+  "Quail_BR": [
+   553,
+   1153
+  ],
+  "Quail_BW": [
+   577,
+   1177
+  ],
+  "Quail_FR": [
+   599,
+   1199
+  ],
+  "Quail_FW": [
+   623,
+   1223
+  ],
+  "Quail_SR": [
+   560,
+   1160
+  ],
+  "Quail_SW": [
+   485,
+   1085
+  ],
+  "Quail_TR1": [
+   645,
+   1245
+  ],
+  "RaisedRightArm_BR": [
+   317,
+   917
+  ],
+  "RaisedRightArm_BW": [
+   405,
+   1005
+  ],
+  "RaisedRightArm_FR": [
+   322,
+   922
+  ],
+  "RaisedRightArm_FW": [
+   406,
+   1006
+  ],
+  "RaisedRightArm_SR": [
+   368,
+   968
+  ],
+  "RaisedRightArm_SW": [
+   370,
+   970
+  ],
+  "RaisedRightArm_TR1": [
+   383,
+   983
+  ],
+  "RightHop_TR2": [
+   906,
+   1506
+  ],
+  "Roadrunner_BR": [
+   680,
+   1280
+  ],
+  "Roadrunner_BW": [
+   741,
+   1341
+  ],
+  "Roadrunner_FR": [
+   595,
+   1195
+  ],
+  "Roadrunner_FW": [
+   616,
+   1216
+  ],
+  "Roadrunner_SR": [
+   680,
+   1280
+  ],
+  "Roadrunner_SW": [
+   676,
+   1276
+  ],
+  "Roadrunner_TR1": [
+   622,
+   1222
+  ],
+  "Rocket_BR": [
+   615,
+   1215
+  ],
+  "Rocket_BW": [
+   674,
+   1274
+  ],
+  "Rocket_FR": [
+   634,
+   1234
+  ],
+  "Rocket_FW": [
+   448,
+   1048
+  ],
+  "Rocket_SR": [
+   448,
+   1048
+  ],
+  "Rocket_SW": [
+   639,
+   1239
+  ],
+  "Rocket_TR1": [
+   580,
+   1180
+  ],
+  "ShieldedLeft_BR": [
+   662,
+   1262
+  ],
+  "ShieldedLeft_BW": [
+   654,
+   1254
+  ],
+  "ShieldedLeft_FR": [
+   521,
+   1121
+  ],
+  "ShieldedLeft_FW": [
+   469,
+   1069
+  ],
+  "ShieldedLeft_SR": [
+   548,
+   1148
+  ],
+  "ShieldedLeft_SW": [
+   682,
+   1282
+  ],
+  "ShieldedLeft_TR1": [
+   707,
+   1307
+  ],
+  "Skip_BR": [
+   421,
+   1021
+  ],
+  "Skip_BW": [
+   516,
+   1116
+  ],
+  "Skip_FR": [
+   365,
+   965
+  ],
+  "Skip_FW": [
+   426,
+   1026
+  ],
+  "Skip_SR": [
+   400,
+   1000
+  ],
+  "Skip_SW": [
+   407,
+   1007
+  ],
+  "Skip_TR1": [
+   475,
+   1075
+  ],
+  "SpinAntiClock_BR": [
+   270,
+   870
+  ],
+  "SpinAntiClock_BW": [
+   288,
+   888
+  ],
+  "SpinAntiClock_FR": [
+   284,
+   884
+  ],
+  "SpinAntiClock_FW": [
+   360,
+   960
+  ],
+  "SpinAntiClock_SR": [
+   323,
+   923
+  ],
+  "SpinAntiClock_SW": [
+   377,
+   977
+  ],
+  "SpinAntiClock_TR1": [
+   303,
+   903
+  ],
+  "SpinAntiClock_TR2": [
+   965,
+   1565
+  ],
+  "SpinAntiClock_TR3": [
+   1816,
+   2416
+  ],
+  "SpinClock_TR2": [
+   1072,
+   1672
+  ],
+  "SpinClock_TR3": [
+   1613,
+   2213
+  ],
+  "Star_BR": [
+   549,
+   1149
+  ],
+  "Star_BW": [
+   591,
+   1191
+  ],
+  "Star_FR": [
+   488,
+   1088
+  ],
+  "Star_FW": [
+   449,
+   1049
+  ],
+  "Star_SR": [
+   620,
+   1220
+  ],
+  "Star_SW": [
+   509,
+   1109
+  ],
+  "Star_TR1": [
+   558,
+   1158
+  ],
+  "Stiff_BR": [
+   524,
+   1124
+  ],
+  "Stiff_BW": [
+   470,
+   1070
+  ],
+  "Stiff_FR": [
+   358,
+   958
+  ],
+  "Stiff_FW": [
+   501,
+   1101
+  ],
+  "Stiff_SR": [
+   367,
+   967
+  ],
+  "Stiff_SW": [
+   432,
+   1032
+  ],
+  "Stiff_TR1": [
+   521,
+   1121
+  ],
+  "Superman_BR": [
+   532,
+   1132
+  ],
+  "Superman_BW": [
+   550,
+   1150
+  ],
+  "Superman_FR": [
+   514,
+   1114
+  ],
+  "Superman_FW": [
+   467,
+   1067
+  ],
+  "Superman_SR": [
+   570,
+   1170
+  ],
+  "Superman_SW": [
+   602,
+   1202
+  ],
+  "Superman_TR1": [
+   647,
+   1247
+  ],
+  "Sweep_BR": [
+   638,
+   1238
+  ],
+  "Sweep_BW": [
+   608,
+   1208
+  ],
+  "Sweep_FR": [
+   673,
+   1273
+  ],
+  "Sweep_FW": [
+   530,
+   1130
+  ],
+  "Sweep_SR": [
+   543,
+   1143
+  ],
+  "Sweep_SW": [
+   520,
+   1120
+  ],
+  "Sweep_TR1": [
+   641,
+   1241
+  ],
+  "SwingArmsRound_BR": [
+   339,
+   939
+  ],
+  "SwingArmsRound_BW": [
+   374,
+   974
+  ],
+  "SwingArmsRound_FR": [
+   312,
+   912
+  ],
+  "SwingArmsRound_FW": [
+   344,
+   944
+  ],
+  "SwingArmsRound_SR": [
+   324,
+   924
+  ],
+  "SwingArmsRound_SW": [
+   381,
+   981
+  ],
+  "SwingArmsRound_TR1": [
+   330,
+   930
+  ],
+  "Teapot_BR": [
+   569,
+   1169
+  ],
+  "Teapot_BW": [
+   408,
+   1008
+  ],
+  "Teapot_FR": [
+   460,
+   1060
+  ],
+  "Teapot_FW": [
+   456,
+   1056
+  ],
+  "Teapot_SR": [
+   651,
+   1251
+  ],
+  "Teapot_SW": [
+   516,
+   1116
+  ],
+  "Teapot_TR1": [
+   533,
+   1133
+  ],
+  "TogetherStep_BR": [
+   388,
+   988
+  ],
+  "TogetherStep_BW": [
+   398,
+   998
+  ],
+  "TogetherStep_FR": [
+   213,
+   813
+  ],
+  "TogetherStep_FW": [
+   300,
+   900
+  ],
+  "TogetherStep_SR": [
+   345,
+   945
+  ],
+  "TogetherStep_SW": [
+   317,
+   917
+  ],
+  "TogetherStep_TR1": [
+   336,
+   936
+  ],
+  "WalkingStickLeft_BR": [
+   596,
+   1196
+  ],
+  "WalkingStickLeft_BW": [
+   605,
+   1205
+  ],
+  "WalkingStickLeft_FR": [
+   492,
+   1092
+  ],
+  "WalkingStickLeft_FW": [
+   603,
+   1203
+  ],
+  "WalkingStickLeft_SR": [
+   614,
+   1214
+  ],
+  "WalkingStickLeft_SW": [
+   542,
+   1142
+  ],
+  "WalkingStickLeft_TR1": [
+   565,
+   1165
+  ],
+  "Waving_BR": [
+   305,
+   905
+  ],
+  "Waving_BW": [
+   312,
+   912
+  ],
+  "Waving_FR": [
+   312,
+   912
+  ],
+  "Waving_FW": [
+   337,
+   937
+  ],
+  "Waving_SR": [
+   238,
+   838
+  ],
+  "Waving_SW": [
+   333,
+   933
+  ],
+  "Waving_TR1": [
+   313,
+   913
+  ],
+  "WhirlArms_TR2": [
+   1875,
+   2475
+  ],
+  "WideLegs_BR": [
+   534,
+   1134
+  ],
+  "WideLegs_BW": [
+   541,
+   1141
+  ],
+  "WideLegs_FR": [
+   564,
+   1164
+  ],
+  "WideLegs_FW": [
+   456,
+   1056
+  ],
+  "WideLegs_SR": [
+   450,
+   1050
+  ],
+  "WideLegs_SW": [
+   448,
+   1048
+  ],
+  "WideLegs_TR1": [
+   553,
+   1153
+  ],
+  "WildArms_BR": [
+   372,
+   972
+  ],
+  "WildArms_BW": [
+   424,
+   1024
+  ],
+  "WildArms_FR": [
+   375,
+   975
+  ],
+  "WildArms_FW": [
+   456,
+   1056
+  ],
+  "WildArms_SR": [
+   356,
+   956
+  ],
+  "WildArms_SW": [
+   432,
+   1032
+  ],
+  "WildArms_TR1": [
+   284,
+   884
+  ],
+  "Zombie_BR": [
+   445,
+   1045
+  ],
+  "Zombie_BW": [
+   395,
+   995
+  ],
+  "Zombie_FR": [
+   396,
+   996
+  ],
+  "Zombie_FW": [
+   413,
+   1013
+  ],
+  "Zombie_SR": [
+   402,
+   1002
+  ],
+  "Zombie_SW": [
+   502,
+   1102
+  ],
+  "Zombie_TR1": [
+   373,
+   973
+  ]
+ },
+ "windows_note": "[start, stop) frames of the 60 fps source BVH; the 30 fps conversions keep every second frame"
+}
