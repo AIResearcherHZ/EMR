@@ -1,0 +1,139 @@
+# EMR recipes
+
+Commands run from the repository root. `<...>` are the user's paths. Add `--help` to any script for
+its full options.
+
+## Check the set-up
+
+```bash
+uv run python -c "import extreme_motion_retargeting, jax; print(jax.devices())"   # env works, CPU devices
+uv run python scripts/setup/fetch_assets.py --check                                # robot models present
+ls assets/robots/                                                                  # sharpa_wave, unitree_g1, unitree_h2, unitree_dex5(_emr)
+uv run python -c "from extreme_motion_retargeting import paths as p; print(p.DATA_DIR, p.default_grab_dir(), p.default_body_models_dir())"
+```
+
+Missing pieces and their fix:
+
+| Missing | Fix |
+|---|---|
+| `.venv` / imports fail | `uv sync --python 3.11 --extra vis --extra eval` |
+| `assets/robots/...` | `uv run python scripts/setup/fetch_assets.py` (then `scripts/setup/derive_dex5.py` for the Dex5-1) |
+| `No module named 'mujoco'` | the `eval` extra (evaluation, HOI `hand_first`, sphere fitting) |
+| MP4 writing fails | the `vis` extra (`imageio-ffmpeg`) |
+| SMPL-X / MANO models | download from the publishers into `<data>/body_models/` (`smplx/SMPLX_*.npz`, `MANO_RIGHT.pkl`) or set `EMR_BODY_MODELS_DIR` / `EMR_MANO_DIR` |
+| GRAB / ARCTIC / OakInk2 | download the releases, set `EMR_GRAB_DIR` / `EMR_ARCTIC_DIR` / `EMR_OAKINK2_DIR` |
+| object convex parts | a folder `<parts>/<object>/` of convex pieces per object (ARCTIC: `<parts>/<object>/<body>/`), see `docs/benchmarks/dexterous.md`; passed with `--object-parts` / `--arctic-parts` |
+
+Run processes pinned and single-threaded when several share a machine:
+`taskset -c 4 env OMP_NUM_THREADS=1 uv run python ...`.
+
+## Locomotion
+
+```bash
+# one clip, quick look (first 300 frames)
+uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <clip.npz> --max-frames 300 --out-dir quick/g1
+# a folder, 4 CPU devices, with self-collision avoidance
+uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <folder> --devices 4 --self-collision
+# a custom IK config: copy configs/locomotion/soma_to_unitree_g1.json, edit, pass it
+uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder> --config <my_config.json>
+uv run python scripts/visualize/locomotion.py --result <out-dir>/<clip>.npz --human --out <video.mp4>
+uv run python scripts/eval/locomotion.py --run mine=<out-dir> --out <eval folder>
+```
+
+Own data: convert BVH / other formats to SOMA or SMPL-X first (`scripts/data/locomotion/`, e.g.
+`lafan1_to_soma.py`; the SOMA converters run in an environment with NVIDIA's SOMA-X installed, as their
+docstrings say). An AMASS-style SMPL-X `.npz` (`poses`, `trans`, `betas`, `gender`, frame rate) is read
+directly.
+
+## Dexterous
+
+```bash
+# one GRAB clip, 60 frames, main mode, SHARPA Wave
+uv run python scripts/retarget/dexterous.py --clips s1/mug_pass_1 --max-frames 60 \
+    --hand-template subject --object-parts <GRAB parts> --tag _quick
+# the benchmark manifest (100 clips) split over 4 processes
+for k in 0 1 2 3; do  # pick the clips of process k from configs/datasets/grab_manifest.json
+  uv run python scripts/retarget/dexterous.py --clips <clips of process k> --hand-template subject \
+      --object-parts <GRAB parts> --tag _run &
+done; wait
+# ARCTIC / OakInk2, both hands, the Dex5-1, another method
+uv run python scripts/retarget/dexterous.py --dataset arctic --sides right left --robot unitree_dex5 \
+    --object-parts <ARCTIC parts> --methods contact_surface_strict
+# an ablation: change solver fields of the chosen method
+uv run python scripts/retarget/dexterous.py ... --methods contact_surface --frax-set surface_iters=0
+```
+
+Each run folder holds `<clip>.npz` / `<clip>.json` (trajectory `q_<method>`, anchors, metrics) and a
+results table `<dataset>_results<tag>.md`. Compare folders with `scripts/eval/compare_dexterous_runs.py`;
+render with `scripts/visualize/dexterous.py --run-dir <folder> --methods <method>`.
+
+## HOI
+
+```bash
+# one clip (id = dataset:sequence@window), quick
+uv run python scripts/retarget/hoi.py --clips grab:s1/cup_drink_1@132-1018 --max-frames 120 \
+    --object-parts <GRAB parts> --tag _quick
+# a clip list on 4 cores, another robot, a setting changed
+uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 8-11 --robot unitree_h2_dex5 \
+    --object-parts <GRAB parts> --arctic-parts <ARCTIC parts> --set smooth_w_acc=2.0 --tag _acc2
+uv run python scripts/eval/hoi.py --run base=hoi/hand_first --run acc2=hoi/hand_first_acc2 --clips hoi_small17 --out hoi/tables/acc
+uv run python scripts/visualize/hoi_compare.py --clips grab:s1/cup_drink_1@132-1018 --run Ours=hoi/hand_first
+```
+
+Clip lists are `configs/datasets/hoi_*.json`; the settings and what they do are the commented
+`DEFAULTS` of `tasks/hoi/hand_first.py`.
+
+## Tests
+
+```bash
+uv run pytest -q tests/test_locomotion*.py          # one module (minutes)
+uv run pytest -q                                    # everything (about an hour on one core)
+```
+
+## Check that results are unchanged
+
+Before a refactor, run a small set; after it, run the same set into a second folder and compare:
+
+```bash
+uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <2 clips> --max-frames 600 --out-dir check/before
+# ... change the code ...
+uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <2 clips> --max-frames 600 --out-dir check/after
+uv run python - <<'EOF'
+import numpy as np, pathlib
+a, b = pathlib.Path("outputs/check/before"), pathlib.Path("outputs/check/after")
+for f in sorted(a.glob("*.npz")):
+    x, y = np.load(f), np.load(b / f.name)
+    bad = [k for k in x.files if k != "meta_json" and not np.array_equal(x[k], y[k])]
+    print(f.name, "identical" if not bad else f"DIFFERENT: {bad}")
+EOF
+```
+
+Run both on the same CPU core type (`taskset`), and do the same for the dexterous and HOI scripts
+when the change touches shared code (`geometry/`, `robots/`, `human/`, `solvers/`).
+
+## Add a robot
+
+- **Humanoid**: put the URDF / MJCF under `assets/robots/<name>/`; write `configs/robots/<name>.json`
+  (copy `unitree_g1.json`: joints, links, end effectors, base and ankle heights, evaluation model);
+  fit collision spheres and floor points with `scripts/setup/fit_collision_spheres.py --robot <name>
+  --write-config`; write `configs/locomotion/{soma,smplx}_to_<name>.json` (copy the G1 configs; the
+  rotation offsets come from `tasks/locomotion/offsets.py`); register both in `params.py`
+  (`ROBOTS`, `TASKS["locomotion"]`). Tests: `tests/test_robots_humanoid.py`, `tests/test_locomotion.py`.
+- **Robot hand**: URDF under `assets/robots/`; `configs/robots/<hand>.json` (finger chains, semantic
+  map, pad links; copy `sharpa_wave.json`); `configs/dexterous/mano_to_<hand>.json`; a thumb map
+  (`scripts/setup/fit_thumb_map.py --robot <hand> --hand-template subject --out ...`); register in
+  `params.py` (`ROBOTS`, `TASKS["dexterous"]`, `THUMB_MAPS`).
+- **Humanoid with hands (HOI)**: `configs/robots/<body>_<hand>.json` (copy `unitree_g1_sharpa_wave.json`:
+  body, hand, mount), then `scripts/setup/build_hoi_robot.py --robot <body>_<hand> --write-config`;
+  register in `params.py` and `tasks/hoi/__init__.py` (`HOI_ROBOTS`).
+
+## Add a dataset
+
+- **Body motion (locomotion)**: convert to SOMA or SMPL-X `.npz` with a script in
+  `scripts/data/locomotion/` (follow `lafan1_to_soma.py`), writing to `<data>/datasets/locomotion/<set>/`;
+  clip lists and splits go in `configs/benchmarks/`.
+- **Hand-object (dexterous)**: a loader in `datasets/` that returns the hand sequence and the object
+  mesh and poses (follow `datasets/oakink2.py`), a branch for `--dataset` in
+  `scripts/retarget/dexterous.py`, a clip list in `configs/datasets/`.
+- **Whole-body HOI**: a `datasets/<name>_hoi.py` loader returning `HOIInput` (follow
+  `datasets/humoto_hoi.py`) and its branch in `datasets/hoi_clips.py`.

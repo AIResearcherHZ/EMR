@@ -1,0 +1,74 @@
+---
+name: emr
+description: Help a user install, run, understand and extend EMR (Extreme Motion Retargeting), a CPU-only toolkit that retargets human motion to robots - SOMA / SMPL-X body motion to Unitree G1 / H2 humanoids (locomotion), MANO hands holding objects to SHARPA Wave / Unitree Dex5-1 hands (dexterous), and whole-body human-object interaction to humanoids with hands (HOI). Use for any task in this repository - setting it up, preparing GRAB / ARCTIC / OakInk2 / LAFAN1 / 100STYLE / HUMOTO data, retargeting their own motions, evaluating or visualising results, reading the code, or adding a robot, dataset or setting.
+---
+
+# EMR: Extreme Motion Retargeting
+
+EMR is a Python package (`extreme_motion_retargeting/`) with command-line scripts (`scripts/`). Every
+optimization runs on frax (JAX kinematics, QPs solved by ElastiQP) on the CPU in float64; no GPU.
+
+| Task | Human input | Robots (`--robot`) | Script |
+|---|---|---|---|
+| Locomotion | SOMA or SMPL-X body motion, one `.npz` per clip | `unitree_g1`, `unitree_h2` | `scripts/retarget/locomotion.py` |
+| Dexterous | MANO hand + object mesh and poses: GRAB, ARCTIC, OakInk2; one or two hands | `sharpa_wave`, `unitree_dex5` | `scripts/retarget/dexterous.py` |
+| HOI | SMPL-X body + both MANO hands + object: GRAB, ARCTIC, HUMOTO | `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave`, `unitree_h2_dex5` | `scripts/retarget/hoi.py` |
+
+## How to help
+
+1. **Work from the repository root** (the folder with `pyproject.toml`). Read `README.md`, then the
+   document for the user's question:
+   `docs/INSTALL.md` (environment, robot models, data), `docs/GETTING_STARTED.md` (commands and
+   Python API per task), `docs/benchmarks/` (datasets, splits, metrics, baselines),
+   `docs/ASSETS.md` (robot models and their licences).
+2. **Check the set-up before running anything** ([references/recipes.md](references/recipes.md),
+   "Check the set-up"): the `uv` environment, `assets/robots/`, the data the task needs, and the
+   convex object parts for dexterous and HOI runs. Say exactly what is missing and how to get it;
+   datasets and body models are licensed, so the user downloads them from the publishers.
+3. **Start small.** Run one clip with `--max-frames` first, then the full set. Show the command
+   before a long run and say roughly how long it takes; split large runs over cores.
+4. **Look at the results**: read the `summary.json` / results table the script writes, render a video
+   (`scripts/visualize/`), and score with `scripts/eval/` when the user compares methods.
+5. **Explain code** from the source: module docstrings describe each stage in detail, and
+   [references/code-map.md](references/code-map.md) says where each part lives.
+
+Every script documents itself: read its module docstring and run it with `--help` before guessing a
+flag.
+
+## Things to know
+
+- **CPU only, one thread per process.** The solver modules set `JAX_PLATFORMS=cpu`,
+  `JAX_ENABLE_X64=1` and single-threaded XLA unless the environment sets them. Throughput comes from
+  processes: `--devices N` (locomotion batches clips over N CPU devices), `--cores 8-11` (HOI, one
+  pinned process per core), several `dexterous.py --clips ...` processes. Each process needs a few
+  GB of memory (HOI the most). The first run of a task compiles JAX programs (tens of seconds to a
+  few minutes); the compilation cache under `cache/jax` makes later runs start faster.
+- **Paths.** Roots come from environment variables with repository-relative defaults:
+  `EMR_ASSETS_DIR` (`assets/`), `EMR_DATA_DIR` (`data/`), `EMR_CACHE_DIR` (`cache/`),
+  `EMR_OUTPUTS_DIR` (`outputs/`), and per dataset `EMR_GRAB_DIR`, `EMR_ARCTIC_DIR`,
+  `EMR_OAKINK2_DIR`, `EMR_MANO_DIR`, `EMR_BODY_MODELS_DIR` (see `extreme_motion_retargeting/paths.py`).
+  Point them at the user's data instead of copying data around. Stored results keep paths relative to
+  these roots.
+- **Settings.** Defaults are in code and configs; change them from the command line:
+  `hoi.py --set key=value` (keys: `DEFAULTS` in `tasks/hoi/hand_first.py`), `dexterous.py --frax-set
+  KEY=VALUE` (fields of `FraxSettings` in `tasks/dexterous/config.py`) and `--methods`,
+  `locomotion.py --config <json>` (a copy of `configs/locomotion/<human>_to_<robot>.json`) and
+  `--self-collision`.
+- **Dexterous methods**: `contact_surface` (Hand mesh + Object mesh, the main mode),
+  `contact_surface_strict` (no penetration band), `interaction_mesh` (Keypoints + Object mesh),
+  `contact_frax` (Hand mesh only, no object geometry). **HOI methods**: `hand_first` (the default)
+  and `decoupled` (body and hands solved independently, a lower bound).
+- **Speed** is reported for solving only (no start-up, compilation, preprocessing or writing).
+- **Licences.** EMR's code is Apache-2.0. SMPL-X, MANO, GRAB, ARCTIC and the `smplx` package are for
+  non-commercial research; check the user's use against `docs/INSTALL.md` and `docs/ASSETS.md`.
+
+## Changing the code
+
+- Run the tests of the module you touch (`tests/test_<module>*.py`) before the full suite
+  (`uv run pytest -q`, about an hour on one core). Tests that need data or optional extras skip
+  themselves.
+- A refactor must leave results unchanged: retarget a few clips before and after on the same machine
+  and compare the arrays ([references/recipes.md](references/recipes.md), "Check that results are
+  unchanged"). Floating-point results can differ between CPU core types, so compare on one.
+- Add a new option as a setting that is off by default; never store absolute paths.
+- Adding a robot, a hand or a dataset: [references/recipes.md](references/recipes.md).

@@ -167,3 +167,21 @@ def test_resolve_data_path_finds_the_task_layout(tmp_path, monkeypatch):
     assert paths.resolve_data_path("body_models") == tmp_path / "body_models"
     assert paths.resolve_data_path("missing/clip.npz") == tmp_path / "missing" / "clip.npz"
     assert paths.default_grab_dir() == tmp_path / "raw_datasets" / "dexterous" / "grab"
+
+
+def test_agent_skill_copies_match_and_name_existing_files():
+    """The project skill ships twice, for Codex (.agents/skills) and Claude Code (.claude/skills): the two
+    copies are identical, SKILL.md has its frontmatter, and every script / doc path it names exists."""
+    import re
+
+    codex, claude = paths.REPO_ROOT / ".agents" / "skills" / "emr", paths.REPO_ROOT / ".claude" / "skills" / "emr"
+    files = sorted(p.relative_to(codex) for p in codex.rglob("*") if p.is_file())
+    assert files and files == sorted(p.relative_to(claude) for p in claude.rglob("*") if p.is_file())
+    for rel in files:
+        assert (codex / rel).read_bytes() == (claude / rel).read_bytes(), rel
+    skill = (codex / "SKILL.md").read_text()
+    assert re.match(r"---\nname: emr\ndescription: .+\n---\n", skill)
+    text = "\n".join((codex / rel).read_text() for rel in files)
+    named = set(re.findall(r"(?:scripts|docs)/[\w./-]+\.(?:py|md)", text))
+    assert named and not [p for p in named if not (paths.REPO_ROOT / p).is_file()]
+

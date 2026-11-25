@@ -72,6 +72,12 @@ Every task's commands (retargeting, evaluation, videos), its methods and the Pyt
 | [docs/benchmarks/](docs/benchmarks/README.md) | datasets and splits, result format, metrics, speed protocol, baselines |
 | [docs/ASSETS.md](docs/ASSETS.md) | robot assets with sources, pinned commits and licences; shipped configs |
 
+**Coding agents.** The repository ships an agent skill, `emr` ([.agents/skills/emr](.agents/skills/emr/SKILL.md),
+copied to `.claude/skills/emr`). Open [Claude Code](https://claude.com/claude-code) or
+[Codex](https://github.com/openai/codex) in the cloned repository and it loads the skill on its own:
+the agent can then set up the environment and data, run, evaluate and render each task, explain the
+code, and add robots or datasets.
+
 ## Repository layout
 
 ```text
