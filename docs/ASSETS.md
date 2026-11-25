@@ -1,0 +1,86 @@
+# Assets
+
+Robot models are not tracked by git. They live under the assets root (`EMR_ASSETS_DIR`, default
+`assets/`, gitignored) and are fetched, or linked from a local copy, by `scripts/setup/fetch_assets.py`.
+Every asset is pinned to an upstream commit. Paths below are relative to the assets root.
+
+| Path | What | Source | Commit | License | Used by |
+|---|---|---|---|---|---|
+| `robots/sharpa_wave/` | SHARPA Wave right hand (URDF, the 22 meshes it references) and left hand in `left/` (same), LICENSE / NOTICE | [sharpa-robotics/sharpa-urdf-usd-xml](https://github.com/sharpa-robotics/sharpa-urdf-usd-xml), `wave_01/right_sharpa_wave`, `wave_01/left_sharpa_wave` | `0d19cac602f46456b819e4b6a2c09a74982c9a3e` | Apache-2.0 | dexterous task (implemented), tests |
+| `robots/unitree_g1/` | Unitree G1 (URDF / MJCF, meshes) | [unitreerobotics/unitree_ros](https://github.com/unitreerobotics/unitree_ros), `robots/g1_description` | `38a9b00ecbff0b70e85a7627eb9c65db9a2341f7` | BSD-3-Clause | locomotion task (implemented, `g1_29dof_rev_1_0.urdf`; evaluation and sphere fitting: `g1_29dof_rev_1_0.xml`), tests |
+| `robots/unitree_h2/` | Unitree H2 (URDF / MJCF, meshes) | same, `robots/h2_description` | `38a9b00ecbff0b70e85a7627eb9c65db9a2341f7` | BSD-3-Clause | locomotion task (implemented, `H2.urdf` for the solver, the evaluation and the sphere fitting), tests |
+| `robots/unitree_dex5/` | Unitree Dex5-1 hands (left and right URDF, meshes) | same, `robots/dexterous_hand_description/dex5_1` | `38a9b00ecbff0b70e85a7627eb9c65db9a2341f7` | BSD-3-Clause | source of `robots/unitree_dex5_emr/` |
+| `robots/unitree_dex5_emr/` | Dex5-1 hands derived for EMR: the vendor URDFs plus fixed fingertip links `<finger>_tip_{R,L}`, convex-hull collision meshes (`collision/`; the vendor meshes carry internal CAD parts; the palm as a union of 5 mm slab hulls) and, on the right hand, fingertip caps `<finger>_cap_R` (the distal pads' extra component); `meshes/` links to the vendor meshes | `scripts/setup/derive_dex5.py` from `robots/unitree_dex5/` | (derived) | BSD-3-Clause | dexterous task (implemented, not yet tuned for Dex5), tests |
+
+The SHARPA Wave URDF is used unmodified; only the meshes it references are kept. Every fetched
+folder gets a `SOURCE.txt` with the source and commit.
+
+The G1 model of EMR (`g1_29dof_rev_1_0.urdf` of unitree_ros) is kinematically identical to the one
+frax ships (`frax/assets/unitree_g1`): the two URDFs differ only in the mesh paths and in the fixed
+`mid360_joint` sensor frame, and the frax humanoid built from EMR's config equals `frax.load_g1()`
+bit for bit (joints, limits, forward kinematics, collision spheres; `tests/test_robots_humanoid.py`).
+EMR uses the unitree_ros copy because it comes with the meshes (frax's package does not ship them),
+which the sphere fitting needs. Its MJCF (`g1_29dof_rev_1_0.xml`) is the evaluation model; it is
+identical to frax's MJCF, the humanoid benchmark's canonical model, apart from the mesh directory.
+frax's built-in G1 collision spheres (`bubblify/g1_29dof_rev_1_0_spherized.yml`) are read from the
+installed frax package at run time (`"frax:..."` sphere source, set `frax_builtin` in
+`configs/robots/unitree_g1.json`), kept as a comparison option.
+
+Unitree H2: `H2.urdf` has 31 revolute joints (12 leg, 3 waist, 2 head, 14 arm); its floating base
+joint is commented out and frax adds the floating base. The ankle rolls before it pitches, so the
+foot is `ankle_pitch_link`. EMR evaluates on `H2.urdf` compiled by MuJoCo (with a free joint and a
+floor), not on `H2_loop.xml`: the loop MJCF closes ankle, knee and waist linkages with equality
+constraints that forward kinematics alone cannot satisfy. The two have the same collision geoms
+(pose, size and mesh per body, checked after compiling both) except the loop model's ankle crank
+(`ankle_A_link`), which is not part of the URDF tree.
+
+```bash
+uv run python scripts/setup/fetch_assets.py --check                 # download (git, pinned commits)
+uv run python scripts/setup/fetch_assets.py --groups sharpa_wave    # one group
+uv run python scripts/setup/fetch_assets.py --link-from ../other_project/assets --link-from ../unitree_ros --no-download
+```
+
+`--link-from DIR` accepts an assets root laid out like ours (e.g. another checkout's `assets/`) or a
+unitree_ros checkout, and creates relative symlinks. `--check` verifies the SHARPA Wave URDF checksum.
+
+## Shipped with the package (tracked configs)
+
+| Path (under `extreme_motion_retargeting/configs/`) | What | How to rebuild |
+|---|---|---|
+| `robots/sharpa_wave.json` | SHARPA Wave config: finger chains, semantic map, pad links (no metric values) | hand-written |
+| `dexterous/mano_to_sharpa_wave.json` | CARD Tab. 5 objective weights, except w_self 45 and w_theta 1000, and the frax `fast`, `surface` and `surface_strict` presets | `tasks.dexterous.config.task_config_dict` (the dataclass defaults plus those two weights, tested) |
+| `robots/unitree_dex5.json` | Unitree Dex5-1 config: finger chains on the derived URDF, semantic map, distal pads with their fingertip caps, the thumb's Link_13R out of the palm test | hand-written |
+| `dexterous/mano_to_unitree_dex5.json` | the SHARPA Wave objective and frax settings unchanged, with the Dex5 thumb map | copied from `mano_to_sharpa_wave.json` |
+| `robots/unitree_g1.json` | G1 humanoid config: URDF, joint -> child link map, end effectors, base and ankle heights, evaluation model and keypoints, sphere sets (`fitted`, the default, and `frax_builtin`), self-collision link pairs (frax's for `frax_builtin`, derived ones for `fitted`) | hand-written from `frax.robots.unitree_g1` (tested equal); the `fitted` entry by `scripts/setup/fit_collision_spheres.py --write-config` |
+| `robots/unitree_h2.json` | H2 humanoid config: URDF, joints, end effectors, base (1.04 m) and ankle (54.3 mm) heights, evaluation model and keypoints, the fitted sphere set and its self-collision pairs | hand-written from `H2.urdf`; the `fitted` entry by `scripts/setup/fit_collision_spheres.py --write-config` |
+| `robots/collision/unitree_g1.yml`, `robots/collision/unitree_h2.yml` | collision spheres fitted to the evaluation models' evaluation geometry (collision geoms plus the visual meshes of links without collision geometry or with only spheres; bubblify format; `meta`: source model relative to the assets root, its SHA-256 and git commit, evaluation geometry, fitter settings, per-link coverage and inflation, dropped pairs). G1: 248 spheres, H2: 339, plus `floor_points` for every foot (hull vertices of the true foot that bound it from below to within about 1 mm in every orientation; G1: 85 / 85 of the visual foot mesh, H2: 96 / 95 of the foot mesh; the floor CBF uses them instead of the foot spheres) | `scripts/setup/fit_collision_spheres.py --robot <robot> --write-config` (needs the `eval` extra; deterministic, seed 0) |
+| `robots/collision/unitree_g1_collision_geoms.yml`, `robots/collision/unitree_h2_collision_geoms.yml` | the earlier sets, fitted to the collision geoms only (G1: 212 spheres, the 8 MJCF sole spheres copied exactly, no floor points; H2: 310 with the same floor points); sphere set `fitted_collision_geoms` | `scripts/setup/fit_collision_spheres.py --robot unitree_g1 --geometry collision --no-floor-points`, `... --robot unitree_h2 --geometry collision --dense-feet` |
+| `locomotion/smplx_to_unitree_h2.json` | SMPL-X -> H2 IK config: G1's table with H2's links (ankle position and foot rotation on separate links), offsets from H2's zero pose, narrowed arm limits, hip damping | generated from the G1 config; offsets from `matching_offsets_wxyz` (tested); `floor.constraint.link_points` uses the fitted foot floor points |
+| `locomotion/smplx_to_unitree_g1.json` | SMPL-X -> G1 IK config: frame table, weights, rotation offsets, scaling chains, floor, limits, damping, self-collision, smoothing | frame table and gains adapted from frax's `examples/ik/lafan1/lafan1_g1.py`; offsets from `tasks.locomotion.offsets.matching_offsets_wxyz` (tested) |
+| `dexterous/thumb_maps/sharpa_wave_grab_s1.json` | Eq. 8 thumb map fitted on 720 frames of 20 GRAB s1 clips outside the evaluation manifest | `scripts/setup/fit_thumb_map.py --hand-template subject` (needs GRAB, MANO and the GRAB subject hand templates) |
+| `dexterous/thumb_maps/unitree_dex5_grab_s1.json` | the same fit for the Dex5-1 (held-out error 1.9 deg mean) | `scripts/setup/fit_thumb_map.py --robot unitree_dex5 --hand-template subject --out ...` |
+| `datasets/grab_manifest.json` | the 100 GRAB evaluation clips | `datasets.grab.build_manifest` (rule `select_clips`: right-hand contact >= 1 s, round-robin over objects in SHA-1 order) |
+| `datasets/grab_dev22.json` | the 22 clips the frax settings were tuned on | fixed list |
+
+The thumb maps are tracked because the published numbers need them bit for bit: a refit selects
+the same clips and reproduces the fit errors, but `A` and `b` can differ by a few 1e-6 (the per-frame
+least squares are not bit-reproducible across thread counts).
+
+## Derived (cache root, rebuilt on demand)
+
+Under `EMR_CACHE_DIR` (default `cache/`, gitignored); delete any of them to rebuild.
+
+| Path | What | Key |
+|---|---|---|
+| `robots/<robot>_geometry_<hash>.npz` | pad samples, apexes, capsules, palm hull, surface samples | URDF, meshes, robot config, derivation source |
+| `thumb_maps/thumb_map_<robot>.npz` | Eq. 8 map fitted on synthetic thumbs (used when no map is configured) | robot geometry, generator source, fit settings |
+| `grab_anchors/<clip>_<hash>.npz` | GRAB contact anchors (App. I rule) | hand vertices, object mesh and poses, threshold, pipeline settings |
+| `grab_anchors/solids/<object>_<hash>.npz` | cavity-filled solids of open GRAB meshes (Eq. 18) | mesh, voxel pitch |
+| `geometry/` | certified-geometry structures per object mesh (`EMR_GEOMETRY_CACHE` overrides, `off` disables) | mesh |
+
+## Data (not bundled, licensed)
+
+| Root | What | Source |
+|---|---|---|
+| `EMR_GRAB_DIR` (default `<data>/grab`) | GRAB subject folders (`s1/...npz`), `tools/object_meshes`, `tools/subject_meshes` | https://grab.is.tue.mpg.de |
+| `EMR_MANO_DIR` (default `<data>/body_models`) | `MANO_RIGHT.pkl` (also found in a `mano/` subfolder) | https://mano.is.tue.mpg.de |
