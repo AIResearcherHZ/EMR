@@ -1,0 +1,195 @@
+{
+ "name": "unitree_dex5",
+ "description": "Unitree Dex5-1 right hand, 20 DoF (thumb: yaw, roll and two pitch joints; each finger: an abduction roll and three pitch joints). Semantic map of App. D / Fig. 10: one-to-one region-to-link for the 15 finger regions; palm, upper palm and pinky base on the palm body (Dex5 has no pinky metacarpal).",
+ "urdf": "robots/unitree_dex5_emr/Dex5-URDF-R/dex5_right_emr.urdf",
+ "side": "right",
+ "palm_link": "base_link00",
+ "flexion_sign": 1.0,
+ "fingers": {
+  "thumb": {
+   "segment_links": {
+    "proximal": "Link_12R",
+    "middle": "Link_13R",
+    "distal": "Link_14R"
+   },
+   "tip_frame": "thumb_tip_R",
+   "joints": [
+    "Yaw_11R",
+    "Roll_12R",
+    "Pitch_13R",
+    "Pitch_14R"
+   ],
+   "flexion_joints": [
+    "Roll_12R",
+    "Pitch_13R",
+    "Pitch_14R"
+   ],
+   "abduction_joints": [
+    "Yaw_11R"
+   ]
+  },
+  "index": {
+   "segment_links": {
+    "proximal": "Link_22R",
+    "middle": "Link_23R",
+    "distal": "Link_24R"
+   },
+   "tip_frame": "index_tip_R",
+   "joints": [
+    "Roll_21R",
+    "Pitch_22R",
+    "Pitch_23R",
+    "Pitch_24R"
+   ],
+   "flexion_joints": [
+    "Pitch_22R",
+    "Pitch_23R",
+    "Pitch_24R"
+   ],
+   "abduction_joints": [
+    "Roll_21R"
+   ]
+  },
+  "middle": {
+   "segment_links": {
+    "proximal": "Link_32R",
+    "middle": "Link_33R",
+    "distal": "Link_34R"
+   },
+   "tip_frame": "middle_tip_R",
+   "joints": [
+    "Roll_31R",
+    "Pitch_32R",
+    "Pitch_33R",
+    "Pitch_34R"
+   ],
+   "flexion_joints": [
+    "Pitch_32R",
+    "Pitch_33R",
+    "Pitch_34R"
+   ],
+   "abduction_joints": [
+    "Roll_31R"
+   ]
+  },
+  "ring": {
+   "segment_links": {
+    "proximal": "Link_42R",
+    "middle": "Link_43R",
+    "distal": "Link_44R"
+   },
+   "tip_frame": "ring_tip_R",
+   "joints": [
+    "Roll_41R",
+    "Pitch_42R",
+    "Pitch_43R",
+    "Pitch_44R"
+   ],
+   "flexion_joints": [
+    "Pitch_42R",
+    "Pitch_43R",
+    "Pitch_44R"
+   ],
+   "abduction_joints": [
+    "Roll_41R"
+   ]
+  },
+  "pinky": {
+   "segment_links": {
+    "proximal": "Link_52R",
+    "middle": "Link_53R",
+    "distal": "Link_54R"
+   },
+   "tip_frame": "pinky_tip_R",
+   "joints": [
+    "Roll_51R",
+    "Pitch_52R",
+    "Pitch_53R",
+    "Pitch_54R"
+   ],
+   "flexion_joints": [
+    "Pitch_52R",
+    "Pitch_53R",
+    "Pitch_54R"
+   ],
+   "abduction_joints": [
+    "Roll_51R"
+   ]
+  }
+ },
+ "semantic_map": {
+  "thumb_proximal": "Link_12R",
+  "thumb_middle": "Link_13R",
+  "thumb_distal": "Link_14R",
+  "index_proximal": "Link_22R",
+  "index_middle": "Link_23R",
+  "index_distal": "Link_24R",
+  "middle_proximal": "Link_32R",
+  "middle_middle": "Link_33R",
+  "middle_distal": "Link_34R",
+  "ring_proximal": "Link_42R",
+  "ring_middle": "Link_43R",
+  "ring_distal": "Link_44R",
+  "pinky_proximal": "Link_52R",
+  "pinky_middle": "Link_53R",
+  "pinky_distal": "Link_54R",
+  "palm": "base_link00",
+  "upper_palm": "base_link00",
+  "pinky_base": "base_link00"
+ },
+ "pad_geometry": {
+  "Link_14R": [
+   "Link_14R",
+   "thumb_cap_R"
+  ],
+  "Link_24R": [
+   "Link_24R",
+   "index_cap_R"
+  ],
+  "Link_34R": [
+   "Link_34R",
+   "middle_cap_R"
+  ],
+  "Link_44R": [
+   "Link_44R",
+   "ring_cap_R"
+  ],
+  "Link_54R": [
+   "Link_54R",
+   "pinky_cap_R"
+  ]
+ },
+ "palm_group_links": [
+  "base_link00"
+ ],
+ "palm_keypoint_links": {
+  "hand_centre": "base_link00",
+  "index_knuckle": "Link_22R",
+  "middle_knuckle": "Link_32R",
+  "pinky_knuckle": "Link_52R"
+ },
+ "capsule_segments": [
+  "proximal",
+  "middle",
+  "distal"
+ ],
+ "palm_test_segments": [
+  "middle",
+  "distal"
+ ],
+ "palm_test_exclude": [
+  "Link_13R"
+ ],
+ "palm_hull_max_planes": 512,
+ "notes": [
+  "URDF: the vendor Dex5-URDF-R (unitree_ros dex5_1) plus fixed fingertip links <finger>_tip_R written by scripts/setup/derive_dex5.py (mean of the distal mesh's vertices within 2 mm of its far end along the link x axis).",
+  "Collision geometry is each link's convex hull (scripts/setup/derive_dex5.py): the vendor meshes carry internal CAD parts, whose faces would count as pad and hand surface.",
+  "pad_geometry: each distal pad is the distal link plus its fingertip cap <finger>_cap_R (the hull within 6 mm of the far end, dorsal faces left out), the counterpart of SHARPA's elastomer: ASSUMPTION, all exposed cap samples count as palmar face (App. G). Without it the fingertip end, where Dex5's contacts land, faces 70 to 95 deg from the palmar direction and no fingertip contact would count.",
+  "Segments: the thumb's proximal / middle / distal are Link_12R (after the CMC roll), Link_13R and Link_14R (the distal link spans the thumb's last two phalanges); each finger's are Link_k2R / Link_k3R / Link_k4R. The small Link_11R and Link_k1R (yaw and abduction carriers at the CMC / MCP) are in no region.",
+  "flexion_sign = +1: every pitch joint and the thumb's Roll_12R range over [0, upper]; abduction joints are Yaw_11R (thumb) and Roll_k1R.",
+  "ASSUMPTION: palm_keypoint_links: base_link00's origin (the wrist mount, 81 mm below the middle MCP) is the hand centre; the knuckles are the origins of the MCP flexion frames Link_k2R.",
+  "pinky_base maps to the palm body (no pinky metacarpal); palm, upper_palm and pinky_base anchors on it merge per frame (RobotHand.merge_region_anchors).",
+  "palm_test_exclude: the thumb's middle link Link_13R rests against the palm housing in the zero pose (palm-hull gap -2.5 mm), so the palm-finger hard test (m = 6 mm) would reject every pose; it is left out of that test (the thumb's distal link stays in). Its contact with the palm is still a collision term (Eq. 12).",
+  "palm_hull_max_planes = 512: the palm-finger test uses an outer approximation of the palm hull (3,126 facets of the slab-union palm -> 512 planes, each offset to the farthest hull vertex, so it contains the hull), which makes the test much cheaper."
+ ]
+}

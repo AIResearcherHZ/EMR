@@ -1,0 +1,83 @@
+# ---- AI / vibe-coding docs and work directories ----
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+GEMINI.md
+# README.ai.md: detailed technical notes for AI assistants and developers, kept local
+/README.ai.md
+# docs/ holds local notes; only the listed documents are tracked
+/docs/*
+!/docs/ASSETS.md
+!/docs/benchmarks/
+worktrees/
+.worktrees/
+tmp/
+temp/
+.tmp/
+scratch/
+.claude/
+.codex/
+.cursor/
+.cursorrules
+.windsurf/
+.aider*
+.continue/
+.gemini/
+.specstory/
+.history/
+plans/
+notes/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# ---- Run outputs ----
+logs/
+*.log
+outputs/
+wandb/
+runs/
+
+# ---- Editors / OS ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ---- Secrets ----
+.env
+.env.*
+
+# ---- Third-party repos (cloned locally, not tracked) ----
+third_party/
+
+# ---- Datasets (downloaded locally, license-restricted) ----
+/data/
+
+# ---- EMR roots: fetched robot assets (docs/ASSETS.md) and derived caches, rebuilt on demand ----
+/assets/
+/cache/
+
+# ---- Local paper-comparison material (not part of EMR) ----
+/benchmarks/
+/prototypes/
+
+# MuJoCo writes its warnings here when a model is built in the working directory
+MUJOCO_LOG.TXT
