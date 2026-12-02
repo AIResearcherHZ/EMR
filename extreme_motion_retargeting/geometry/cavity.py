@@ -114,7 +114,66 @@ class FilledSolid:
 
 
 def shell_solid(mesh: trimesh.Trimesh, pitch: float = DEFAULT_PITCH) -> tuple[np.ndarray, np.ndarray]:
-    """Rasterized and hole-filled solid of ``mesh``: ``(origin[3], occupancy[nx, ny, nz])``."""
+    """Rasterized and hole-filled solid of ``mesh``: ``(origin[3], occupancy[nx, ny, nz])``.
+
+    With ``EMR_FAST_PREP`` on (:mod:`extreme_motion_retargeting.prep`) the result is kept in memory
+    and in the disk cache of derived tables (the same arrays, bit for bit)."""
+    from extreme_motion_retargeting.prep import fast_prep
+
+    if fast_prep():
+        return _shell_solid_cached(mesh, pitch)
+    return _shell_solid(mesh, pitch)
+
+
+_SHELL_MEMO = None
+
+
+def _shell_key(mesh: trimesh.Trimesh, pitch: float) -> str:
+    from extreme_motion_retargeting.array_cache import array_key
+
+    return array_key(_shell_solid, surface_cover_batches, np.asarray(mesh.vertices, dtype=np.float64),
+                     np.asarray(mesh.faces, dtype=np.int64), float(pitch), _MARGIN_VOXELS, trimesh.__version__)
+
+
+def _shell_solid_cached(mesh: trimesh.Trimesh, pitch: float) -> tuple[np.ndarray, np.ndarray]:
+    global _SHELL_MEMO
+    from extreme_motion_retargeting.array_cache import cached_arrays
+    from extreme_motion_retargeting.prep import Memo
+
+    if _SHELL_MEMO is None:
+        _SHELL_MEMO = Memo(limit=4)
+    key = _shell_key(mesh, pitch)
+
+    def build() -> tuple[np.ndarray, np.ndarray]:
+        def arrays() -> dict[str, np.ndarray]:
+            lo, occ = _shell_solid(mesh, pitch)
+            return {"origin": lo, "shape": np.asarray(occ.shape, np.int64), "bits": np.packbits(occ.reshape(-1))}
+
+        a = cached_arrays("shell_solid", key, arrays)
+        shape = tuple(int(n) for n in a["shape"])
+        occ = np.unpackbits(a["bits"], count=int(np.prod(shape))).astype(bool).reshape(shape)
+        return np.asarray(a["origin"], np.float64), occ
+
+    lo, occ = _SHELL_MEMO.get(key, build)
+    return lo.copy(), occ.copy()
+
+
+def _shell_wall_distance(mesh: trimesh.Trimesh, pitch: float, shell: np.ndarray) -> np.ndarray:
+    """``distance_transform_edt(~shell)`` (voxels), memoised per mesh with ``EMR_FAST_PREP`` on."""
+    from extreme_motion_retargeting.prep import Memo, fast_prep
+
+    if not fast_prep():
+        return ndimage.distance_transform_edt(~shell)
+    global _WALL_MEMO
+    if _WALL_MEMO is None:
+        _WALL_MEMO = Memo(limit=4)
+    return _WALL_MEMO.get(_shell_key(mesh, pitch), lambda: ndimage.distance_transform_edt(~shell))
+
+
+_WALL_MEMO = None
+
+
+def _shell_solid(mesh: trimesh.Trimesh, pitch: float = DEFAULT_PITCH) -> tuple[np.ndarray, np.ndarray]:
     verts = np.asarray(mesh.vertices, dtype=np.float64)
     faces = np.asarray(mesh.faces, dtype=np.int64)
     lo = verts.min(axis=0) - _MARGIN_VOXELS * pitch
@@ -172,7 +231,7 @@ def hand_free_solid(solid: FilledSolid, mesh: trimesh.Trimesh, hand_points: np.n
     report = {"hand_points_in_air": int(len(idx)), "wall_distance_mm_max": 0.0, "pocket_cm3": 0.0}
     if not len(idx):
         return solid, report
-    wall = ndimage.distance_transform_edt(~shell)[idx[:, 0], idx[:, 1], idx[:, 2]] * solid.pitch
+    wall = _shell_wall_distance(mesh, solid.pitch, shell)[idx[:, 0], idx[:, 1], idx[:, 2]] * solid.pitch
     report["wall_distance_mm_max"] = 1e3 * float(wall.max())
     idx = idx[wall >= seed_m]
     if not len(idx):

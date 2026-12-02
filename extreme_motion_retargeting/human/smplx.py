@@ -211,12 +211,11 @@ def smplx_motion(params: SMPLXParams, model_dir: str | os.PathLike[str] | None =
 
 def _source_meta(path: Path, root: Path | None) -> dict[str, str]:
     """``source`` relative to the dataset root (else to the repository, else the file name)."""
-    path = Path(path).resolve()
-    for name, base in (("data", Path(root).resolve() if root is not None else paths.DATA_DIR.resolve()),
-                       ("repo", paths.REPO_ROOT.resolve())):
-        if path.is_relative_to(base):
-            return {"source": path.relative_to(base).as_posix(), "source_root": name}
-    return {"source": path.name, "source_root": "unknown"}
+    for name, base in (("data", root if root is not None else paths.DATA_DIR), ("repo", paths.REPO_ROOT)):
+        rel = paths.relative_to_root(path, base)
+        if rel is not None:
+            return {"source": rel, "source_root": name}
+    return {"source": Path(path).name, "source_root": "unknown"}
 
 
 def read_smplx_npz(path: str | os.PathLike[str], flat_hand_mean: bool | None = None,

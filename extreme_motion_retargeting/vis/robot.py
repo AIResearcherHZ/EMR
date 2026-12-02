@@ -1,7 +1,7 @@
 """Videos of retargeted humanoid motion (needs the optional ``eval`` extra for the robot geometry).
 
 The robot is drawn from its MuJoCo evaluation model (:mod:`extreme_motion_retargeting.eval.robot_model`)
-with the P1 rasterizer (:mod:`extreme_motion_retargeting.vis.render`, no OpenGL), on a checkered
+with the CPU rasterizer of :mod:`extreme_motion_retargeting.vis.render` (no OpenGL), on a checkered
 floor at z = 0, optionally next to the human source skeleton (shifted sideways and scaled to the
 robot). Two views: ``"visual"`` (default) draws the visual meshes of the robot description, the
 robot's real look, in their own colours; ``"collision"`` draws the evaluation geometry, every

@@ -119,7 +119,7 @@ ROBOTS: dict[str, RobotEntry] = {
         "Unitree H2, 31 DoF, with a Unitree Dex5-1 hand on each wrist (left = mirrored right), 71 DoF"),
 }
 
-# Robots wanted later (README "TODO"); no files, no code.
+# Robots not supported yet; no files, no code.
 TODO_ROBOTS: dict[str, str] = {
     "unitree_h1": "humanoid", "unitree_h1_2": "humanoid", "booster_t1": "humanoid", "booster_k1": "humanoid",
     "fourier_n1": "humanoid", "fourier_gr3": "humanoid", "engineai_pm01": "humanoid", "kuavo_s45": "humanoid",

@@ -1,9 +1,9 @@
-# ---- AI / vibe-coding docs and work directories ----
+# ---- AI-assistant files and local work directories ----
 AGENTS.md
 CLAUDE.md
 CLAUDE.local.md
 GEMINI.md
-# README.ai.md: detailed technical notes for AI assistants and developers, kept local
+# README.ai.md: local technical notes, not tracked
 /README.ai.md
 # docs/ holds local notes; only the listed documents are tracked
 /docs/*
@@ -79,7 +79,7 @@ third_party/
 /assets/
 /cache/
 
-# ---- Local paper-comparison material (not part of EMR) ----
+# ---- Local working folders (not part of EMR) ----
 /benchmarks/
 /prototypes/
 

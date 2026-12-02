@@ -82,7 +82,7 @@ class GeometryParams:
 
 @dataclass(frozen=True)
 class RobotConfig:
-    """A robot hand config; see ``configs/sharpa_wave.json`` for the documented example."""
+    """A robot hand config; see ``configs/robots/sharpa_wave.json`` for the documented example."""
 
     name: str
     urdf: str

@@ -120,10 +120,32 @@ def resolve_repo_path(path: str | os.PathLike[str]) -> Path:
     return path if path.is_absolute() else REPO_ROOT / path
 
 
+def relative_to_root(path: str | os.PathLike[str], root: str | os.PathLike[str]) -> str | None:
+    """``path`` relative to ``root`` as a POSIX string, or None when it lies outside.
+
+    The path is first taken as spelled (made absolute, without following links), then with links
+    resolved on both sides, so a file reached through a linked folder inside the root (e.g. a data
+    or outputs folder that links to network storage) still counts as inside it. The spelled form is
+    used only when it names the same file: a ``..`` after a linked folder leaves that folder's real
+    parent, not the parent spelled, so such a path goes to the resolved check.
+    """
+
+    def same_when_spelled(p: str | os.PathLike[str]) -> bool:
+        return ".." not in Path(p).parts or os.path.realpath(os.path.abspath(p)) == os.path.realpath(p)
+
+    spelled, root_spelled = Path(os.path.abspath(path)), Path(os.path.abspath(root))
+    if spelled.is_relative_to(root_spelled) and same_when_spelled(path) and same_when_spelled(root):
+        return spelled.relative_to(root_spelled).as_posix()
+    resolved, root_resolved = Path(path).resolve(), Path(root).resolve()
+    if resolved.is_relative_to(root_resolved):
+        return resolved.relative_to(root_resolved).as_posix()
+    return None
+
+
 def show_path(path: str | os.PathLike[str]) -> str:
     """Path for printing / storing: repository-relative when inside the repository, else its name."""
-    path = Path(path).resolve()
-    return path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else path.name
+    rel = relative_to_root(path, REPO_ROOT)
+    return rel if rel is not None else Path(path).name
 
 
 def use_relative_warning_paths() -> None:
@@ -174,6 +196,7 @@ __all__ = [
     "default_mano_dir",
     "default_oakink2_dir",
     "resolve_data_path",
+    "relative_to_root",
     "resolve_repo_path",
     "show_path",
     "use_relative_warning_paths",

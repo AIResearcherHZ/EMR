@@ -158,7 +158,7 @@ def test_root_from_argument_and_env(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     import extreme_motion_retargeting.paths as paths
 
     monkeypatch.delenv(GRAB_DIR_ENV, raising=False)
-    monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "no_data")  # the default <data>/grab is missing
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "no_data")  # no GRAB folder at the default place
     with pytest.raises(FileNotFoundError, match=GRAB_DIR_ENV):
         resolve_grab_root()
     with pytest.raises(FileNotFoundError):

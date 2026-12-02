@@ -59,6 +59,9 @@ class PenetrationFixSettings:
 
 
 # --------------------------------------------------------------------------- signed distance grid
+_GRID_MEMO = None  # EMR_FAST_PREP: grids read from the disk cache, by path
+
+
 @dataclass
 class ObjectSDFGrid:
     """Signed distance (m, negative inside) of an object on a regular grid in its own frame."""
@@ -107,15 +110,40 @@ class ObjectSDFGrid:
         h.update(np.ascontiguousarray(np.asarray(mesh.faces, np.int64)).tobytes())
         h.update(repr(sorted(kw.items())).encode())
         path = Path(cache_dir) / f"sdf_{h.hexdigest()[:20]}.npz"
+        from extreme_motion_retargeting.prep import fast_prep
+
+        if fast_prep():  # one read per object and process (EMR_FAST_PREP; the same arrays)
+            global _GRID_MEMO
+            if _GRID_MEMO is None:
+                from extreme_motion_retargeting.prep import Memo
+
+                _GRID_MEMO = Memo(limit=8)
+            if path.is_file():
+                return _GRID_MEMO.get(str(path.resolve()), lambda: cls._read(path))
         if path.is_file():
-            with np.load(path) as z:
-                return cls(origin=z["origin"], spacing=float(z["spacing"]), values=z["values"])
+            return cls._read(path)
+        if fast_prep():  # workers that meet the same new object build its grid once
+            from extreme_motion_retargeting.prep import build_lock
+
+            with build_lock(path):
+                if path.is_file():
+                    return cls._read(path)
+                return cls._build_store(mesh, path, kw)
+        return cls._build_store(mesh, path, kw)
+
+    @classmethod
+    def _build_store(cls, mesh: Any, path: Path, kw: dict) -> "ObjectSDFGrid":
         grid = cls.build(mesh, **kw)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.stem + f".tmp{np.random.randint(1 << 30)}.npz")
         np.savez_compressed(tmp, origin=grid.origin, spacing=grid.spacing, values=grid.values)
         tmp.replace(path)
         return grid
+
+    @classmethod
+    def _read(cls, path: Path) -> "ObjectSDFGrid":
+        with np.load(path) as z:
+            return cls(origin=z["origin"], spacing=float(z["spacing"]), values=z["values"])
 
     def torch_sampler(self, dtype: Any):
         """``f(points [..., 3]) -> sdf [...]`` (torch, trilinear; far outside the grid: clamped)."""

@@ -1,4 +1,4 @@
-"""EMR: extreme motion retargeting.
+"""EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands.
 
 Human motion (MANO hands, SMPL-X bodies with hands, SOMA bodies) retargeted to robots (SHARPA Wave
 and Unitree Dex5-1 hands, Unitree G1 and H2 humanoids, and the humanoids with a hand on each wrist)

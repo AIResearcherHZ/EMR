@@ -9,6 +9,7 @@ settings, except for float64, which :func:`enable_x64` forces in any case.
 from __future__ import annotations
 
 import os
+from typing import Any
 
 # One XLA CPU thread: the per-frame solves are small and sequential, and runs are parallelized
 # over processes (one core each) instead.
@@ -39,27 +40,167 @@ def configure_jax_env() -> None:
         os.environ.setdefault("JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS", "0")
 
 
-# Each kept compiled set (an XLA CPU executable) maps thousands of memory regions; the kernel allows
-# vm.max_map_count (65530 by default) per process.
-MAP_FRACTION = 0.6
+# --------------------------------------------------------------------------- process-wide program budget
+# XLA CPU maps every compiled kernel in three small sections, so one compiled solver set holds 10,000-15,000
+# memory mappings; a process may hold vm.max_map_count of them (65,530 by default), past which the next
+# compilation aborts the process ("LLVM ERROR: Unable to allocate section memory"). Several solvers in one
+# process (the dexterous methods of one run, the hands of a two-hand solve) share that limit, so the room for
+# the next compile is checked against the whole process, not per solver.
+MAP_LIMIT_DEFAULT = 65_530  # vm.max_map_count when it cannot be read
+MAP_SPARE = 5_000  # mappings kept free besides the next compile (arrays, libraries, programs outside the caches)
+FIRST_COMPILE_MAPS = 15_000  # assumed size of a compile until one has been seen
+MAX_COMPILE_FRACTION = 0.35  # cap of that estimate (share of the limit)
 
 
-def room_for_compiled(n_kept: int, max_kept: int) -> bool:
-    """Whether a solver may keep one more compiled set next to its ``n_kept`` (else it drops its least
-    recently used): below ``max_kept`` and, on Linux, while the process maps fewer than
-    ``MAP_FRACTION`` of ``vm.max_map_count`` memory regions (elsewhere: at most two sets)."""
-    if n_kept >= max_kept:
-        return False
-    if n_kept == 0:
-        return True
+def map_count() -> int | None:
+    """Memory mappings of this process (Linux; None elsewhere)."""
+    try:
+        with open("/proc/self/maps", "rb") as f:
+            return sum(1 for _ in f)
+    except OSError:
+        return None
+
+
+def map_limit() -> int:
+    """``vm.max_map_count`` of this machine (``MAP_LIMIT_DEFAULT`` when it cannot be read)."""
     try:
         with open("/proc/sys/vm/max_map_count") as f:
-            limit = int(f.read())
-        with open("/proc/self/maps", "rb") as f:
-            used = sum(1 for _ in f)
+            return int(f.read())
     except (OSError, ValueError):
-        return n_kept < 2
-    return used < MAP_FRACTION * limit
+        return MAP_LIMIT_DEFAULT
+
+
+class ProgramBudget:
+    """The memory-map budget of every :class:`CompiledCache` of the process. :meth:`make_room` (called before
+    a cache compiles a new program set) drops the least recently used program sets of all caches until the
+    process's mappings plus the largest compile seen so far plus ``MAP_SPARE`` fit in ``vm.max_map_count``.
+    The size of a compile is the growth of the mappings between two :meth:`make_room` calls (an upper bound:
+    it also counts whatever else the process mapped in between). Only which programs stay compiled changes:
+    a dropped set is compiled again (or loaded from the persistent cache) when it is needed, with the same
+    results. If dropping every kept set still leaves too little room (programs outside the caches), JAX's own
+    caches are cleared once per call as a last resort."""
+
+    def __init__(self) -> None:
+        self._caches: list = []  # weak references to the registered caches
+        self._clock = 0
+        self._mark: int | None = None  # mappings right after the last make_room
+        self.largest = FIRST_COMPILE_MAPS
+        self.dropped = 0
+        self.cleared = 0  # last-resort clears of JAX's caches
+        self.peak = 0  # the most mappings seen by make_room (diagnostics)
+
+    def register(self, cache: "CompiledCache") -> None:
+        import weakref
+
+        self._caches = [r for r in self._caches if r() is not None] + [weakref.ref(cache)]
+
+    def tick(self) -> int:
+        self._clock += 1
+        return self._clock
+
+    def _oldest(self):
+        best = None
+        for ref in self._caches:
+            c = ref()
+            if c is None:
+                continue
+            for k in c:
+                if best is None or c.used.get(k, 0) < best[0].used.get(best[1], 0):
+                    best = (c, k)
+        return best
+
+    def make_room(self, cache: "CompiledCache") -> int:
+        """Room for one more program set in ``cache``; returns the number of sets dropped."""
+        import gc
+
+        n = 0
+        while len(cache) >= cache.max_kept:  # the cache's own cap
+            cache.drop(next(iter(sorted(cache, key=lambda k: cache.used.get(k, 0)))))
+            n += 1
+        count = map_count()
+        if count is None:  # no map count (not Linux): at most two sets per cache
+            while len(cache) >= 2:
+                cache.drop(next(iter(sorted(cache, key=lambda k: cache.used.get(k, 0)))))
+                n += 1
+            if n:
+                gc.collect()
+            self.dropped += n
+            return n
+        limit = map_limit()
+        self.peak = max(self.peak, count)
+        if self._mark is not None:
+            self.largest = min(max(self.largest, count - self._mark), int(MAX_COMPILE_FRACTION * limit))
+        if n:
+            gc.collect()
+            count = map_count() or count
+        cleared = False
+        while count + self.largest + MAP_SPARE > limit:
+            victim = self._oldest()
+            if victim is None:
+                if cleared:
+                    break
+                import sys
+
+                import jax
+
+                jax.clear_caches()  # programs outside the caches (jitted helpers): rebuilt when next called
+                gc.collect()
+                cleared = True
+                self.cleared += 1
+                count = map_count() or count
+                print(f"program budget: cleared JAX caches ({count} of {limit} memory maps in use)", file=sys.stderr)
+                continue
+            victim[0].drop(victim[1])
+            n += 1
+            gc.collect()
+            count = map_count() or count
+        self._mark = count
+        self.dropped += n
+        return n
+
+    def summary(self) -> str:
+        """One line for a run log: the peak mappings seen, the limit, the sets dropped."""
+        now = map_count()
+        if now is not None:
+            self.peak = max(self.peak, now)
+        return (f"program budget: peak {self.peak} of {map_limit()} memory maps, largest compile {self.largest}, "
+                f"{self.dropped} program sets dropped" + (f", JAX caches cleared {self.cleared}x" if self.cleared else ""))
+
+
+PROGRAMS = ProgramBudget()
+
+
+class CompiledCache(dict):
+    """Compiled program sets of one solver by key, under the process-wide budget (:data:`PROGRAMS`): call
+    :meth:`make_room` before compiling a new set, :meth:`lookup` to get (and mark as used) a kept one.
+    ``max_kept``: this cache's own cap."""
+
+    def __init__(self, max_kept: int) -> None:
+        super().__init__()
+        self.max_kept = int(max_kept)
+        self.used: dict = {}
+        PROGRAMS.register(self)
+
+    def lookup(self, key: Any) -> Any:
+        if key not in self:
+            return None
+        self.used[key] = PROGRAMS.tick()
+        return self[key]
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        self.used[key] = PROGRAMS.tick()
+        super().__setitem__(key, value)
+
+    def drop(self, key: Any) -> None:
+        self.pop(key, None)
+        self.used.pop(key, None)
+
+    def clear(self) -> None:
+        super().clear()
+        self.used.clear()
+
+    def make_room(self) -> int:
+        return PROGRAMS.make_room(self)
 
 
 def set_cpu_device_count(n: int) -> int:
@@ -85,5 +226,5 @@ def enable_x64() -> None:
     jax.config.update("jax_enable_x64", True)
 
 
-__all__ = ["JAX_CACHE_ENV", "JAX_CACHE_MAX_BYTES", "MAP_FRACTION", "SINGLE_THREAD_XLA_FLAGS", "configure_jax_env", "enable_x64",
-           "room_for_compiled", "set_cpu_device_count"]
+__all__ = ["JAX_CACHE_ENV", "JAX_CACHE_MAX_BYTES", "PROGRAMS", "SINGLE_THREAD_XLA_FLAGS", "CompiledCache",
+           "ProgramBudget", "configure_jax_env", "enable_x64", "map_count", "map_limit", "set_cpu_device_count"]

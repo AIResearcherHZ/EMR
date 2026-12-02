@@ -171,10 +171,10 @@ def test_engine_gives_the_same_solve_for_soma_named_joints(g1):
     soma = load_locomotion_config("soma", "unitree_g1")
     assert smplx.rest_calibration.enabled and not soma.rest_calibration.enabled
     uncal = dataclasses.replace(smplx, rest_calibration=RestCalibrationSpec())
-    a = LocomotionRetargeter(g1, uncal).retarget(m, bucket=32)
-    b = LocomotionRetargeter(g1, soma).retarget(_rename(m), bucket=32)
+    a = LocomotionRetargeter(g1, uncal, self_collision=False).retarget(m, bucket=32)
+    b = LocomotionRetargeter(g1, soma, self_collision=False).retarget(_rename(m), bucket=32)
     np.testing.assert_array_equal(a.q, b.q)
-    cal = LocomotionRetargeter(g1, smplx).retarget(m, bucket=32)
+    cal = LocomotionRetargeter(g1, smplx, self_collision=False).retarget(m, bucket=32)
     np.testing.assert_allclose(cal.q, b.q, atol=1e-10)
     assert b.meta["config"] == "locomotion/soma_to_unitree_g1.json"
     assert json.dumps(a.meta["clip_params"]) == json.dumps(b.meta["clip_params"])

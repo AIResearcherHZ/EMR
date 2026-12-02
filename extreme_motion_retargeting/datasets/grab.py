@@ -94,7 +94,8 @@ _MIRROR_OFFSET_CACHE: dict[tuple[str, str], np.ndarray] = {}
 
 
 def resolve_grab_root(root: str | os.PathLike[str] | None = None) -> Path:
-    """GRAB root from ``root``, ``$EMR_GRAB_DIR`` or ``<DATA_DIR>/grab`` (:mod:`extreme_motion_retargeting.paths`).
+    """GRAB root from ``root``, ``$EMR_GRAB_DIR`` or ``<DATA_DIR>/raw_datasets/dexterous/grab``
+    (:mod:`extreme_motion_retargeting.paths`).
 
     Raises:
         FileNotFoundError: if the directory does not exist.
@@ -104,9 +105,9 @@ def resolve_grab_root(root: str | os.PathLike[str] | None = None) -> Path:
     path = Path(root) if root is not None else default_grab_dir()
     if not path.is_dir():
         raise FileNotFoundError(
-            f"GRAB directory not found: {path.name}. Pass root or set ${GRAB_DIR_ENV} (default <data root>/grab) "
-            "to the directory holding the subject folders (s1, ...) and tools/object_meshes "
-            "(https://grab.is.tue.mpg.de)."
+            f"GRAB directory not found: {path.name}. Pass root or set ${GRAB_DIR_ENV} "
+            "(default <data root>/raw_datasets/dexterous/grab) to the directory holding the subject folders "
+            "(s1, ...) and tools/object_meshes (https://grab.is.tue.mpg.de)."
         )
     return path
 
@@ -210,14 +211,27 @@ def resample_indices(
     return np.arange(start, stop, stride, dtype=np.int64)
 
 
+def _isin(labels: np.ndarray, ids: np.ndarray) -> np.ndarray:
+    """``np.isin`` of the integer labels; with ``EMR_FAST_PREP`` on, 8-bit labels by a 256-entry lookup table
+    (the same booleans, ~9x faster on a whole clip's labels at 120 fps)."""
+    from extreme_motion_retargeting.prep import fast_prep
+
+    labels = np.asarray(labels)
+    if fast_prep() and labels.dtype in (np.int8, np.uint8):  # GRAB stores int8 part ids
+        lut = np.zeros(256, bool)
+        lut[np.asarray(ids, np.int64) & 255] = True
+        return lut[labels.view(np.uint8)]
+    return np.isin(labels, ids)
+
+
 def right_hand_contact(labels: np.ndarray) -> np.ndarray:
     """``[T, V]`` bool: object vertices GRAB labels as touched by a right-hand part."""
-    return np.isin(np.asarray(labels), _RIGHT_IDS)
+    return _isin(labels, _RIGHT_IDS)
 
 
 def left_hand_contact(labels: np.ndarray) -> np.ndarray:
     """``[T, V]`` bool: object vertices GRAB labels as touched by a left-hand part."""
-    return np.isin(np.asarray(labels), _LEFT_IDS)
+    return _isin(labels, _LEFT_IDS)
 
 
 def swap_hand_labels(labels: np.ndarray) -> np.ndarray:
@@ -737,7 +751,7 @@ def read_grab_body(sequence: str | os.PathLike[str], root: str | os.PathLike[str
 
     Args:
         sequence: ``"s1/apple_lift"`` (relative to the root) or a path inside the root.
-        root: GRAB root (default ``$EMR_GRAB_DIR`` or ``<data>/grab``).
+        root: GRAB root (default ``$EMR_GRAB_DIR`` or ``<data>/raw_datasets/dexterous/grab``).
         target_fps: subsample GRAB's 120 fps by an integer stride (None keeps 120 fps).
 
     Returns:
