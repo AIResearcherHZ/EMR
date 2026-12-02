@@ -109,6 +109,14 @@ code, and add robots or datasets.
 uv run pytest -q   # after the robot-assets step; see docs/INSTALL.md
 ```
 
+## Community
+
+Questions and discussion: open a GitHub issue, or join the EMR WeChat group (EMR 技术交流群).
+
+<img src="https://rcl-robotics.github.io/emr-project/assets/img/wechat_group.png" width="220" alt="WeChat QR code for the EMR discussion group">
+
+<sub>WeChat group codes expire after seven days; the image above is kept current on the project page.</sub>
+
 ## Citation
 
 Coming soon.
