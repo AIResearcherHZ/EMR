@@ -1,5 +1,5 @@
-"""Locomotion evaluation: known-answer tests of the metric functions (ported from the humanoid
-benchmark's tests/test_metrics.py) and of the MuJoCo evaluation models of G1 and H2.
+"""Locomotion evaluation: known-answer tests of the metric functions of EMR's locomotion evaluation
+protocol and of the MuJoCo evaluation models of G1 and H2.
 
 The metric functions are pure numpy; the model tests need the optional ``eval`` extra (MuJoCo)
 and the robot assets, and are skipped without them.
@@ -112,8 +112,8 @@ def test_floating(g1):
     assert fl["mean"] == pytest.approx(0.05, abs=1e-9) and fl["frac"] == 1.0
 
 
-def test_g1_model_matches_the_benchmark_canonical_model(g1):
-    """Sole spheres, self-collision filter and limits of the benchmark's canonical G1 (the bench_*
+def test_g1_model_collision_and_evaluation_geometry(g1):
+    """Sole spheres, self-collision filter and limits of the G1 MJCF on its collision geoms (the bench_*
     geometry), and the true foot (the visual foot mesh) as the evaluation's sole geometry."""
     assert g1.foot_links == ("left_ankle_roll_link", "right_ankle_roll_link")
     np.testing.assert_allclose(g1.bench_foot_radius, 0.005)
@@ -179,7 +179,7 @@ def test_visual_supplement_covers_links_without_collision_geometry(robot, links)
 
 def test_bench_metrics_equal_the_collision_geometry(model):
     """bench_* fields equal the main fields of a model built on the collision geoms with the
-    benchmark's sole points, so the benchmark-definition numbers stay available."""
+    collision geoms' own sole points, so the collision-geometry numbers stay available."""
     from extreme_motion_retargeting.eval.robot_model import MjRobotModel
 
     bench = MjRobotModel(model.config, geometry="collision", foot_geometry="collision")

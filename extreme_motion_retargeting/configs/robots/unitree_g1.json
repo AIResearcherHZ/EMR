@@ -74,10 +74,10 @@
   },
   "evaluation": {
     "model": "robots/unitree_g1/g1_29dof_rev_1_0.xml",
-    "note": "unitree_ros MJCF, identical to frax's g1_29dof_rev_1_0.xml (the humanoid benchmark's canonical model) apart from the mesh directory; collision geoms: link meshes, shoulder cylinders and 4 sole spheres (r = 5 mm) per foot",
+    "note": "unitree_ros MJCF, identical to frax's g1_29dof_rev_1_0.xml apart from the mesh directory; collision geoms: link meshes, shoulder cylinders and 4 sole spheres (r = 5 mm) per foot",
     "geometry": "visual_supplement",
     "foot_geometry": "auto",
-    "geometry_note": "evaluation geometry: the collision geoms plus the visual meshes of links whose collision geometry is missing or only spheres (G1: the feet, whose collision model is 4 sole spheres of 5 mm, and the waist yaw / roll links); sole points: the visual foot mesh (the 4 sole spheres stay available as the benchmark's sole points, bench_* metrics)",
+    "geometry_note": "evaluation geometry: the collision geoms plus the visual meshes of links whose collision geometry is missing or only spheres (G1: the feet, whose collision model is 4 sole spheres of 5 mm, and the waist yaw / roll links); sole points: the visual foot mesh (the 4 sole spheres stay available as the sole points of the collision-geometry metrics, bench_*)",
     "keypoints": {
       "pelvis": "pelvis",
       "l_hip": "left_hip_roll_link",

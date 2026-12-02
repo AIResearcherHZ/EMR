@@ -6,10 +6,10 @@ SOMA or SMPL-X ``.npz`` relative to the data root, the same frames) and scored w
 :mod:`extreme_motion_retargeting.eval.locomotion` on the robot's MuJoCo evaluation model (optional
 ``eval`` extra): limb direction, pelvis / heading and end-effector errors, root trajectory, sole
 penetration (> 1 / 2 / 3 / 5 mm), body-floor penetration, skating, floating, self-collision,
-joint-limit violations, jerk and joint jumps, with the thresholds of the humanoid benchmark
-(``docs/benchmarks/locomotion.md``). Floor, sole and self-collision metrics are scored on the
+joint-limit violations, jerk and joint jumps, with the thresholds of EMR's locomotion evaluation
+protocol (``docs/benchmarks/locomotion.md``). Floor, sole and self-collision metrics are scored on the
 robot's evaluation geometry (the true foot geometry and the visual meshes of links without collision
-geometry, ``evaluation.geometry``) and again on the benchmark's collision geometry (``bench_*``).
+geometry, ``evaluation.geometry``) and again on the collision geoms alone (``bench_*``).
 
 Writes ``<out>/eval.json`` (per clip rows and per run summaries) and ``<out>/eval.md``. Paths in
 both are relative (outputs root / data root).

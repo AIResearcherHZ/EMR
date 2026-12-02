@@ -24,7 +24,12 @@ needs besides the robot model:
     a CBF of gain ``gain`` (``max_rows``: only that many lowest spheres per step; null: all). With
     ``link_points`` (default true), a link for which the sphere set lists ``floor_points`` (feet,
     ``scripts/setup/fit_collision_spheres.py``: hull vertices that bound the true foot geometry from
-    below) is kept above the floor by those points instead of its spheres.
+    below) is kept above the floor by those points instead of its spheres. ``body_points`` (the registered
+    configs set it; off when absent or not ``enabled``) does the same for the other links: ``{"source": "config:robots/collision/
+    <robot>_floor_points.yml", "rows_per_link": 4}`` (``scripts/setup/fit_floor_points.py``: support points
+    of each link's render geometry, the evaluation geometry plus its visual meshes, e.g. G1's rubber hands);
+    every link of the file is kept above the floor by its ``rows_per_link`` lowest points per step instead of
+    its spheres.
 ``gain``, ``joint_limits``, ``damping``
     Tracking gain (1/s); joint-limit CBF gain and per-joint limit overrides (rad); joint speed
     limits: the robot's (URDF) unless ``velocity_overrides`` (rad/s per joint) say otherwise, bounding
@@ -42,6 +47,11 @@ needs besides the robot model:
     ``penalty``: elastic relaxation penalty of the rows (default frax's). ``pairs_per_link``
     (selection ``"links"``, default 1): sphere-pair rows kept per selected link pair, its closest
     ones, for the ``multi_links`` closest link pairs (default: all selected); the others keep one.
+    ``"capsules"`` (the registered configs' selection; needs ``capsules``, e.g.
+    ``"config:robots/collision/unitree_g1_capsules.yml"``, ``scripts/setup/fit_collision_capsules.py``): one or
+    two capsules per link instead of the spheres, the ``max_rows`` closest capsule pairs of the same link pairs
+    (closed-form segment distances); ``zero_pose_clearance`` works per capsule pair, ``pairs_per_link`` /
+    ``multi_links`` do not apply.
 ``smoothing``
     Zero-phase Gaussian smoothing (s) of the tracked human rotations / positions before the solve
     (offline only).
@@ -78,16 +88,18 @@ needs besides the robot model:
     feet are labelled in contact where the ankle or toe joint is within ``height_margin`` of the
     clip's floor level for that joint (``floor_percentile`` over both feet and all frames) and slower
     than ``speed_thresh`` (m/s); contacts shorter than ``min_frames`` frames are dropped.
-    ``no_slip_weight`` (0: off): a task that holds each robot foot's bearing area while its human foot
-    is in contact: the horizontal velocity of the weighted mean of the foot's floor points is driven
-    to zero, each point weighted by ``exp(-(z - z_lowest) / no_slip_sigma)`` normalised over the foot.
+    The stance task is built when ``no_slip_weight > 0`` or ``plant_weight > 0`` (either alone builds
+    it; both 0: no stance task). ``no_slip_weight`` (0: no no-slip rows) gives it rows that hold each
+    robot foot's bearing area while its human foot is in contact: the horizontal velocity of the
+    weighted mean of the foot's floor points is driven to zero, each point weighted by
+    ``exp(-(z - z_lowest) / no_slip_sigma)`` normalised over the foot.
     The foot may still turn about the vertical through that area (a foot pivoting on the ball at
     push-off). The weight stays full to the end of each contact and ramps down over ``blend_frames``
     frames after it. Needs floor points on the feet (one floor-point link per human foot; a sphere
     set without floor points leaves the task out, with a warning); ``no_slip_points`` (0: all) keeps
     that many per foot, by farthest-point sampling.
-    ``plant_weight`` (0: off; needs ``no_slip_weight`` > 0): the same task also draws the bearing
-    points (same weights) to the height ``plant_margin`` (default the floor margin) with gain
+    ``plant_weight`` (0: no plant rows; also with ``no_slip_weight`` 0): the same task draws the
+    bearing points (same weights) to the height ``plant_margin`` (default the floor margin) with gain
     ``plant_gain`` (default ``gain``), so that a foot whose human foot is in contact stays on the
     floor, e.g. when the human stands on tiptoe higher than the robot's ankle can follow;
     ``plant_sigma`` (default ``no_slip_sigma``) is the height scale of its point weights.
@@ -153,6 +165,19 @@ class ScalingSpec:
     robot_hip_center: tuple[str, ...] = ()
 
 
+def _body_points(bp: Any) -> dict[str, Any]:
+    """``FloorSpec`` fields of ``floor.constraint.body_points`` (None or ``enabled: false``: off)."""
+    if bp is None or not bp.get("enabled", True):
+        return {}
+    if not isinstance(bp.get("source"), str):
+        raise ValueError("floor.constraint.body_points needs a 'source' (e.g. "
+                         "'config:robots/collision/unitree_g1_floor_points.yml')")
+    rows = int(bp.get("rows_per_link", 4))
+    if rows < 1:
+        raise ValueError("floor.constraint.body_points.rows_per_link must be at least 1")
+    return {"body_points": bp["source"], "body_rows_per_link": rows}
+
+
 @dataclass(frozen=True)
 class FloorSpec:
     human_ankles: tuple[str, ...] = ("left_ankle", "right_ankle")
@@ -161,9 +186,12 @@ class FloorSpec:
     margin: float = 0.0
     max_rows: int | None = None
     link_points: bool = True
+    point_max_rows: int | None = None  # foot floor points: keep only this many lowest per step (None: all; ablation)
+    body_points: str | None = None  # floor points of the other links (source; None: their spheres)
+    body_rows_per_link: int = 4  # floor rows per link: its lowest points each step
 
 
-SELF_COLLISION_SELECTIONS: tuple[str, ...] = ("spheres", "links")
+SELF_COLLISION_SELECTIONS: tuple[str, ...] = ("spheres", "links", "capsules")
 
 
 @dataclass(frozen=True)
@@ -177,6 +205,7 @@ class SelfCollisionSpec:
     penalty: float | None = None  # elastic relaxation penalty of the rows (None: frax's default)
     pairs_per_link: int = 1  # selection "links": closest sphere pairs kept per selected link pair
     multi_links: int | None = None  # ... for this many closest link pairs (None: all selected)
+    capsules: str | None = None  # selection "capsules": source of the capsule YAML
 
 
 @dataclass(frozen=True)
@@ -186,6 +215,17 @@ class SolverSpec:
     converge_tol: float = 1e-3
     bucket: int = 1024
     steps_per_frame: int = 1
+    # root velocity smoothing on the root translation only, weight * |v_root - v_ref|^2 per IK step (0: off): v_ref is
+    # the root target's velocity in a frame's first IK step and 0 in the later (correction) steps, so the root's
+    # deviation from its target decays first-order (no overshoot, the human's own motion passes)
+    root_smooth_weight: float = 0.0
+    # SCA-local acceleration smoothing (0: off): near a capsule pair (clearance h below sca_smooth_near, m) the joints
+    # of its two chains get sca_smooth_weight * clip(1 - h / near, 0, 1) * |v - v_prev|^2 (v_prev: the same IK step's
+    # velocity in the previous frame), held for a few frames by sca_smooth_decay per frame.
+    # It needs the capsule self-collision pairs and is left out without them (self-collision off).
+    sca_smooth_weight: float = 0.0
+    sca_smooth_near: float = 0.01
+    sca_smooth_decay: float = 0.85
 
 
 @dataclass(frozen=True)
@@ -218,6 +258,15 @@ class ContactLockSpec:
     floor_percentile: float = 5.0
     min_frames: int = 3
     blend_frames: int = 3
+    ramp_in_frames: int = 0  # cosine ramp up over the first frames of each contact (0: full weight at once)
+    # stance target lock: in each contact the ankle position targets hold their horizontal position (the anchor: the
+    # contact's mean) instead of drifting with the human ankle: the anchor's offset from the ankle is faded in over the
+    # target_lock_frames frames before the contact and out over those after it (0: off), and over the first / last
+    # target_lock_settle frames of the contact the target still follows the ankle, fading out / in, so it comes to
+    # rest and leaves with continuous velocity (see LocomotionRetargeter.lock_stance_targets). The registered G1 / H2
+    # configs use it together with the no-slip rows (no_slip_weight 200) and the plant rows.
+    target_lock_frames: int = 0
+    target_lock_settle: int = 3
     no_slip_weight: float = 0.0
     no_slip_sigma: float = 0.01
     no_slip_points: int = 0
@@ -296,13 +345,17 @@ class LocomotionConfig:
             human_ankles=tuple(fl.get("human_ankles", ("left_ankle", "right_ankle"))),
             constraint=bool(con.get("enabled", True)), gain=float(con.get("gain", data.get("gain", 30.0))),
             margin=float(con.get("margin", 0.0)), max_rows=con.get("max_rows"),
-            link_points=bool(con.get("link_points", True)))
+            link_points=bool(con.get("link_points", True)), point_max_rows=con.get("point_max_rows"),
+            **_body_points(con.get("body_points")))
 
         if data.get("self_collision", {}).get("selection", "spheres") not in SELF_COLLISION_SELECTIONS:
             raise ValueError(f"self_collision selection must be one of {SELF_COLLISION_SELECTIONS}")
         if data.get("self_collision", {}).get("zero_pose_clearance") and \
-                data["self_collision"].get("selection", "spheres") != "links":
-            raise ValueError("self_collision zero_pose_clearance needs selection 'links'")
+                data["self_collision"].get("selection", "spheres") not in ("links", "capsules"):
+            raise ValueError("self_collision zero_pose_clearance needs selection 'links' or 'capsules'")
+        if data.get("self_collision", {}).get("selection") == "capsules" and \
+                not isinstance(data["self_collision"].get("capsules"), str):
+            raise ValueError("self_collision selection 'capsules' needs a 'capsules' source")
         if float(data.get("contact_lock", {}).get("no_slip_sigma", 0.01)) <= 0:
             raise ValueError("contact_lock no_slip_sigma must be > 0")
         if int(data.get("solver", {}).get("steps_per_frame", 1)) < 1:
@@ -348,18 +401,24 @@ class LocomotionConfig:
                                              penalty=None if sc.get("penalty") is None else float(sc["penalty"]),
                                              pairs_per_link=int(sc.get("pairs_per_link", 1)),
                                              multi_links=None if sc.get("multi_links") is None
-                                             else int(sc["multi_links"])),
+                                             else int(sc["multi_links"]), capsules=sc.get("capsules")),
             sigma_rot=float(sm.get("sigma_rot", 0.0)), sigma_pos=float(sm.get("sigma_pos", 0.0)),
             solver=SolverSpec(solver_tol=float(so.get("solver_tol", 1e-5)),
                               converge_max_iters=int(so.get("converge_max_iters", 300)),
                               converge_tol=float(so.get("converge_tol", 1e-3)), bucket=int(so.get("bucket", 1024)),
-                              steps_per_frame=int(so.get("steps_per_frame", 1))),
+                              steps_per_frame=int(so.get("steps_per_frame", 1)),
+                              root_smooth_weight=float(so.get("root_smooth_weight", 0.0)),
+                              sca_smooth_weight=float(so.get("sca_smooth_weight", 0.0)),
+                              sca_smooth_near=float(so.get("sca_smooth_near", 0.01)),
+                              sca_smooth_decay=float(so.get("sca_smooth_decay", 0.85))),
             contact_lock=ContactLockSpec(
                 enabled=bool(cl.get("enabled", False)), ankles=tuple(cl.get("ankles", ("left_ankle", "right_ankle"))),
                 toes=tuple(cl.get("toes", ("left_foot", "right_foot"))),
                 height_margin=float(cl.get("height_margin", 0.03)), speed_thresh=float(cl.get("speed_thresh", 0.3)),
                 floor_percentile=float(cl.get("floor_percentile", 5.0)), min_frames=int(cl.get("min_frames", 3)),
-                blend_frames=int(cl.get("blend_frames", 3)),
+                blend_frames=int(cl.get("blend_frames", 3)), ramp_in_frames=int(cl.get("ramp_in_frames", 0)),
+                target_lock_frames=int(cl.get("target_lock_frames", 0)),
+                target_lock_settle=int(cl.get("target_lock_settle", 3)),
                 no_slip_weight=float(cl.get("no_slip_weight", 0.0)),
                 no_slip_sigma=float(cl.get("no_slip_sigma", 0.01)),
                 no_slip_points=int(cl.get("no_slip_points", 0)),

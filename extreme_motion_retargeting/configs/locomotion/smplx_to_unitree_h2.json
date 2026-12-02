@@ -206,7 +206,8 @@
       "margin": 0.001,
       "max_rows": null,
       "link_points": true,
-      "note": "margin 1 mm; max_rows null: every collision sphere is a CBF row; link_points: the foot meshes are kept above the floor by their floor points (hull vertices that bound the foot from below in every orientation, listed in the fitted YAML), not by their spheres, which reach below the sole and would hold it above the floor"
+      "body_points": {"source": "config:robots/collision/unitree_h2_floor_points.yml", "rows_per_link": 4},
+      "note": "margin 1 mm; max_rows null: every collision sphere is a CBF row; body_points: every link other than the feet is kept above the floor by the 4 lowest of its floor points per step (support points of its render geometry, scripts/setup/fit_floor_points.py), not by its spheres, which miss what only the visual meshes have (e.g. the knee shells); link_points: the foot meshes are kept above the floor by their floor points (hull vertices that bound the foot from below in every orientation, listed in the fitted YAML), not by their spheres, which reach below the sole and would hold it above the floor"
     }
   },
   "gain": 30.0,
@@ -221,8 +222,11 @@
       "left_elbow_joint": [-0.986, 1.7],
       "right_shoulder_pitch_joint": [-2.618, 1.149],
       "right_shoulder_yaw_joint": [-2.0, 1.4],
-      "right_elbow_joint": [-0.986, 1.7]
-    }
+      "right_elbow_joint": [-0.986, 1.7],
+      "head_pitch_joint": [0.0, 0.0],
+      "head_yaw_joint": [0.0, 0.0]
+    },
+    "head_note": "the head joints are held at 0 (limits [0, 0]): no human joint drives them, so without a lock the self-collision and floor constraints turned the head (up to 100 deg yaw on 35-46 % of LAFAN1 frames) instead of moving the arm; locked, the arm resolves hand-head contacts and the full-set metrics are unchanged"
   },
   "damping": {
     "default": 10.0,
@@ -274,14 +278,15 @@
     "note": "H2 adds hip damping: with the knee flexed and the hip rolled out by about 50 deg (lying, kneeling, kicking) its hip pitch / roll / yaw pass close to a singular configuration, where the IK could otherwise switch hip branches in one frame"
   },
   "self_collision": {
-    "max_rows": 64,
+    "max_rows": 32,
     "gain": 30.0,
-    "margin": 0.006,
-    "selection": "links",
-    "pairs_per_link": 4,
-    "multi_links": 4,
-    "note": "the 64 closest link pairs, each with its closest sphere pair (tasks/locomotion/constraints.py); the 4 closest of them also keep their next 3 closest sphere pairs (pairs_per_link / multi_links), so that a link of many spheres (a hand) stays held apart when its closest sphere pair changes between steps; margin 6 mm: the fitted H2 thigh spheres leave part of the hip_yaw_link mesh uncovered, where the wrists pass"
+    "margin": 0.002,
+    "selection": "capsules",
+    "capsules": "config:robots/collision/unitree_h2_capsules.yml",
+    "zero_pose_clearance": true,
+    "note": "capsule CBF (tasks/locomotion/constraints.py, scripts/setup/fit_collision_capsules.py): one capsule per link, two on the hands and feet, every radius 5 mm smaller than the geometry's bounding capsule (like the sphere sets' under-coverage: capsules that contain the geometry stop a fast hand early, which shows as jerk); exclude_pairs in the YAML; the 32 closest capsule pairs per step (closed-form segment distance); margin 2 mm (sphere-pair rows on the fitted spheres need 6 mm, where the thigh spheres leave the hip_yaw mesh uncovered). In the paper's ablation the capsules keep the self-penetration under 1 cm like sphere-pair rows on the fitted spheres (selection \"links\"), at 2.5-2.7x their speed"
   },
+
   "rest_calibration": {
     "enabled": true,
     "bones": {"left_shoulder": ["left_elbow", [1, 0, 0]], "right_shoulder": ["right_elbow", [-1, 0, 0]]},
@@ -292,9 +297,12 @@
     "blend_deg": 35.0,
     "note": "upper-arm and forearm targets from the bones and the elbow plane (tasks/locomotion/arms.py) instead of the human joint rotations, whose split of the arm twist between shoulder and elbow the robot arm cannot follow"
   },
-  "contact_lock": {"enabled": true, "no_slip_weight": 600, "no_slip_points": 32, "speed_thresh": 0.45,
-                   "blend_frames": 2, "height_margin": 0.05, "plant_weight": 100, "plant_gain": 10, "plant_sigma": 0.03,
-                   "note": "no-slip stance task: while a human foot is in contact, the horizontal velocity of the robot foot's bearing area (32 floor points per foot) is held at zero (no_slip_weight; 0 turns the task off) and its bearing points are drawn to the floor (plant_*); contact: ankle or toe within 5 cm of the clip's floor level and slower than 0.45 m/s, full weight to the end of each contact, ramped down over 2 frames after it"},
+  "contact_lock": {"enabled": true, "target_lock_frames": 8, "target_lock_settle": 5, "no_slip_weight": 200,
+                   "no_slip_points": 32, "speed_thresh": 0.45, "ramp_in_frames": 4,
+                   "blend_frames": 4, "height_margin": 0.05, "plant_weight": 100, "plant_gain": 10, "plant_sigma": 0.03,
+                   "note": "stance target lock: in each contact of a human foot (ankle or toe within 5 cm of the clip's floor level and slower than 0.45 m/s) the ankle position target holds the contact's mean horizontal position; the anchor's offset from the human ankle is faded in over the 8 frames before the contact and out over the 8 after it, and over the first / last 5 contact frames the target still follows the ankle, fading out / in, so it comes to rest and leaves with continuous velocity (no per-step snap); target_lock_frames 0 turns it off. In contact the no-slip stance task holds the horizontal velocity of the robot foot's bearing area (32 floor points per foot) near zero at a moderate weight (no_slip_weight 200: it reduces foot sliding without making the root less smooth; higher weights bring back a per-step leg snap 4 frames after lift-off, where its weight finishes ramping down), and the foot's bearing points are drawn to the floor (plant_*, which keeps the feet from hovering in contact); both weights ramp up over 4 frames at touch-down and down over 4 after lift-off"},
   "smoothing": {"sigma_rot": 0.05, "sigma_pos": 0.0},
-  "solver": {"solver_tol": 1e-05, "converge_max_iters": 300, "converge_tol": 0.001, "bucket": 1024, "steps_per_frame": 2, "note": "two differential-IK steps per frame reduce the one-step linearization error of the floor and self-collision CBFs; every collision sphere and floor point is a floor row (max_rows null)"}
+  "solver": {"solver_tol": 1e-05, "converge_max_iters": 300, "converge_tol": 0.001, "bucket": 1024, "steps_per_frame": 2,
+             "root_smooth_weight": 30000, "sca_smooth_weight": 1000, "sca_smooth_decay": 0.85,
+             "note": "two differential-IK steps per frame reduce the one-step linearization error of the floor and self-collision CBFs; every collision sphere and floor point is a floor row (max_rows null). root_smooth_*: the root's linear velocity is drawn to the root target's own velocity (weight 3e4), which removes the root jitter without amplifying the sway; sca_smooth_*: joint acceleration smoothing (weight 1e3) only on the joints of a self-collision pair within 1 cm, decaying by 0.85 per frame after it; a weight of 0 turns either smoothing off"}
 }

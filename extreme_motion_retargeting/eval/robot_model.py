@@ -4,7 +4,7 @@ The evaluation scores every retargeted trajectory on one MuJoCo model per robot,
 robot config's ``evaluation.model`` (relative to the assets root):
 
 * an MJCF is used as is (Unitree G1: ``g1_29dof_rev_1_0.xml`` of unitree_ros, identical to the one
-  frax ships and to the benchmark's canonical model apart from its mesh directory);
+  frax ships apart from its mesh directory);
 * a URDF is compiled by MuJoCo (fixed links fused into their parent, mesh collision geoms become
   their convex hulls) and gets a free joint on the root link (Unitree H2: ``H2.urdf``; the loop
   MJCF ``H2_loop.xml`` adds closed-chain ankle / knee / waist linkages that ``mj_kinematics``
@@ -16,7 +16,7 @@ serves the renderer (:mod:`extreme_motion_retargeting.vis.robot`).
 
 Evaluation geometry (``evaluation.geometry`` of the robot config, :data:`GEOMETRY_MODES`):
 
-* ``"collision"``: the collision geoms only, the definition of the humanoid benchmark;
+* ``"collision"``: the collision geoms only (the collision-geometry protocol, "the benchmark" below);
 * ``"visual_supplement"``: the collision geoms plus the visual meshes of the links whose collision
   geometry is missing (H2: hip pitch, ankle roll, waist, head pitch and wrist roll / pitch links;
   G1: the waist links) or only spheres (G1's feet, 4 sole spheres of 5 mm; H2's hip roll links).
@@ -30,9 +30,10 @@ foot's visual meshes when its collision geometry is only spheres (G1: the foot m
 :class:`MjRobotModel` provides batch forward kinematics (keypoints, pelvis rotations), the lowest
 sole points, floor penetration of the other geoms and self-penetration with the benchmark's filter
 (MuJoCo's parent-child exclusion, body pairs at most ``tree_distance`` joints apart, pairs in
-contact at the zero pose), each on the evaluation geometry and, for comparison with the benchmark,
-on the collision geoms alone with the benchmark's sole points (``bench_*`` fields of
-:class:`RobotTrajectory`). :func:`collision_parts` exports each link's evaluation geometry in its
+contact at the zero pose), each on the evaluation geometry and again on the collision geoms alone
+with their own sole points (``bench_*`` fields of :class:`RobotTrajectory`). "The benchmark" in this
+module is this collision-geometry protocol of EMR's locomotion evaluation
+(``docs/benchmarks/locomotion.md``). :func:`collision_parts` exports each link's evaluation geometry in its
 link frame for :mod:`extreme_motion_retargeting.geometry.sphere_fit`.
 """
 

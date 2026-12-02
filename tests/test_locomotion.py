@@ -28,6 +28,13 @@ needs_g1 = pytest.mark.skipif(not G1_URDF.is_file(), reason="G1 assets not fetch
 CONFIG = params.task_config_path("locomotion", "smplx", "unitree_g1")
 
 
+def _without_body_points(path) -> LocomotionConfig:
+    """A registered config with the other links' floor points off (their spheres are floor rows again)."""
+    data = json.loads(path.read_text())
+    data["floor"]["constraint"].pop("body_points")
+    return LocomotionConfig.from_dict(data)
+
+
 def _angle(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.degrees(np.linalg.norm(Rotation.from_matrix(a.T @ b).as_rotvec())))
 
@@ -38,9 +45,11 @@ def test_registered_config_parses():
     assert len(cfg.frames) == 14 and cfg.frames[cfg.root_frame].robot == "pelvis"
     feet = [f for f in cfg.frames if f.position == "leg"]
     assert [(f.human, f.rot_joint) for f in feet] == [("left_ankle", "left_foot"), ("right_ankle", "right_foot")]
-    assert cfg.floor.constraint and cfg.floor.link_points
-    assert cfg.gain == 30.0 and cfg.self_collision.max_rows == 64 and cfg.sigma_rot == 0.05
-    assert cfg.self_collision.selection == "links" and cfg.solver.steps_per_frame == 2
+    assert cfg.floor.constraint and cfg.floor.link_points and cfg.floor.body_rows_per_link == 4
+    assert cfg.floor.body_points == "config:robots/collision/unitree_g1_floor_points.yml"
+    assert cfg.gain == 30.0 and cfg.self_collision.max_rows == 32 and cfg.sigma_rot == 0.05
+    assert cfg.self_collision.selection == "capsules" and cfg.solver.steps_per_frame == 2
+    assert cfg.self_collision.capsules == "config:robots/collision/unitree_g1_capsules.yml"
     assert cfg.floor.margin == 0.001 and cfg.floor.max_rows is None
     assert cfg.damping_groups["shoulder"][1] == 1000.0 and len(cfg.damping_groups["wrist"][0]) == 6
     assert cfg.joint_limit_overrides["left_elbow_joint"] == (-1.047, 1.7)
@@ -164,7 +173,7 @@ def synthetic_motion(t: int = 40, speed: float = 0.01, swing: float = 0.3) -> Hu
 def engine(g1):
     from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
 
-    return LocomotionRetargeter(g1, CONFIG)
+    return LocomotionRetargeter(g1, CONFIG, self_collision=False)
 
 
 @needs_g1
@@ -219,17 +228,40 @@ def test_self_collision_and_floor_switches(g1):
 
     eng = LocomotionRetargeter(g1, CONFIG, self_collision=True)
     names = [type(c).__name__ for c in eng.solver.constraints]
-    assert names == ["JointLimits", "FloorConstraint", "PointFloorConstraint", "LinkPairSelfCollision"]
+    # every G1 link with spheres has floor points (the feet's and body_points), so no sphere floor rows
+    assert names == ["JointLimits", "PointFloorConstraint", "LinkPointFloorConstraint", "CapsuleSelfCollision"]
     q = eng.retarget(synthetic_motion(20), bucket=32).q
     assert np.isfinite(q).all()
     checks = eng.sanity(q)
     # The CBF keeps the pairs apart up to its one-step linearization error (the evaluation's 1 mm
     # tolerance); with the heavier shoulder damping one fast synthetic frame overshoots by 0.5 mm.
     assert checks["self_collision_min_dist"] > -1e-3
-    no_floor = LocomotionRetargeter(load_humanoid("unitree_g1", spheres="none"), CONFIG, floor=False)
+    no_floor = LocomotionRetargeter(load_humanoid("unitree_g1", spheres="none"), CONFIG, floor=False,
+                                    self_collision=False)
     assert [type(c).__name__ for c in no_floor.solver.constraints] == ["JointLimits"]
     with pytest.raises(ValueError):
-        LocomotionRetargeter(load_humanoid("unitree_g1", spheres="none"), CONFIG)
+        LocomotionRetargeter(load_humanoid("unitree_g1", spheres="none"), CONFIG, self_collision=False)
+    with pytest.raises(ValueError, match="self-collision"):  # on by default, and it needs the sphere set's pairs
+        LocomotionRetargeter(load_humanoid("unitree_g1", spheres="none"), CONFIG, floor=False)
+
+
+def test_self_collision_is_the_default(g1):
+    """Self-collision avoidance is on by default: in the engine and in the command line, where
+    --no-self-collision turns it off and --self-collision is still accepted."""
+    import importlib.util
+
+    from extreme_motion_retargeting import paths
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    eng = LocomotionRetargeter(g1, CONFIG)
+    assert eng.self_collision and "CapsuleSelfCollision" in [type(c).__name__ for c in eng.solver.constraints]
+    spec = importlib.util.spec_from_file_location("emr_scripts_retarget_locomotion",
+                                                  paths.REPO_ROOT / "scripts" / "retarget" / "locomotion.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert script.parse_args([]).self_collision is True
+    assert script.parse_args(["--self-collision"]).self_collision is True
+    assert script.parse_args(["--no-self-collision"]).self_collision is False
 
 
 def test_result_roundtrip_and_relative_meta(tmp_path):
@@ -269,6 +301,9 @@ def test_h2_config_parses():
     assert feet["left_ankle_roll_link"].position == "leg" and feet["left_ankle_roll_link"].rot_weight == 0
     assert feet["left_ankle_pitch_link"].rot_joint == "left_foot" and feet["left_ankle_pitch_link"].pos_weight == 0
     assert cfg.joint_limit_overrides["left_elbow_joint"] == (-0.986, 1.7)
+    # the untracked head joints are held at 0 (SOMA inherits the lock)
+    for c in (cfg, load_locomotion_config("soma", "unitree_h2")):
+        assert c.joint_limit_overrides["head_pitch_joint"] == c.joint_limit_overrides["head_yaw_joint"] == (0.0, 0.0)
 
 
 @needs_h2
@@ -302,7 +337,7 @@ def test_h2_t_pose_targets_match_the_robot_t_pose(h2):
 def test_h2_engine_runs_on_a_synthetic_clip(h2):
     from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
 
-    eng = LocomotionRetargeter(h2, H2_CONFIG)
+    eng = LocomotionRetargeter(h2, H2_CONFIG, self_collision=False)
     m = synthetic_motion()
     res = eng.retarget(m, bucket=64)
     assert res.q.shape == (m.num_frames, 38) and np.isfinite(res.q).all()
@@ -317,7 +352,7 @@ def test_h2_engine_runs_on_a_synthetic_clip(h2):
 def test_new_config_fields_validate():
     data = json.loads(CONFIG.read_text())
     cfg = LocomotionConfig.from_dict(data)
-    assert cfg.self_collision.selection in ("spheres", "links") and cfg.solver.steps_per_frame >= 1
+    assert cfg.self_collision.selection in ("spheres", "links", "capsules") and cfg.solver.steps_per_frame >= 1
     for change in (lambda d: d["self_collision"].update(selection="pairs"),
                    lambda d: d.setdefault("solver", {}).update(steps_per_frame=0)):
         bad = json.loads(CONFIG.read_text())
@@ -376,7 +411,9 @@ def test_zero_pose_clearance_adds_pairs_with_per_sphere_pair_margins():
 
     data = json.loads(CONFIG.read_text())
     extra = [["torso_link", "left_shoulder_yaw_link"], ["torso_link", "right_shoulder_yaw_link"]]
-    data["self_collision"].update(extra_pairs=extra, zero_pose_clearance=True)
+    # the sphere link-pair selection (the default is capsules, tests/test_locomotion_contact.py)
+    data["self_collision"].update(selection="links", extra_pairs=extra, zero_pose_clearance=True)
+    data["self_collision"].pop("capsules", None)
     cfg = LocomotionConfig.from_dict(data)
     assert cfg.self_collision.extra_pairs == tuple(tuple(p) for p in extra)
     eng = LocomotionRetargeter("unitree_g1", cfg, self_collision=True)
@@ -385,7 +422,7 @@ def test_zero_pose_clearance_adds_pairs_with_per_sphere_pair_margins():
     con = eng.solver.constraints[-1]
     assert con.num_link_pairs == len(eng.model.config.pairs_for(None)) + 2
     # the registered config uses them; a built model without them is rebuilt with them
-    rebuilt = LocomotionRetargeter(load_humanoid("unitree_g1"), CONFIG, self_collision=True)
+    rebuilt = LocomotionRetargeter(load_humanoid("unitree_g1"), cfg, self_collision=True)
     assert len(np.asarray(rebuilt.model.robot.sc_pairs)) == len(np.asarray(robot.sc_pairs))
     d0 = np.asarray(robot.self_collision_distances(jnp.asarray(robot.default_configuration)))
     assert len(d0) > len(np.asarray(base.sc_pairs)) and (d0 < 0).any()  # the added pairs overlap at zero pose
@@ -395,7 +432,7 @@ def test_zero_pose_clearance_adds_pairs_with_per_sphere_pair_margins():
     assert np.asarray(rhs).min() >= -1e-12
     assert eng.sanity(np.asarray(robot.default_configuration)[None])["frames_self_collision"] == 0.0
     # without avoidance the pairs are not added
-    assert len(np.asarray(LocomotionRetargeter("unitree_g1", cfg).model.robot.sc_pairs)) == len(
+    assert len(np.asarray(LocomotionRetargeter("unitree_g1", cfg, self_collision=False).model.robot.sc_pairs)) == len(
         np.asarray(base.sc_pairs))
     bad = json.loads(CONFIG.read_text())
     bad["self_collision"].update(selection="spheres", zero_pose_clearance=True)
@@ -409,8 +446,10 @@ def test_contact_labels_config_and_weights():
     assert contact_intervals(np.array([0, 1, 1, 0, 1, 1, 1, 1, 0], bool), min_frames=3) == [(4, 8)]
     assert contact_intervals(np.ones(4, bool)) == [(0, 4)]
     data = json.loads(CONFIG.read_text())
-    cl = LocomotionConfig.from_dict(data).contact_lock  # the registered G1 config
-    assert cl.enabled and cl.no_slip_weight == 600 and cl.speed_thresh == 0.45
+    cl = LocomotionConfig.from_dict(data).contact_lock  # the registered G1 config: the stance target lock, no-slip at 200
+    assert cl.enabled and cl.speed_thresh == 0.45 and cl.no_slip_weight == 200
+    assert cl.target_lock_frames == 8 and cl.target_lock_settle == 5
+    assert cl.plant_weight == 100 and cl.ramp_in_frames == 4 and cl.blend_frames == 4  # plant rows, ramped
     data["contact_lock"] = {"enabled": True, "blend_frames": 5}
     cl = LocomotionConfig.from_dict(data).contact_lock
     assert cl.enabled and cl.blend_frames == 5 and cl.ankles == ("left_ankle", "right_ankle")
@@ -457,7 +496,7 @@ def test_no_slip_holds_the_feet_in_contact(g1):
 
     data = json.loads(CONFIG.read_text())
     data["contact_lock"] = {"enabled": True, "no_slip_weight": 300, "no_slip_points": 16}
-    eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data))
+    eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
     assert [type(t).__name__ for t in eng.solver.tasks] == ["FrameTask", "NoSlipTask"]
     assert eng.solver.tasks[1].num_rows == 2 * 2
     m = synthetic_motion(40, speed=0.005)
@@ -477,13 +516,15 @@ def test_no_slip_holds_the_feet_in_contact(g1):
 
     assert foot_speed(q_on) < 0.6 * foot_speed(q_off)
     del data["contact_lock"]
-    plain = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data))
+    plain = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
     assert "contact" not in plain.frames_from_poses(poses, m.fps, params)
     assert len(plain.solver.tasks) == 1
+    data["contact_lock"] = {"enabled": True, "no_slip_weight": 600}  # the no-slip task alone, no target lock
     with pytest.warns(UserWarning, match="no floor points"):  # the collision-geom sphere set: task left out
         from extreme_motion_retargeting.robots.humanoid import load_humanoid
 
-        old = LocomotionRetargeter(load_humanoid("unitree_g1", spheres="fitted_collision_geoms"), CONFIG)
+        old = LocomotionRetargeter(load_humanoid("unitree_g1", spheres="fitted_collision_geoms"),
+                                   LocomotionConfig.from_dict(data), self_collision=False)
     assert len(old.solver.tasks) == 1 and "contact" not in old.frames_from_poses(poses, m.fps, params)
 
 
@@ -497,7 +538,7 @@ def test_foot_plant_draws_contact_feet_to_the_floor(g1):
     def run(plant: float) -> np.ndarray:
         data = json.loads(CONFIG.read_text())
         data["contact_lock"] = {"enabled": True, "no_slip_weight": 300, "no_slip_points": 16, "plant_weight": plant}
-        eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data))
+        eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
         assert eng.solver.tasks[1].num_rows == 2 * 2 + (2 * 16 if plant else 0)
         m = synthetic_motion(30, speed=0.0)
         params = eng.clip_params(m)
@@ -515,12 +556,15 @@ def test_foot_plant_draws_contact_feet_to_the_floor(g1):
 def test_two_steps_per_frame_runs(g1):
     from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
 
+    reg = LocomotionRetargeter(g1, CONFIG, self_collision=False)  # the registered config: two steps per frame, with
+    assert type(reg.retargeter).__name__ == "AccelSmoothRetargeter" and reg.retargeter.steps == 2  # root smoothing
     data = json.loads(CONFIG.read_text())
-    data.setdefault("solver", {})["steps_per_frame"] = 1
-    one = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data))
-    assert type(one.retargeter).__name__ == "Retargeter"
-    eng = LocomotionRetargeter(g1, CONFIG)  # the registered config takes two steps per frame
+    data["solver"] = {**data["solver"], "root_smooth_weight": 0, "sca_smooth_weight": 0}  # plain differential IK
+    eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
     assert type(eng.retargeter).__name__ == "MultiStepRetargeter" and eng.retargeter.steps == 2
+    data["solver"]["steps_per_frame"] = 1
+    one = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
+    assert type(one.retargeter).__name__ == "Retargeter"
     q2 = eng.retarget(synthetic_motion(20), bucket=32).q
     q1 = one.retarget(synthetic_motion(20), bucket=32).q
     assert np.isfinite(q2).all() and not np.array_equal(q1, q2)
@@ -542,7 +586,8 @@ def test_h2_mesh_feet_use_floor_points_instead_of_their_spheres(h2):
         tf = tfs[h2.link_joint_index(link)]
         z = (pts[link] @ tf[:3, :3].T + tf[:3, 3])[:, 2]
         assert 0.0012 - 1e-5 < z.min() < 0.0012 + 0.0009 + 1e-5
-    eng = LocomotionRetargeter(h2, H2_CONFIG)
+    # the other links' floor rows: their spheres
+    eng = LocomotionRetargeter(h2, _without_body_points(H2_CONFIG), self_collision=False)
     assert eng.floor_point_links == feet
     owners = h2.sphere_links()
     foot_joints = [h2.link_joint_index(k) for k in feet]
@@ -552,7 +597,8 @@ def test_h2_mesh_feet_use_floor_points_instead_of_their_spheres(h2):
     assert "PointFloorConstraint" in names
     data = json.loads(H2_CONFIG.read_text())
     data["floor"]["constraint"]["link_points"] = False
-    off = LocomotionRetargeter(h2, LocomotionConfig.from_dict(data))
+    data["floor"]["constraint"].pop("body_points")
+    off = LocomotionRetargeter(h2, LocomotionConfig.from_dict(data), self_collision=False)
     assert off.floor_point_links == () and off.floor_sphere_idxs is None
     old = load_humanoid("unitree_h2", spheres="fitted_collision_geoms").floor_points()  # the collision-geom set: same points
     assert set(old) == set(pts) and all(np.array_equal(old[k], pts[k]) for k in pts)
@@ -575,14 +621,14 @@ def test_g1_feet_use_floor_points_of_the_visual_foot_mesh(g1):
         p = pts[link]
         assert p[:, 0].min() < -0.06 and p[:, 0].max() > 0.14
         assert -0.035409 - 2e-6 < p[:, 2].min() < -0.035409 + 0.0011
-    eng = LocomotionRetargeter(g1, CONFIG)
+    eng = LocomotionRetargeter(g1, _without_body_points(CONFIG), self_collision=False)
     assert eng.floor_point_links == feet
     owners = g1.sphere_links()
     foot_joints = [g1.link_joint_index(k) for k in feet]
     assert not np.isin(owners[eng.floor_sphere_idxs], foot_joints).any()
     old = load_humanoid("unitree_g1", spheres="fitted_collision_geoms")
     assert old.floor_points() == {}
-    old_eng = LocomotionRetargeter(old, CONFIG)
+    old_eng = LocomotionRetargeter(old, _without_body_points(CONFIG), self_collision=False)
     assert old_eng.floor_point_links == () and old_eng.floor_sphere_idxs is None
     sole = np.isin(old.sphere_links(), foot_joints)  # every sphere is a floor row, the feet's are the sole spheres
     assert sole.sum() == 8 and np.allclose(np.asarray(old.robot.flat_collision_radii)[sole], 0.005)
@@ -630,7 +676,7 @@ def test_no_slip_holds_the_weighted_mean_of_each_foot(g1):
     from extreme_motion_retargeting.tasks.locomotion.constraints import NoSlipTask, point_jacobians
     from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
 
-    eng = LocomotionRetargeter(g1, CONFIG)
+    eng = LocomotionRetargeter(g1, CONFIG, self_collision=False)
     robot = eng.model.robot
     joint = np.full(4, eng.model.link_joint_index("left_ankle_roll_link"))
     pts = np.array([[0.05, 0.02, -0.03], [-0.05, 0.02, -0.03], [0.05, -0.02, -0.03], [-0.05, -0.02, -0.03]])
@@ -643,3 +689,40 @@ def test_no_slip_holds_the_weighted_mean_of_each_foot(g1):
     r = jnp.einsum("kab,kb->ka", tfs[joint][:, :3, :3], pts)
     per_point = np.asarray(point_jacobians(jv[joint], jw[joint], r))[:, :2]
     np.testing.assert_allclose(np.asarray(jac), per_point.mean(axis=0), atol=1e-9)
+
+
+def test_stance_target_lock_holds_the_ankle_target():
+    """contact_lock.target_lock_*: over a contact the ankle target holds the contact's mean position; around it only
+    the small stance drift is blended in and out, so the target never runs ahead of a fast swing and has no jump."""
+    import types
+
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    eng = LocomotionRetargeter.__new__(LocomotionRetargeter)
+    cl = types.SimpleNamespace(target_lock_frames=6, target_lock_settle=3, ankles=("A",), min_frames=3)
+    eng.config, eng.pose_joints = types.SimpleNamespace(contact_lock=cl), ("A", "B")
+    t = np.arange(60)
+    x = np.where(t < 20, 0.05 * t, np.where(t < 40, 1.0 + 0.003 * (t - 20), 1.06 + 0.05 * (t - 40)))  # swing, drift, swing
+    poses = np.zeros((60, 2, 7))
+    poses[:, 0, 0] = x
+    poses[:, 1, 0] = x  # another joint: left as it is
+    contact = np.zeros((60, 1), bool)
+    contact[20:40] = True
+    out = eng.lock_stance_targets(poses, contact)
+    xs = out[:, 0, 0]
+    anchor = x[20:40].mean()
+    np.testing.assert_allclose(xs[23:37], anchor)  # held between the settle frames
+    np.testing.assert_array_equal(out[:, 1], poses[:, 1])
+    np.testing.assert_array_equal(xs[:14], x[:14])  # untouched outside the blends
+    assert np.abs(xs - x).max() <= np.abs(x[20:40] - anchor).max() + 1e-12  # only the stance drift is added
+    assert np.abs(np.diff(xs)).max() <= 1.25 * np.abs(np.diff(x)).max()  # no jump: steps stay near the human's
+
+
+def test_registered_config_builds_without_self_collision():
+    """SCA-local smoothing (solver.sca_smooth_*) needs the capsule self-collision pairs: with self-collision off it
+    is left out instead of failing."""
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    eng = LocomotionRetargeter("unitree_g1", CONFIG, self_collision=False)
+    assert eng.config.solver.sca_smooth_weight > 0 and eng.sc_caps is None
+    assert type(eng.retargeter).__name__ == "AccelSmoothRetargeter" and eng.retargeter.sca is None

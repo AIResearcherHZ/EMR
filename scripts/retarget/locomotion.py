@@ -14,8 +14,9 @@ Each clip is run through the body model's forward kinematics (hand joints kept),
 to the robot and retargeted by :class:`extreme_motion_retargeting.tasks.locomotion.LocomotionRetargeter`
 with the registered config of ``<body model> -> <robot>`` (or ``--config``). ``--devices N`` batches the
 clips over N CPU devices with frax's ``OfflineRetargeter`` (more cores, more frames per second); with
-one device the clips are solved one after the other. ``--self-collision`` adds self-collision
-avoidance; ``--spheres`` picks another collision sphere set of the robot config (e.g.
+one device the clips are solved one after the other. Self-collision avoidance is on by default
+(``--no-self-collision`` turns it off; ``--self-collision`` is accepted and changes nothing);
+``--spheres`` picks another collision sphere set of the robot config (e.g.
 ``fitted_collision_geoms``: the 4 MJCF sole spheres per G1 foot instead of the foot support points).
 
 Writes ``<out-dir>/<clip>.npz`` (:class:`~extreme_motion_retargeting.tasks.locomotion.LocomotionResult`:
@@ -27,7 +28,7 @@ Examples::
 
     uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion lafan1_smplx --devices 4
     uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion lafan1_smplx/walk1_subject1.npz \\
-        --self-collision --out-dir locomotion/g1_sca
+        --no-self-collision --out-dir locomotion/g1_no_sca
     uv run python scripts/retarget/locomotion.py --robot unitree_g1 --grab s1/apple_lift s1/airplane_fly_1
     uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion 100style_soma_bench800
 """
@@ -47,11 +48,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--robot", default="unitree_g1", help="registered humanoid (params.ROBOTS)")
     ap.add_argument("--motion", nargs="*", default=[], help="SMPL-X or SOMA-X .npz files or directories")
     ap.add_argument("--grab", nargs="*", default=[], help="GRAB sequences, e.g. s1/apple_lift")
-    ap.add_argument("--grab-root", default=None, help="GRAB root (default $EMR_GRAB_DIR or <data>/grab)")
+    ap.add_argument("--grab-root", default=None, help="GRAB root (default $EMR_GRAB_DIR or <data>/raw_datasets/dexterous/grab)")
     ap.add_argument("--grab-fps", type=float, default=30.0, help="GRAB frame rate after subsampling 120 fps")
     ap.add_argument("--config", default=None, help="locomotion IK config (default: registry <body model of the clips> -> robot)")
     ap.add_argument("--out-dir", default=None, help="output directory (default <outputs>/smplx_to_robot/<robot>)")
-    ap.add_argument("--self-collision", action="store_true", help="self-collision avoidance (slower)")
+    ap.add_argument("--self-collision", action=argparse.BooleanOptionalAction, default=True,
+                    help="self-collision avoidance (default on; --no-self-collision: off, about 25-40 %% more frames per second, most on one thread)")
     ap.add_argument("--no-floor", action="store_true", help="drop the floor constraint")
     ap.add_argument("--spheres", default=None, help="collision sphere set of the robot config")
     ap.add_argument("--devices", type=int, default=1, help="CPU devices to batch clips over")
