@@ -68,7 +68,8 @@ subset of ARCTIC two-hand, and the two OakInk2 sets partition one 40-primitive s
 Tuning: EMR's solver settings were chosen on 16 GRAB s1 clips outside the GRAB 100 manifest (that
 list is not in the repository); the thumb maps (`configs/dexterous/thumb_maps/`) were fitted on
 20 other GRAB s1 clips outside the manifest. `grab_dev22.json` is a 22-clip subset of the GRAB 100
-manifest for quick comparisons (`compare_dexterous_runs.py --subset`).
+manifest for quick comparisons (`compare_dexterous_runs.py --subset`); the settings were not tuned
+on it.
 
 ## Running EMR
 
@@ -80,15 +81,34 @@ EMR has two main modes, named by how the human hand enters the optimisation:
   mesh solution is its start and prior; open thin-walled objects count as solid inside, anchors
   deeper than 1 mm inside the object are moved out to that depth, and a surface polish against the
   object's signed-distance grid ends the solve (skipped on frames where the hand is more than 10 mm
-  from the object). On ARCTIC's articulated objects only the keypoint prior applies.
+  from the object). Near contact the wrist is smoothed in the object's frame. There the object's
+  tracked pose is denoised, except on the frames where the hand moves with the object, such as
+  shaking a bottle: those keep the tracked pose, so the hand does not slide off the object. On
+  ARCTIC's articulated objects the same steps run on the object's rigid bodies: anchors are moved
+  out to 1 mm in the union of the bodies, and the polish works against each body's distance grid
+  (its corrections smoothed by the same information-weighted rule, with a stronger wrist prior);
+  only the object-frame wrist filter is skipped there (the wrist is filtered in the world frame).
 - **Keypoints + Object mesh** (`--methods interaction_mesh`): TopoRetarget's interaction-mesh
   method on EMR's solver: the 21 hand keypoints, the object mesh, its convex parts and poses; no
   anchors and no hand mesh.
 
 An ablation, **Hand mesh only** (`--methods contact_frax`, the fast preset; the default without
 `--object-parts`), sees only the anchors and a pseudo-object built from them; it was not tuned.
-`--methods contact_surface_strict` is a stricter variant of the surface preset (anchors on the
-surface instead of a 0.5-1 mm band, polish to 0 mm).
+`--methods contact_surface_strict` is a stricter variant of the surface preset: anchors are moved
+onto the surface (anchors inside the object out to it, anchors above it in by at most 1.5 mm)
+instead of only out of depths over 1 mm, and the polish goes to 0 mm. The wrist is filtered in the
+object's raw tracked pose on every frame (no denoising), and on ARCTIC's articulated objects the
+anchors are left as they are.
+
+Two hands: when both hands are retargeted (`--sides right left`, as in the GRAB two-hand and ARCTIC
+commands below, and on OakInk2's two-hand primitives), `contact_surface` runs the alternating
+two-hand solve by default. Each hand is first solved alone; then 2 rounds solve each hand again
+against the other hand's previous result, with a 2 mm hand-hand margin split between the two hands
+(`--pair-rounds`, `--pair-margin-mm`). The extra rounds re-solve only the frames where the hands are
+close and stop early once the hands are at least the margin apart on every frame. `--pair-rounds 0`
+turns it off. It does not run with `--fix-penetration` or `--anchor-source keypoints`, and it is not
+applied to `interaction_mesh` (or to other methods in the same run), which solve each hand on its
+own.
 
 ```bash
 GRAB_PARTS=<GRAB parts folder>; ARCTIC_PARTS=<ARCTIC parts folder>; OAK_PARTS=<OakInk2 parts folder>
@@ -113,6 +133,12 @@ and the App. G metrics) and a summary
 `<out-dir>/<dataset>_results<tag>.md/.json`; a clip is skipped when its stored settings match.
 `scripts/visualize/dexterous.py` (one hand) and `scripts/visualize/dexterous_bimanual.py` (both
 hands) render human against robot.
+
+`--fast-prep` (opt-in) reuses the per-object preparation (the object's shell and distance grids, the
+surface polish's warm-up) across the clips of one process. The results are identical; a clip whose
+object was already prepared starts sooner, at the cost of a little more memory per process. It pays
+off when a process solves many clips of the same objects, e.g. several worker processes that share
+one clip list (`--queue <folder>`) with the clips grouped by object (`--order object`).
 
 ## Scoring
 
@@ -161,9 +187,10 @@ Eq. 17, penetration Eq. 18) are in `extreme_motion_retargeting/eval/metrics.py` 
 
 Solve-only frames per second on one CPU thread (no start-up, compilation, loading, scene building,
 training or writing). Every method, EMR included, is timed under the same condition (exceptions are
-stated in [baselines.md](baselines.md#dexterous)): a 1/10 subset of each set's clips, one process at
-a time, on one performance core of an Intel Core Ultra 7 265K. A two-hand time step counts as one
-frame. The 1/10 clip lists are not in the repository.
+stated in [baselines.md](baselines.md#dexterous)): a 1/10 subset of each set's clips; each job runs
+single-threaded (OpenMP, MKL and OpenBLAS limited to one thread) and pinned to one performance core,
+with six jobs at a time on performance cores 2-7 of an otherwise idle Intel Core Ultra 7 265K. A
+two-hand time step counts as one frame. The 1/10 clip lists are not in the repository.
 
 ## Results
 

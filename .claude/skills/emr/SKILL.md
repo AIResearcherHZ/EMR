@@ -1,9 +1,9 @@
 ---
 name: emr
-description: Help a user install, run, understand and extend EMR (Extreme Motion Retargeting), a CPU-only toolkit that retargets human motion to robots - SOMA / SMPL-X body motion to Unitree G1 / H2 humanoids (locomotion), MANO hands holding objects to SHARPA Wave / Unitree Dex5-1 hands (dexterous), and whole-body human-object interaction to humanoids with hands (HOI). Use for any task in this repository - setting it up, preparing GRAB / ARCTIC / OakInk2 / LAFAN1 / 100STYLE / HUMOTO data, retargeting their own motions, evaluating or visualising results, reading the code, or adding a robot, dataset or setting.
+description: Help a user install, run, understand and extend EMR (Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands), a CPU-only toolkit that retargets human motion to robots - SOMA / SMPL-X body motion to Unitree G1 / H2 humanoids (locomotion), MANO hands holding objects to SHARPA Wave / Unitree Dex5-1 hands (dexterous), and whole-body human-object interaction to humanoids with hands (HOI). Use for any task in this repository - setting it up, preparing GRAB / ARCTIC / OakInk2 / LAFAN1 / 100STYLE / HUMOTO data, retargeting their own motions, evaluating or visualising results, reading the code, or adding a robot, dataset or setting.
 ---
 
-# EMR: Extreme Motion Retargeting
+# EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands
 
 EMR is a Python package (`extreme_motion_retargeting/`) with command-line scripts (`scripts/`). Every
 optimization runs on frax (JAX kinematics, QPs solved by ElastiQP) on the CPU in float64; no GPU.
@@ -39,7 +39,7 @@ flag.
 
 - **CPU only, one thread per process.** The solver modules set `JAX_PLATFORMS=cpu`,
   `JAX_ENABLE_X64=1` and single-threaded XLA unless the environment sets them. Throughput comes from
-  processes: `--devices N` (locomotion batches clips over N CPU devices), `--cores 8-11` (HOI, one
+  processes: `--devices N` (locomotion batches clips over N CPU devices), `--cores 0-3` (HOI, one
   pinned process per core), several `dexterous.py --clips ...` processes. Each process needs a few
   GB of memory (HOI the most). The first run of a task compiles JAX programs (tens of seconds to a
   few minutes); the compilation cache under `cache/jax` makes later runs start faster.
@@ -50,10 +50,10 @@ flag.
   Point them at the user's data instead of copying data around. Stored results keep paths relative to
   these roots.
 - **Settings.** Defaults are in code and configs; change them from the command line:
-  `hoi.py --set key=value` (keys: `DEFAULTS` in `tasks/hoi/hand_first.py`), `dexterous.py --frax-set
+  `hoi.py --set key=value` (keys: the fields of `HOIConfig` in `tasks/hoi/config.py`), `dexterous.py --frax-set
   KEY=VALUE` (fields of `FraxSettings` in `tasks/dexterous/config.py`) and `--methods`,
   `locomotion.py --config <json>` (a copy of `configs/locomotion/<human>_to_<robot>.json`) and
-  `--self-collision`.
+  `--no-self-collision` (self-collision avoidance is on by default).
 - **Dexterous methods**: `contact_surface` (Hand mesh + Object mesh, the main mode),
   `contact_surface_strict` (no penetration band), `interaction_mesh` (Keypoints + Object mesh),
   `contact_frax` (Hand mesh only, no object geometry). **HOI methods**: `hand_first` (the default)

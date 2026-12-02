@@ -18,7 +18,7 @@ Missing pieces and their fix:
 |---|---|
 | `.venv` / imports fail | `uv sync --python 3.11 --extra vis --extra eval` |
 | `assets/robots/...` | `uv run python scripts/setup/fetch_assets.py` (then `scripts/setup/derive_dex5.py` for the Dex5-1) |
-| `No module named 'mujoco'` | the `eval` extra (evaluation, HOI `hand_first`, sphere fitting) |
+| `No module named 'mujoco'` | the `eval` extra (evaluation, HOI `hand_first`, fitting collision spheres, capsules and floor points) |
 | MP4 writing fails | the `vis` extra (`imageio-ffmpeg`) |
 | SMPL-X / MANO models | download from the publishers into `<data>/body_models/` (`smplx/SMPLX_*.npz`, `MANO_RIGHT.pkl`) or set `EMR_BODY_MODELS_DIR` / `EMR_MANO_DIR` |
 | GRAB / ARCTIC / OakInk2 | download the releases, set `EMR_GRAB_DIR` / `EMR_ARCTIC_DIR` / `EMR_OAKINK2_DIR` |
@@ -32,8 +32,10 @@ Run processes pinned and single-threaded when several share a machine:
 ```bash
 # one clip, quick look (first 300 frames)
 uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <clip.npz> --max-frames 300 --out-dir quick/g1
-# a folder, 4 CPU devices, with self-collision avoidance
-uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <folder> --devices 4 --self-collision
+# a folder, 4 CPU devices (self-collision avoidance is on by default)
+uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <folder> --devices 4
+# without self-collision avoidance (about 25-40 % more frames per second, most on one thread)
+uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <folder> --devices 4 --no-self-collision
 # a custom IK config: copy configs/locomotion/soma_to_unitree_g1.json, edit, pass it
 uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder> --config <my_config.json>
 uv run python scripts/visualize/locomotion.py --result <out-dir>/<clip>.npz --human --out <video.mp4>
@@ -61,6 +63,8 @@ uv run python scripts/retarget/dexterous.py --dataset arctic --sides right left 
     --object-parts <ARCTIC parts> --methods contact_surface_strict
 # an ablation: change solver fields of the chosen method
 uv run python scripts/retarget/dexterous.py ... --methods contact_surface --frax-set surface_iters=0
+# many clips of the same objects in one process: reuse the per-object preparation (identical results)
+uv run python scripts/retarget/dexterous.py ... --fast-prep --order object
 ```
 
 Each run folder holds `<clip>.npz` / `<clip>.json` (trajectory `q_<method>`, anchors, metrics) and a
@@ -74,14 +78,14 @@ render with `scripts/visualize/dexterous.py --run-dir <folder> --methods <method
 uv run python scripts/retarget/hoi.py --clips grab:s1/cup_drink_1@132-1018 --max-frames 120 \
     --object-parts <GRAB parts> --tag _quick
 # a clip list on 4 cores, another robot, a setting changed
-uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 8-11 --robot unitree_h2_dex5 \
+uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 0-3 --robot unitree_h2_dex5 \
     --object-parts <GRAB parts> --arctic-parts <ARCTIC parts> --set smooth_w_acc=2.0 --tag _acc2
 uv run python scripts/eval/hoi.py --run base=hoi/hand_first --run acc2=hoi/hand_first_acc2 --clips hoi_small17 --out hoi/tables/acc
 uv run python scripts/visualize/hoi_compare.py --clips grab:s1/cup_drink_1@132-1018 --run Ours=hoi/hand_first
 ```
 
 Clip lists are `configs/datasets/hoi_*.json`; the settings and what they do are the commented
-`DEFAULTS` of `tasks/hoi/hand_first.py`.
+fields of the `HOIConfig` dataclass in `tasks/hoi/config.py` (`DEFAULTS` is its dict form).
 
 ## Tests
 
@@ -115,9 +119,16 @@ when the change touches shared code (`geometry/`, `robots/`, `human/`, `solvers/
 
 - **Humanoid**: put the URDF / MJCF under `assets/robots/<name>/`; write `configs/robots/<name>.json`
   (copy `unitree_g1.json`: joints, links, end effectors, base and ankle heights, evaluation model);
-  fit collision spheres and floor points with `scripts/setup/fit_collision_spheres.py --robot <name>
-  --write-config`; write `configs/locomotion/{soma,smplx}_to_<name>.json` (copy the G1 configs; the
-  rotation offsets come from `tasks/locomotion/offsets.py`); register both in `params.py`
+  fit collision spheres and foot floor points with `scripts/setup/fit_collision_spheres.py --robot <name>
+  --write-config`, self-collision capsules with `scripts/setup/fit_collision_capsules.py --robot <name>`
+  and the floor points of the other links with `scripts/setup/fit_floor_points.py --robot <name>` (both
+  need the `eval` extra); write `configs/locomotion/{soma,smplx}_to_<name>.json` (copy the G1 configs;
+  the rotation offsets come from `tasks/locomotion/offsets.py`). In the copied SMPL-X config (the SOMA
+  config takes them from it through `base`) point `self_collision.capsules` at
+  `config:robots/collision/<name>_capsules.yml` and `floor.constraint.body_points.source` at
+  `config:robots/collision/<name>_floor_points.yml`: the G1 files do not fit another robot (without
+  capsules run with `--no-self-collision`; without body floor points drop the `body_points` entry, and
+  the other links are kept above the floor by their spheres). Register both in `params.py`
   (`ROBOTS`, `TASKS["locomotion"]`). Tests: `tests/test_robots_humanoid.py`, `tests/test_locomotion.py`.
 - **Robot hand**: URDF under `assets/robots/`; `configs/robots/<hand>.json` (finger chains, semantic
   map, pad links; copy `sharpa_wave.json`); `configs/dexterous/mano_to_<hand>.json`; a thumb map

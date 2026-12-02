@@ -8,13 +8,17 @@ options with `--help`.
 ```bash
 # retarget a folder of clips (or one .npz) to the G1, batched over 4 CPU devices
 uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder or .npz> --devices 4
-# add self-collision avoidance
-uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <clip.npz> --self-collision
+# self-collision avoidance is on by default; turn it off (about 25-40 % more frames per second, most on one thread)
+uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <clip.npz> --no-self-collision
 # render a result next to the human skeleton
 uv run python scripts/visualize/locomotion.py --result <run folder>/<clip>.npz --human --out <video.mp4>
 # evaluate runs against their human motions
 uv run python scripts/eval/locomotion.py --run g1=<run folder> --out <eval folder>
 ```
+
+The paper's main locomotion tables (accuracy and frames per second) run EMR with
+`--no-self-collision`; the runs with self-collision avoidance (the default) are its ablation
+([benchmarks/locomotion.md](benchmarks/locomotion.md#running-emr) lists the commands).
 
 SOMA files are recognised by content; SMPL-X files are AMASS-style `.npz`. Each result stores the
 robot's base pose and joint positions per frame (`q`: base position, base wxyz quaternion, the joints
@@ -46,6 +50,11 @@ uv run python scripts/eval/compare_dexterous_runs.py --run "emr=<run folder>:con
 uv run python scripts/visualize/dexterous.py --run-dir <run folder> --methods contact_surface
 ```
 
+`--fast-prep` (off by default) reuses the per-object preparation across the clips of one process:
+the object's rasterized shell and distance transform, its distance grid and the device copy of it,
+and the warm-up compiles of the surface polish. The results are identical; it saves time when a
+process solves several clips of the same objects (e.g. with `--order object`).
+
 Methods (`--methods`):
 
 | Method | Mode |
@@ -73,8 +82,8 @@ q = run.q                                                                # [T, 6
 # one GRAB clip (id with its frame window) to the G1 with SHARPA Wave hands
 uv run python scripts/retarget/hoi.py --robot unitree_g1_sharpa_wave \
     --clips grab:s1/cup_drink_1@132-1018 --object-parts <GRAB parts folder>
-# the 17-clip benchmark list, one pinned process per core on cores 8-11
-uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 8-11 \
+# the 17-clip benchmark list, one pinned process per core on cores 0-3
+uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 0-3 \
     --object-parts <GRAB parts folder> --arctic-parts <ARCTIC parts folder>
 # score and render
 uv run python scripts/eval/hoi.py --run emr=hoi/hand_first --clips hoi_small17 --out hoi/tables/small17

@@ -1,10 +1,10 @@
 <div align="center">
 
-# EMR: Extreme Motion Retargeting
+# EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands
 
 [![arXiv](https://img.shields.io/badge/arXiv-coming%20soon-b31b1b.svg)](#)
-[![Project Page](https://img.shields.io/badge/Project-Page-2ea44f.svg)](https://beat-in-our-hearts.github.io/emr-project/)
-[![GitHub stars](https://img.shields.io/github/stars/Beat-in-our-hearts/EMR?style=social)](https://github.com/Beat-in-our-hearts/EMR/stargazers)
+[![Project Page](https://img.shields.io/badge/Project-Page-2ea44f.svg)](https://rcl-robotics.github.io/emr-project/)
+[![GitHub stars](https://img.shields.io/github/stars/RCL-Robotics/EMR?style=social)](https://github.com/RCL-Robotics/EMR/stargazers)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 </div>
@@ -12,7 +12,8 @@
 EMR retargets human motion to robots, kinematically, for three tasks:
 
 - **Locomotion**: whole-body human motion (SOMA or SMPL-X) to humanoids (Unitree G1, Unitree H2),
-  with the feet on the floor, no foot sliding during contact, and optional self-collision avoidance.
+  with the feet on the floor, each foot held in place while it is in contact (and released smoothly,
+  without a per-step snap), and self-collision avoidance.
 - **Dexterous manipulation**: a human hand holding an object (MANO hand, object mesh and poses; GRAB,
   ARCTIC, OakInk2; one or two hands) to a robot hand (SHARPA Wave, Unitree Dex5-1), keeping the
   contacts with the object and the hand out of it.
@@ -24,7 +25,7 @@ ElastiQP) on the CPU in float64. No GPU is needed; throughput grows with the num
 
 ## News
 
-- **2026-11**: Code release: locomotion, dexterous and HOI retargeting, evaluation and benchmark
+- **2026-12**: Code release: locomotion, dexterous and HOI retargeting, evaluation and benchmark
   splits.
 
 ## Supported models
@@ -60,6 +61,9 @@ uv run python scripts/retarget/hoi.py --robot unitree_g1_sharpa_wave \
     --clips grab:s1/cup_drink_1@132-1018 --object-parts <GRAB parts folder>
 ```
 
+Self-collision avoidance is on by default for locomotion. The paper's main locomotion tables run EMR
+with `--no-self-collision`; the runs with self-collision avoidance are its ablation.
+
 Every task's commands (retargeting, evaluation, videos), its methods and the Python API:
 [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
@@ -94,7 +98,7 @@ code, and add robots or datasets.
 │   ├── solvers/                  # JAX set-up and block programs
 │   └── vis/                      # CPU rasterizer, video writers
 ├── scripts/
-│   ├── setup/                    # robot assets, collision spheres, thumb maps
+│   ├── setup/                    # robot assets, collision spheres / capsules, floor points, thumb maps, HOI robots
 │   ├── data/                     # dataset conversion, one folder per task
 │   ├── retarget/                 # locomotion.py, dexterous.py, hoi.py
 │   ├── eval/                     # evaluation and run comparison
@@ -105,7 +109,7 @@ code, and add robots or datasets.
 ```
 
 ```bash
-uv run pytest -q
+uv run pytest -q   # after the robot-assets step; see docs/INSTALL.md
 ```
 
 ## Citation

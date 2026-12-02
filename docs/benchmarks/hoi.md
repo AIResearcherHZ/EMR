@@ -58,7 +58,8 @@ research only; root `EMR_HUMOTO_DIR`, default `<data>/raw_datasets/hoi/humoto`).
 sequences are converted to SMPL-X bodies, MANO hands and objects by
 `scripts/data/hoi/humoto_to_smplx.py`, and the objects' convex parts (V-HACD) are built by
 `scripts/data/hoi/humoto_object_parts.py` (`--humoto-parts`); the converted data are never
-published. HUMOTO is not part of the benchmark.
+published. HUMOTO is not in the main benchmark set; the paper uses five HUMOTO clips only in its
+unseen-clip check.
 
 ## Clip lists
 
@@ -66,15 +67,14 @@ Format `hoi_clip_list_v1`: each clip names its dataset, sequence, tags and windo
 `[start, stop)` in source frames, the span from the first to the last contact of either hand
 +- 0.5 s. A clip id carries its window, e.g. `grab:s1/cup_drink_1@132-1018`.
 
-- **`hoi_small17`**: the benchmark set (also the validation batch during development). 11 GRAB clips with rigid objects and
+- **`hoi_small17`**: the 17-clip main set. 11 GRAB clips with rigid objects and
   6 ARCTIC clips with articulated objects, in three tiers (easy, medium, hard), one-hand and
   bimanual, with head phases (drinking, a phone call, putting on glasses) and hand-to-hand
   transfers. 6,432 frames at 30 fps; its 11 GRAB clips have 2,556 frames.
 - **`hoi_smoke6`**: 6 clips of `hoi_small17` for debugging.
 - **`hoi_tune4`**, **`hoi_bimanual4`**, **`hoi_arctic4`**: small debugging sets.
 - **`hoi_grab22`**: 22 GRAB clips used during development; not used for the reported results.
-- **`hoi_humoto5`**: five HUMOTO clips with one rigid hand-held object, a first test of the HUMOTO
-  loader.
+- **`hoi_humoto5`**: a five-clip HUMOTO set, each clip with one rigid hand-held object.
 
 ## Running EMR
 
@@ -173,5 +173,6 @@ a process skip most of the compilation, which shortens the wall time but not the
 
 ## Results
 
-EMR (`hand_first`) on `hoi_small17` and on its 11 GRAB clips for the four robots, next to the
-baselines, is reported in the paper.
+The paper reports EMR (`hand_first`) for the four robots on `hoi_small17`, the 17-clip main set. It
+compares the baselines on 32 GRAB clips (7,294 frames) and also reports a 41-clip scale set and an
+unseen-clip table; the clip lists of these sets are not included in this repository.

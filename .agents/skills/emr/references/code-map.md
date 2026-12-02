@@ -9,11 +9,13 @@ below). Every module starts with a docstring that explains it in detail.
 |---|---|
 | `emr/paths.py` | path roots (`ASSETS_DIR`, `DATA_DIR`, `CACHE_DIR`, `OUTPUTS_DIR`, `CONFIG_DIR`), `resolve_data_path` |
 | `emr/params.py` | registry: robots (`ROBOTS`), human models, tasks and their config files |
+| `emr/array_cache.py` | disk cache of derived tables under `cache/derived/`, keyed by their inputs and builder source (`EMR_ARRAY_CACHE=0` turns it off) |
+| `emr/prep.py` | in-process memos of the dexterous clip preparation, used with `scripts/retarget/dexterous.py --fast-prep` (`EMR_FAST_PREP=1`): per-object work done once per process, identical results |
 | `emr/solvers/` | JAX set-up (CPU, float64, threads, CPU devices); block programs that serve every clip length |
 | `emr/geometry/` | rotations, meshes, convex-hull signed distances, certified distance shortcuts, cavity filling, collision-sphere fitting |
 | `emr/human/` | `body.py` (`HumanMotion`), `smplx.py`, `soma.py` (body motion loaders and forward kinematics), `hand.py`, `mano.py`, `regions.py` (MANO hand sequences and semantic hand regions) |
 | `emr/robots/` | `config.py` + `hand_model.py` + `pad_geometry.py` (robot hands, `RobotHand`), `urdf_fk.py`, `humanoid.py` (frax humanoids from robot configs), `hoi_robot.py` (humanoid + hand on each wrist) |
-| `emr/configs/robots/` | one JSON per robot (links, joints, end effectors, evaluation model, sphere sets); `collision/<robot>.yml` fitted spheres and foot floor points |
+| `emr/configs/robots/` | one JSON per robot (links, joints, end effectors, evaluation model, sphere sets); `collision/<robot>.yml` fitted spheres and foot floor points, `collision/<robot>_capsules.yml` self-collision capsules and `exclude_pairs`, `collision/<robot>_floor_points.yml` floor points of the other links |
 | `emr/eval/` | `formats.py` (`RetargetResult`, the method-agnostic result format), `metrics.py` (hand-object contact and penetration metrics), `robot_model.py` (MuJoCo evaluation model), `locomotion.py`, `hoi.py`, `bench.py` / `grab_bench.py` (dexterous benchmark clips and scoring) |
 | `emr/vis/` | CPU rasterizer, MP4 / GIF writers, humanoid renderer |
 | `emr/datasets/` | dataset loaders: `grab.py`, `arctic.py`, `oakink2.py` (hands and objects), `*_hoi.py` + `hoi_clips.py` (whole-body HOI clips), `humoto.py` |
@@ -23,13 +25,15 @@ below). Every module starts with a docstring that explains it in detail.
 | File | What |
 |---|---|
 | `config.py` | the JSON IK config (`configs/locomotion/<human>_to_<robot>.json`): frame table, weights, offsets, scaling, floor, limits, self-collision, contact lock |
-| `engine.py` | `LocomotionRetargeter`: targets from the human motion, frax differential-IK program (frame tasks, floor CBF on foot support points, joint limits, link-pair self-collision, no-slip and foot-plant tasks), batching over devices |
+| `engine.py` | `LocomotionRetargeter`: targets from the human motion, frax differential-IK program (frame tasks, floor CBF on the foot floor points and the whole-body floor points, joint limits, self-collision on capsule pairs (the default) or link-pair spheres, no-slip and foot-plant tasks), batching over devices |
 | `offsets.py`, `arms.py` | rotation offsets from a matching pose; arm frames and rest calibration |
-| `constraints.py` | link-pair self-collision rows, point floor constraint, multi-step frames |
+| `constraints.py` | self-collision rows (`CapsuleSelfCollision`, `LinkPairSelfCollision`), floor constraints on foot points and on the body floor points of every link (`PointFloorConstraint`, `LinkPointFloorConstraint`), no-slip task, multi-step frames |
 | `result.py` | `LocomotionResult` (`q [T, 7 + n]`, `root_pos`, `root_quat_wxyz`, `dof_pos`, `fps`, `meta`) |
 
 Scripts: `retarget/locomotion.py`, `eval/locomotion.py`, `visualize/locomotion.py`,
-`setup/fit_collision_spheres.py`, `data/locomotion/*` (LAFAN1, 100STYLE, BONES-SEED -> SOMA / SMPL-X).
+`setup/fit_collision_spheres.py` (spheres and foot floor points), `setup/fit_collision_capsules.py`
+(self-collision capsules), `setup/fit_floor_points.py` (floor points of the other links),
+`data/locomotion/*` (LAFAN1, 100STYLE, BONES-SEED -> SOMA / SMPL-X).
 
 ## Dexterous (`emr/tasks/dexterous/`, `emr/contact/`)
 
@@ -53,7 +57,7 @@ Scripts: `retarget/dexterous.py`, `eval/compare_dexterous_runs.py`, `visualize/d
 | File | What |
 |---|---|
 | `__init__.py`, `types.py` | method registry (`METHODS`), `HOIRetargeter`, `HOIInput`, `HOIResult` |
-| `hand_first.py` | the method: scene map and object placement, floating dexterous hands (`floating.py`), whole-body passes, whole-trajectory smoothing, object feedback; settings in `DEFAULTS` |
+| `pipeline.py`, `config.py`, `object_stage.py`, `body_stage.py`, `head_avoidance.py` | the HOI cascade (`HOIPipeline`, registered as `hand_first`): typed `HOIConfig` / `DEFAULTS`, scene and object placement, floating dexterous hands (`floating.py`), whole-body QP and smoothing (`BodyStage`), head clearance and object feedback |
 | `elbow_rows.py`, `leg_rows.py`, `head_still.py`, `head_fit.py` | posture rows of the smoothing; the robot head model |
 | `scene.py` | `SceneMap` (human world -> robot world), palm frames, mirroring |
 | `decoupled.py` | body and hands solved independently |

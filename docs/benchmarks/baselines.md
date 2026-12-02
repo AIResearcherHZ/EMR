@@ -189,8 +189,11 @@ Shared protocol:
 
 Shared protocol:
 
-- Clips: the 11 GRAB clips of `hoi_small17` with exactly its windows (2,556 frames at 30 fps);
-  ARCTIC is not used for the baselines.
+- Clips: the paper compares the baselines on 32 GRAB clips (7,294 frames at 30 fps), the 11 GRAB
+  clips of `hoi_small17` (2,556 frames, exactly its windows) among them; ARCTIC is not used for the
+  baselines. The paper also reports a 41-clip scale set and an unseen-clip table; the clip lists of
+  the 32-clip, 41-clip and unseen sets are not included in this repository. `hoi_small17` is the
+  17-clip main set.
 - Robots: the four HOI robots (G1 or H2 body, SHARPA Wave or Dex5-1 hands), as the common platform.
   Where a method's robot files lack a body or hand, we wrote its robot description in the method's
   own format; where a method has no fingers, it was extended only through its own configuration

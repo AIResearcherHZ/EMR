@@ -30,7 +30,9 @@ and every method is scored against the SMPL-X conversion of the same clips.
 
 Conversions go to `<data>/datasets/locomotion/<set>/`, one `.npz` per clip. Each converter states
 its environment in its docstring (the SOMA converters need SOMA-X and Kimodo, the SMPL-X ones
-`lafan_to_smplx`, smplx and torch); the values below are the ones used for the benchmark sets.
+`lafan_to_smplx`, smplx and torch; repositories, pinned commits and set-up:
+[scripts/data/README.md](../../scripts/data/README.md#converter-environments)); the values below are
+the ones used for the benchmark sets.
 
 | set | converter | what it does |
 |---|---|---|
@@ -89,16 +91,19 @@ Setup: `uv sync --python 3.11 --extra eval` and `uv run python scripts/setup/fet
 `scripts/retarget/locomotion.py` reads SMPL-X or SOMA-X `.npz` files or folders (`--motion`;
 relative paths resolve against the repository, then the data root and its `datasets/<task>/`
 folders), picks the registered config of `<body model> -> <robot>`
-(`extreme_motion_retargeting/configs/locomotion/`), and writes `<out-dir>/<clip>.npz` and `summary.json` under the outputs root. EMR is run in
-four settings: the two inputs (SOMA, SMPL-X), each without and with self-collision avoidance:
+(`extreme_motion_retargeting/configs/locomotion/`), and writes `<out-dir>/<clip>.npz` and
+`summary.json` under the outputs root. EMR is run in four settings: the two inputs (SOMA, SMPL-X),
+each without and with self-collision avoidance (on by default; `--no-self-collision` turns it off).
+The paper's main tables report the runs without it; the runs with it are the self-collision
+ablation:
 
 ```bash
 SPLIT=extreme_motion_retargeting/configs/benchmarks/lafan1_unitree40.json
 clips() { uv run python -c "import json, sys; print(' '.join(sys.argv[1] + '/' + c + '.npz' for c in json.load(open('$SPLIT'))['clips']))" "$1"; }
 for ROBOT in unitree_g1 unitree_h2; do
-  uv run python scripts/retarget/locomotion.py --robot $ROBOT --motion $(clips lafan1_soma) --devices 4 --out-dir runs/lafan1_unitree40/$ROBOT/emr_soma
+  uv run python scripts/retarget/locomotion.py --robot $ROBOT --motion $(clips lafan1_soma) --devices 4 --no-self-collision --out-dir runs/lafan1_unitree40/$ROBOT/emr_soma
   uv run python scripts/retarget/locomotion.py --robot $ROBOT --motion $(clips lafan1_soma) --devices 4 --self-collision --out-dir runs/lafan1_unitree40/$ROBOT/emr_soma_sca
-  uv run python scripts/retarget/locomotion.py --robot $ROBOT --motion $(clips lafan1_smplx) --devices 4 --out-dir runs/lafan1_unitree40/$ROBOT/emr
+  uv run python scripts/retarget/locomotion.py --robot $ROBOT --motion $(clips lafan1_smplx) --devices 4 --no-self-collision --out-dir runs/lafan1_unitree40/$ROBOT/emr
   uv run python scripts/retarget/locomotion.py --robot $ROBOT --motion $(clips lafan1_smplx) --devices 4 --self-collision --out-dir runs/lafan1_unitree40/$ROBOT/emr_sca
 done
 ```
@@ -150,16 +155,17 @@ Also in `eval.json`: limb-direction and end-effector errors, joint-limit margin 
 violations (1 mrad tolerance), velocity limits (PHUMA feasibility), ground penetration of the other
 links. Floor and self-collision metrics are scored on the robot's evaluation geometry (true foot
 meshes and the visual meshes of links without collision geometry); the `bench_*` keys repeat them
-on the older benchmark geometry.
+on the collision geoms only (a foot's sole points from its collision spheres where it has any).
 
 ## Speed
 
-Solve-only frames per second (no start-up, compilation, preprocessing or writing) on an Intel Core
-Ultra 7 265K. EMR's speed is measured on a subset of each test split (LAFAN1: every 4th clip;
-100STYLE: every 8th clip; BONES-SEED: every 10th move), one job at a time on one CPU device, with
-`--devices 1 --bucket 64` (clip lengths padded to multiples of 64 frames, so compiled programs are
-reused). Throughput grows with `--devices` and with the number of processes. Each baseline is timed
-on its own solve only ([baselines.md](baselines.md)).
+Solve-only frames per second (no start-up, compilation, preprocessing or writing). EMR's speed is
+measured on a subset of each test split (LAFAN1: every 4th clip; 100STYLE: every 8th clip;
+BONES-SEED: every 10th move) with `--devices 1 --bucket 64` (clip lengths padded to multiples of 64
+frames, so compiled programs are reused). Each job is single-threaded (OpenMP, MKL and OpenBLAS
+limited to one thread) and pinned to one performance core; six jobs run at a time, on performance
+cores 2-7 of an otherwise idle Intel Core Ultra 7 265K. Throughput grows with `--devices` and with
+the number of processes. Each baseline is timed on its own solve only ([baselines.md](baselines.md)).
 
 ## Results
 
