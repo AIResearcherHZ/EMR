@@ -330,13 +330,28 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
     return jax.jit(batch)
 
 
+_GRID_ARGS_MEMO = None
+
+
 def grid_args(grid: Any) -> tuple:
+    """:func:`_grid_args`, memoised per grid object with ``EMR_FAST_PREP`` on (the same arrays)."""
+    from extreme_motion_retargeting.prep import Memo, fast_prep
+
+    if not fast_prep():
+        return _grid_args(grid)
+    global _GRID_ARGS_MEMO
+    if _GRID_ARGS_MEMO is None:
+        _GRID_ARGS_MEMO = Memo(limit=4)
+    return _GRID_ARGS_MEMO.get_by_identity(grid, lambda: _grid_args(grid))
+
+
+def _grid_args(grid: Any) -> tuple:
     """``(values, shape, origin, spacing)`` of an ``ObjectSDFGrid`` as the jitted functions take them;
     for a list of grids (one per rigid body of an articulated object, each in its body frame) the
     grids padded to one side and stacked. A list of one grid is that grid."""
     if isinstance(grid, (list, tuple)):
         if len(grid) == 1:
-            return grid_args(grid[0])
+            return _grid_args(grid[0])
         side = grid_side(max(int(max(np.asarray(g.values).shape)) for g in grid))
         return (jnp.asarray(np.stack([pad_grid(np.asarray(g.values), side) for g in grid])),
                 jnp.asarray(np.asarray([np.asarray(g.values).shape for g in grid], np.float64)),
@@ -417,7 +432,7 @@ def polish_batches(n: int) -> list[tuple[int, int]]:
 
 
 def surface_polish(fn, q: np.ndarray, fr: dict, grid: Any, poses: np.ndarray,
-                   frames: np.ndarray | None = None, hessian: bool = False):
+                   frames: np.ndarray | None = None, hessian: bool = False, per_frame: bool = False):
     """Run the polish over a trajectory. ``fr``: the solver's frame arrays (``active``, ``c``, ``alpha``,
     ``psi``, ``rho``); ``grid``: an ``ObjectSDFGrid`` of the object mesh; ``poses [T, 4, 4]`` object to world.
     An articulated object: ``grid`` a list of the bodies' grids (body frames) and ``poses`` the list of
@@ -425,7 +440,8 @@ def surface_polish(fn, q: np.ndarray, fr: dict, grid: Any, poses: np.ndarray,
     ``frames``: only these frames are polished (the others are returned as given).
     ``hessian`` (``fn`` from ``make_polish(..., hessian=True)``): also return ``(delta [T, nv], H [T, nv, nv],
     polished [T] bool)``, each frame's change in tangent coordinates and its last Gauss-Newton matrix
-    (zeros on the frames left out)."""
+    (zeros on the frames left out). ``per_frame``: also return ``(depth_before, depth_after)`` per polished
+    frame (mm, in the order of ``frames``), the values the info's statistics are taken over."""
     T = len(q)
     values, shape, origin, spacing = grid_args(grid)
     Ro_all, po_all = pose_args(poses)
@@ -453,13 +469,14 @@ def surface_polish(fn, q: np.ndarray, fr: dict, grid: Any, poses: np.ndarray,
         out = [full]
     info = {"depth_mm_max_before": float(d0.max()), "depth_mm_max_after": float(d1.max()),
             "depth_mm_mean_before": float(np.maximum(d0, 0).mean()), "depth_mm_mean_after": float(np.maximum(d1, 0).mean())}
+    extra = ((d0, d1),) if per_frame else ()
     if not hessian:
-        return np.concatenate(out), info
+        return (np.concatenate(out), info) + extra
     dl, hs = np.concatenate(dl), np.concatenate(hs)
     delta, H = np.zeros((T, dl.shape[1])), np.zeros((T,) + hs.shape[1:])
     polished = np.zeros(T, bool)
     delta[sel], H[sel], polished[sel] = dl, hs, True
-    return np.concatenate(out), info, (delta, H, polished)
+    return (np.concatenate(out), info, (delta, H, polished)) + extra
 
 
 def prior_weights(st: Any, nj: int) -> np.ndarray:
@@ -489,10 +506,8 @@ def info_smooth(delta: np.ndarray, H: np.ndarray, polished: np.ndarray, w_prior:
         b1[a:a + T - 2] += c[a] * c[a + 1]
     u = 2 * n
     ab = np.zeros((u + 1, T * n))  # upper form: ab[u + i - j, j] = K[i, j]
-    cols = np.arange(T) * n
-    for i in range(n):
-        for j in range(i, n):
-            ab[u + i - j, cols + j] = A[:, i, j]
+    iu, ju = np.triu_indices(n)  # every upper-triangle entry of every frame's block in one assignment
+    ab[(u + iu - ju)[:, None], (np.arange(T) * n)[None] + ju[:, None]] = A[:, iu, ju].T
     ab[u] += lam * (b0[:, None] * W2[None]).ravel()
     ab[u - n, n:] = lam * (b1[:, None] * W2[None]).ravel()
     ab[0, 2 * n:] = lam * (b2[:, None] * W2[None]).ravel()

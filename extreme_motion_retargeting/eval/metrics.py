@@ -1,5 +1,7 @@
 """Contact-fidelity metrics of App. G (Eqs. 15-18) and their reporting (Tab. 1, Tab. 6-8).
 
+Eq., Tab. and App. numbers in this module refer to CARD (arXiv 2610.36539) unless stated otherwise.
+
 Notation of App. G: an *anchor-frame* ``a`` is one contact force target ``C_f = (c_f, d_f,
 F_f)`` of one frame, graded against its assigned robot link ``f``. ``M_f`` is that link's
 visual geometry in its body frame, ``S_f`` its pad samples, ``S_f^pal`` the palmar-face

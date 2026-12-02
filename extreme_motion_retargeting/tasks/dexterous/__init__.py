@@ -5,6 +5,8 @@ smoothness, collision; hard penetration and palm-finger tests) over a MANO hand 
 with per-region contact force targets; the per-frame minimizer is a trust-region SQP on frax
 kinematics and ElastiQP (:mod:`~extreme_motion_retargeting.tasks.dexterous.solver`).
 
+Eq., Tab. and App. numbers in this package refer to CARD (arXiv 2610.36539) unless stated otherwise.
+
 Submodules are imported lazily, so ``import extreme_motion_retargeting.tasks.dexterous`` stays
 cheap and does not import JAX:
 

@@ -59,7 +59,7 @@ import jax.numpy as jnp  # noqa: E402
 from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings  # noqa: E402
 
 CHUNK = 64  # frames per compiled scan chunk
-MAX_COMPILED = 8  # compiled engines kept per retargeter, memory maps permitting (as the frax solver's MAX_COMPILED)
+MAX_COMPILED = 8  # compiled engines kept per retargeter, memory maps permitting (process-wide budget, as the frax solver)
 N_KP = 21
 # The 20 (parent, child) edges along the five finger chains of the 21 keypoints.
 CHAIN_EDGES = np.asarray([(c[k], c[k + 1]) for c in ((0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (0, 9, 10, 11, 12),
@@ -373,7 +373,9 @@ class InteractionMeshRetargeter:
                 cc = self.col_local[r, g].mean(0)
                 self.cl_center[r, k] = cc
                 self.cl_radius[r, k] = np.linalg.norm(self.col_local[r, g] - cc, axis=1).max()
-        self._compiled: dict = {}
+        from extreme_motion_retargeting.solvers.jax_setup import CompiledCache
+
+        self._compiled: CompiledCache = CompiledCache(MAX_COMPILED)
 
     # ------------------------------------------------------------------ preprocessing (NumPy)
     def frame_data(self, keypoints: np.ndarray, object_mesh: Any, object_poses: np.ndarray, parts: Any,
@@ -451,16 +453,12 @@ class InteractionMeshRetargeter:
     # ------------------------------------------------------------------ compiled scan
     def _engine(self, n_obj: int, P: int, H: int):
         key = (n_obj, P, H)
-        if key in self._compiled:
-            self._compiled[key] = self._compiled.pop(key)  # most recently used last
-            return self._compiled[key]
-        from extreme_motion_retargeting.solvers.jax_setup import room_for_compiled
-
-        while self._compiled and not room_for_compiled(len(self._compiled), MAX_COMPILED):
-            import gc  # each engine holds a compiled program (memory maps, about 100 MB)
-
-            del self._compiled[next(iter(self._compiled))]
-            gc.collect()
+        eng = self._compiled.lookup(key)
+        if eng is not None:
+            return eng
+        # each engine holds a compiled program (memory maps, about 100 MB): the process-wide budget drops the least
+        # recently used programs of every solver in the process first (solvers/jax_setup.py)
+        self._compiled.make_room()
         import elastiqp.jax as eqp
 
         st = self.settings

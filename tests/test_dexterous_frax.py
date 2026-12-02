@@ -250,18 +250,77 @@ def test_compiled_sets_are_bounded(frax, data):
         assert len(frax._compiled) <= FS.MAX_COMPILED
 
 
-def test_room_for_compiled(monkeypatch):
-    """Compiled sets are kept up to the count cap and, on Linux, while memory maps stay below the cap's
-    share of vm.max_map_count."""
-    import sys
+def test_program_budget_is_shared_by_the_process(monkeypatch):
+    """The compiled-program budget counts the whole process: before a new compile it drops the least recently
+    used sets of every registered cache (not only the compiling one) until the process's mappings plus the
+    largest compile seen plus the spare fit in vm.max_map_count; each cache keeps its own count cap."""
+    from extreme_motion_retargeting.solvers import jax_setup as JS
+
+    budget = JS.ProgramBudget()
+    monkeypatch.setattr(JS, "PROGRAMS", budget)
+    a, b = JS.CompiledCache(8), JS.CompiledCache(2)
+    maps = {"n": 1_000}
+    monkeypatch.setattr(JS, "map_count", lambda: maps["n"])
+    monkeypatch.setattr(JS, "map_limit", lambda: 65_530)
+    monkeypatch.setattr(JS, "MAP_SPARE", 5_000)
+    monkeypatch.setattr(budget, "largest", 15_000)
+    for cache, key in ((a, "a1"), (b, "b1"), (a, "a2"), (b, "b2")):  # 14k mappings per compile
+        assert cache.make_room() == 0
+        cache[key] = key
+        maps["n"] += 14_000
+    assert budget.largest == 15_000 and maps["n"] == 57_000
+    a.lookup("a1")  # a1 used again: b1 is now the oldest set of the process
+    dropped = {"n": 0}
+
+    def drop(cache, key, orig=JS.CompiledCache.drop):
+        orig(cache, key)
+        maps["n"] -= 14_000  # dropping a set unmaps its code
+        dropped["n"] += 1
+
+    monkeypatch.setattr(JS.CompiledCache, "drop", drop)
+    assert a.make_room() == 1  # 57k + 15k + 5k > 65.5k: the process's oldest set goes (b1, another cache's)
+    assert set(a) == {"a1", "a2"} and set(b) == {"b2"} and maps["n"] == 43_000
+    a["a3"] = "a3"
+    maps["n"] += 14_000
+    assert b.make_room() == 1 and set(a) == {"a1", "a3"} and set(b) == {"b2"}  # a2 was the oldest
+    b["b3"] = "b3"
+    maps["n"] += 14_000
+    n = b.make_room()  # b's own cap (2) drops b2 first; then a1, the oldest left, for the map budget
+    assert "b2" not in b and n >= 1 and maps["n"] + 15_000 + 5_000 <= 65_530
+    # without a map count (not Linux): at most two sets per cache
+    monkeypatch.setattr(JS, "map_count", lambda: None)
+    for k in ("x", "y", "z"):
+        a.make_room()
+        a[k] = k
+    assert len(a) == 2
+
+
+def test_program_budget_last_resort_clears_jax_caches(monkeypatch):
+    """When dropping every kept set still leaves too little room (the mappings are held outside the caches),
+    the budget clears JAX's caches once and then lets the compile go ahead."""
+    import jax
 
     from extreme_motion_retargeting.solvers import jax_setup as JS
 
-    assert JS.room_for_compiled(0, 8) and not JS.room_for_compiled(8, 8)
-    if sys.platform.startswith("linux"):
-        assert JS.room_for_compiled(1, 8)
-        monkeypatch.setattr(JS, "MAP_FRACTION", 0.0)
-        assert JS.room_for_compiled(0, 8) and not JS.room_for_compiled(1, 8)
+    budget = JS.ProgramBudget()
+    monkeypatch.setattr(JS, "PROGRAMS", budget)
+    a = JS.CompiledCache(8)
+    a["a1"] = "a1"
+    maps = {"n": 60_000}  # held outside the caches: dropping a1 frees nothing
+    monkeypatch.setattr(JS, "map_count", lambda: maps["n"])
+    monkeypatch.setattr(JS, "map_limit", lambda: 65_530)
+    clears = {"n": 0}
+
+    def clear():
+        clears["n"] += 1
+        maps["n"] = 20_000
+
+    monkeypatch.setattr(jax, "clear_caches", clear)
+    assert a.make_room() == 1 and len(a) == 0 and clears["n"] == 1 and budget.cleared == 1
+    maps["n"] = 64_000  # nothing frees it: one clear per call, then the compile goes ahead
+    monkeypatch.setattr(jax, "clear_caches", lambda: clears.__setitem__("n", clears["n"] + 1))
+    assert a.make_room() == 0 and clears["n"] == 2
+    assert "peak 64000 of 65530" in budget.summary()
 
 
 def test_float32_robot_and_metrics(clip):
@@ -297,3 +356,30 @@ def test_orient_gate_follows_the_human_contact_side(robot64, clip):
     np.testing.assert_allclose(g_pad[on], 1.0)
     np.testing.assert_allclose(g_side[on], 0.0, atol=1e-9)
     assert (g_pad[~on] == 0).all()
+
+
+def test_windowed_resolve_resumes_the_state(robot64, clip):
+    """``retarget(resume=..., window=...)`` (the two-hand rounds' windowed re-solve): a window of the whole clip
+    is the full solve, an empty window keeps the resumed solve, and a window in the middle resumed from the
+    same solve's state at the frame before it solves the same frames again (bit for bit)."""
+    from dataclasses import replace
+
+    st = replace(frax_settings("fast"), polish=False)
+    fx = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast", settings=st)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*thumb map.*")
+        base = fx.retarget(clip.hand, clip.anchors, keep_state=True)
+        T = len(base.q)
+        runs = {}
+        for name, win in (("all", np.ones(T, bool)), ("none", np.zeros(T, bool)),
+                          ("mid", np.isin(np.arange(T), [6, 7]))):
+            runs[name] = fx.retarget(clip.hand, clip.anchors, resume=base.state, window=win,
+                                     window_opts={"tol_t_m": 0.0, "tol_rad": 0.0, "tol_joint_rad": 0.0, "blend": 0})
+    assert base.state is not None and runs["all"].state is None
+    for name in ("all", "none", "mid"):
+        assert np.array_equal(runs[name].q_raw, base.q_raw), name
+        assert np.array_equal(runs[name].q, base.q), name
+    assert runs["all"].timing["window"]["frames_solved"] == T
+    assert runs["none"].timing["window"]["frames_solved"] == 0
+    w = runs["mid"].timing["window"]  # resumed at frame 6: one compiled call of up to 16 frames covers the rest
+    assert w["segments"] == 1 and w["frames_solved"] == T - 6

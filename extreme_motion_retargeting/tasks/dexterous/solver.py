@@ -47,7 +47,7 @@ from __future__ import annotations
 import gc
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -61,7 +61,8 @@ import jax.numpy as jnp  # noqa: E402
 MM = M.MM
 CHUNK = 64  # frames per compiled scan chunk
 MAX_COMPILED = 8  # compiled sets (one per objective config and hull-plane count) kept per retargeter, memory
-# maps permitting (jax_setup.room_for_compiled): a dataset's objects need about six (part-count buckets)
+# maps permitting (jax_setup.CompiledCache, budget shared by the process): a dataset's objects need about six
+# (part-count buckets)
 H_PAD = 64  # hull planes are padded to a multiple of this (padded planes never bind)
 
 
@@ -145,10 +146,13 @@ REF_KEYS = ("active", "c", "d", "rho", "alpha", "psi", "apex_h", "normal_h", "ax
             "obj_n", "obj_b", "obj_parts", "has_obj", "style_pads", "obj_center", "obj_radius", "orient_g")
 
 
+OTHER_HAND_KEYS = ("oh_p0", "oh_p1", "oh_r")  # the other hand's capsules of a two-hand solve (per frame)
+
+
 def frame_ref(fr, q_prev, prev_s, prev_active, has_prev, model, cfg):
     """Targets of one frame plus the sequential state (feasible box around ``q^-``)."""
     lo, hi = feasible_box(model, q_prev, has_prev, cfg, cap_t=fr.get("cap_t"))
-    ref = {k: fr[k] for k in REF_KEYS}
+    ref = {k: fr[k] for k in REF_KEYS + (OTHER_HAND_KEYS if "oh_p0" in fr else ())}
     ref.update(q_prev=q_prev, has_prev=has_prev, prev_s=prev_s, prev_valid=prev_active * fr["active"] * has_prev,
                lo=lo, hi=hi, prior_q=q_prev, prior_wt=jnp.zeros(()), prior_wr=jnp.zeros(()),
                prior_wj=jnp.zeros(model.n_joints),
@@ -417,6 +421,17 @@ class FastModel:
         act = (cfg["m_mm"] - gap[k]) > 0
         J_self = (-cfg["w_self"] * MM * act)[:, None] * jnp.einsum("pi,pik->pk", nrm, jpt(cl[ci[k]], pa[k])
                                                                       - jpt(cl[cj[k]], pb[k]))
+        if "oh_p0" in ref:  # rows to the other hand's capsules (fixed): d gap = n . d(own point)
+            g_hh, kk, c0, c1 = m.other_hand_gaps(P, ref)
+            o0, o1 = ref["oh_p0"][kk], ref["oh_p1"][kk]
+            sa2, tb2 = segment_params(c0, c1, o0, o1)
+            qa = c0 + sa2[:, None] * (c1 - c0)
+            qb = o0 + tb2[:, None] * (o1 - o0)
+            d2 = jnp.sqrt(jnp.sum((qa - qb) ** 2, -1) + 1e-30)
+            n2 = (qa - qb) / d2[:, None]
+            act2 = (cfg["hh_m_mm"] - g_hh) > 0
+            J_hh = (-cfg["w_hh"] * MM * act2)[:, None] * jnp.einsum("pi,pik->pk", n2, jpt(cl, qa))
+            J_self = jnp.concatenate([J_self, J_hh])
         pts, planes = sel["pts"], sel["planes"]
         ls = jnp.asarray(m.surf_link)[pts]
         Tsn = P[ls]
@@ -818,6 +833,75 @@ def solve_clip(fm: FastModel, cfg: dict, st: FraxSettings, fr: dict, comp: _Comp
     return R, {"pass1_s": time.perf_counter() - t0}
 
 
+def solve_window(fm: FastModel, fr: dict, comp: _Compiled, base: dict, window: np.ndarray, *,
+                 tol_t_m: float = 1e-4, tol_rad: float = 1e-3, tol_joint_rad: float = 1e-2, settle: int = 4,
+                 max_tail: int = 32, blend: int = 8, step: int = 16) -> tuple[dict, dict]:
+    """The forward pass (:func:`solve_clip`) again on the frames of ``window`` only, resumed from ``base``
+    (the per-frame records of an earlier pass over the same clip): each run of window frames starts from the
+    base state at the frame before it and goes on past the window until the new solution is back on the
+    base one (wrist translation within ``tol_t_m``, rotation within ``tol_rad``, joints within
+    ``tol_joint_rad``, on ``settle`` frames in a row) or ``max_tail`` frames have passed; the last ``blend``
+    frames before that point fade linearly from the new solution into the base one (the finger joints
+    return to the base slowly), and the base records are kept everywhere else. The pass is causal, so the
+    frames before a window are those of the base. ``step`` frames per compiled call (the ``CHUNK``
+    program, the rest masked). Returns the spliced records and statistics (``pass1_s``, ``frames_solved``,
+    ``segments``, ``unsettled``)."""
+    model = fm.m
+    T = len(fr["q_init"])
+    R = {k: np.array(v, copy=True) for k, v in base.items()}
+    wf = np.flatnonzero(np.asarray(window, bool))
+    stats = {"frames_solved": 0, "segments": 0, "unsettled": 0}
+    t0 = time.perf_counter()
+    i = 0
+    while i < len(wf):
+        a = int(wf[i])
+        stats["segments"] += 1
+        if a == 0:
+            carry = init_carry(model)
+        else:
+            carry = (jnp.asarray(R["q"][a - 1]), jnp.asarray(R["s_loc"][a - 1]),
+                     jnp.asarray(fr["active"][a - 1], jnp.float64), jnp.ones(()))
+        last, run, b, end = a, 0, a, None
+        while b < T and end is None:
+            seg = np.arange(b, min(b + step, T))
+            frs, mask = pad_chunk(fr, seg)
+            mask = np.arange(CHUNK) < len(seg)
+            carry, rec = comp.chunk(carry, frs, mask)
+            rec = {k: np.asarray(v)[: len(seg)] for k, v in rec.items()}
+            rec["n_acc"], rec["iters"] = rec["iters"] // 1000, rec["iters"] % 1000
+            stats["frames_solved"] += len(seg)
+            for k, v in rec.items():
+                R[k][seg] = v
+            for j, t in enumerate(seg):
+                if window[t]:
+                    last, run = t, 0
+                    continue
+                d = np.abs(rec["q"][j] - base["q"][t])
+                run = run + 1 if (d[:3].max() <= tol_t_m and d[3:6].max() <= tol_rad
+                                  and d[6:].max() <= tol_joint_rad) else 0
+                if run >= settle:
+                    end = t + 1
+                elif t - last >= max_tail:
+                    end = t + 1
+                    stats["unsettled"] += 1
+                if end is not None:
+                    for k in R:  # past the splice point: the base records
+                        R[k][end:seg[-1] + 1] = base[k][end:seg[-1] + 1]
+                    lo = max(end - blend, last + 1)
+                    if end > lo:  # fade into the base over the frames before the splice point
+                        w = (np.arange(lo, end) - lo + 1.0)[:, None] / (end - lo + 1.0)
+                        mix = (1.0 - w) * R["q"][lo:end] + w * base["q"][lo:end]
+                        # wrist rotations in different axis-angle charts (near |omega| = pi): keep the new one
+                        far = np.abs(R["q"][lo:end, 3:6] - base["q"][lo:end, 3:6]).max(1) > 0.5
+                        mix[far, 3:6] = R["q"][lo:end][far, 3:6]
+                        R["q"][lo:end] = mix
+                    break
+            b = seg[-1] + 1
+        i = int(np.searchsorted(wf, T if end is None else end))
+    stats["pass1_s"] = time.perf_counter() - t0
+    return R, stats
+
+
 def polish_clip(model, fr: dict, q_ref: np.ndarray, comp: _Compiled) -> np.ndarray:
     """Polish pass (``FraxSettings.polish``): every frame re-solved in order from ``q_ref``."""
     T = len(q_ref)
@@ -875,11 +959,16 @@ class FraxRetargeter:
         self.robot = self.setup.robot
         self.model = M.HandModel.from_robot(self.robot)
         self.fm = FastModel(self.model, cluster_size=self.settings.cluster_size, cull_k=self.settings.cull_k)
-        self._compiled: dict[Any, _Compiled] = {}
-        self._surface_fn = None
+        from extreme_motion_retargeting.solvers.jax_setup import CompiledCache
+
+        self._compiled: CompiledCache = CompiledCache(MAX_COMPILED)
+        # the surface polish programs by shape signature (object grid sizes), under the same budget
+        self._surface: CompiledCache = CompiledCache(MAX_COMPILED)
+        self._surface_m_mm: float | None = None
 
     # ------------------------------------------------------------------ preprocessing
-    def frame_data(self, hand: Any, anchors: Any, object_sdf: Any = None, q_init: np.ndarray | None = None) -> dict:
+    def frame_data(self, hand: Any, anchors: Any, object_sdf: Any = None, q_init: np.ndarray | None = None,
+                   other_hand: dict | None = None) -> dict:
         """The per-frame targets as arrays (initializer, pad anchors, object planes, priors)."""
         from extreme_motion_retargeting.tasks.dexterous.costs import FrameTargets
         from extreme_motion_retargeting.tasks.dexterous.pseudo_object import LocalPseudoObject, PseudoObject, build_pseudo_object
@@ -981,22 +1070,24 @@ class FraxRetargeter:
               "orient_g": (orient_gate(hand, anchors, robot, self.settings.orient_cos_lo, self.settings.orient_cos_hi)
                            if self.settings.w_orient > 0 else np.zeros((T, len(robot.pad_links)))),
               "cap_t": follow_cap(q_init, ccfg, self.settings)}
+        if other_hand is not None:  # two-hand solve: the other hand's capsules and the rows' weight and margin
+            fr.update(oh_p0=np.asarray(other_hand["p0"], np.float64), oh_p1=np.asarray(other_hand["p1"], np.float64),
+                      oh_r=np.asarray(other_hand["r"], np.float64))
+            ccfg["w_hh"] = float(other_hand["w"])
+            ccfg["hh_m_mm"] = float(other_hand["margin_mm"])
         timing["setup_s"] = time.perf_counter() - t1
         return {"fr": fr, "cfg": ccfg, "pads": pads, "object_sdf": object_sdf, "w_obj": w_obj, "timing": timing}
 
     def compiled(self, cfg: dict, H: int, n_parts: int = 1) -> tuple[_Compiled, float]:
         key = (tuple(sorted(cfg.items())), H, n_parts)
-        if key in self._compiled:
-            self._compiled[key] = self._compiled.pop(key)  # most recently used last
-            return self._compiled[key], 0.0
+        comp = self._compiled.lookup(key)
+        if comp is not None:
+            return comp, 0.0
         t0 = time.perf_counter()
-        from extreme_motion_retargeting.solvers.jax_setup import room_for_compiled
-
-        while self._compiled and not room_for_compiled(len(self._compiled), MAX_COMPILED):
-            # Each compiled set maps several thousand memory regions (XLA CPU code); unbounded caching
-            # hits the kernel's map limit (vm.max_map_count, 65530 by default).
-            del self._compiled[next(iter(self._compiled))]
-            gc.collect()
+        # Each compiled set maps 10,000-15,000 memory regions (XLA CPU code); the process-wide budget drops the
+        # least recently used sets of every solver in the process before the kernel's map limit
+        # (vm.max_map_count, 65530 by default) is reached (solvers/jax_setup.py).
+        self._compiled.make_room()
         comp = _build(self.fm, cfg, self.settings)
         self._compiled[key] = comp
         return comp, time.perf_counter() - t0
@@ -1029,13 +1120,16 @@ class FraxRetargeter:
     def release(self) -> None:
         """Drop the compiled programs (rebuilt, and warmed up again, on the next clip)."""
         self._compiled.clear()
-        self._surface_fn = None
+        self._surface.clear()
+        self._surface_m_mm = None
         gc.collect()
         jax.clear_caches()
 
     def retarget(self, hand: Any, anchors: Any, object_sdf: Any = None, *, q_init: np.ndarray | None = None,
                  surface: tuple[Any, np.ndarray] | None = None, prepared: bool = False,
-                 verbose: bool = False) -> Any:
+                 verbose: bool = False, other_hand: dict | None = None, keep_state: bool = False,
+                 resume: dict | None = None, window: np.ndarray | None = None,
+                 window_opts: dict | None = None) -> Any:
         """``surface``: ``(ObjectSDFGrid of the object mesh, object poses [T, 4, 4])`` for the surface
         polish (``FraxSettings.surface_iters``); without it that pass is skipped. An articulated object:
         ``([grid of each rigid body, body frame], [poses [T, 4, 4] of each body])``.
@@ -1044,7 +1138,15 @@ class FraxRetargeter:
         (:meth:`pipeline_steps`: the keypoint prior passed as ``q_init``, anchors moved into the depth
         band, the distance grid passed as ``surface``, the open object's plug in ``object_sdf``).
         :class:`.pipeline.DexterousPipeline` sets it; a direct call with such settings is refused,
-        since it would silently solve a different method."""
+        since it would silently solve a different method.
+
+        Windowed re-solve (the two-hand rounds of :meth:`.pipeline.DexterousPipeline.run_pair`): ``keep_state``
+        returns the solve's internal state in ``result.state``; a later call on the same clip with
+        ``resume=`` that state and ``window`` (bool ``[T]``) solves the forward pass again on the window
+        frames only (:func:`solve_window`, options ``window_opts``) and keeps the rest; the filter and the
+        information-weighted smoothing still run over the whole clip, and the surface polish's per-frame
+        terms are computed again only on the frames whose input changed (the others are the state's, so
+        the smoothing sees the same terms as a full solve of the spliced trajectory)."""
         from extreme_motion_retargeting.tasks.dexterous.filter import savgol_trajectory
         from extreme_motion_retargeting.tasks.dexterous.result import RetargetResult
 
@@ -1056,26 +1158,57 @@ class FraxRetargeter:
                 "FraxRetargeter.retarget alone would skip these steps")
         cfg, robot = self.config, self.robot
         t_all = time.perf_counter()
-        data = self.frame_data(hand, anchors, object_sdf, q_init)
+        data = self.frame_data(hand, anchors, object_sdf, q_init, other_hand=other_hand)
         fr, ccfg, pads = data["fr"], data["cfg"], data["pads"]
         timing = dict(data["timing"])
         timing["compile_s"] = self.warmup(data)
         comp, _ = self.compiled(ccfg, fr["obj_n"].shape[1], fr["obj_parts"].shape[1])
-        t2 = time.perf_counter()
-        R, _ = solve_clip(self.fm, ccfg, self.settings, fr, comp)
-        timing["solve_s"] = time.perf_counter() - t2
         T = len(fr["q_init"])
+        st = self.settings
+        windowed = resume is not None and window is not None
+        if windowed and (st.polish or len(resume["R"]["q"]) != T):
+            raise ValueError("a windowed re-solve needs the state of the same clip and settings without the polish "
+                             "pass (FraxSettings.polish)")
+        t2 = time.perf_counter()
+        if windowed:
+            R, wstats = solve_window(self.fm, fr, comp, resume["R"], window, **(window_opts or {}))
+            timing["window"] = {k: v for k, v in wstats.items() if k != "pass1_s"}
+        else:
+            R, _ = solve_clip(self.fm, ccfg, self.settings, fr, comp)
+        timing["solve_s"] = time.perf_counter() - t2
         q_raw = R["q"]
         lower = robot.q_lower.detach().cpu().double().numpy()
         upper = robot.q_upper.detach().cpu().double().numpy()
         t3 = time.perf_counter()
-        st = self.settings
         frame = None  # the object's pose per frame, for filtering the wrist relative to the object
+        held = None  # filter_frame_window > 0: frames with contact (the object frame acts only near them)
         if st.filter_frame == "object" and getattr(object_sdf, "kind", "") == "mesh" \
                 and not getattr(object_sdf, "per_part", False):  # one rigid object (an articulated one: world)
             frame = (np.asarray(object_sdf.rotations)[:T], np.asarray(object_sdf.origins)[:T])
+            if st.filter_frame_window > 0:  # the object's motion without its tracking noise
+                from scipy.spatial.transform import Rotation
+
+                from extreme_motion_retargeting.tasks.dexterous.filter import smooth_pose
+
+                # jumps of the held object are judged against the keypoint prior's wrist
+                q0 = np.asarray(fr["q_init"], np.float64)
+                hand_ref = (Rotation.from_rotvec(q0[:, 3:6]).as_matrix(), q0[:, :3])
+                held = np.any(np.asarray(pads["active"], bool), axis=1)
+                raw = frame
+                frame = smooth_pose(*frame, st.filter_frame_window, ref=hand_ref, held=held)[:2]
+                if st.filter_frame_follow and getattr(hand, "keypoints", None) is not None:
+                    from extreme_motion_retargeting.tasks.dexterous.filter import blend_pose, follow_weight
+
+                    # the raw pose where the human hand moves with the object (no slip on a shaken bottle)
+                    wf = follow_weight(*raw, *frame, np.asarray(hand.keypoints, np.float64)[:T], held)
+                    frame = blend_pose(*raw, *frame, wf)
         if cfg.use_filter:
             q = savgol_trajectory(q_raw, cfg.sg_window, cfg.sg_order, cfg.sg_mode, frame)
+            if held is not None:  # away from contact the object's frame only adds its residual motion: world
+                from extreme_motion_retargeting.tasks.dexterous.filter import contact_blend
+
+                q = contact_blend(q, savgol_trajectory(q_raw, cfg.sg_window, cfg.sg_order, cfg.sg_mode), held,
+                                  cfg.sg_window)
         else:
             q = savgol_trajectory(q_raw, 1, 0)
         q[:, 6:] = np.clip(q[:, 6:], lower, upper)
@@ -1091,6 +1224,7 @@ class FraxRetargeter:
             q[:, 6:] = np.clip(q[:, 6:], lower, upper)
             timing["filter_s"] += time.perf_counter() - t6
         surface_info = None
+        surface_state = None
         if st.surface_iters > 0 and surface is not None:
             from extreme_motion_retargeting.tasks.dexterous.surface_polish import (
                 CHUNK as POLISH_CHUNK,
@@ -1112,46 +1246,123 @@ class FraxRetargeter:
             smooth = (st.surface_smooth_bodies or st.surface_smooth) if bodies else st.surface_smooth
             if smooth not in ("sg", "info"):
                 raise ValueError(f"surface_smooth(_bodies) must be 'sg' or 'info', not {smooth!r}")
+            if bodies and st.surface_wt_bodies >= 0:  # the polish's wrist translation prior on articulated objects
+                st = replace(st, surface_wt=float(st.surface_wt_bodies))
             info_mode = smooth == "info"
-            if getattr(self, "_surface_fn", None) is None:
-                self._surface_fn = make_polish(self.fm, st, float(cfg.m_mm))
-            if info_mode and getattr(self, "_surface_info_fn", None) is None:
-                self._surface_info_fn = make_polish(self.fm, st, float(cfg.m_mm), hessian=True)
-                self._apply_fn = make_apply(self.fm)
             skip_far = st.surface_skip_far_mm >= 0
             pose_args = surface_pose_args(obj_poses)
-            if skip_far and getattr(self, "_far_fn", None) is None:
-                self._far_fn = make_far_test(self.fm)
             tc = time.perf_counter()  # compile (per grid-size bucket): one batch of each size, not counted
-            for size in (POLISH_CHUNK, TAIL_CHUNK):
-                surface_polish(self._surface_fn, q, fr, grid, obj_poses, np.zeros(size, int))
-                if info_mode:
-                    surface_polish(self._surface_info_fn, q, fr, grid, obj_poses, np.zeros(size, int), hessian=True)
-            if info_mode:
-                apply_change(self._apply_fn, q[:1], np.zeros((1, self.fm.m.nv)))
             if skip_far:
                 far_grid = grid_args(grid)
-                z = np.zeros(CHUNK, int)
-                self._far_fn(q[z], pose_args[0][z], pose_args[1][z], *far_grid).block_until_ready()
+            from extreme_motion_retargeting.prep import fast_prep
+
+            # The programs of one shape signature (object grid sizes): compiled per signature, kept under the
+            # process-wide program budget (a dropped signature is compiled and warmed up again: same programs,
+            # same results). The polish margin is the first clip's, kept for the retargeter's lifetime.
+            sig = (info_mode, skip_far, float(st.surface_wt), tuple((tuple(np.shape(a)), str(getattr(a, "dtype", type(a).__name__)))
+                                              for a in grid_args(grid)),
+                   np.shape(pose_args[0])[1:], np.shape(q)[1:], tuple(np.shape(fr["c"])[1:]))
+            progs = self._surface.lookup(sig)
+            new = progs is None
+            if new:
+                self._surface.make_room()
+                if self._surface_m_mm is None:
+                    self._surface_m_mm = float(cfg.m_mm)
+                m_mm = self._surface_m_mm
+                progs = {"polish": make_polish(self.fm, st, m_mm),
+                         "info": make_polish(self.fm, st, m_mm, hessian=True) if info_mode else None,
+                         "apply": make_apply(self.fm) if info_mode else None,
+                         "far": make_far_test(self.fm) if skip_far else None}
+                self._surface[sig] = progs
+            polish_fn, info_fn, apply_fn, far_fn = progs["polish"], progs["info"], progs["apply"], progs["far"]
+            # EMR_FAST_PREP: the warm-up batches only compile; a signature already warmed (kept) in this
+            # process is not run again (same programs, same results)
+            if new or not fast_prep():
+                for size in (POLISH_CHUNK, TAIL_CHUNK):
+                    surface_polish(polish_fn, q, fr, grid, obj_poses, np.zeros(size, int))
+                    if info_mode:
+                        surface_polish(info_fn, q, fr, grid, obj_poses, np.zeros(size, int), hessian=True)
+                if info_mode:
+                    apply_change(apply_fn, q[:1], np.zeros((1, self.fm.m.nv)))
+                if skip_far:
+                    z = np.zeros(CHUNK, int)
+                    far_fn(q[z], pose_args[0][z], pose_args[1][z], *far_grid).block_until_ready()
             timing["compile_s"] += time.perf_counter() - tc
             t7 = time.perf_counter()
             frames = None
-            if skip_far:  # frames near the object (lower bound of the hand's distance); the rest stay
-                lb = []  # in CHUNK batches (one compiled shape)
-                for a in range(0, T, CHUNK):
-                    idx = np.minimum(np.arange(a, a + CHUNK), T - 1)
-                    lb.append(np.asarray(self._far_fn(q[idx], pose_args[0][idx], pose_args[1][idx], *far_grid)))
-                lb = np.concatenate(lb)[:T]
-                frames = np.flatnonzero(lb <= st.surface_skip_far_mm)
             n_pass = max(1, st.surface_passes)
+            track = info_mode and n_pass == 1 and (keep_state or windowed)  # per-frame terms kept / reused
+            base_s = resume.get("surface") if (windowed and track) else None
+            if base_s is not None:  # frames whose polish input changed (everything else is the state's)
+                changed = np.flatnonzero(np.any(q != base_s["q_in"], axis=1))
+            q_in = q.copy() if track else None
+            lb = None
+            tf = time.perf_counter()
+            if skip_far:  # frames near the object (lower bound of the hand's distance); the rest stay
+                todo = np.arange(T) if base_s is None else changed
+                lb = np.array(base_s["lb"], copy=True) if base_s is not None else np.zeros(T)
+                for a in range(0, len(todo), CHUNK):  # in CHUNK batches (one compiled shape)
+                    part = todo[a:a + CHUNK]
+                    idx = np.r_[part, np.full(CHUNK - len(part), part[-1])]
+                    lb[part] = np.asarray(far_fn(q[idx], pose_args[0][idx], pose_args[1][idx], *far_grid))[: len(part)]
+                frames = np.flatnonzero(lb <= st.surface_skip_far_mm)
+            sub = {"far_s": time.perf_counter() - tf}
             for k in range(n_pass):
-                if info_mode:
-                    _, info_k, (dl, Hh, pol) = surface_polish(self._surface_info_fn, q, fr, grid, obj_poses, frames,
-                                                              hessian=True)
+                if track:
+                    sel = np.arange(T) if frames is None else frames
+                    redo = sel if base_s is None else np.intersect1d(sel, changed)
+                    n_v = self.fm.m.nv
+                    if base_s is None:
+                        dl, Hh = np.zeros((T, n_v)), np.zeros((T, n_v, n_v))
+                        d0, d1 = np.zeros(T), np.zeros(T)
+                    else:
+                        dl, Hh = np.array(base_s["delta"], copy=True), np.array(base_s["H"], copy=True)
+                        d0, d1 = np.array(base_s["d0"], copy=True), np.array(base_s["d1"], copy=True)
+                    pol = np.zeros(T, bool)
+                    pol[sel] = True
+                    tf = time.perf_counter()
+                    if len(redo):
+                        _, _, (dl_r, H_r, _), (d0_r, d1_r) = surface_polish(info_fn, q, fr, grid, obj_poses, redo,
+                                                                            hessian=True, per_frame=True)
+                        dl[redo], Hh[redo], d0[redo], d1[redo] = dl_r[redo], H_r[redo], d0_r, d1_r
+                    dl[~pol], Hh[~pol] = 0.0, 0.0
+                    sub["terms_s"] = sub.get("terms_s", 0.0) + time.perf_counter() - tf
+                    if len(sel):
+                        info_k = {"depth_mm_max_before": float(d0[sel].max()), "depth_mm_max_after": float(d1[sel].max()),
+                                  "depth_mm_mean_before": float(np.maximum(d0[sel], 0).mean()),
+                                  "depth_mm_mean_after": float(np.maximum(d1[sel], 0).mean())}
+                    else:
+                        info_k = {"depth_mm_max_before": 0.0, "depth_mm_max_after": 0.0,
+                                  "depth_mm_mean_before": 0.0, "depth_mm_mean_after": 0.0}
+                    tf = time.perf_counter()
                     v = info_smooth(dl, Hh, pol, prior_weights(st, self.fm.m.n_joints), st.surface_info_lambda)
-                    q_new = apply_change(self._apply_fn, q, v)
+                    sub["smooth_s"] = sub.get("smooth_s", 0.0) + time.perf_counter() - tf
+                    tf = time.perf_counter()
+                    q_new = apply_change(apply_fn, q, v)
+                    sub["apply_s"] = sub.get("apply_s", 0.0) + time.perf_counter() - tf
+                    surface_state = {"q_in": q_in, "lb": lb, "delta": dl, "H": Hh, "d0": d0, "d1": d1}
+                    if windowed:
+                        timing["window"]["surface_frames_redone"] = int(len(redo))
+                elif info_mode and frames is not None and len(frames) == 0:
+                    # every frame farther than surface_skip_far_mm (e.g. the idle hand of a whole-body HOI
+                    # clip): nothing to polish, the trajectory stays as it is
+                    q_new = q.copy()
+                    info_k = {"depth_mm_max_before": 0.0, "depth_mm_max_after": 0.0,
+                              "depth_mm_mean_before": 0.0, "depth_mm_mean_after": 0.0}
+                elif info_mode:
+                    tf = time.perf_counter()
+                    _, info_k, (dl, Hh, pol) = surface_polish(info_fn, q, fr, grid, obj_poses, frames, hessian=True)
+                    sub["terms_s"] = sub.get("terms_s", 0.0) + time.perf_counter() - tf
+                    tf = time.perf_counter()
+                    v = info_smooth(dl, Hh, pol, prior_weights(st, self.fm.m.n_joints), st.surface_info_lambda)
+                    sub["smooth_s"] = sub.get("smooth_s", 0.0) + time.perf_counter() - tf
+                    tf = time.perf_counter()
+                    q_new = apply_change(apply_fn, q, v)
+                    sub["apply_s"] = sub.get("apply_s", 0.0) + time.perf_counter() - tf
                 else:
-                    q_new, info_k = surface_polish(self._surface_fn, q, fr, grid, obj_poses, frames)
+                    tf = time.perf_counter()
+                    q_new, info_k = surface_polish(polish_fn, q, fr, grid, obj_poses, frames)
+                    sub["terms_s"] = sub.get("terms_s", 0.0) + time.perf_counter() - tf
                     if st.surface_sg_window > 1 and T > st.surface_sg_window:
                         q_new = q + savgol_filter(q_new - q, st.surface_sg_window, 2, axis=0, mode="interp")
                 q = q_new
@@ -1159,6 +1370,7 @@ class FraxRetargeter:
                 surface_info = info_k if k == 0 else {**surface_info, "depth_mm_max_after": info_k["depth_mm_max_after"],
                                                       "depth_mm_mean_after": info_k["depth_mm_mean_after"]}
             timing["surface_s"] = time.perf_counter() - t7
+            timing["surface_parts"] = sub
             if frames is not None:
                 surface_info = {**surface_info, "skipped_far_frac": 1.0 - len(frames) / max(T, 1)}
             timing["solve_s"] += timing["surface_s"]
@@ -1212,7 +1424,8 @@ class FraxRetargeter:
             active_pads=act.copy(), pad_c=pads["c"], pad_d=pads["d"], pad_force=pads["force"], cost_log=log,
             timing=timing, pad_links=list(robot.pad_links),
             config={**cfg.to_dict(), "frax": {**self.settings.__dict__, "variant": self.variant}},
-            object_info=object_info, diagnostics=diag if surface_info is None else {**diag, "surface_polish": surface_info})
+            object_info=object_info, diagnostics=diag if surface_info is None else {**diag, "surface_polish": surface_info},
+            state={"R": R, "surface": surface_state} if keep_state else None)
 
 
 __all__ = ["FastModel", "FraxRetargeter", "FraxSettings", "frax_settings"]

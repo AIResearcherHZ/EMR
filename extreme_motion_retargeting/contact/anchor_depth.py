@@ -63,6 +63,17 @@ def clamp_anchor_depth(anchors: ContactAnchors, object_mesh: Any, object_poses: 
     c = torch.as_tensor(np.asarray(anchors.c, np.float64))
     x = torch.einsum("tij,trj->tri", Tinv[:, :3, :3], c) + Tinv[:, None, :3, 3]
     x0 = x.clone()
+    x, pulled = _band_steps(x, act, sdf, max_depth_m, iters, min_depth_m, pull_m)
+    Tp = torch.as_tensor(poses)
+    c_new = torch.einsum("tij,trj->tri", Tp[:, :3, :3], x) + Tp[:, None, :3, 3]
+    return _finish(anchors, c, c_new, act, x - x0, pulled, max_depth_m, min_depth_m, pull_m)
+
+
+def _band_steps(x, act, sdf, max_depth_m, iters, min_depth_m, pull_m):
+    """The gradient steps of :func:`clamp_anchor_depth` on points ``x [T, R, 3]`` of the frame ``sdf`` reads:
+    ``(x, pulled [T, R])``."""
+    import torch
+
     pulled = torch.zeros(x.shape[:-1], dtype=torch.float64)
     bound = torch.full(x.shape[:-1], float(max_depth_m), dtype=torch.float64)
     for _ in range(iters):
@@ -77,11 +88,15 @@ def clamp_anchor_depth(anchors: ContactAnchors, object_mesh: Any, object_poses: 
             inward = torch.minimum(torch.clamp(s + min_depth_m, min=0.0), pull_m - pulled) * act
             pulled = pulled + inward
         x = x + (out - inward)[..., None] * g
-    Tp = torch.as_tensor(poses)
-    c_new = torch.einsum("tij,trj->tri", Tp[:, :3, :3], x) + Tp[:, None, :3, 3]
+    return x, pulled
+
+
+def _finish(anchors, c, c_new, act, dx, pulled, max_depth_m, min_depth_m, pull_m):
+    import torch
+
     c_new = torch.where(act[..., None], c_new, c).numpy()
     sel = np.asarray(anchors.active, bool)
-    moved = (x - x0).norm(dim=-1).numpy()[sel]
+    moved = dx.norm(dim=-1).numpy()[sel]
     pulled = pulled.numpy()[sel]
     report = {"max_depth_mm": 1e3 * max_depth_m, "moved_frac": float(np.mean(moved > 1e-6)) if moved.size else 0.0,
               "moved_mm_max": float(1e3 * moved.max()) if moved.size else 0.0,
@@ -92,4 +107,26 @@ def clamp_anchor_depth(anchors: ContactAnchors, object_mesh: Any, object_poses: 
     return out_anchors, report
 
 
-__all__ = ["anchor_signed_distance", "clamp_anchor_depth"]
+def clamp_anchor_depth_bodies(anchors: ContactAnchors, grids: list, body_poses: list, max_depth_m: float,
+                              iters: int = 4, *, min_depth_m: float | None = None,
+                              pull_m: float = 0.0) -> tuple[ContactAnchors, dict]:
+    """:func:`clamp_anchor_depth` against an articulated object: the signed distance of a world point is
+    the smallest over the rigid bodies (each ``grids[k]``, an :class:`ObjectSDFGrid` in its body frame, moved
+    by ``body_poses[k] [T, 4, 4]``), i.e. the depth in their union, and the steps follow its gradient.
+    One body gives the rigid object's band (computed in the world frame)."""
+    import torch
+
+    samplers = [g.torch_sampler(torch.float64) for g in grids]
+    inv = [torch.as_tensor(np.linalg.inv(np.asarray(P, np.float64))) for P in body_poses]
+
+    def sdf(xw):
+        vals = [f(torch.einsum("tij,trj->tri", Ti[:, :3, :3], xw) + Ti[:, None, :3, 3]) for f, Ti in zip(samplers, inv)]
+        return torch.stack(vals).min(0).values
+
+    act = torch.as_tensor(np.asarray(anchors.active, bool))
+    c = torch.as_tensor(np.asarray(anchors.c, np.float64))
+    x, pulled = _band_steps(c.clone(), act, sdf, max_depth_m, iters, min_depth_m, pull_m)
+    return _finish(anchors, c, x, act, x - c, pulled, max_depth_m, min_depth_m, pull_m)
+
+
+__all__ = ["anchor_signed_distance", "clamp_anchor_depth", "clamp_anchor_depth_bodies"]

@@ -65,7 +65,7 @@ def show(path: Path) -> str:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--grab-root", type=Path, default=None, help="GRAB root (default $EMR_GRAB_DIR or <data>/grab)")
+    p.add_argument("--grab-root", type=Path, default=None, help="GRAB root (default $EMR_GRAB_DIR or <data>/raw_datasets/dexterous/grab)")
     p.add_argument("--mano-dir", type=Path, default=None, help="directory with MANO_RIGHT.pkl (default $EMR_MANO_DIR or <data>/body_models)")
     p.add_argument("--subjects", nargs="+", default=["s1"])
     p.add_argument("--exclude-manifest", type=Path, nargs="*", default=[DEFAULT_MANIFEST],

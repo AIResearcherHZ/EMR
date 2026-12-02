@@ -247,6 +247,15 @@ class FraxSettings:
     # Frame of the output filters' wrist pose: "world" or "object" (relative to the object's pose
     # per frame, when the object is one rigid body; see filter.savgol_trajectory).
     filter_frame: str = "world"
+    # filter_frame="object": > 0 smooths the object's pose first (filter.smooth_pose: single-frame jumps
+    # replaced, then Savitzky-Golay of this window), so the wrist follows the object's motion but not
+    # its tracking noise, and uses that frame only near contact (filter.contact_blend; the world frame
+    # elsewhere); 0: the raw pose on every frame (the wrist then inherits the object's jitter).
+    filter_frame_window: int = 0
+    # filter_frame_window > 0: True takes the RAW object pose back where what the denoising removes is motion the
+    # human hand shares (filter.follow_weight: a shaken bottle, a hammer strike), blended per frame with the
+    # denoised one; the denoised pose made the wrist follow a smoothed bottle there, and the hand slid on it.
+    filter_frame_follow: bool = False
     # Surface polish (tasks/dexterous/surface_polish.py): after the output filters, every frame is
     # re-solved against the object mesh's own signed-distance grid (surface_iters Gauss-Newton steps;
     # 0: off). surface_tol_mm: depth allowed; surface_w_pen (per mm beyond it, the surface_k deepest
@@ -259,6 +268,9 @@ class FraxSettings:
     surface_w_pen: float = 300.0
     surface_w_gap: float = 40.0
     surface_wt: float = 40.0
+    # The polish's wrist translation prior on an articulated object (one grid per rigid body); < 0: as
+    # surface_wt.
+    surface_wt_bodies: float = -1.0
     surface_wr: float = 3000.0
     surface_wj: float = 1000.0
     surface_reach_mm: float = 4.0
@@ -309,6 +321,10 @@ class FraxSettings:
     # polish measure depth in it from cavity_plug_mm below its surface. On an articulated object
     # the polish's grid of each rigid body with a cavity is united with that solid. < 0: off.
     cavity_plug_mm: float = -1.0
+    # True gives an articulated object the anchor depth band too, in the union of its rigid bodies (each
+    # body's grid, its cavity filled as for the polish); False keeps it to rigid objects. On in the
+    # "surface" preset.
+    anchor_band_bodies: bool = False
 
 
 FRAX_VARIANTS: tuple[str, ...] = ("fast", "surface", "surface_strict")
@@ -323,9 +339,13 @@ def frax_settings(variant: str = "fast") -> FraxSettings:
     trajectory bit for bit, less work per frame).
 
     ``"surface"`` (Hand mesh + Object mesh): ``"fast"`` on a keypoint prior, with the object-frame
-    output filter, anchors in a band 0.5-1 mm inside the object, the inside of an open
-    thin-walled object made solid, and the surface polish instead of the polish pass; needs the
-    object's mesh and convex parts.
+    output filter, anchors deeper than 1 mm inside the object moved out to 1 mm (push-out only; in
+    the union of the bodies of an articulated object), the inside of an open thin-walled object
+    made solid, and the surface polish, its corrections smoothed by the information-weighted rule,
+    instead of the polish pass; needs the object's mesh and convex parts. The wrist is filtered in the
+    object's denoised pose near contact (``filter_frame_window``; the raw pose on every frame would pass
+    the object's tracking noise on to the wrist), and in the raw pose where the human hand moves with the
+    object (``filter_frame_follow``).
 
     ``"surface_strict"``: ``"surface"`` without the penetration band: anchors on the surface,
     hard test at 1 mm, and a stiffer surface polish to 0 mm whose steps never deepen the hand.
@@ -341,20 +361,33 @@ def frax_settings(variant: str = "fast") -> FraxSettings:
         # the dense query over every sample, which is much slower for a hand deep in a large part.
         # dt_min 1/32 ends a frame's solve after ~3 rejected steps in a row instead of ~4.
         # surface_skip_far_mm 10: no penetration term acts on a hand > 10 mm from the object.
-        # A half sample set and 1024 trilinear candidates keep the polish light. On an articulated
-        # object the per-body polish correction uses the information-weighted smoothing; rigid
-        # objects keep the window-9 smoothing.
+        # A half sample set and 1024 trilinear candidates keep the polish light. On rigid and
+        # articulated objects alike the polish correction uses the information-weighted smoothing.
+        # filter_frame_window=9 filters the wrist in the object's pose without its tracking noise (the raw
+        # pose passes GRAB / OakInk2's object jitter on to the wrist, up to 14 mm / 17 deg of white noise on a
+        # steady human wrist), in that frame only near contact; surface_wt=10 lets the polish move the
+        # steadier wrist out of the still jittering rigid object, and surface_wt_bodies=40 keeps a stiffer
+        # prior on articulated objects (--frax-set filter_frame_window=0 surface_wt=40 surface_wt_bodies=-1
+        # filters in the raw object pose, as the HOI floating hands do). filter_frame_follow takes the raw
+        # object pose back where the human hand moves with the object (a shaken bottle: the denoised pose
+        # drops the real shake and the hand slides on the bottle); --frax-set filter_frame_follow=0 turns it off.
         return replace(frax_settings("fast"), polish=False, init_source="keypoints", contact_wj=150.0,
-                       smooth_follow=1.0, filter_frame="object", anchor_max_depth_mm=1.0, anchor_min_depth_mm=0.5,
+                       smooth_follow=1.0, filter_frame="object", filter_frame_window=9, filter_frame_follow=True,
+                       surface_wt=10.0,
+                       surface_wt_bodies=40.0, anchor_max_depth_mm=1.0, anchor_min_depth_mm=-1.0,
                        surface_iters=4, surface_passes=1, cavity_plug_mm=0.0, cull_k=192, dt_min=1.0 / 32,
                        surface_skip_far_mm=10.0, surface_sample_frac=0.5, surface_nonzero_size=1024,
-                       surface_smooth_bodies="info")
+                       surface_smooth_bodies="info", surface_smooth="info", anchor_band_bodies=True)
     if variant == "surface_strict":
         # The pads stop just outside the surface, a few mm from the sunken human anchors: much of the
         # contact within 2 mm goes, little of it within 5 mm. dt_min stays 1/256: the 1 mm hard-test
         # floor needs the longer solve. Dex5 (configs/dexterous/mano_to_unitree_dex5.json) keeps a
         # 2 mm floor: its thicker fingers cannot meet 1 mm near a sunken human hand.
+        # The object-pose denoising and the lower polish weights of "surface" are not used here (not tuned for
+        # this preset): window-9 smoothing of the polish on rigid objects, no depth band on articulated ones.
         return replace(frax_settings("surface"), anchor_max_depth_mm=0.0, anchor_min_depth_mm=0.0, surface_iters=8,
+                       surface_smooth="sg", anchor_band_bodies=False,
+                       filter_frame_window=0, filter_frame_follow=False, surface_wt=40.0, surface_wt_bodies=-1.0,
                        surface_tol_mm=0.0, surface_w_pen=3000.0, hard_delta_max_mm=1.0,
                        surface_monotone=True, dt_min=1.0 / 256)
     raise ValueError(f"unknown frax variant {variant!r}")

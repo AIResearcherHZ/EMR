@@ -45,6 +45,9 @@ class RetargetResult:
     config: dict[str, Any] = field(default_factory=dict)
     object_info: dict[str, Any] = field(default_factory=dict)
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    # the solve's internal state (``FraxRetargeter.retarget(keep_state=True)``): what a windowed re-solve of
+    # the same clip resumes from (``resume=``); not part of the output
+    state: dict[str, Any] | None = field(default=None, repr=False)
 
     @property
     def num_frames(self) -> int:

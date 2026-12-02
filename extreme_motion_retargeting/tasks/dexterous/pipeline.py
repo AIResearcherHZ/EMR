@@ -51,6 +51,79 @@ def clip_object(clip: BenchClip, parts_dir: Any, max_planes: int = 32) -> Any:
     return ConvexPartsObject.from_bodies(body_parts, max_planes=max_planes)
 
 
+def object_grid(mesh: Any, cache_dir: Any) -> Any:
+    """The object's distance grid for the anchor depth band and the surface polish: the dense 2 mm grid."""
+    from extreme_motion_retargeting.human.penetration_fix import ObjectSDFGrid
+
+    return ObjectSDFGrid.cached(mesh, cache_dir)
+
+
+def _fast_prep() -> bool:
+    from extreme_motion_retargeting.prep import fast_prep
+
+    return fast_prep()
+
+
+_MEMOS: dict[str, Any] = {}
+
+
+def _plug_memo() -> Any:
+    from extreme_motion_retargeting.prep import Memo
+
+    return _MEMOS.setdefault("plug", Memo(limit=8))
+
+
+def united(grid: Any, solid: Any, depth: float, object_only: bool) -> Any:
+    """``grid`` united with the region of ``solid`` deeper than ``depth`` (the polish's grid of an open
+    object). ``object_only``: ``solid`` is the object's own filled solid (no pocket of the clip's hand), so
+    with ``EMR_FAST_PREP`` on the result is kept per grid and solid (the same grid, bit for bit)."""
+    from extreme_motion_retargeting.prep import Memo
+    from extreme_motion_retargeting.tasks.dexterous.object_parts import plug_signed_distance
+
+    def build() -> Any:
+        return grid.union(lambda pts: plug_signed_distance(solid, depth, pts))
+
+    if not (object_only and _fast_prep()):
+        return build()
+    return _MEMOS.setdefault("union", Memo(limit=8)).get_by_identity([grid, solid, depth], build)
+
+
+def _capsules(robot: Any, q: np.ndarray, mirror: bool) -> tuple[np.ndarray, np.ndarray]:
+    import torch
+
+    from extreme_motion_retargeting.datasets.grab import MIRROR_X
+
+    with torch.no_grad():
+        P = robot.link_poses(torch.as_tensor(np.asarray(q), dtype=robot.dtype)).double().cpu().numpy()
+    T = P[:, robot.capsule_link_index.cpu().numpy()]
+    a = np.einsum("tcij,cj->tci", T[..., :3, :3], robot.capsule_p0.double().cpu().numpy()) + T[..., :3, 3]
+    b = np.einsum("tcij,cj->tci", T[..., :3, :3], robot.capsule_p1.double().cpu().numpy()) + T[..., :3, 3]
+    return (a @ MIRROR_X, b @ MIRROR_X) if mirror else (a, b)
+
+
+def other_hand_capsules(robot: Any, q_other: np.ndarray, q_own: np.ndarray, margin_mm: float, weight: float) -> dict:
+    """The other hand of a two-hand clip for :meth:`DexterousPipeline.run_pair`, in this hand's scene: its
+    collision capsules per frame (the other robot hand at ``q_other`` reflected by ``MIRROR_X``: each hand is
+    solved in its own scene, the left one mirrored) and the rows' weight.
+
+    The margin and the current overlap are split half / half: capsule ``j`` of the other hand is grown by
+    ``margin / 2 - overlap_j / 2``, where ``overlap_j`` is its deepest overlap with this hand's capsules at
+    ``q_own`` (the previous round). Each hand then stops at the middle of the overlap plus half the margin,
+    so after a round the two are about ``margin`` apart and neither solve depends on the other's order (a
+    hand kept out of the other's whole previous volume would only trade places with it). The solver adds one
+    row per own capsule, ``weight x (-gap)`` while its gap to the nearest grown capsule is negative (no active
+    rows where the hands are apart)."""
+    from extreme_motion_retargeting.tasks.dexterous.bimanual import _segment_distance
+
+    a, b = _capsules(robot, q_other, True)
+    oa, ob = _capsules(robot, q_own, False)
+    r = robot.capsule_radius.double().cpu().numpy()
+    d = _segment_distance(oa[:, :, None], ob[:, :, None], a[:, None], b[:, None]) - r[:, None] - r[None, :]  # [T, own, other]
+    over = np.maximum(-d, 0.0).max(1)  # [T, other] (m)
+    r_eff = np.maximum(r[None] + 0.5e-3 * float(margin_mm) - 0.5 * over, 0.0)
+    return {"p0": a, "p1": b, "r": r_eff, "w": float(weight), "margin_mm": 0.0}
+
+
 def cavity_plug(clip: BenchClip, obj: Any, plug_mm: float) -> tuple[Any, tuple[Any, float, dict]] | None:
     """The clip's open object with its inside made solid (``FraxSettings.cavity_plug_mm``):
     ``(ConvexPartsObject with the plug parts or None, (solid, depth in m, report))``; None when the
@@ -66,7 +139,11 @@ def cavity_plug(clip: BenchClip, obj: Any, plug_mm: float) -> tuple[Any, tuple[A
     solid, pocket = hand_free_solid(clip.penetration_solid, ep.object_mesh,
                                     points_in_object_frame(clip.hand.vertices, ep.object_poses))
     depth = 1e-3 * plug_mm
-    plug, report = cavity_plug_parts(solid, depth, max_planes=obj.max_planes)
+    if solid is clip.penetration_solid and _fast_prep():  # no pocket: the plug depends on the object alone
+        plug, report = _plug_memo().get_by_identity(
+            [solid, depth, obj.max_planes], lambda: cavity_plug_parts(solid, depth, max_planes=obj.max_planes))
+    else:
+        plug, report = cavity_plug_parts(solid, depth, max_planes=obj.max_planes)
     plugged = ConvexPartsObject(list(obj.parts) + plug, ep.object_poses, max_planes=obj.max_planes) if plug else None
     return plugged, (solid, depth, {**report, **pocket})
 
@@ -108,6 +185,7 @@ class DexterousPipeline:
         self._frax: dict[str, Any] = {}
         self._keypoints: Any = None
         self._body_surface: tuple[Any, Any, Any] | None = None  # (clip, plug mm, value) of the last body_surface
+        self.score_seconds = 0.0  # time spent grading (App. G metrics) so far: not part of the retargeting
 
     # ------------------------------------------------------------------ solvers
     def settings(self, variant: str) -> Any:
@@ -160,7 +238,9 @@ class DexterousPipeline:
 
     def run_frax(self, clip: BenchClip, variant: str, obj: Any = None, *, solver_anchors: Any = None,
                  solver_hand: Any = None, prior: MethodRun | None = None,
-                 cavity: tuple[Any, float, dict] | None = None) -> MethodRun:
+                 cavity: tuple[Any, float, dict] | None = None, other_hand: dict | None = None,
+                 keep_state: bool = False, resume: dict | None = None, window: np.ndarray | None = None,
+                 window_opts: dict | None = None) -> MethodRun:
         """One frax variant on one clip, graded with the App. G metrics (against the clip's anchors).
         ``obj``: the object the solver collides with (None: the anchors' pseudo-object).
         ``solver_hand`` / ``solver_anchors`` replace what the solver sees (e.g. the penetration-
@@ -170,7 +250,9 @@ class DexterousPipeline:
         ``(solid, depth, report)`` of :func:`cavity_plug` for an open object; the anchor depth band and
         the surface polish then measure depth in that solid as well as in the mesh.
 
-        :meth:`run_clip` prepares ``obj``, ``prior`` and ``cavity`` as the variant's settings ask."""
+        :meth:`run_clip` prepares ``obj``, ``prior`` and ``cavity`` as the variant's settings ask.
+        ``keep_state`` / ``resume`` / ``window`` / ``window_opts``: the windowed re-solve of
+        :meth:`FraxRetargeter.retarget` (the state is kept in ``info["_state"]``, not saved)."""
         fx = self.frax(variant)
         t0 = time.perf_counter()
         st = fx.settings
@@ -184,11 +266,11 @@ class DexterousPipeline:
             # preprocessing (not solve time): the mesh's distance grid, united with the inside of an open object
             from extreme_motion_retargeting.human.penetration_fix import ObjectSDFGrid
 
-            grid = ObjectSDFGrid.cached(clip.episode.object_mesh, self._sdf_cache())
+            grid = object_grid(clip.episode.object_mesh, self._sdf_cache())
             if cavity is not None:
                 from extreme_motion_retargeting.tasks.dexterous.object_parts import plug_signed_distance
 
-                grid = grid.union(lambda pts: plug_signed_distance(cavity[0], cavity[1], pts))
+                grid = united(grid, cavity[0], cavity[1], cavity[0] is clip.penetration_solid)
         if st.anchor_max_depth_mm >= 0 and grid is not None:
             from extreme_motion_retargeting.contact.anchor_depth import clamp_anchor_depth
 
@@ -196,6 +278,15 @@ class DexterousPipeline:
                                                 1e-3 * st.anchor_max_depth_mm, grid=grid,
                                                 min_depth_m=1e-3 * st.anchor_min_depth_mm if st.anchor_min_depth_mm >= 0 else None,
                                                 pull_m=1e-3 * st.anchor_pull_mm)
+        if st.anchor_max_depth_mm >= 0 and clip.episode.object_bodies and getattr(st, "anchor_band_bodies", False):
+            # an articulated object: the band in the union of its bodies (the polish's grids, cavities included)
+            from extreme_motion_retargeting.contact.anchor_depth import clamp_anchor_depth_bodies
+
+            (grids, body_poses), _ = self.body_surface(clip, st)
+            anchors, clamp = clamp_anchor_depth_bodies(
+                anchors, grids, body_poses, 1e-3 * st.anchor_max_depth_mm,
+                min_depth_m=1e-3 * st.anchor_min_depth_mm if st.anchor_min_depth_mm >= 0 else None,
+                pull_m=1e-3 * st.anchor_pull_mm)
         q_init = prior.q if (st.init_source == "keypoints" and prior is not None) else None
         surface = (grid, clip.episode.object_poses) if st.surface_iters > 0 and grid is not None else None
         body_report = None
@@ -204,7 +295,8 @@ class DexterousPipeline:
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message=".*thumb map's training range.*")
             res = fx.retarget(clip.hand if solver_hand is None else solver_hand, anchors, obj, q_init=q_init,
-                              surface=surface, prepared=True)
+                              surface=surface, prepared=True, other_hand=other_hand, keep_state=keep_state,
+                              resume=resume, window=window, window_opts=window_opts)
         if q_init is not None:  # the reference solve is part of this method's solve time
             res.timing["prior_solve_s"] = float(prior.info["timing"]["solve_s"])
             res.timing["solve_s"] += res.timing["prior_solve_s"]
@@ -219,7 +311,9 @@ class DexterousPipeline:
             "diagnostics": dict(res.diagnostics),
         }
         if self.score:
+            ts = time.perf_counter()
             raw = evaluate_trajectory(self.robot, res.q_raw, clip.anchors, name=clip.name).summary()
+            self.score_seconds += time.perf_counter() - ts
             info["diagnostics"]["contact_rate_raw"] = raw["contact_rate"]
         if clamp is not None:
             info["diagnostics"]["anchor_depth_clamp"] = clamp
@@ -227,6 +321,8 @@ class DexterousPipeline:
             info["diagnostics"]["cavity_plug"] = cavity[2]
         if body_report is not None:
             info["diagnostics"]["surface_bodies"] = body_report
+        if keep_state:
+            info["_state"] = res.state
         return MethodRun(fx.variant, res.q, self._metrics(res.q, clip), wall, float(res.timing["fps"]),
                          {**info, "q_raw": res.q_raw, "q_init": res.q_init})
 
@@ -254,18 +350,22 @@ class DexterousPipeline:
         if last is not None and last[0] is clip and last[1] == plug:
             return last[2]
         bodies = list(clip.episode.object_bodies)
+        if _fast_prep():  # room for every body's grid / shell / union, both hands of a two-hand clip
+            from extreme_motion_retargeting.prep import reserve
+
+            reserve(2 * len(bodies) + 2)
         solids = clip.penetration_solid
         if not isinstance(solids, (list, tuple)):
             solids = [None] * len(bodies)
         cache = self._sdf_cache()
         grids, report = [], []
         for body, solid in zip(bodies, solids):
-            grid = ObjectSDFGrid.cached(body.mesh, cache)
+            grid = object_grid(body.mesh, cache)
             rep = {"body": body.name, "cavity": False}
             if solid is not None and st.cavity_plug_mm >= 0:
                 free, pocket = hand_free_solid(solid, body.mesh, points_in_object_frame(clip.hand.vertices, body.poses))
                 depth = 1e-3 * st.cavity_plug_mm
-                grid = grid.union(lambda pts, free=free: plug_signed_distance(free, depth, pts))
+                grid = united(grid, free, depth, free is solid)
                 rep = {**rep, "cavity": True, **pocket}
             grids.append(grid)
             report.append(rep)
@@ -274,11 +374,19 @@ class DexterousPipeline:
         return out
 
     def _metrics(self, q: np.ndarray, clip: BenchClip) -> Any:
-        return evaluate_clip(self.robot, q, clip) if self.score else None
+        if not self.score:
+            return None
+        ts = time.perf_counter()
+        out = evaluate_clip(self.robot, q, clip)
+        self.score_seconds += time.perf_counter() - ts
+        return out
 
     # ------------------------------------------------------------------ a clip
     def run_clip(self, clip: BenchClip, names: Sequence[str], obj: Any = None, *, solver_anchors: Any = None,
-                 solver_hand: Any = None) -> dict[str, MethodRun]:
+                 solver_hand: Any = None, other_hand: dict | None = None,
+                 prior: MethodRun | None = None, other_hand_names: Sequence[str] | None = None,
+                 keep_state: bool = False, resume: dict | None = None, window: np.ndarray | None = None,
+                 window_opts: dict | None = None) -> dict[str, MethodRun]:
         """Run ``names`` (frax variants and / or :data:`KEYPOINTS`) on one clip, each with everything
         its settings ask for; returns the runs by name.
 
@@ -289,7 +397,13 @@ class DexterousPipeline:
         and the keypoint prior of the first such variant see the object with its cavity plugged;
         the keypoints method itself does when its own settings ask for it
         (``InteractionMeshSettings.cavity_plug_mm``). One keypoints solve serves every variant on a
-        keypoint prior, and the keypoints method too when it sees the same object."""
+        keypoint prior, and the keypoints method too when it sees the same object.
+
+        ``other_hand`` (two-hand clips, :meth:`run_pair`): the other hand's capsules (:func:`other_hand_capsules`)
+        that the frax variants keep clear of; ``prior``: a keypoints run of this clip to reuse instead of
+        solving it again. The keypoints solve of the last call is kept in
+        ``last_prior``. ``other_hand_names``: the frax variants that see ``other_hand`` (default all);
+        ``keep_state`` / ``resume`` (by variant) / ``window`` / ``window_opts``: see :meth:`run_frax`."""
         names = list(names)
         for n in names:
             if n != KEYPOINTS:
@@ -312,7 +426,7 @@ class DexterousPipeline:
         def seen(pl: Any) -> Any:  # the object a run collides with: plugged when there is a plug
             return obj if pl is None or pl[0] is None else pl[0]
 
-        prior = prior_obj = kp_plug = kp_obj = None
+        prior_obj = kp_plug = kp_obj = None
         if KEYPOINTS in names:
             kp_plug = plugged(KEYPOINTS)
             kp_obj = seen(kp_plug)
@@ -320,7 +434,9 @@ class DexterousPipeline:
             first = next((n for n in names if n != KEYPOINTS and self.settings(n).init_source == "keypoints"), None)
             prior_obj = kp_obj if first is None else seen(plugged(first))
             # graded only when it is also the keypoints method's own run (below); a prior alone is not
-            prior = self.run_keypoints(clip, prior_obj, score=KEYPOINTS in names and prior_obj is kp_obj)
+            if prior is None:
+                prior = self.run_keypoints(clip, prior_obj, score=KEYPOINTS in names and prior_obj is kp_obj)
+        self.last_prior = prior
         runs: dict[str, MethodRun] = {}
         for n in names:
             if n == KEYPOINTS:  # the keypoints + object mesh method itself
@@ -329,10 +445,121 @@ class DexterousPipeline:
                     runs[n].info["diagnostics"]["cavity_plug"] = kp_plug[1][2]
                 continue
             pl = plugged(n)
-            runs[n] = self.run_frax(clip, n, obj if pl is None or pl[0] is None else pl[0],
+            seen_obj = obj if pl is None or pl[0] is None else pl[0]
+            oh = other_hand if (other_hand_names is None or n in other_hand_names) else None
+            rs = None if resume is None else resume.get(n)
+            runs[n] = self.run_frax(clip, n, seen_obj, other_hand=oh,
                                     solver_anchors=solver_anchors, solver_hand=solver_hand, prior=prior,
-                                    cavity=None if pl is None else pl[1])
+                                    cavity=None if pl is None else pl[1], keep_state=keep_state, resume=rs,
+                                    window=None if rs is None else window, window_opts=window_opts)
         return runs
+
+    def run_pair(self, clip_r: BenchClip, clip_l: BenchClip, names: Sequence[str], obj_r: Any, obj_l: Any, *,
+                 rounds: int = 2, margin_mm: float = 2.0, weight: float = 100.0,
+                 pair: Sequence[str] | None = None, window: bool = True, window_pad: int = 2,
+                 window_slack_mm: float = 1.0, window_opts: dict | None = None,
+                 shared_program: bool = True) -> tuple[dict[str, MethodRun], dict[str, MethodRun], dict]:
+        """Both hands of a two-hand clip (``clip_l``: the left hand loaded mirrored) with the alternating
+        symmetric solve: round 0 solves each hand alone (:meth:`run_clip`); each of ``rounds`` further rounds
+        solves every hand again against the other hand's result of the previous round: rows between its
+        collision capsules and the other hand's, each hand taking half of the margin and half of the previous
+        overlap (:func:`other_hand_capsules`; the two solves of a round are independent and either order
+        gives the same result). Frames where the
+        hands are apart get no active rows. The keypoint prior is solved once (round 0). Returns the last
+        round's runs of both hands (their solve time summed over the rounds) and a report (``rounds_done`` per
+        paired method). ``pair``: the methods that get the extra rounds (default every frax method); the others
+        keep their round-0 result, so a method's result does not depend on which methods run with it. Each
+        method's rounds stop early once its hands are at least ``margin_mm`` apart on every frame (no row
+        would act).
+
+        ``window``: each extra round solves again only the frames where the previous round's hands are closer
+        than ``margin_mm + window_slack_mm`` (and ``window_pad`` frames before each), resumed from the previous
+        round's state, until the new solution is back on the previous one (:func:`.solver.solve_window`,
+        ``window_opts``); the filter and the smoothing still see the whole clip. ``shared_program``: round 0 of
+        the paired methods already carries the (empty) other-hand rows, so the rounds reuse its compiled
+        programs instead of compiling a second set. Both are on by default (results within noise of
+        whole-clip rounds, faster); with ``window=False`` every round solves the whole clip again, and with
+        ``shared_program=False`` round 0 has no other-hand rows and the rounds compile their own programs. A
+        method with the polish pass (``FraxSettings.polish``, e.g. ``fast``) cannot resume a window, so its
+        rounds always solve the whole clip again."""
+        names = list(names)
+        frax = [n for n in names if n != KEYPOINTS and (pair is None or n in pair)]
+        # the methods whose rounds re-solve a window (a polish pass has no resumable state)
+        windowed = {n for n in frax if window and not self.settings(n).polish}
+        oh0 = {}
+        if shared_program and frax and int(rounds) > 0:  # far-away capsules of zero radius: no row ever acts
+            C = int(self.robot.capsule_radius.shape[0])
+            for clip, k in ((clip_r, "r"), (clip_l, "l")):
+                far = np.full((clip.num_frames, C, 3), 1e3)
+                oh0[k] = {"p0": far, "p1": far, "r": np.zeros((clip.num_frames, C)), "w": float(weight),
+                          "margin_mm": 0.0}
+        keep = bool(windowed) and int(rounds) > 0
+        runs_r = self.run_clip(clip_r, names, obj_r, other_hand=oh0.get("r"), other_hand_names=frax, keep_state=keep)
+        prior_r = self.last_prior
+        runs_l = self.run_clip(clip_l, names, obj_l, other_hand=oh0.get("l"), other_hand_names=frax, keep_state=keep)
+        prior_l = self.last_prior
+        solve = {n: [runs_r[n].info["timing"]["solve_s"], runs_l[n].info["timing"]["solve_s"]] for n in frax}
+        report = {"rounds": int(rounds), "margin_mm": float(margin_mm), "weight": float(weight), "rounds_done": {}}
+        if windowed:
+            report.update(window=True, window_pad=int(window_pad), window_slack_mm=float(window_slack_mm))
+        if shared_program:
+            report["shared_program"] = True
+        wrep: dict[str, list] = {}
+        from extreme_motion_retargeting.tasks.dexterous.bimanual import hand_gap_mm
+
+        for n in frax:
+            done = 0
+            wrep[n] = []
+            win_n = n in windowed
+            # run_frax adds the keypoint prior's solve time to a method that starts from it (every round)
+            kp_init = self.settings(n).init_source == "keypoints"
+            for _ in range(int(rounds)):
+                gap = hand_gap_mm(self.robot, runs_r[n].q, runs_l[n].q)
+                # hands at least the margin apart on every frame: no row would act, the round would change nothing
+                if float(gap.min()) >= margin_mm:
+                    break
+                done += 1
+                oh_r = other_hand_capsules(self.robot, runs_l[n].q, runs_r[n].q, margin_mm, weight)
+                oh_l = other_hand_capsules(self.robot, runs_r[n].q, runs_l[n].q, margin_mm, weight)
+                kw: dict[str, Any] = {}
+                if win_n:
+                    win = gap < margin_mm + window_slack_mm
+                    core = win.copy()
+                    for k in range(1, int(window_pad) + 1):
+                        win[:-k] |= core[k:]
+                    kw = dict(keep_state=True, window=win, window_opts=window_opts)
+                new_r = self.run_clip(clip_r, [n], obj_r, other_hand=oh_r, prior=prior_r,
+                                      resume={n: runs_r[n].info["_state"]} if win_n else None, **kw)[n]
+                new_l = self.run_clip(clip_l, [n], obj_l, other_hand=oh_l, prior=prior_l,
+                                      resume={n: runs_l[n].info["_state"]} if win_n else None, **kw)[n]
+                if win_n:
+                    edges = np.flatnonzero(np.diff(np.r_[0, win.astype(np.int8), 0]))
+                    wrep[n].append({"window_frames": int(win.sum()), "ranges": edges.reshape(-1, 2).tolist(),
+                                    "right": new_r.info["timing"].get("window"), "left": new_l.info["timing"].get("window")})
+                solve[n][0] += new_r.info["timing"]["solve_s"] - (prior_r.info["timing"]["solve_s"]
+                                                                  if kp_init and prior_r else 0.0)
+                solve[n][1] += new_l.info["timing"]["solve_s"] - (prior_l.info["timing"]["solve_s"]
+                                                                  if kp_init and prior_l else 0.0)
+                runs_r = {**runs_r, n: new_r}
+                runs_l = {**runs_l, n: new_l}
+            report["rounds_done"][n] = done
+        for n in frax:  # the solve time of every round (the prior's once)
+            for runs, k in ((runs_r, 0), (runs_l, 1)):
+                t = runs[n].info["timing"]
+                t["solve_s_last_round"] = t["solve_s"]
+                t["solve_s"] = solve[n][k]
+                t["fps"] = len(runs[n].q) / t["solve_s"]
+                runs[n].fps = t["fps"]
+                rep = {**report, "rounds_done": report["rounds_done"][n]}
+                if n in windowed:
+                    rep["window_rounds"] = wrep[n]
+                elif windowed:  # this method's rounds solve the whole clip (polish pass)
+                    rep = {k: v for k, v in rep.items() if k not in ("window", "window_pad", "window_slack_mm")}
+                runs[n].info["diagnostics"]["pair_solve"] = rep
+        for runs in (runs_r, runs_l):  # the solve state is not part of the result
+            for r in runs.values():
+                r.info.pop("_state", None)
+        return runs_r, runs_l, report
 
     def retarget_clip(self, clip: BenchClip, name: str, obj: Any = None, *, solver_anchors: Any = None,
                       solver_hand: Any = None) -> MethodRun:

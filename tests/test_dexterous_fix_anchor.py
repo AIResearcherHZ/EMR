@@ -1,6 +1,6 @@
 """Anchors on a keypoint prior: the pieces added for the hand mesh + object mesh mode.
 
-The object-frame output filter, the anchor depth clamp, the per-finger joint prior weights, the
+The object-frame output filter (and its smoothed frame), the anchor depth clamp, the per-finger joint prior weights, the
 reference-step smoothness rows, the surface polish (signed-distance grid sampling, and a frame
 pressed into a sphere coming out) and the plug of an open object's cavity. All on the CPU in
 float64.
@@ -21,7 +21,7 @@ from extreme_motion_retargeting.human.regions import REGIONS
 from extreme_motion_retargeting.paths import ASSETS_DIR
 from extreme_motion_retargeting.robots import RobotHand
 from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig, frax_settings
-from extreme_motion_retargeting.tasks.dexterous.filter import savgol_trajectory
+from extreme_motion_retargeting.tasks.dexterous.filter import savgol_trajectory, smooth_pose
 
 from extreme_motion_retargeting.tasks.dexterous import model as M  # noqa: E402  (configures JAX before it is imported)
 from extreme_motion_retargeting.tasks.dexterous import solver as FS  # noqa: E402
@@ -53,6 +53,124 @@ def test_object_frame_filter_keeps_a_rigid_grasp():
     # without smoothing the two frames agree
     a, b = savgol_trajectory(q, 1, 0), savgol_trajectory(q, 1, 0, frame=(R, p))
     assert np.abs(a[:, :3] - b[:, :3]).max() < 1e-12
+
+
+def test_smoothed_object_frame_drops_tracking_noise_but_keeps_the_motion():
+    rng = np.random.default_rng(1)
+    T = 120
+    t = np.arange(T) / 30.0
+    true_r = Rotation.from_rotvec(np.c_[0.8 * np.sin(2 * t), 0.3 * t, np.zeros(T)])  # a smooth swing
+    true_p = np.c_[0.2 * np.sin(1.5 * t), 0.05 * t, np.zeros(T)]
+    noise = Rotation.from_rotvec(rng.normal(0, np.radians(3), (T, 3)))
+    R = (true_r * noise).as_matrix()
+    R[[30, 31, 70]] = (true_r[[30, 31, 70]] * Rotation.from_rotvec([[1.3, 0, 0], [1.2, 0.1, 0], [0, 2.5, 0]])).as_matrix()
+    p = true_p + rng.normal(0, 0.0005, (T, 3))
+    Rs, ps, frac = smooth_pose(R, p, 9)
+    err = np.degrees((Rotation.from_matrix(Rs) * true_r.inv()).magnitude())
+    raw_err = np.degrees((Rotation.from_matrix(R) * true_r.inv()).magnitude())
+    assert err[[30, 31, 70]].max() < 6.0 and raw_err[[30, 31, 70]].min() > 60.0  # the jumps are gone
+    assert np.median(err) < 0.7 * np.median(raw_err) and err.max() < 6.0  # the swing is kept
+
+    def rot_jitter(Rm):  # frame-to-frame change of the rotation step (deg)
+        r = Rotation.from_matrix(Rm)
+        return np.degrees(np.linalg.norm(np.diff((r[:-1].inv() * r[1:]).as_rotvec(), axis=0), axis=1)).mean()
+
+    assert rot_jitter(Rs) < 0.15 * rot_jitter(R)  # the frame-to-frame jitter is gone
+    assert np.abs(ps - true_p).max() < 1.5e-3
+    assert 3 / T <= frac < 0.2
+    # a wrist holding the (true, smoothly moving) object while its tracked pose jitters: the raw-pose
+    # frame passes the jitter on to the hand, the smoothed frame does not
+    q = np.zeros((T, 10))
+    q[:, :3] = true_p + np.einsum("tij,j->ti", true_r.as_matrix(), [0.05, 0.02, 0.0])
+    q[:, 3:6] = (true_r * Rotation.from_rotvec([0.1, 0.2, 0.3])).as_rotvec()
+    raw = savgol_trajectory(q, 15, 3, frame=(R, p))
+    smooth = savgol_trajectory(q, 15, 3, frame=(Rs, ps))
+    jump = lambda a: np.abs(np.diff(a[:, :3], 2, axis=0)).max()  # noqa: E731
+    assert jump(smooth) < 0.2 * jump(raw)
+    assert np.abs(smooth[:, :3] - q[:, :3]).max() < 4e-3  # and it stays on the (true) object
+    # a fast real swing of a held object (a hammer strike): the hand moves with it. The world test alone takes
+    # the strike for jumps; with the hand as reference only the object's own jumps go
+    swing = Rotation.from_rotvec(np.c_[np.zeros(T), 1.2 * np.sign(np.sin(3 * t)) * np.abs(np.sin(3 * t)) ** 0.2,
+                                       np.zeros(T)])
+    Rk = (swing * Rotation.from_rotvec(rng.normal(0, np.radians(0.3), (T, 3)))).as_matrix()
+    Rk[50] = (swing[50] * Rotation.from_rotvec([1.4, 0, 0])).as_matrix()  # one jump of the tracked pose
+    pk = np.zeros((T, 3))
+    hand = (swing.as_matrix(), np.zeros((T, 3)))
+    Rw, _, fw = smooth_pose(Rk, pk, 9)
+    Rr, _, fr_ = smooth_pose(Rk, pk, 9, ref=hand, held=np.ones(T, bool))
+    keep = np.r_[0:48, 53:T]
+    err_w = np.degrees((Rotation.from_matrix(Rw[keep]) * swing[keep].inv()).magnitude())
+    err_r = np.degrees((Rotation.from_matrix(Rr[keep]) * swing[keep].inv()).magnitude())
+    assert fr_ < fw and np.percentile(err_r, 95) < np.percentile(err_w, 95)
+    assert np.degrees((Rotation.from_matrix(Rr[50]) * swing[50].inv()).magnitude()) < 10.0  # the jump is gone
+    # too short to smooth: unchanged
+    R2, p2, f2 = smooth_pose(R[:4], p[:4], 9)
+    assert np.array_equal(R2, R[:4]) and np.array_equal(p2, p[:4]) and f2 == 0.0
+
+
+def test_contact_blend_uses_the_object_frame_only_near_contact():
+    from extreme_motion_retargeting.tasks.dexterous.filter import contact_blend
+
+    T = 80
+    rng = np.random.default_rng(2)
+    qa = np.c_[rng.normal(0, 0.01, (T, 3)), Rotation.from_rotvec(rng.normal(0, 0.2, (T, 3))).as_rotvec(), np.ones((T, 4))]
+    qb = np.c_[rng.normal(0, 0.01, (T, 3)), Rotation.from_rotvec(rng.normal(0, 0.2, (T, 3))).as_rotvec(), np.zeros((T, 4))]
+    held = np.zeros(T, bool)
+    held[30:40] = True
+    out = contact_blend(qa, qb, held, 9)
+    same = lambda a, b: np.allclose(a[:, :3], b[:, :3]) and np.allclose(  # noqa: E731
+        (Rotation.from_rotvec(a[:, 3:6]).inv() * Rotation.from_rotvec(b[:, 3:6])).magnitude(), 0, atol=1e-9)
+    assert same(out[30:40], qa[30:40]) and same(out[:15], qb[:15]) and same(out[60:], qb[60:])
+    assert np.array_equal(out[:, 6:], qa[:, 6:])  # the joints are the object-frame filter's
+    assert same(contact_blend(qa, qb, np.zeros(T, bool), 9), qb)
+
+
+def test_follow_weight_takes_the_raw_pose_where_the_hand_moves_with_the_object():
+    """A shaken bottle: the hand moves with the object, the denoised pose drops the shake, the weight takes the
+    raw pose back. Tracking noise on an object under a steady hand: the weight keeps the denoised pose."""
+    from extreme_motion_retargeting.human.regions import INDEX_MCP, PINKY_MCP, WRIST
+    from extreme_motion_retargeting.tasks.dexterous.filter import blend_pose, follow_weight
+
+    T = 90
+    t = np.arange(T) / 30.0
+    rng = np.random.default_rng(3)
+    local = rng.normal(0, 0.03, (21, 3))  # a hand's keypoints in its own frame
+    local[WRIST], local[INDEX_MCP], local[PINKY_MCP] = [0, 0, 0], [0.09, 0.03, 0], [0.08, -0.03, 0]
+    off_R, off_p = Rotation.from_rotvec([0.3, -0.2, 0.1]), np.array([0.06, 0.0, 0.04])  # the object in the hand
+
+    def keypoints(hr, hp):
+        return np.einsum("tij,kj->tki", hr.as_matrix(), local) + hp[:, None]
+
+    # shake: 3 Hz, about 20 deg and 30 mm per frame; the object rides in the hand
+    hr = Rotation.from_rotvec(np.c_[0.6 * np.sin(2 * np.pi * 3 * t), np.zeros(T), 0.2 * np.sin(2 * np.pi * 3 * t)])
+    hp = np.c_[0.05 * np.sin(2 * np.pi * 3 * t), np.zeros(T), np.zeros(T)]
+    R = (hr * off_R).as_matrix()
+    p = hp + hr.apply(off_p)
+    held = np.ones(T, bool)
+    Rs, ps, _ = smooth_pose(R, p, 9, ref=(hr.as_matrix(), hp), held=held)
+    K = keypoints(hr, hp)
+    w = follow_weight(R, p, Rs, ps, K, held)
+    assert w[10:-10].min() > 0.8  # mostly the raw pose (the gate keeps a little of the denoised one)
+    Rb, pb = blend_pose(R, p, Rs, ps, w)
+    loc = np.einsum("tji,tkj->tki", R, K - p[:, None])  # the hand points in the raw object frame
+
+    def off_mm(Rx, px):  # how far a frame moves the hand points off the raw object frame
+        return 1e3 * np.linalg.norm(np.einsum("tij,tkj->tki", Rx, loc) + px[:, None] - K, axis=2).mean(1)[10:-10]
+
+    assert off_mm(Rs, ps).max() > 5.0 and off_mm(Rb, pb).max() < 0.15 * off_mm(Rs, ps).max()
+    # tracking noise (5 deg, 1 mm) on an object held by a steady hand: the denoised pose stays
+    hr0 = Rotation.from_rotvec(np.tile([0.1, 0.2, 0.3], (T, 1)))
+    hp0 = np.zeros((T, 3))
+    Rn = (hr0 * off_R * Rotation.from_rotvec(rng.normal(0, np.radians(5), (T, 3)))).as_matrix()
+    pn = hr0.apply(off_p) + rng.normal(0, 0.001, (T, 3))
+    Rns, pns, _ = smooth_pose(Rn, pn, 9, ref=(hr0.as_matrix(), hp0), held=held)
+    wn = follow_weight(Rn, pn, Rns, pns, keypoints(hr0, hp0), held)
+    assert wn.max() < 0.1
+    # no contact: never the raw pose; blend endpoints are the two poses
+    assert not np.any(follow_weight(R, p, Rs, ps, keypoints(hr, hp), np.zeros(T, bool)))
+    for v, (Rx, px) in ((1.0, (R, p)), (0.0, (Rs, ps))):
+        Rb, pb = blend_pose(R, p, Rs, ps, np.full(T, v))
+        assert np.allclose(Rb, Rx, atol=1e-9) and np.allclose(pb, px)
 
 
 def test_clamp_anchor_depth_moves_only_the_deep_anchors(sphere_grid, tmp_path):
@@ -438,9 +556,52 @@ def test_info_smooth_keeps_the_stiff_directions_and_smooths_the_rest():
     assert np.abs(y[60]).max() < 1e-3
 
 
-def test_info_smoothing_is_the_surface_default_on_articulated_objects_only():
-    from extreme_motion_retargeting.tasks.dexterous.config import frax_settings
+def test_surface_preset_is_one_rule_for_every_object():
+    """The surface preset smooths every object's polish by the information rule and bounds the anchors of
+    every object (articulated ones in their bodies' union) by push-out only; the strict preset smooths
+    rigid objects with window 9 and has no band on articulated ones. The task configs of both robots agree
+    with the Python presets."""
+    from extreme_motion_retargeting.tasks.dexterous.config import frax_settings, load_task_config
+    from extreme_motion_retargeting.paths import CONFIG_DIR
 
     surface, strict = frax_settings("surface"), frax_settings("surface_strict")
-    assert surface.surface_smooth == "sg" and surface.surface_smooth_bodies == "info"  # rigid objects: window 9
-    assert strict.surface_smooth == "sg" and strict.surface_smooth_bodies == "info"  # same split in strict
+    assert surface.surface_smooth == "info" and surface.surface_smooth_bodies == "info"
+    assert surface.anchor_band_bodies and surface.anchor_max_depth_mm == 1.0 and surface.anchor_min_depth_mm < 0
+    assert strict.surface_smooth == "sg" and strict.surface_smooth_bodies == "info" and not strict.anchor_band_bodies
+    # the object-pose denoising, the raw pose where the hand moves with the object and the lower polish
+    # weights are on in the surface preset only; strict filters in the raw object pose with weight 40
+    assert surface.filter_frame_window == 9 and surface.surface_wt == 10.0 and surface.surface_wt_bodies == 40.0
+    assert surface.filter_frame_follow
+    assert strict.filter_frame_window == 0 and strict.surface_wt == 40.0 and strict.surface_wt_bodies < 0
+    assert not strict.filter_frame_follow
+    for robot in ("sharpa_wave", "unitree_dex5"):
+        task = load_task_config(CONFIG_DIR / "dexterous" / f"mano_to_{robot}.json")
+        for name, ref in (("surface", surface), ("surface_strict", strict)):
+            st = task.frax[name]
+            for f in ("surface_smooth", "surface_smooth_bodies", "anchor_band_bodies", "anchor_max_depth_mm",
+                      "anchor_min_depth_mm", "anchor_pull_mm", "filter_frame", "filter_frame_window",
+                      "filter_frame_follow", "surface_wt", "surface_wt_bodies"):
+                assert getattr(st, f) == getattr(ref, f), (robot, name, f)
+
+
+@pytest.mark.parametrize("hand", ["sharpa_wave", "unitree_dex5"])
+def test_hoi_floating_hands_filter_the_wrist_in_the_raw_object_pose(hand):
+    """The HOI floating hands' "surface" preset filters the wrist in the raw object pose on every frame, with
+    the polish's wrist prior 40 (no object-pose denoising, no raw-pose follow, no lower polish weights); every
+    other setting and preset is the task config's."""
+    import dataclasses
+
+    from extreme_motion_retargeting import params
+    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+    from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver
+
+    if hand == "unitree_dex5" and not DEX5_URDF.is_file():
+        pytest.skip("needs the generated Dex5-1 hand (untracked): run scripts/setup/derive_dex5.py")
+    fs = FloatingHandSolver(hand)
+    fs._setup()
+    task = load_task_config(params.task_config_path("dexterous", "mano", hand))
+    assert task.frax["surface"].filter_frame_window == 9 and task.frax["surface"].filter_frame_follow
+    for name, st in task.frax.items():
+        want = dataclasses.replace(st, filter_frame_window=0, filter_frame_follow=False, surface_wt=40.0,
+                                   surface_wt_bodies=-1.0) if name == "surface" else st
+        assert fs.task.frax[name] == want, (hand, name)

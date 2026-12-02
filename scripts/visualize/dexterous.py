@@ -19,8 +19,8 @@ Roots: GRAB / MANO from ``EMR_GRAB_DIR`` / ``EMR_MANO_DIR`` (default under the d
 Example::
 
     uv run --extra vis python scripts/visualize/dexterous.py \\
-        --run-dir outputs/grab_to_robot_hand/grab_runs_s0 --out-dir outputs/videos/frax100 \\
-        --methods contact_frax --jobs 4 --concat frax_100clips.mp4
+        --run-dir outputs/grab_to_robot_hand/grab_runs --out-dir outputs/videos/grab_to_robot_hand \\
+        --methods contact_frax --jobs 4 --concat contact_frax_all.mp4
 """
 
 from __future__ import annotations
@@ -279,7 +279,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out-dir", default="outputs/videos/grab_to_robot_hand")
     p.add_argument("--methods", nargs="+", default=["contact_frax"])
     p.add_argument("--clips", nargs="+", help="clip labels (default: every <label>.npz in --run-dir, sorted)")
-    p.add_argument("--grab-root", default=None, help="GRAB root (default $EMR_GRAB_DIR or <data>/grab)")
+    p.add_argument("--grab-root", default=None, help="GRAB root (default $EMR_GRAB_DIR or <data>/raw_datasets/dexterous/grab)")
     p.add_argument("--arctic-root", default=None, help="ARCTIC root for runs of --dataset arctic (default $EMR_ARCTIC_DIR)")
     p.add_argument("--oakink2-root", default=None, help="OakInk2 root for runs of --dataset oakink2 (default $EMR_OAKINK2_DIR)")
     p.add_argument("--oakink2-manifest", default="extreme_motion_retargeting/configs/datasets/oakink2_sub48.json",

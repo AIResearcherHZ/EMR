@@ -346,6 +346,20 @@ class HandModel:
         g = segment_segment_distance(p0[ci], p1[ci], p0[cj], p1[cj]) - self.cap_r[ci] - self.cap_r[cj]
         return jax.ops.segment_min(g, self.self_pair_id, num_segments=self.n_finger_pairs) * MM
 
+    def other_hand_gaps(self, P, ref):
+        """Per own collision capsule: its gap (mm) to the nearest capsule of the other hand of a two-hand clip
+        (``ref["oh_p0"] / ref["oh_p1"] [C', 3]``, radii ``ref["oh_r"] [C']``, fixed), the points realising it
+        on both segments and the unit direction from the other capsule to this one."""
+        T = P[self.cap_link]
+        p0 = jnp.einsum("cij,cj->ci", T[:, :3, :3], self.cap_p0) + T[:, :3, 3]
+        p1 = jnp.einsum("cij,cj->ci", T[:, :3, :3], self.cap_p1) + T[:, :3, 3]
+        C, D = p0.shape[0], ref["oh_p0"].shape[0]
+        a0, a1 = jnp.repeat(p0, D, 0), jnp.repeat(p1, D, 0)
+        b0, b1 = jnp.tile(ref["oh_p0"], (C, 1)), jnp.tile(ref["oh_p1"], (C, 1))
+        g = (segment_segment_distance(a0, a1, b0, b1) - jnp.repeat(self.cap_r, D) - jnp.tile(ref["oh_r"], C)).reshape(C, D)
+        k = jnp.argmin(g, -1)
+        return g[jnp.arange(C), k] * MM, k, p0, p1
+
     def _palm_frame(self, P, local, link_rows):
         """Points ``local[Cp, K, 3]`` on the tested links -> palm frame ``[Cp, K, 3]``."""
         Tpalm = P[self.palm_link]
@@ -570,6 +584,9 @@ def merged_rows(model: HandModel, x, ref, cfg, sel, margin_mm: float, slide: boo
     r_smooth = jnp.concatenate([hp * cfg["w_t"] * MM * dt, hp * cfg["w_omega"] * dw, hp * cfg["w_theta"] * dth])
     h = model.self_gaps_mm(P)
     r_self = cfg["w_self"] * jnp.maximum(cfg["m_mm"] - h, 0.0)
+    if "oh_p0" in ref:  # two-hand solve: gap of every own capsule to the other hand's (DexterousPipeline.run_pair)
+        g_hh = model.other_hand_gaps(P, ref)[0]
+        r_self = jnp.concatenate([r_self, cfg["w_hh"] * jnp.maximum(cfg["hh_m_mm"] - g_hh, 0.0)])
     # Optional solver-only orientation rows (NOT part of CARD's Eq. 1): on every active pad,
     # the pad link's palmar direction toward the anchor's push direction d, so the pad, not the
     # back or side of the finger, faces the contact (FraxSettings.w_orient; zero rows when 0).
