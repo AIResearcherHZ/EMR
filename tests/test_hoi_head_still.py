@@ -22,7 +22,7 @@ class _Body:
 
 def test_off_settings_add_nothing():
     """smooth_w_head_vel 0 and smooth_head_still_arm_acc 1 (the rows off) add no row and no input."""
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
 
     cfg = dict(DEFAULTS, smooth_w_head_vel=0.0, smooth_head_still_arm_acc=1.0)
     assert not hs.head_vel_on(cfg) and not hs.arm_acc_on(cfg)

@@ -12,9 +12,9 @@ This package holds what every HOI method shares, so that methods can be compared
   ``Method(robot: str, config: dict)`` with ``retarget(clip: HOIInput) -> HOIResult`` that fills
   ``timing["solve_s"]`` with its solve-only time;
 * :class:`HOIRetargeter`, which runs a registered method;
-* the method ``hand_first`` (:mod:`~extreme_motion_retargeting.tasks.hoi.hand_first`): the hand-first
-  cascade (floating dexterous hands decide contact in the object frame, the whole body then follows
-  the palms);
+* the HOI cascade (:mod:`~extreme_motion_retargeting.tasks.hoi.pipeline`, registered as
+  ``"hand_first"``): floating dexterous hands decide contact in the object frame, the whole body then
+  follows the palms;
 * the reference method ``decoupled`` (:mod:`~extreme_motion_retargeting.tasks.hoi.decoupled`): the
   locomotion solve for the body and the dexterous floating-hand solve for the fingers, without
   coupling (the paper's ablation with body and hands solved independently);
@@ -37,7 +37,7 @@ HOI_ROBOTS: tuple[str, ...] = ("unitree_g1_sharpa_wave", "unitree_g1_dex5", "uni
 # method name -> "module:Class" (imported on use, so a method's dependencies load only when it runs)
 METHODS: dict[str, str] = {
     "decoupled": "extreme_motion_retargeting.tasks.hoi.decoupled:DecoupledMethod",
-    "hand_first": "extreme_motion_retargeting.tasks.hoi.hand_first:HandFirstMethod",
+    "hand_first": "extreme_motion_retargeting.tasks.hoi.pipeline:HOIPipeline",
 }
 
 

@@ -30,6 +30,8 @@ scene (:func:`~extreme_motion_retargeting.tasks.hoi.scene.mirror_pose`).
 
 from __future__ import annotations
 
+import dataclasses
+
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -144,6 +146,13 @@ class FloatingHandSolver:
 
         self._hand = RobotHand.from_config(self.hand_name, dtype=torch.float32)
         task = load_task_config(params.task_config_path("dexterous", "mano", self.hand_name))
+        # The floating hands use their own "surface" preset wrist filter and surface weights, not the dexterous
+        # task's: no frame-window filtering (filter_frame_window 0, filter_frame_follow off), surface_wt 40 and
+        # surface_wt_bodies -1 (the HOI default preset is "keypoints").
+        task = dataclasses.replace(task, frax={
+            name: (dataclasses.replace(st, filter_frame_window=0, filter_frame_follow=False, surface_wt=40.0,
+                                       surface_wt_bodies=-1.0)
+                   if name == "surface" else st) for name, st in task.frax.items()})
         objective = task.objective
         if self.delta_max_mm_with_parts is not None and (self.object_parts or self.object_parts_arctic
                                                        or self.object_parts_humoto):

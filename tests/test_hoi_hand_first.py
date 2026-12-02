@@ -1,4 +1,4 @@
-"""The HOI method hand_first, the hand-first cascade (``tasks/hoi/hand_first.py``): registry, object placement,
+"""The HOI method hand_first, the hand-first cascade (``tasks/hoi/pipeline.py``): registry, object placement,
 target blending; with GRAB available, the whole method on one clip (floating palms from the
 dexterous initializer, so no hand solve is compiled)."""
 
@@ -16,12 +16,24 @@ GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "mug_pass_1.npz
 
 
 def test_registered_and_settings_checked():
-    from extreme_motion_retargeting.tasks import hoi
-    from extreme_motion_retargeting.tasks.hoi.hand_first import HandFirstMethod
+    import importlib.util
 
-    assert hoi.get_method("hand_first") is HandFirstMethod
+    from extreme_motion_retargeting.paths import REPO_ROOT
+    from extreme_motion_retargeting.tasks import hoi
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS, HOIConfig
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+
+    assert hoi.get_method("hand_first") is HOIPipeline
+    assert HOIConfig().to_dict() == DEFAULTS
+    assert HOIPipeline(config=HOIConfig(smooth=False)).config["smooth"] is False
     with pytest.raises(KeyError, match="unknown settings"):
-        HandFirstMethod(config={"no_such_setting": 1})
+        HOIPipeline(config={"no_such_setting": 1})
+
+    spec = importlib.util.spec_from_file_location("hoi_cli", REPO_ROOT / "scripts" / "retarget" / "hoi.py")
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    parsed = cli.method_config(cli.parse_args(["--set", "smooth=False", "head_relation=True", "sigma_rot=None"]))
+    assert parsed["smooth"] is False and parsed["head_relation"] is True and parsed["sigma_rot"] is None
 
 
 def _box_clip(T=40):
@@ -44,7 +56,7 @@ def _box_clip(T=40):
 
 
 def test_place_object_maps_the_lowest_point():
-    from extreme_motion_retargeting.tasks.hoi.hand_first import lowest_points, moved, place_object
+    from extreme_motion_retargeting.tasks.hoi.object_stage import lowest_points, moved, place_object
     from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
 
     clip = _box_clip()
@@ -72,7 +84,7 @@ def test_place_object_maps_the_lowest_point():
 
 
 def test_target_blends():
-    from extreme_motion_retargeting.tasks.hoi.hand_first import contact_blend, distance_blend
+    from extreme_motion_retargeting.tasks.hoi.object_stage import contact_blend, distance_blend
 
     m = np.zeros(30, bool)
     m[10:15] = True
@@ -85,7 +97,7 @@ def test_target_blends():
 
 
 def test_smooth_off_contact_keeps_contact_frames():
-    from extreme_motion_retargeting.tasks.hoi.hand_first import smooth_off_contact
+    from extreme_motion_retargeting.tasks.hoi.object_stage import smooth_off_contact
 
     rng = np.random.default_rng(0)
     T = 60
@@ -112,11 +124,12 @@ def test_hand_first_on_grab_clip():
     body passes the smoothness gates, the object rests on the scaled table."""
     from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
     from extreme_motion_retargeting.robots.hoi_robot import hand_joints
-    from extreme_motion_retargeting.tasks.hoi.hand_first import HandFirstMethod, human_leg
+    from extreme_motion_retargeting.tasks.hoi.object_stage import human_leg
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
     from extreme_motion_retargeting.tasks.hoi.types import SIDES
 
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-794")
-    m = HandFirstMethod()
+    m = HOIPipeline()
     m._setup()
     from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
     from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
@@ -164,7 +177,8 @@ def test_slotted_self_collision_matches_dense():
     import jax
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS, SC_FAR, SC_SLOT_SIZES, BodyStage
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.body_stage import SC_FAR, SC_SLOT_SIZES, BodyStage
 
     b = BodyStage("unitree_g1_sharpa_wave", dict(DEFAULTS))
     robot = b.robot
@@ -201,10 +215,11 @@ def test_head_push_separates_convex_hulls():
     covers the head's edge is caught too."""
     from scipy.spatial import ConvexHull
 
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS, HandFirstMethod
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
     from extreme_motion_retargeting.tasks.hoi.scene import pose_matrix
 
-    m = HandFirstMethod.__new__(HandFirstMethod)
+    m = HOIPipeline.__new__(HOIPipeline)
     m.config = dict(DEFAULTS, head_clearance_m=0.005)
     cube = np.array([[x, y, z] for x in (-0.05, 0.05) for y in (-0.05, 0.05) for z in (-0.05, 0.05)])
     m._head = {"planes": ConvexHull(cube).equations, "points": cube, "center": np.zeros(3)}

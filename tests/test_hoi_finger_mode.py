@@ -9,9 +9,9 @@ import pytest
 
 @pytest.fixture(scope="module")
 def stage():
-    from extreme_motion_retargeting.tasks.hoi.hand_first import HandFirstMethod
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
 
-    m = HandFirstMethod("unitree_g1_sharpa_wave", {"finger_mode": "track"})
+    m = HOIPipeline("unitree_g1_sharpa_wave", {"finger_mode": "track"})
     m._setup()
     assert m.body.finger_mode == "track"
     return m.body
@@ -29,9 +29,9 @@ def _pose(body, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
 
 
 def test_unknown_finger_mode() -> None:
-    from extreme_motion_retargeting.tasks.hoi.hand_first import HandFirstMethod
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
 
-    m = HandFirstMethod("unitree_g1_sharpa_wave", {"finger_mode": "free"})
+    m = HOIPipeline("unitree_g1_sharpa_wave", {"finger_mode": "free"})
     with pytest.raises(ValueError, match="finger_mode"):
         m._setup()
 

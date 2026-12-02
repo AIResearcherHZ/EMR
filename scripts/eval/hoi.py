@@ -10,11 +10,11 @@ pass rates) goes to ``<outputs>/<out>.md`` with the pooled numbers in ``<out>.js
 adds one table per group of the clip list (``hoi_grab22``: development, fresh, bimanual), ``--by-tag``
 one per clip tag (rigid / articulated, tiers).
 
-``--cores 14-17`` scores clips in parallel, one pinned single-threaded worker per core.
+``--cores 0-3`` scores clips in parallel, one pinned single-threaded worker per core.
 
 Object size is real (1.0): a result with ``object_scale`` != 1 is warned about and its human-scene
 rows (Contact@, F1, Eq. 18, wrist / palm offsets) are left empty;
-``--allow-scaled-object`` keeps them (the old, biased values).
+``--allow-scaled-object`` keeps them (biased values).
 
 Example::
 

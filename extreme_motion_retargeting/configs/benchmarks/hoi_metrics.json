@@ -1,6 +1,6 @@
 {
  "name": "hoi_metrics",
- "spec": "HOI metric specification v1.3. v1.1: on open-cavity objects the hand-object depth is the filled solid minus the human hand's pocket (evaluator seed 3 mm, radius 10 mm); v1.2: near / far / head / palm rows (reported) and the head in body-object; v1.3: round-two gates (near frames, hover, far-frame false contact; gates with \"round\": 2) and a second pass count (pass_r2), the v1.2 count (pass) unchanged",
+ "spec": "HOI metric specification. On open-cavity objects the hand-object depth is measured in the filled solid minus the human hand's pocket (evaluator seed 3 mm, radius 10 mm); near / far / head / palm rows are reported, and the head counts in body-object penetration. Gates with \"round\": 2 (near frames, hover, far-frame false contact) count only in the second pass count (pass_r2, every gate); pass counts the round-one gates",
  "description": "Metric groups, thresholds and per-clip gates of the HOI evaluator (eval/hoi.py). The evaluator computes every metric with the thresholds below; the tables list the groups' rows in order; a clip passes when every gate holds. pool: mean (over clips), sum, max (worst clip), pooled:<weight key> (weighted by that per-clip count), fps (frames / solve seconds).",
  "thresholds": {
   "within_mm": [
@@ -51,11 +51,11 @@
     2
    ]
   ],
-  "contact_pen_note": "Contact@M/PN: grouped Eq. 15 within M mm AND the assigned pad link's Eq. 18 depth <= N mm (the dexterous task's definition, from its optional external scorer contact_pen.py, not shipped in this repository)",
+  "contact_pen_note": "Contact@M/PN: grouped Eq. 15 within M mm AND the assigned pad link's Eq. 18 depth <= N mm (the dexterous benchmark's Contact@M/PN definition)",
   "open_cavity_depth": "hand_free",
   "open_cavity_seed_mm": 3,
   "open_cavity_radius_mm": 10,
-  "open_cavity_depth_note": "Objects with object_open_cavity (GRAB cups, mugs, bowls, ...): the hand-object depth rows, the hand-object gate and the P-part of Contact@M/PN measure depth in the cavity-filled solid minus the pocket that hand of the human occupies in the cavity (geometry/cavity.py hand_free_solid: human hand vertices in the cavity's air >= open_cavity_seed_mm from the wall seed it, the air within open_cavity_radius_mm of a seed is the pocket; per hand, union over the clip's frames; human data only, the same for every method). The evaluator's seed is 3 mm, fair to methods without the solver's solid (a hand that wraps a wineglass stem or hugs the inner wall like the human is not charged for filled space); the dexterous solver keeps its own 6 mm, and a larger pocket only lowers the depth, so a solve that passes with the solver's solid passes here. The fully filled solid's values are kept as the *_filled rows. 'filled' measures in the fully filled solid (v1). Distances (within / false contact), Eq. 18 and objects without an open cavity (ARCTIC's per-part grids included) are unchanged.",
+  "open_cavity_depth_note": "Objects with object_open_cavity (GRAB cups, mugs, bowls, ...): the hand-object depth rows, the hand-object gate and the P-part of Contact@M/PN measure depth in the cavity-filled solid minus the pocket that hand of the human occupies in the cavity (geometry/cavity.py hand_free_solid: human hand vertices in the cavity's air >= open_cavity_seed_mm from the wall seed it, the air within open_cavity_radius_mm of a seed is the pocket; per hand, union over the clip's frames; human data only, the same for every method). The evaluator's seed is 3 mm, fair to methods without the solver's solid (a hand that wraps a wineglass stem or hugs the inner wall like the human is not charged for filled space); the dexterous solver keeps its own 6 mm, and a larger pocket only lowers the depth, so a solve that passes with the solver's solid passes here. The fully filled solid's values are kept as the *_filled rows. 'filled' measures in the fully filled solid. Distances (within / false contact), Eq. 18 and objects without an open cavity (ARCTIC's per-part grids included) are unchanged.",
   "near_mm": 10,
   "far_mm": 30,
   "far_false_contact_mm": 5,
@@ -70,7 +70,7 @@
   "hover_mm": 30,
   "hover_run_frames": 5,
   "far_false_contact_min_frames": 20,
-  "round_two_note": "Round-two gates (v1.3): the v1.2 gates only test contact frames, so a hand hovering above the object while the human hand is at it, or false contact on far frames, passes them. Round two adds three gates (\"round\": 2): near frames (human hand within near_mm) have the robot hand within near_mm on >= 95 %, every hand with near frames; no run of more than hover_run_frames consecutive near frames with the robot hand beyond hover_mm (rows <side>_near_hover_run_max, <side>_near_dist_max / _worst_frame, frames of the breaking runs in <side>_hover_break_list); far frames (human beyond far_mm) have the robot hand within far_false_contact_mm on <= 10 %, every hand with >= far_false_contact_min_frames far frames. pass = every round-one gate (v1.2); pass_r2 = every gate. Clip tag 'worn' (eyeglasses_wear: a head-worn object the G1 head cannot carry) only marks the clip; it changes no gate. Palm against the floating solve stays a reported row."
+  "round_two_note": "Round-two gates: the round-one gates only test contact frames, so a hand hovering above the object while the human hand is at it, or false contact on far frames, passes them. Round two adds three gates (\"round\": 2): near frames (human hand within near_mm) have the robot hand within near_mm on >= 95 %, every hand with near frames; no run of more than hover_run_frames consecutive near frames with the robot hand beyond hover_mm (rows <side>_near_hover_run_max, <side>_near_dist_max / _worst_frame, frames of the breaking runs in <side>_hover_break_list); far frames (human beyond far_mm) have the robot hand within far_false_contact_mm on <= 10 %, every hand with >= far_false_contact_min_frames far frames. pass = every round-one gate; pass_r2 = every gate. Clip tag 'worn' (eyeglasses_wear: a head-worn object the G1 head cannot carry) only marks the clip; it changes no gate. Palm against the floating solve stays a reported row."
  },
  "groups": [
   {
@@ -603,7 +603,7 @@
    "rows": [
     {
      "key": "pass",
-     "label": "Clips passing every v1.2 gate (%) ↑",
+     "label": "Clips passing every round-one gate (%) ↑",
      "pool": "mean"
     },
     {
@@ -779,13 +779,5 @@
    "op": ">=",
    "value": 30.0
   }
- ],
- "pending": [
-  "group 1 body-object relation for labelled non-hand contacts other than the head (GRAB body labels)",
-  "group 4 MPJPE / g-MPJPE (supplementary)",
-  "group 5 balance proxy (supplementary)",
-  "group 6 in-contact slip",
-  "literature variants other than the three listed",
-  "group 7 speed on 4 CPU devices"
  ]
 }

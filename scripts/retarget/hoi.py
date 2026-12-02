@@ -13,14 +13,14 @@ Speed: every method reports ``timing.solve_s``, the solve-only time over the cli
 (no JIT compile, preprocessing, start-up or writing); the summary prints frames / solve_s per clip
 and over all clips.
 
-Cores: ``--cores 8-11`` (a CPU list; pick idle cores, each process needs a few GB of memory) runs
+Cores: ``--cores 0-3`` (a CPU list; pick idle cores, each process needs a few GB of memory) runs
 one process per clip, at most one per core at a time, each pinned to its core with JAX / BLAS
 single-threaded (a fresh process per clip bounds memory: compiled programs accumulate over clips).
 ``--clips-per-process N`` lets each worker run N clips before a fresh one takes over: for ``hand_first``,
 whose programs do not depend on the clip and are bounded, that saves the start-up and most of the
 compilation of the later clips (the reported solve time is counted the same way). A worker that fails
 on a clip stops there: the rest of its batch is not run (run again; stored results are skipped).
-One core (``--cores 6``) also runs in such a worker. Without ``--cores`` everything runs in this process. Wrap wide runs in
+One core (``--cores 0``) also runs in such a worker. Without ``--cores`` everything runs in this process. Wrap wide runs in
 ``systemd-run --user --scope -p MemoryMax=...``.
 
 Object geometry: ``--object-parts DIR`` (convex parts of GRAB objects, ``DIR/<object>/``),
@@ -29,7 +29,7 @@ Object geometry: ``--object-parts DIR`` (convex parts of GRAB objects, ``DIR/<ob
 
 Examples::
 
-    uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 8-11 \\
+    uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 0-3 \\
         --object-parts <GRAB parts folder> --arctic-parts <ARCTIC parts folder>
     uv run python scripts/retarget/hoi.py --clips grab:s1/cup_drink_1@132-1018 --object-parts <GRAB parts folder> \\
         --set smooth=false --tag _nosmooth
@@ -74,7 +74,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--max-frames", type=int, default=None, help="keep the first frames only (quick runs)")
     ap.add_argument("--hand-template", default="auto", choices=("auto", "subject", "mean"))
 
-    ap.add_argument("--cores", default=None, help="CPU list (e.g. 14-19): one pinned worker per core")
+    ap.add_argument("--cores", default=None, help="CPU list (e.g. 0-3): one pinned worker per core")
     ap.add_argument("--clips-per-process", type=int, default=1,
                     help="with --cores: clips a worker process runs before a fresh one takes over (default 1; "
                          "more saves the start-up and most of the compilation of the later clips)")
@@ -99,8 +99,12 @@ def method_config(args: argparse.Namespace) -> dict:
         cfg["object_parts_arctic"] = str(Path(args.arctic_parts).resolve())
     if args.humoto_parts is not None:
         cfg["object_parts_humoto"] = str(Path(args.humoto_parts).resolve())
+    _PY_LITERALS = {"True": True, "False": False, "None": None}
     for kv in args.set:
         k, _, v = kv.partition("=")
+        if v in _PY_LITERALS:
+            cfg[k] = _PY_LITERALS[v]
+            continue
         try:
             cfg[k] = json.loads(v)
         except json.JSONDecodeError:

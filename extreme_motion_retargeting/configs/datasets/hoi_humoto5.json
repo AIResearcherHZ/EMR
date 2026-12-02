@@ -1,7 +1,7 @@
 {
  "name": "hoi_humoto5",
  "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence and tags",
- "description": "Five HUMOTO clips with one rigid hand-held object, a check of the HUMOTO loader: a mug held by its handle, a whisk carried in the right hand, a cutting board carried in the right hand, an organizer tray and a basket carried with both hands. Converted by scripts/data/hoi/humoto_to_smplx.py (30 fps), cut to both hands' proximity window (1 cm) +- 0.5 s; convex parts from scripts/data/hoi/humoto_object_parts.py.",
+ "description": "A five-clip HUMOTO set, each clip with one rigid hand-held object: a mug held by its handle, a whisk carried in the right hand, a cutting board carried in the right hand, an organizer tray and a basket carried with both hands. Converted by scripts/data/hoi/humoto_to_smplx.py (30 fps), cut to both hands' proximity window (1 cm) +- 0.5 s; convex parts from scripts/data/hoi/humoto_object_parts.py.",
  "fps": 30.0,
  "num_clips": 5,
  "clips": [

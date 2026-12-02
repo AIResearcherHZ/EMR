@@ -4,12 +4,14 @@ table pooling and acceptance flags; with GRAB available, the GRAB HOI loader and
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import DATA_DIR, OUTPUTS_DIR
+from extreme_motion_retargeting.paths import DATA_DIR
 
 
 def _result(T=5, n=3, **kw):
@@ -171,7 +173,7 @@ def _open_cup_mesh():
 
 
 def test_object_sdf_hand_free_cavity():
-    """Rule v1.1 on an open object: the human hand's pocket in the cavity is free space, the rest of
+    """The open-cavity rule on an open object: the human hand's pocket in the cavity is free space, the rest of
     the cavity stays solid, so a link pushed through the wall where the human is not still scores
     deep; a human hand that only sank through the wall leaves no pocket."""
     pytest.importorskip("trimesh")
@@ -221,7 +223,7 @@ def test_metric_config_summary_and_gates():
             "obj_support_violation": 0.0, "gate_near_within10_min": 97.0, "hands_near_hover_run_max": 5,
             "gate_far_false_contact_max": 8.0}
     assert all(check_gates(good, cfg).values())
-    # round two (v1.3): pass keeps the v1.2 gates, pass_r2 adds the three round-two gates
+    # round two: pass counts the round-one gates, pass_r2 adds the three round-two gates
     assert {g["name"] for g in cfg["gates"] if g.get("round") == 2} == {"near_contact", "hover", "far_false_contact"}
     hover = check_gates({**good, "hands_near_hover_run_max": 6}, cfg)
     assert hover["hover"] is False and pass_keys(hover, cfg) == {"pass": 100.0, "pass_r2": 0.0}
@@ -241,7 +243,7 @@ def test_metric_config_summary_and_gates():
     assert s["pass_count"] == 2 and s["pass_r2_count"] == 1 and s["pass_r2"] == pytest.approx(100 / 3)
     assert s["gate_pass"]["acc_p99"] == pytest.approx(200 / 3) and s["gate_pass"]["contact"] == pytest.approx(100.0)
     text = markdown_table({"m": s}, config=cfg)
-    assert "**1. Contact preservation**" in text and "Clips passing every v1.2 gate" in text and "| 2 / 1 of 3 |" in text
+    assert "**1. Contact preservation**" in text and "Clips passing every round-one gate" in text and "| 2 / 1 of 3 |" in text
     assert "| c | m | pass | fail (hover) |" in per_clip_table({"m": rows}, ["c"], cfg)
 
 
@@ -367,8 +369,16 @@ def test_arctic_hoi_loader():
     assert abs(clip.meta["floor_estimate_m"]) < 0.03
 
 
-PARTS_DIRS = {"grab": OUTPUTS_DIR / "grab100_bench" / "toporetarget" / "data" / "grab100" / "assets",
-              "arctic": OUTPUTS_DIR / "arctic_parts"}
+def _parts_dir(var: str) -> Path | None:
+    """The convex-parts folder named by the environment variable ``var`` (None when unset or not a folder)."""
+    value = os.environ.get(var)
+    return Path(value) if value and Path(value).is_dir() else None
+
+
+# Optional, for the tests that need object parts: the GRAB / ARCTIC convex-parts folders.
+PARTS_DIRS = {"grab": _parts_dir("EMR_GRAB_PARTS_DIR"), "arctic": _parts_dir("EMR_ARCTIC_PARTS_DIR")}
+NEEDS_GRAB_PARTS = pytest.mark.skipif(PARTS_DIRS["grab"] is None,
+                                      reason="EMR_GRAB_PARTS_DIR (a GRAB convex-parts folder) is not set")
 
 
 @pytest.mark.skipif(not GRAB.is_file() or not ARCTIC.is_file(), reason="GRAB s1 / ARCTIC are not available")
@@ -379,9 +389,9 @@ def test_oracle_contact_matches_dexterous(clip_id, side):
     """Positive control: the object glued to the robot hand as to the floating-hand solution; the HOI
     evaluator's contact rates for that hand equal the dexterous evaluation's, the hand stays on the
     object on every contact frame (a few minutes: one floating-hand solve with its JIT compile).
-    On an open object (the mug, rule v1.1) the plain rates still equal the dexterous ones; the P-rows
+    On an open object (the mug, the open-cavity rule) the plain rates still equal the dexterous ones; the P-rows
     measure depth in the filled solid minus the human hand's pocket, so they are at least the
-    ``_filled`` rows (the dexterous definition, ``contact_pen.py``)."""
+    ``_filled`` rows (the dexterous Contact@M/PN definition, ``eval/hoi.py::_contact_pen``)."""
     pytest.importorskip("mujoco")
     from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
     from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result, glue_object_to_hand
@@ -394,7 +404,7 @@ def test_oracle_contact_matches_dexterous(clip_id, side):
     dex = clip.dexterous[side]
     assert dex.anchors.active.any()
     parts = {k: str(v) for k, v in (("object_parts", PARTS_DIRS["grab"]), ("object_parts_arctic", PARTS_DIRS["arctic"]))
-             if v.is_dir()}
+             if v is not None}
     m = DecoupledMethod(config=parts)
     qf = m.floating.solve(clip, side, "fast").q  # the evaluator's equivalence, whatever the preset
     cfg = HumanoidConfig.load("unitree_g1_sharpa_wave")
@@ -425,7 +435,8 @@ def test_oracle_contact_matches_dexterous(clip_id, side):
     assert row[f"{side}_hand_obj_max"] <= row[f"{side}_hand_obj_max_filled"] + 1e-9
 
 
-@pytest.mark.skipif(not GRAB.is_file() or not PARTS_DIRS["grab"].is_dir(), reason="GRAB s1 / object parts not available")
+@NEEDS_GRAB_PARTS
+@pytest.mark.skipif(not GRAB.is_file(), reason="GRAB s1 is not available")
 def test_floating_hand_helper():
     """tasks/hoi/floating.py: the dexterous solve of one hand as every HOI method takes it (palm in the
     contacted part's frame, fingers), the left palm mirrored back into the real scene, and a preset
@@ -451,7 +462,8 @@ def test_floating_hand_helper():
         FloatingHandSolver().solve(clip, "right", "surface")
 
 
-@pytest.mark.skipif(not GRAB.is_file() or not PARTS_DIRS["grab"].is_dir(), reason="GRAB s1 / object parts not available")
+@NEEDS_GRAB_PARTS
+@pytest.mark.skipif(not GRAB.is_file(), reason="GRAB s1 is not available")
 def test_floating_hand_keypoints_preset():
     """tasks/hoi/floating.py preset "keypoints" (the dexterous task's Keypoints + Object mesh method):
     the same FloatingHand fields as "surface", a shorter solve, no coupled pass (reported instead)."""
@@ -475,6 +487,25 @@ def test_floating_hand_keypoints_preset():
         solver.couple(clip, {s: h.q for s, h in pair.items()}, "keypoints")
     with pytest.raises(ValueError, match="convex parts"):
         FloatingHandSolver().solve(clip, "right", "keypoints")
+
+
+@NEEDS_GRAB_PARTS
+@pytest.mark.skipif(not (DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.npz").is_file(),
+                    reason="GRAB s1 is not available")
+def test_floating_hand_surface_idle_hand():
+    """tasks/hoi/floating.py preset "surface" (the "surface hands" HOI ablation) on a hand that never comes
+    near the object (cup_drink_1's left hand): the surface polish skips every frame as far
+    (surface_skip_far_mm) and the solve keeps the trajectory instead of failing when the
+    information-weighted polish selects no frame."""
+    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
+    from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver
+
+    clip = load_hoi_clip("grab:s1/cup_drink_1@132-1018", max_frames=20)
+    fh = FloatingHandSolver(object_parts=str(PARTS_DIRS["grab"])).solve(clip, "left", "surface")
+    assert fh.q.shape == (clip.num_frames, 6 + len(fh.joint_names)) and np.all(np.isfinite(fh.q))
+    polish = fh.diagnostics["surface_polish"]
+    assert polish["skipped_far_frac"] == 1.0
+    assert polish["depth_mm_max_before"] == polish["depth_mm_max_after"] == 0.0
 
 
 def test_floating_hand_overlap():

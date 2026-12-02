@@ -1,7 +1,7 @@
 """The HOI robot (robots/hoi_robot.py): G1 + SHARPA Wave on both wrists.
 
 frax and MuJoCo agree on every link; the left hand is the mirror image of the right one; the
-mount is the D2 transform; the sphere set and its pairs load.
+mount is the configured ``hand_mount`` transform; the sphere set and its pairs load.
 """
 
 from __future__ import annotations

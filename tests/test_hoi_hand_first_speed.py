@@ -10,7 +10,7 @@ import pytest
 def test_band_assembly_matches_dense():
     from scipy.linalg import solveh_banded
 
-    from extreme_motion_retargeting.tasks.hoi.hand_first import _Band
+    from extreme_motion_retargeting.tasks.hoi.body_stage import _Band
 
     rng = np.random.default_rng(0)
     T, n = 7, 5
@@ -37,7 +37,7 @@ def test_band_assembly_matches_dense():
 
 
 def test_row_sums_match_einsum():
-    from extreme_motion_retargeting.tasks.hoi.hand_first import _active_rows, _normal
+    from extreme_motion_retargeting.tasks.hoi.body_stage import _active_rows, _normal
 
     rng = np.random.default_rng(1)
     T, P, n = 6, 9, 4
@@ -59,7 +59,7 @@ def test_row_sums_match_einsum():
 def test_lowest_point_from_hull_points():
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.hoi.hand_first import hull_points, lowest_vertices
+    from extreme_motion_retargeting.tasks.hoi.object_stage import hull_points, lowest_vertices
     from extreme_motion_retargeting.tasks.hoi.types import ObjectPart
 
     rng = np.random.default_rng(2)
@@ -78,7 +78,8 @@ def test_lowest_point_from_hull_points():
 @pytest.fixture(scope="module")
 def stage():
     pytest.importorskip("frax")
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS, BodyStage
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.body_stage import BodyStage
 
     try:
         return BodyStage("unitree_g1_sharpa_wave", {**DEFAULTS})
@@ -89,7 +90,7 @@ def stage():
 def test_reduced_rows(stage):
     """The QP of the per-frame passes: no joint-limit row of a frozen joint, the capped floor rows, and
     the same floor constraint with every row for the fallback."""
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
 
     limits, floor = stage.base_constraints[0], stage.base_constraints[1]
     assert limits.num_rows == 2 * (len(stage.active) - 6)
@@ -101,7 +102,7 @@ def test_reduced_rows(stage):
 def test_floor_gap_of_standing_and_low_robot(stage):
     """The row-cap check: standing, the first sphere without a floor row is far above the floor; with
     the robot lowered so that many spheres are near it, the cap is not safe."""
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
 
     safe = DEFAULTS["floor_rows_safe_m"]
     joints, points = stage.loco.floor_point_joints, stage.loco.floor_points

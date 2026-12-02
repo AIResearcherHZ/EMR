@@ -23,7 +23,7 @@ pose); the left hand into its mirrored scene. Lengths in mm unless noted, angles
 Object size is real (1.0) for every method and every baseline. A result with
 ``object_scale`` != 1 is warned about and its human-scene rows (:func:`human_scene_rows`) are NaN:
 that mapping divides the hand's offset in the object frame by the scale while the hand keeps the
-robot's size, which biases them. ``allow_scaled_object=True`` keeps the old (biased) values.
+robot's size, which biases them. ``allow_scaled_object=True`` keeps these (biased) values.
 
 :func:`evaluate_result` scores one result (with its gates); :func:`summarize` pools clips;
 :func:`markdown_table` writes the grouped table and the per-gate pass rates.
@@ -107,8 +107,8 @@ class ObjectSDF:
         inside is the cavity-filled solid; with ``pocket_points`` (``[N, 3]`` human hand vertices
         in the object frame, the union over a clip) that solid minus the pocket the hand occupies in
         the cavity (:func:`~extreme_motion_retargeting.geometry.cavity.hand_free_solid` with
-        ``pocket_seed_m`` / ``pocket_radius_m``; its defaults 6 mm / 10 mm are the dexterous fix
-        branch's solver solid, the evaluator passes ``open_cavity_seed_mm`` / ``open_cavity_radius_mm``
+        ``pocket_seed_m`` / ``pocket_radius_m``; its defaults 6 mm / 10 mm are the dexterous
+        solver's solid, the evaluator passes ``open_cavity_seed_mm`` / ``open_cavity_radius_mm``
         of the metric config); ``info["pocket_cm3"]``."""
         import trimesh
         from scipy.spatial import cKDTree
@@ -203,7 +203,7 @@ class RobotContext:
 
 
 def pocket_params(th: dict[str, Any]) -> dict[str, float]:
-    """The open-cavity pocket of rule v1.1 from the metric config's thresholds: seed distance from the
+    """The open-cavity pocket from the metric config's thresholds: seed distance from the
     wall and radius (``open_cavity_seed_mm`` / ``open_cavity_radius_mm``; defaults 6 / 10 mm, the
     solver solid's), as :meth:`ObjectSDF.build` keywords."""
     return {"pocket_seed_m": 1e-3 * float(th.get("open_cavity_seed_mm", 6.0)),
@@ -510,15 +510,14 @@ def _dexterous_metrics(hand: Any, q: np.ndarray, dex: Any, pad_finger: list, del
 
 def _contact_pen(hand: Any, cm: Any, dex: Any, S: np.ndarray, W: np.ndarray, sdfs: list, part_poses: np.ndarray,
                  exact: bool, pairs: list | tuple, free_solid: Any = None) -> dict[str, Any]:
-    """Contact@M/PN of the dexterous task (its definition, from the dexterous benchmark's optional
-    external scorer ``contact_pen.py``, not shipped in this repository):
+    """Contact@M/PN of the dexterous task (the dexterous benchmark's Contact@M/PN definition):
     per anchor-frame, established = (inside OR gap <= M mm) AND the nearest pad sample is palmar (the
     grouped Eq. 15) AND the Eq. 18 depth of ALL surface samples of the anchor's assigned pad link at
     that frame is <= N mm. Depth on a rigid object: the dexterous ``penetration_per_frame`` against the
     true mesh, max'ed with the clip's cavity-filled solid; on an articulated object: the evaluator's
     per-part grids (no cavity fill; the dexterous union-of-bodies depth needs ~8 GB on ARCTIC).
     Returns the counts (``n_est_<M>_<N>``) and rates; pooled over anchor-frames like the dexterous table.
-    ``free_solid`` (an open object, rule v1.1): the depth max'es the mesh's with that solid (the
+    ``free_solid`` (an open object, the open-cavity rule): the depth max'es the mesh's with that solid (the
     filled solid minus the human hand's pocket) instead, and the clip's filled solid gives the
     ``_filled`` rows."""
     from extreme_motion_retargeting.eval.metrics import penetration_per_frame
@@ -658,62 +657,12 @@ def human_scale(clip: Any, ctx: RobotContext) -> float:
     return ctx.extra["robot_leg"] / float(leg_h)
 
 
-def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: bool = True, f1: bool = True,
-                    config: dict[str, Any] | None = None, floating_ref: dict[str, np.ndarray] | None = None,
-                    allow_scaled_object: bool = False) -> dict[str, Any]:
-    """Metrics of one result against its input clip (the groups of the module docstring; thresholds from
-    ``config``, default :func:`load_metrics_config`); JSON-serializable, with the gates.
-    ``floating_ref``: per side the floating-hand solve of the clip (``[T, 6 + n]``, the hand's scene,
-    mirrored for the left; e.g. ``decoupled``'s ``extra_floating_q_<side>``), the reference of the
-    palm-pose rows (``<side>_palm_rot_vs_floating`` ...); without it those rows are None.
-
-    Object scale guard: a result with ``object_scale`` != 1 (tolerance 1e-6) gets a warning naming
-    the clip and the scale, ``object_scale_not_1`` = True, and NaN (None in the JSON) in every row of
-    :func:`human_scene_rows`: per side and pooled ``contact<M>_p<N>`` (and ``_filled``),
-    ``n_est_<M>_<N>``, ``contact<delta>``, ``f1_5``, ``eq18_median``, ``wrist_pos_obj`` (``_max``,
-    ``_worst_frame``), ``palm_height_median``, ``palm_height_absdiff_median`` and
-    ``palm_pos_vs_floating_contact`` / ``_near`` / ``_contact_max``. Penetration (robot scene),
-    overlap, object, body, smoothness and speed rows and the gates are unchanged.
-    ``allow_scaled_object=True`` keeps those rows (the old behaviour; the flag is still recorded).
-    At scale 1 the row is the same as without the guard."""
-    import mujoco
-    import torch
-
-    from extreme_motion_retargeting.eval.metrics import pad_finger_labels
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
-    from extreme_motion_retargeting.tasks.hoi.scene import floating_q, invert, mirror_pose, palm_from_floating
-
-    cfg = config or load_metrics_config()
-    th = cfg["thresholds"]
-    mj, m = ctx.mj, ctx.mj.model
-    d = mj.data
-    fr = np.asarray(result.frames, dtype=np.int64)
-    T = len(fr)
-    fps = float(result.fps or FPS_DEFAULT)
-    names = list(mj.joint_names)
-    if set(names) - set(result.joint_names):
-        raise ValueError(f"{result.clip}: result lacks joints {sorted(set(names) - set(result.joint_names))[:4]}")
-    src = (result.meta.get("input") or {}).get("source_frames")
-    if src is not None and list(src) != list(clip.meta.get("source_frames", src)):
-        raise ValueError(f"{result.clip}: the result was made on other source frames than the clip loaded here "
-                         "(another window or crop); score it with the clip list it was made from")
-    dof = result.joints(names)
-    q = np.concatenate([result.q[:, :7], dof], axis=1)
-    O = result.object_poses
-    s_obj = float(result.object_scale)
-    clip_parts = list(clip.parts)
-    if len(result.part_names) == len(clip_parts):
-        Pr = result.part_poses
-    else:  # a method that stored the base pose only: keep the human's articulation
-        Pr = result.parts_like(O, clip, fr)
+def _build_eval_sdfs(clip: Any, clip_parts: list[Any], th: dict[str, Any]
+                     ) -> tuple[list[ObjectSDF], dict[str, list[ObjectSDF]], dict[str, float], bool, bool, dict[str, float]]:
+    """Object SDFs per part, plus per-hand pocket-carved SDFs when ``open_cavity_depth == "hand_free"``."""
     open_cavity = bool(clip.meta.get("object_open_cavity", False))
     sdfs = [ObjectSDF.build(p.vertices, p.faces, open_cavity,
                             label=f"{clip.meta.get('object', 'object')}_{p.name}") for p in clip_parts]
-    P = len(clip_parts)
-    # rule v1.1 (``open_cavity_depth: "hand_free"``): on an open object a hand's depth is measured in
-    # the filled solid minus the pocket that hand of the human occupies in the cavity (union over the
-    # clip's frames; the human data only, so the same solid for every method); the fully filled
-    # solid's depth stays as the ``_filled`` rows
     hand_free = open_cavity and th.get("open_cavity_depth", "filled") == "hand_free"
     pocket_kw = pocket_params(th)
     hand_sdfs = {s: sdfs for s in SIDES}
@@ -728,20 +677,36 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
                 **pocket_kw)
                 for j, p in enumerate(clip_parts)]
             pocket_cm3[s] = float(sum(g.info.get("pocket_cm3", 0.0) for g in hand_sdfs[s]))
+    return sdfs, hand_sdfs, pocket_cm3, hand_free, open_cavity, pocket_kw
+
+
+def _build_table_slab(result: Any, clip: Any, th: dict[str, Any]
+                      ) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, float | None]:
+    """Table slab box parameters ``(tab_poses, t_center, t_half, top_z)`` or all ``None`` without a table."""
     tab = result.table_poses
-    if tab is not None and clip.table_vertices is not None:
-        tv = clip.table_vertices * float(result.table_scale)
-        t_lo, t_hi = tv.min(0), tv.max(0)
-        t_half, t_center = 0.5 * (t_hi - t_lo), 0.5 * (t_hi + t_lo)
-        k = int(np.argmin(t_half))  # GRAB's table is a 5 mm plate: a slab under its top
-        down = -np.sign(tab[0, 2, k]) or -1.0
-        t_center, t_half = t_center.copy(), t_half.copy()
-        t_center[k] += down * 0.5 * float(th["table_slab_m"])
-        t_half[k] += 0.5 * float(th["table_slab_m"])
-        top_z = float((tv @ tab[0, :3, :3].T + tab[0, :3, 3])[:, 2].max())  # the plate's top surface
-    else:
-        tab = None
-        top_z = None
+    if tab is None or clip.table_vertices is None:
+        return None, None, None, None
+    tv = clip.table_vertices * float(result.table_scale)
+    t_lo, t_hi = tv.min(0), tv.max(0)
+    t_half, t_center = 0.5 * (t_hi - t_lo), 0.5 * (t_hi + t_lo)
+    k = int(np.argmin(t_half))  # GRAB's table is a 5 mm plate: a slab under its top
+    down = -np.sign(tab[0, 2, k]) or -1.0
+    t_center, t_half = t_center.copy(), t_half.copy()
+    t_center[k] += down * 0.5 * float(th["table_slab_m"])
+    t_half[k] += 0.5 * float(th["table_slab_m"])
+    top_z = float((tv @ tab[0, :3, :3].T + tab[0, :3, 3])[:, 2].max())
+    return tab, t_center, t_half, top_z
+
+
+def _eval_mj_frames(q: np.ndarray, Pr: np.ndarray, s_obj: float, sdfs: list[ObjectSDF],
+                    hand_sdfs: dict[str, list[ObjectSDF]], tab: np.ndarray | None,
+                    t_center: np.ndarray | None, t_half: np.ndarray | None, ctx: RobotContext) -> dict[str, Any]:
+    """Per-frame MuJoCo kinematics, SDF queries and collision scan over ``T`` frames."""
+    import mujoco
+
+    mj, m = ctx.mj, ctx.mj.model
+    d = mj.data
+    T, P = len(q), len(sdfs)
     kind, gid, loc = ctx.sample_kind, ctx.samples_geom, ctx.samples_local
     hand_min = np.full((T, 2, P), np.inf)
     hand_min_filled = np.full((T, 2, P), np.inf)
@@ -761,7 +726,7 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
     head = np.zeros((T, 3))
     palm = {s: np.zeros((T, 4, 4)) for s in SIDES}
     foot_low = np.zeros((T, 2))
-    foot_bodies = [m.body(b).id for b in mj.foot_links]  # left, right: the foot end effectors' links (G1: ankle roll; H2: ankle pitch)
+    foot_bodies = [m.body(b).id for b in mj.foot_links]
     foot_mask = [np.isin(m.geom_bodyid[gid], [b]) & (kind == 0) for b in foot_bodies]
     hand_of_body = {b: s for s in SIDES for b in ctx.hand_bodies[s]}
     torso, pelvis = m.body("torso_link").id, m.body(mj.config.root_link).id
@@ -818,14 +783,22 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
             seen.add(f"{m.body(b1).name}|{m.body(b2).name}")
         for key in seen:
             self_pairs[key] = self_pairs.get(key, 0) + 1
-    out: dict[str, Any] = {"clip": result.clip, "method": result.method, "robot": result.robot, "frames": int(T),
-                           "fps": fps, "object": clip.meta.get("object"), "dataset": clip.meta.get("dataset"),
-                           "tags": list(getattr(clip, "tags", [])), "parts": [p.name for p in clip_parts],
-                           "object_scale": s_obj}
-    s_h = human_scale(clip, ctx)
-    out["s"] = s_h
-    # ---- group 1: contact
-    hm_all = hand_min_filled.min(2)  # [T, 2] over parts (distances: the filled solid, as v1)
+    return {
+        "hand_min": hand_min, "hand_min_filled": hand_min_filled, "hand_tab": hand_tab,
+        "body_obj": body_obj, "body_tab": body_tab, "head_pen": head_pen, "head_min": head_min,
+        "floor": floor, "pen_cls": pen_cls, "self_pairs": self_pairs, "links": links,
+        "torso_R": torso_R, "pelvis_R": pelvis_R, "head": head, "palm": palm, "foot_low": foot_low,
+    }
+
+
+def _eval_contact_and_penetration(out: dict[str, Any], clip: Any, clip_parts: list[Any], fr: np.ndarray,
+                                  th: dict[str, Any], sdfs: list[ObjectSDF], hand_free: bool, open_cavity: bool,
+                                  pocket_cm3: dict[str, float], mj_res: dict[str, Any]
+                                  ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """Group 1 proximity/contact/near/far/hover metrics and Group 5 hand-object penetration rows."""
+    T, P = len(fr), len(clip_parts)
+    hand_min, hand_min_filled, hand_tab = mj_res["hand_min"], mj_res["hand_min_filled"], mj_res["hand_tab"]
+    hm_all = hand_min_filled.min(2)  # [T, 2] over parts (distances: the fully filled solid)
     cf = {s: np.asarray(clip.contact_frames[s], dtype=bool)[fr] for s in SIDES}
     free = {s: _free_frames(np.asarray(clip.contact_frames[s], bool), int(th["free_margin_frames"]))[fr] for s in SIDES}
     pooled: dict[int, list] = {mm: [] for mm in th["within_mm"]}
@@ -873,18 +846,17 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
     out["hands_far_frames"] = int(sum(out[f"{s}_far_frames"] for s in SIDES))
     out["hands_far_false_contact_frames"] = int(sum(out[f"{s}_far_false_contact_frames"] for s in SIDES))
     out["hands_far_false_contact"] = _pct(np.concatenate(far_fc))
-    # round two (v1.3): hover on near frames (a run of near frames with the robot hand beyond hover_mm)
     hover_m = 1e-3 * float(th.get("hover_mm", 30))
     run_lim = int(th.get("hover_run_frames", 5))
     fa_min = int(th.get("far_false_contact_min_frames", 20))
     for k, s in enumerate(SIDES):
-        nr, d = near[s], hm_all[:, k]
-        runs = _runs(nr & (d > hover_m))
+        nr, dist = near[s], hm_all[:, k]
+        runs = _runs(nr & (dist > hover_m))
         out[f"{s}_near_hover_run_max"] = max((b - a for a, b in runs), default=0)
         out[f"{s}_hover_break_list"] = [t for a, b in runs if b - a > run_lim for t in range(a, b)]
         if nr.any():
-            w = int(np.flatnonzero(nr)[np.argmax(d[nr])])
-            out[f"{s}_near_dist_max"], out[f"{s}_near_dist_worst_frame"] = 1e3 * float(d[w]), w  # result frame
+            w = int(np.flatnonzero(nr)[np.argmax(dist[nr])])
+            out[f"{s}_near_dist_max"], out[f"{s}_near_dist_worst_frame"] = 1e3 * float(dist[w]), w
         else:
             out[f"{s}_near_dist_max"], out[f"{s}_near_dist_worst_frame"] = None, None
     out["hands_near_hover_run_max"] = max(out[f"{s}_near_hover_run_max"] for s in SIDES)
@@ -905,10 +877,9 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
     out["bimanual_sync"] = _pct((hm_all[both, 0] < sync) & (hm_all[both, 1] < sync)) if both.any() else None
     within_hands = [out[f"{s}_within10"] for s in SIDES if out[f"{s}_contact_frames"] > 0]
     out["gate_within10_min"] = min(within_hands) if within_hands else None
-    # ---- group 5: hand-object penetration (per frame: deepest over parts and hands)
     lo_mm, mid_mm, hi_mm = th["hand_pen_frames_mm"]
     out["open_cavity_depth"] = "hand_free" if hand_free else ("filled" if open_cavity else "mesh")
-    for k, s in enumerate(SIDES):
+    for s in SIDES:
         out[f"{s}_pocket_cm3"] = pocket_cm3.get(s)
     for suffix, hmin in (("", hand_min), ("_filled", hand_min_filled)):
         hp = 1e3 * np.maximum(0.0, -hmin.min(2))  # [T, 2]
@@ -918,12 +889,12 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
             out[f"{s}_hand_obj_p99{suffix}"] = float(np.percentile(hp[:, k], 99))
             out[f"{s}_hand_obj_frames_gt{mid_mm}{suffix}"] = int((hp[:, k] > mid_mm).sum())
             out[f"{s}_hand_obj_gt{mid_mm}_list{suffix}"] = np.flatnonzero(hp[:, k] > mid_mm).tolist()
-            out[f"{s}_hand_obj_worst_frame{suffix}"] = int(np.argmax(hp[:, k]))  # result frame index
+            out[f"{s}_hand_obj_worst_frame{suffix}"] = int(np.argmax(hp[:, k]))
         out[f"hands_obj_max{suffix}"] = float(frame_max.max())
         out[f"hands_obj_max_median{suffix}"] = float(np.median(frame_max))
         out[f"hands_obj_p99{suffix}"] = float(np.percentile(frame_max, 99))
         out[f"hands_obj_frames_gt5{suffix}"] = int((frame_max > mid_mm).sum())
-        if suffix == "":  # gate classes (reported; the gate itself is hands_obj_frames_gt5 == 0)
+        if suffix == "":
             c_lo, c_mid, c_hi = (float(x) for x in th.get("hand_obj_class_mm", [4, 5, 7]))
             mx, n5 = float(frame_max.max()), int((frame_max > c_mid).sum())
             cls = ("margin" if mx <= c_lo else "marginal_pass" if mx <= c_mid else
@@ -935,137 +906,157 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
             out[f"hands_obj_pct_gt{mm}{suffix}"] = 100.0 * float(np.mean(frame_max > mm))
     for k, s in enumerate(SIDES):
         out[f"{s}_hand_table_max"] = float(1e3 * hand_tab[:, k].max())
-    # ---- dexterous metrics in the human's scene (through the base part's frame)
-    if dexterous and clip.dexterous:
-        _finger_metrics(ctx)
-        hoi, hand = ctx.hand_cfg, ctx.hand_robot
-        hand_names = list(hand.joint_names)
-        kmap = KEYPOINT_MAPS.get(hoi.hand)
-        kp_link = None if kmap is None else [hand.link_index[n] for n in kmap.links]
-        ok_frames = len(fr) == clip.num_frames and np.array_equal(fr, np.arange(clip.num_frames))
-        pad_finger = pad_finger_labels(hand)
-        for s in SIDES:
-            if not ok_frames:
-                break
-            dex = clip.dexterous[s]
-            rel = invert(O) @ palm[s]
-            rel[:, :3, 3] /= s_obj
-            Th = clip.object_poses @ rel
-            kh = clip.hands[s].keypoints
-            if s == "left":
-                Th = mirror_pose(Th, hoi.hand_mirror)
-                kh = dex.hand.keypoints  # the mirrored-scene human hand, as the robot hand
-            theta = result.joints([hoi.hand_name(n, s) for n in hand_names])
-            qh = floating_q(Th, theta)
-            with torch.no_grad():
-                Pt = hand.link_poses(torch.as_tensor(qh, dtype=hand.dtype))
-                S = hand.hand_surface_world(Pt).double().numpy()
-                Pt = Pt.double().numpy()
-            pen_pairs = [tuple(x) for x in th.get("contact_pen_mm", [])]
-            free_solid = None
-            if hand_free and dex.penetration_solid is not None and not dex.episode.object_bodies:
-                # the dexterous fix branch's solver solid: the clip's filled solid minus this (mirrored
-                # for the left) human hand's pocket, from its vertices over the clip
-                from extreme_motion_retargeting.geometry.cavity import hand_free_solid
-                from extreme_motion_retargeting.tasks.dexterous.object_parts import points_in_object_frame
+    return cf, free, near
 
-                free_solid, _ = hand_free_solid(dex.penetration_solid, dex.episode.object_mesh,
-                                                points_in_object_frame(dex.hand.vertices, dex.episode.object_poses),
-                                                seed_m=pocket_kw["pocket_seed_m"], radius_m=pocket_kw["pocket_radius_m"])
-            dexm = _dexterous_metrics(hand, qh, dex, pad_finger, th["contact_delta_mm"], S, sdfs,
-                                      clip.part_poses()[fr], mirrored=s == "left", contact_pen=pen_pairs,
-                                      free_solid=free_solid)
-            for m_mm, n_mm in pen_pairs:
-                for suffix in ("", "_filled"):
-                    out[f"{s}_contact{m_mm}_p{n_mm}{suffix}"] = dexm.get(f"contact{m_mm}_p{n_mm}{suffix}")
-                    out[f"{s}_n_est_{m_mm}_{n_mm}{suffix}"] = dexm.get(f"n_est_{m_mm}_{n_mm}{suffix}")
-            for dc in th["contact_delta_mm"]:
-                out[f"{s}_contact{dc}"] = dexm[f"contact{dc}"]
-            out[f"{s}_anchor_frames"] = dexm["anchor_frames"]
-            out[f"{s}_eq18_median"] = dexm["eq18_median"]
-            out[f"{s}_eq18_source"] = dexm["eq18_source"]
-            fs = _finger_self_depth_mm(ctx, Pt, S)
-            out[f"{s}_finger_self_pct_gt2"] = 100.0 * float(np.mean(fs > float(th["finger_self_mm"])))
-            out[f"{s}_finger_self_max"] = float(fs.max())
-            out[f"{s}_f1_5"] = (None if not f1 or dexm["anchor_frames"] == 0 else
-                                (lambda v: None if v is None else 100.0 * v)(
-                                    _contact_f1(ctx, dex, S, float(th["f1_tau_mm"]) / 1000.0)))
-            if kp_link is not None:
-                kr = Pt[:, kp_link][..., :3, 3]
-                e = hand_shape_errors(kr, kh)
-                c_s, f_s = cf[s], free[s]
-                for key in ("e_dir", "e_key", "e_dist"):
-                    out[f"{s}_{key}"] = float(np.mean(e[key]))
-                    out[f"{s}_{key}_free"] = float(np.mean(e[key][f_s])) if f_s.any() else None
-                out[f"{s}_wrist_rot_obj"] = float(np.mean(e["rot"][c_s])) if c_s.any() else None
-                out[f"{s}_wrist_pos_obj"] = float(np.mean(e["pos"][c_s])) if c_s.any() else None
-                # worst contact frame (result frame index) for the contact sheets of scripts/visualize/hoi_compare.py
-                for key, name in (("rot", "wrist_rot_obj"), ("pos", "wrist_pos_obj")):
-                    if c_s.any():
-                        w = int(np.flatnonzero(c_s)[np.argmax(e[key][c_s])])
-                        out[f"{s}_{name}_max"], out[f"{s}_{name}_worst_frame"] = float(e[key][w]), w
-                    else:
-                        out[f"{s}_{name}_max"], out[f"{s}_{name}_worst_frame"] = None, None
-                sel = c_s | near[s]
 
-                def height(pts: np.ndarray) -> np.ndarray:
-                    """Signed distance (m) of points ``[T, 3]`` of this hand's scene to the human's object."""
-                    from extreme_motion_retargeting.datasets.grab import MIRROR_X
+def _eval_dexterous_hands(out: dict[str, Any], result: Any, clip: Any, ctx: RobotContext, fr: np.ndarray,
+                          O: np.ndarray, Pr: np.ndarray, s_obj: float, palm: dict[str, np.ndarray],
+                          sdfs: list[ObjectSDF], hand_free: bool, pocket_kw: dict[str, float],
+                          th: dict[str, Any], cf: dict[str, np.ndarray], free: dict[str, np.ndarray],
+                          near: dict[str, np.ndarray], floating_ref: dict[str, np.ndarray] | None, f1: bool) -> None:
+    """Dexterous contact, Contact@M/PN, F1, finger self-penetration, hand-shape and palm-vs-floating rows."""
+    import torch
 
-                    pts = pts @ MIRROR_X if s == "left" else pts  # the mirrored scene -> the real one
-                    h = np.full(T, np.inf)
-                    for j in range(P):
-                        h = np.minimum(h, sdfs[j](((pts - Ph[:, j, :3, 3])[:, None] @ Ph[:, j, :3, :3])[:, 0]))
-                    return h
+    from extreme_motion_retargeting.eval.metrics import pad_finger_labels
+    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
+    from extreme_motion_retargeting.tasks.hoi.scene import floating_q, invert, mirror_pose, palm_from_floating
 
-                mcp = [5, 9, 13, 17]
-                h_r = height(kr[:, mcp].mean(1))  # the palm: the MCP centroid
-                out[f"{s}_palm_height_median"] = 1e3 * float(np.median(h_r[sel])) if sel.any() else None
-                qf = None if floating_ref is None else floating_ref.get(s)
-                if qf is not None and len(qf) == T and sel.any():
-                    qf = np.asarray(qf, np.float64)
-                    from extreme_motion_retargeting.tasks.hoi.floating import contacted_part
+    T, P = len(fr), len(sdfs)
+    Ph = clip.part_poses()[fr]
+    _finger_metrics(ctx)
+    hoi, hand = ctx.hand_cfg, ctx.hand_robot
+    hand_names = list(hand.joint_names)
+    kmap = KEYPOINT_MAPS.get(hoi.hand)
+    kp_link = None if kmap is None else [hand.link_index[n] for n in kmap.links]
+    ok_frames = len(fr) == clip.num_frames and np.array_equal(fr, np.arange(clip.num_frames))
+    pad_finger = pad_finger_labels(hand)
+    for s in SIDES:
+        if not ok_frames:
+            break
+        dex = clip.dexterous[s]
+        rel = invert(O) @ palm[s]
+        rel[:, :3, 3] /= s_obj
+        Th = clip.object_poses @ rel
+        kh = clip.hands[s].keypoints
+        if s == "left":
+            Th = mirror_pose(Th, hoi.hand_mirror)
+            kh = dex.hand.keypoints
+        theta = result.joints([hoi.hand_name(n, s) for n in hand_names])
+        qh = floating_q(Th, theta)
+        with torch.no_grad():
+            Pt = hand.link_poses(torch.as_tensor(qh, dtype=hand.dtype))
+            S = hand.hand_surface_world(Pt).double().numpy()
+            Pt = Pt.double().numpy()
+        pen_pairs = [tuple(x) for x in th.get("contact_pen_mm", [])]
+        free_solid = None
+        if hand_free and dex.penetration_solid is not None and not dex.episode.object_bodies:
+            from extreme_motion_retargeting.geometry.cavity import hand_free_solid
+            from extreme_motion_retargeting.tasks.dexterous.object_parts import points_in_object_frame
 
-                    # achieved palm against the floating solve's palm_in_part (palm body frame, real world)
-                    Tf = palm_from_floating(qf)
-                    if s == "left":
-                        Tf = mirror_pose(Tf, hoi.hand_mirror)
-                    part = contacted_part(clip, s, Tf[:, :3, 3])
-                    ar = np.arange(T)
-                    f_in = invert(Ph[ar, part]) @ Tf
-                    r_in = invert(Pr[ar, part]) @ palm[s]
-                    r_in[:, :3, 3] /= s_obj
-                    rot = _rot_angle_deg(r_in[:, :3, :3], f_in[:, :3, :3])
-                    pos = 1e3 * np.linalg.norm(r_in[:, :3, 3] - f_in[:, :3, 3], axis=1)
-                    for tag, m_ in (("contact", c_s), ("near", near[s])):
-                        out[f"{s}_palm_rot_vs_floating_{tag}"] = float(np.mean(rot[m_])) if m_.any() else None
-                        out[f"{s}_palm_pos_vs_floating_{tag}"] = float(np.mean(pos[m_])) if m_.any() else None
-                    out[f"{s}_palm_rot_vs_floating_contact_max"] = float(np.max(rot[c_s])) if c_s.any() else None
-                    out[f"{s}_palm_pos_vs_floating_contact_max"] = float(np.max(pos[c_s])) if c_s.any() else None
-                    with torch.no_grad():
-                        Pf = hand.link_poses(torch.as_tensor(qf, dtype=hand.dtype)).double().numpy()
-                    fh = height(Pf[:, kp_link][..., :3, 3][:, mcp].mean(1))
-                    out[f"{s}_palm_height_floating_median"] = 1e3 * float(np.median(fh[sel]))
-                    out[f"{s}_palm_height_absdiff_median"] = 1e3 * float(np.median(np.abs(h_r[sel] - fh[sel])))
-        n_a = {s: out.get(f"{s}_anchor_frames", 0) or 0 for s in SIDES}
-        out["hands_anchor_frames"] = int(sum(n_a.values()))
-        for m_mm, n_mm in [tuple(x) for x in th.get("contact_pen_mm", [])]:  # pooled counts / anchor-frames
+            free_solid, _ = hand_free_solid(dex.penetration_solid, dex.episode.object_mesh,
+                                            points_in_object_frame(dex.hand.vertices, dex.episode.object_poses),
+                                            seed_m=pocket_kw["pocket_seed_m"], radius_m=pocket_kw["pocket_radius_m"])
+        dexm = _dexterous_metrics(hand, qh, dex, pad_finger, th["contact_delta_mm"], S, sdfs,
+                                  Ph, mirrored=s == "left", contact_pen=pen_pairs, free_solid=free_solid)
+        for m_mm, n_mm in pen_pairs:
             for suffix in ("", "_filled"):
-                est = sum(out.get(f"{s}_n_est_{m_mm}_{n_mm}{suffix}") or 0 for s in SIDES)
-                out[f"hands_contact{m_mm}_p{n_mm}{suffix}"] = (100.0 * est / out["hands_anchor_frames"]
-                                                               if out["hands_anchor_frames"] else None)
-        for key in [f"contact{dc}" for dc in th["contact_delta_mm"]] + ["f1_5"]:
-            vals = [(out.get(f"{s}_{key}"), n_a[s]) for s in SIDES]
-            vals = [(v, w) for v, w in vals if v is not None and w]
-            out[f"hands_{key}"] = sum(v * w for v, w in vals) / sum(w for _, w in vals) if vals else None
-        for key in ("e_dir", "e_key", "e_dist", "e_dir_free", "e_key_free", "e_dist_free", "wrist_rot_obj",
-                    "wrist_pos_obj", "eq18_median", "finger_self_pct_gt2", "palm_height_median", "palm_height_floating_median", "palm_height_absdiff_median",
-                    "palm_rot_vs_floating_contact", "palm_rot_vs_floating_near", "palm_pos_vs_floating_contact",
-                    "palm_pos_vs_floating_near"):
-            vals = [v for v in (out.get(f"{s}_{key}") for s in SIDES) if v is not None and np.isfinite(v)]
-            out[f"hands_{key}"] = float(np.mean(vals)) if vals else None
-    guard_object_scale(out, th, result.clip, s_obj, allow=allow_scaled_object)
-    # ---- body-object, environment, self
+                out[f"{s}_contact{m_mm}_p{n_mm}{suffix}"] = dexm.get(f"contact{m_mm}_p{n_mm}{suffix}")
+                out[f"{s}_n_est_{m_mm}_{n_mm}{suffix}"] = dexm.get(f"n_est_{m_mm}_{n_mm}{suffix}")
+        for dc in th["contact_delta_mm"]:
+            out[f"{s}_contact{dc}"] = dexm[f"contact{dc}"]
+        out[f"{s}_anchor_frames"] = dexm["anchor_frames"]
+        out[f"{s}_eq18_median"] = dexm["eq18_median"]
+        out[f"{s}_eq18_source"] = dexm["eq18_source"]
+        fs = _finger_self_depth_mm(ctx, Pt, S)
+        out[f"{s}_finger_self_pct_gt2"] = 100.0 * float(np.mean(fs > float(th["finger_self_mm"])))
+        out[f"{s}_finger_self_max"] = float(fs.max())
+        out[f"{s}_f1_5"] = (None if not f1 or dexm["anchor_frames"] == 0 else
+                            (lambda v: None if v is None else 100.0 * v)(
+                                _contact_f1(ctx, dex, S, float(th["f1_tau_mm"]) / 1000.0)))
+        if kp_link is not None:
+            kr = Pt[:, kp_link][..., :3, 3]
+            e = hand_shape_errors(kr, kh)
+            c_s, f_s = cf[s], free[s]
+            for key in ("e_dir", "e_key", "e_dist"):
+                out[f"{s}_{key}"] = float(np.mean(e[key]))
+                out[f"{s}_{key}_free"] = float(np.mean(e[key][f_s])) if f_s.any() else None
+            out[f"{s}_wrist_rot_obj"] = float(np.mean(e["rot"][c_s])) if c_s.any() else None
+            out[f"{s}_wrist_pos_obj"] = float(np.mean(e["pos"][c_s])) if c_s.any() else None
+            for key, name in (("rot", "wrist_rot_obj"), ("pos", "wrist_pos_obj")):
+                if c_s.any():
+                    w = int(np.flatnonzero(c_s)[np.argmax(e[key][c_s])])
+                    out[f"{s}_{name}_max"], out[f"{s}_{name}_worst_frame"] = float(e[key][w]), w
+                else:
+                    out[f"{s}_{name}_max"], out[f"{s}_{name}_worst_frame"] = None, None
+            sel = c_s | near[s]
+
+            def height(pts: np.ndarray, side_s: str = s) -> np.ndarray:
+                from extreme_motion_retargeting.datasets.grab import MIRROR_X
+
+                pts = pts @ MIRROR_X if side_s == "left" else pts
+                h = np.full(T, np.inf)
+                for j in range(P):
+                    h = np.minimum(h, sdfs[j](((pts - Ph[:, j, :3, 3])[:, None] @ Ph[:, j, :3, :3])[:, 0]))
+                return h
+
+            mcp = [5, 9, 13, 17]
+            h_r = height(kr[:, mcp].mean(1))
+            out[f"{s}_palm_height_median"] = 1e3 * float(np.median(h_r[sel])) if sel.any() else None
+            qf = None if floating_ref is None else floating_ref.get(s)
+            if qf is not None and len(qf) == T and sel.any():
+                qf = np.asarray(qf, np.float64)
+                from extreme_motion_retargeting.tasks.hoi.floating import contacted_part
+
+                Tf = palm_from_floating(qf)
+                if s == "left":
+                    Tf = mirror_pose(Tf, hoi.hand_mirror)
+                part = contacted_part(clip, s, Tf[:, :3, 3])
+                ar = np.arange(T)
+                f_in = invert(Ph[ar, part]) @ Tf
+                r_in = invert(Pr[ar, part]) @ palm[s]
+                r_in[:, :3, 3] /= s_obj
+                rot = _rot_angle_deg(r_in[:, :3, :3], f_in[:, :3, :3])
+                pos = 1e3 * np.linalg.norm(r_in[:, :3, 3] - f_in[:, :3, 3], axis=1)
+                for tag, m_ in (("contact", c_s), ("near", near[s])):
+                    out[f"{s}_palm_rot_vs_floating_{tag}"] = float(np.mean(rot[m_])) if m_.any() else None
+                    out[f"{s}_palm_pos_vs_floating_{tag}"] = float(np.mean(pos[m_])) if m_.any() else None
+                out[f"{s}_palm_rot_vs_floating_contact_max"] = float(np.max(rot[c_s])) if c_s.any() else None
+                out[f"{s}_palm_pos_vs_floating_contact_max"] = float(np.max(pos[c_s])) if c_s.any() else None
+                with torch.no_grad():
+                    Pf = hand.link_poses(torch.as_tensor(qf, dtype=hand.dtype)).double().numpy()
+                fh = height(Pf[:, kp_link][..., :3, 3][:, mcp].mean(1))
+                out[f"{s}_palm_height_floating_median"] = 1e3 * float(np.median(fh[sel]))
+                out[f"{s}_palm_height_absdiff_median"] = 1e3 * float(np.median(np.abs(h_r[sel] - fh[sel])))
+    n_a = {s: out.get(f"{s}_anchor_frames", 0) or 0 for s in SIDES}
+    out["hands_anchor_frames"] = int(sum(n_a.values()))
+    for m_mm, n_mm in [tuple(x) for x in th.get("contact_pen_mm", [])]:
+        for suffix in ("", "_filled"):
+            est = sum(out.get(f"{s}_n_est_{m_mm}_{n_mm}{suffix}") or 0 for s in SIDES)
+            out[f"hands_contact{m_mm}_p{n_mm}{suffix}"] = (100.0 * est / out["hands_anchor_frames"]
+                                                           if out["hands_anchor_frames"] else None)
+    for key in [f"contact{dc}" for dc in th["contact_delta_mm"]] + ["f1_5"]:
+        vals = [(out.get(f"{s}_{key}"), n_a[s]) for s in SIDES]
+        vals = [(v, w) for v, w in vals if v is not None and w]
+        out[f"hands_{key}"] = sum(v * w for v, w in vals) / sum(w for _, w in vals) if vals else None
+    for key in ("e_dir", "e_key", "e_dist", "e_dir_free", "e_key_free", "e_dist_free", "wrist_rot_obj",
+                "wrist_pos_obj", "eq18_median", "finger_self_pct_gt2", "palm_height_median", "palm_height_floating_median",
+                "palm_height_absdiff_median", "palm_rot_vs_floating_contact", "palm_rot_vs_floating_near",
+                "palm_pos_vs_floating_contact", "palm_pos_vs_floating_near"):
+        vals = [v for v in (out.get(f"{s}_{key}") for s in SIDES) if v is not None and np.isfinite(v)]
+        out[f"hands_{key}"] = float(np.mean(vals)) if vals else None
+
+
+def _eval_head_and_object(out: dict[str, Any], clip: Any, clip_parts: list[Any], ctx: RobotContext, fr: np.ndarray,
+                          q: np.ndarray, O: np.ndarray, Pr: np.ndarray, s_obj: float, s_h: float, fps: float,
+                          th: dict[str, Any], mj_res: dict[str, Any], tab: np.ndarray | None,
+                          t_center: np.ndarray | None, t_half: np.ndarray | None, top_z: float | None
+                          ) -> tuple[np.ndarray, np.ndarray]:
+    """Body/environment/self collision summaries, head-phase relations and Group 2 object-centric metrics."""
+    T, P = len(fr), len(clip_parts)
+    body_obj, body_tab, hand_tab = mj_res["body_obj"], mj_res["body_tab"], mj_res["hand_tab"]
+    floor, pen_cls, self_pairs = mj_res["floor"], mj_res["pen_cls"], mj_res["self_pairs"]
+    head_pen, head_min, head = mj_res["head_pen"], mj_res["head_min"], mj_res["head"]
+    torso_R, pelvis_R = mj_res["torso_R"], mj_res["pelvis_R"]
     out.update(body_obj_max=float(1e3 * body_obj.max()),
                body_obj_frames_gt5=int((body_obj > float(th["body_pen_mm"]) / 1000.0).sum()),
                table_max=float(1e3 * max(body_tab.max(), hand_tab.max())), body_table_max=float(1e3 * body_tab.max()),
@@ -1077,7 +1068,6 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
                self_max=float(1e3 * max(pen_cls["body"].max(), pen_cls["hand_body"].max())),
                self_pairs=dict(sorted(self_pairs.items(), key=lambda kv: -kv[1])[:8]),
                head_pen_max=float(1e3 * head_pen.max()))
-    # ---- head phases
     body = clip.body
     J = body.positions[fr]
     hj = J[:, body.index("head")]
@@ -1091,19 +1081,17 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
         out["head_dist_human_scaled"] = s_h * out["head_dist_human"]
         hup = body.rotations[fr][:, body.index("head")][:, :, 1]
         out["head_up_err"] = float(np.median(_angle_deg(torso_R[hph, :, 2], hup[hph])))
-    # object to head against s x human on frames where the human object is near the head
     hn = np.linalg.norm(ho - hj, axis=1) < float(th.get("head_near_m", 0.2))
     out["head_near_frames"] = int(hn.sum())
     for key in ("head_near_absdiff_median", "head_near_absdiff_max", "head_near_absdiff_human_median",
                 "head_near_absdiff_human_max", "head_clearance_robot_median", "head_clearance_robot_min"):
         out[key] = None
     if hn.any() and ctx.head_geom is not None:
-        # centre distances (the loader has no human head surface): against s x human and against the human
         dr, dh = np.linalg.norm(O[:, :3, 3] - head, axis=1), np.linalg.norm(ho - hj, axis=1)
         for suffix, ref in (("", s_h * dh), ("_human", dh)):
             diff = 1e3 * np.abs(dr - ref)[hn]
             out[f"head_near_absdiff{suffix}_median"], out[f"head_near_absdiff{suffix}_max"] = float(np.median(diff)), float(diff.max())
-        if np.isfinite(head_min).all():  # the robot head surface to the object mesh (signed; < 0 inside)
+        if np.isfinite(head_min).all():
             out["head_clearance_robot_median"] = 1e3 * float(np.median(head_min[hn]))
             out["head_clearance_robot_min"] = 1e3 * float(np.min(head_min[hn]))
     # ---- group 2: object-centric
@@ -1128,10 +1116,9 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
         rest = th["object_rest"]
         h_speed = np.linalg.norm(np.diff(ho, axis=0), axis=1) * fps
         r_step = 1e3 * np.linalg.norm(np.diff(O[:, :3, 3], axis=0), axis=1)
-        resting = (h_speed < float(rest["speed_mps"]))
+        resting = h_speed < float(rest["speed_mps"])
         out["obj_rest_frames"] = int(resting.sum())
         out["obj_rest_moved_frames"] = int((resting & (r_step > float(rest["move_mm"]))).sum())
-    # support: the lowest object point below its support (table top within the table's footprint, else floor)
     low = np.full(T, np.inf)
     xy = np.zeros((T, 2))
     for j, part in enumerate(clip_parts):
@@ -1146,7 +1133,7 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
         lt = np.einsum("tji,tj->ti", tab[:, :3, :3], np.c_[xy, low] - tab[:, :3, 3]) - t_center
         over = np.all(np.abs(np.delete(lt, int(np.argmin(t_half)), axis=1)) <= np.delete(t_half, int(np.argmin(t_half))), 1)
         support = np.where(over, top_z, 0.0)
-        support = np.where(over & (low < top_z - 0.5 * float(th["table_slab_m"])), 0.0, support)  # under the table
+        support = np.where(over & (low < top_z - 0.5 * float(th["table_slab_m"])), 0.0, support)
     out["obj_support_violation"] = float(1e3 * np.maximum(0.0, support - low).max())
     if P > 1:
         rel_r = np.einsum("tji,tjk->tik", Pr[:, 0, :3, :3], Pr[:, 1, :3, :3])
@@ -1159,7 +1146,17 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
     ob_r = np.einsum("tji,tj->ti", Hr, O[:, :3, 3] - q[:, :3]) / s_h
     ob_h = np.einsum("tji,tj->ti", Hh, ho - J[:, body.index("pelvis")])
     out["obj_body_frame_err"] = 1e3 * float(np.mean(np.linalg.norm(ob_r - ob_h, axis=1)))
-    # ---- group 4: body fidelity
+    return Hr, Hh
+
+
+def _eval_body_and_smoothness(out: dict[str, Any], result: Any, clip: Any, ctx: RobotContext, fr: np.ndarray,
+                              q: np.ndarray, dof: np.ndarray, names: list[str], s_h: float, fps: float,
+                              th: dict[str, Any], mj_res: dict[str, Any], Hr: np.ndarray, Hh: np.ndarray) -> None:
+    """Group 4 body fidelity, Group 5 feet/limits/jumps and Group 6 smoothness metrics."""
+    T = len(fr)
+    body = clip.body
+    J = body.positions[fr]
+    links, torso_R, palm, foot_low = mj_res["links"], mj_res["torso_R"], mj_res["palm"], mj_res["foot_low"]
     for seg, (a, b) in HUMAN_SEGMENTS.items():
         ra, rb = ROBOT_SEGMENTS[seg]
         e = np.concatenate([_angle_deg(links[rb][:, k] - links[ra][:, k],
@@ -1185,7 +1182,6 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
                    for sd in ("left", "right")], 1)
     out["knee"], out["human_knee"] = float(np.median(knee)), float(np.median(hk))
     out["knee_minus_human"] = float(np.mean(knee - hk))
-    # ---- feet (group 5)
     if T > 1:
         st = th["stance"]
         hf = J[:, [body.index("left_foot"), body.index("right_foot")]]
@@ -1195,18 +1191,17 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
         out["foot_slide_speed"] = 100.0 * float(rs[hst].mean()) if hst.any() else None
         out["foot_float"] = 100.0 * float(np.maximum(foot_low[1:][hst], 0).mean()) if hst.any() else None
         out["human_stance_frac"] = float(hst.mean())
-    # ---- joints (group 5) and smoothness (group 6)
     hand_j = {s: [ctx.hand_cfg.hand_name(h, s) for h in ctx.hand_robot.joint_names] for s in SIDES}
     body_j = [n for n in names if n not in set(hand_j["right"]) | set(hand_j["left"])]
     bi = [names.index(n) for n in body_j]
     qq = dof[:, bi]
-    lim = mj.limits
+    lim = ctx.mj.limits
     viol = np.maximum(lim[:, 0] - dof, dof - lim[:, 1])
     out["limit_viol_frames"] = int((viol > float(th["joint_limit_rad"])).any(1).sum())
     out["limit_viol_max_deg"] = float(np.degrees(max(viol.max(), 0.0)))
     if T > 1:
         step = np.abs(np.diff(dof, axis=0))
-        vl = mj.vel_limits / fps
+        vl = ctx.mj.vel_limits / fps
         out["vel_limit_frames"] = int((step > vl[None]).any(1).sum())
         out["jump_frames"] = int((step > float(th["jump_rad"])).any(1).sum())
     if T > 3:
@@ -1214,7 +1209,6 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
         out["acc_rms"] = float(np.sqrt(np.mean(acc ** 2)))
         out["acc_p99"] = float(np.percentile(np.abs(acc), 99))
         out["jerk_rms"] = float(np.sqrt(np.mean((np.diff(qq, 3, axis=0) * fps ** 3) ** 2)))
-        # RMS over the x, y, z components (the definition the pelvis acceleration target is stated in)
         out["pelvis_acc_rms"] = float(np.sqrt(np.mean((np.diff(q[:, :3], 2, axis=0) * fps ** 2) ** 2)))
         arm = [i for i, n in enumerate(body_j) if any(x in n for x in ARM_JOINT_KEYS)]
         out["arm_steps_gt10"] = int((np.abs(np.diff(qq[:, arm], axis=0)).max(1) > np.radians(float(th["arm_step_deg"]))).sum())
@@ -1226,14 +1220,64 @@ def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: boo
             out[f"{s}_wrist_ang_acc"] = float(np.sqrt(np.mean(np.sum((np.diff(w, axis=0) * fps) ** 2, -1))))
         out["hands_finger_acc_rms"] = float(np.mean([out[f"{s}_finger_acc_rms"] for s in SIDES]))
         out["hands_wrist_ang_acc"] = float(np.mean([out[f"{s}_wrist_ang_acc"] for s in SIDES]))
-    # ---- speed
+
+
+def evaluate_result(result: Any, clip: Any, ctx: RobotContext, *, dexterous: bool = True, f1: bool = True,
+                    config: dict[str, Any] | None = None, floating_ref: dict[str, np.ndarray] | None = None,
+                    allow_scaled_object: bool = False) -> dict[str, Any]:
+    """Metrics of one result against its input clip (the groups of the module docstring; thresholds from
+    ``config``, default :func:`load_metrics_config`); JSON-serializable, with the gates.
+    ``floating_ref``: per side the floating-hand solve of the clip (``[T, 6 + n]``, the hand's scene,
+    mirrored for the left; e.g. ``decoupled``'s ``extra_floating_q_<side>``), the reference of the
+    palm-pose rows (``<side>_palm_rot_vs_floating`` ...); without it those rows are None.
+
+    Object scale guard: a result with ``object_scale`` != 1 (tolerance 1e-6) gets a warning naming
+    the clip and the scale, ``object_scale_not_1`` = True, and NaN (None in the JSON) in every row of
+    :func:`human_scene_rows`. ``allow_scaled_object=True`` keeps those rows (the flag is still recorded).
+    At scale 1 the row is the same as without the guard."""
+    cfg = config or load_metrics_config()
+    th = cfg["thresholds"]
+    mj = ctx.mj
+    fr = np.asarray(result.frames, dtype=np.int64)
+    T = len(fr)
+    fps = float(result.fps or FPS_DEFAULT)
+    names = list(mj.joint_names)
+    if set(names) - set(result.joint_names):
+        raise ValueError(f"{result.clip}: result lacks joints {sorted(set(names) - set(result.joint_names))[:4]}")
+    src = (result.meta.get("input") or {}).get("source_frames")
+    if src is not None and list(src) != list(clip.meta.get("source_frames", src)):
+        raise ValueError(f"{result.clip}: the result was made on other source frames than the clip loaded here "
+                         "(another window or crop); score it with the clip list it was made from")
+    dof = result.joints(names)
+    q = np.concatenate([result.q[:, :7], dof], axis=1)
+    O = result.object_poses
+    s_obj = float(result.object_scale)
+    clip_parts = list(clip.parts)
+    Pr = result.part_poses if len(result.part_names) == len(clip_parts) else result.parts_like(O, clip, fr)
+    sdfs, hand_sdfs, pocket_cm3, hand_free, open_cavity, pocket_kw = _build_eval_sdfs(clip, clip_parts, th)
+    tab, t_center, t_half, top_z = _build_table_slab(result, clip, th)
+    mj_res = _eval_mj_frames(q, Pr, s_obj, sdfs, hand_sdfs, tab, t_center, t_half, ctx)
+    out: dict[str, Any] = {"clip": result.clip, "method": result.method, "robot": result.robot, "frames": int(T),
+                           "fps": fps, "object": clip.meta.get("object"), "dataset": clip.meta.get("dataset"),
+                           "tags": list(getattr(clip, "tags", [])), "parts": [p.name for p in clip_parts],
+                           "object_scale": s_obj}
+    s_h = human_scale(clip, ctx)
+    out["s"] = s_h
+    cf, free, near = _eval_contact_and_penetration(out, clip, clip_parts, fr, th, sdfs, hand_free, open_cavity,
+                                                   pocket_cm3, mj_res)
+    if dexterous and clip.dexterous:
+        _eval_dexterous_hands(out, result, clip, ctx, fr, O, Pr, s_obj, mj_res["palm"], sdfs, hand_free, pocket_kw,
+                              th, cf, free, near, floating_ref, f1)
+    guard_object_scale(out, th, result.clip, s_obj, allow=allow_scaled_object)
+    Hr, Hh = _eval_head_and_object(out, clip, clip_parts, ctx, fr, q, O, Pr, s_obj, s_h, fps, th, mj_res,
+                                   tab, t_center, t_half, top_z)
+    _eval_body_and_smoothness(out, result, clip, ctx, fr, q, dof, names, s_h, fps, th, mj_res, Hr, Hh)
     tm = result.timing
     out["solve_s"] = tm.get("solve_s")
     out["compile_s"] = tm.get("compile_s")
     out["solve_fps"] = (T / tm["solve_s"]) if tm.get("solve_s") else None
     out["timing"] = {k: v for k, v in tm.items() if isinstance(v, (int, float))}
     out["stage_solve_s"] = {k[: -len("_solve_s")]: v for k, v in tm.items() if k.endswith("_solve_s")}
-    # ---- gates
     out["gates"] = check_gates(out, cfg)
     out.update(pass_keys(out["gates"], cfg))
     return out
@@ -1247,12 +1291,12 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
 
 
 def gate_round(g: dict[str, Any]) -> int:
-    """The round a gate belongs to (1: the v1.2 gates, 2: the round-two gates of v1.3)."""
+    """The round a gate belongs to (1: the round-one gates, 2: the round-two gates, ``"round": 2``)."""
     return int(g.get("round", 1))
 
 
 def pass_keys(gates: dict[str, bool | None], config: dict[str, Any] | None = None) -> dict[str, float]:
-    """``pass`` (every round-one gate, v1.2: old tables stay comparable) and ``pass_r2`` (every gate)."""
+    """``pass`` (every round-one gate) and ``pass_r2`` (every gate)."""
     cfg = config or load_metrics_config()
     r1 = {g["name"] for g in cfg["gates"] if gate_round(g) == 1}
     return {"pass": 100.0 * float(all(v is not False for k, v in gates.items() if k in r1)),
@@ -1336,12 +1380,12 @@ def markdown_table(summaries: dict[str, dict[str, Any]], title: str = "", config
         lines.append(f"| {g['label']} | " + " | ".join(_fmt(summaries[m]["gate_pass"].get(g['name']))
                                                        for m in methods) + " |")
     lines.append("| Clips | " + " | ".join(str(summaries[m]["clips"]) for m in methods) + " |")
-    lines.append("| **Clips passing: v1.2 gates / round two (every gate)** | " + " | ".join(
+    lines.append("| **Clips passing: round-one gates / round two (every gate)** | " + " | ".join(
         f"{summaries[m].get('pass_count', '–')} / {_fmt(summaries[m].get('pass_r2_count'))} of {summaries[m]['clips']}"
         for m in methods) + " |")
     lines += ["", f"Metric definitions, thresholds and gates: `configs/{METRICS_CONFIG}` ({cfg.get('spec', '')}). "
               "A clip passes when every gate holds (a gate without data, e.g. no contact frames, counts as held); "
-              "the v1.2 count (`pass`) uses the round-one gates only, the round-two count (`pass_r2`) every gate."]
+              "the round-one count (`pass`) uses the round-one gates only, the round-two count (`pass_r2`) every gate."]
     return "\n".join(lines) + "\n"
 
 
@@ -1360,9 +1404,9 @@ def _round_two(r: dict[str, Any], config: dict[str, Any] | None) -> str:
 
 
 def per_clip_table(rows: dict[str, list[dict[str, Any]]], names: list[str], config: dict[str, Any] | None = None) -> str:
-    """One line per clip and run: the v1.2 gates, round two (every gate; the round-two gates it breaks),
+    """One line per clip and run: the round-one gates, round two (every gate; the round-two gates it breaks),
     the hand-object gate class and the main contact rows."""
-    lines = ["### Per clip", "", "| clip | run | all gates (v1.2) | round two | hand-object max (mm) / > 5 mm frames | "
+    lines = ["### Per clip", "", "| clip | run | round-one gates | round two | hand-object max (mm) / > 5 mm frames | "
              "hand-object class | Contact@2/P3 | Contact@5/P2 | within10 | near within10 (worst hand) | hover run (frames) | "
              "far false contact (%, worst hand) | hand-hand max (mm) | body-object max (mm) |",
              "|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]

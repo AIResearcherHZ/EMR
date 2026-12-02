@@ -46,9 +46,9 @@ def test_floating_needs_humoto_parts() -> None:
 
 
 def test_methods_accept_humoto_parts() -> None:
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS as HF
-    from extreme_motion_retargeting.tasks.hoi.hand_first import HandFirstMethod
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS as HF
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
 
     assert "object_parts_humoto" in HF
-    m = HandFirstMethod("unitree_g1_sharpa_wave", {"object_parts_humoto": "humoto_parts"})
+    m = HOIPipeline("unitree_g1_sharpa_wave", {"object_parts_humoto": "humoto_parts"})
     assert m.config["object_parts_humoto"] == "humoto_parts"

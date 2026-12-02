@@ -13,7 +13,8 @@ from scipy.spatial.transform import Rotation
 
 @pytest.fixture(scope="module")
 def stage():
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS, BodyStage
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.body_stage import BodyStage
 
     return BodyStage("unitree_g1_sharpa_wave", dict(DEFAULTS))
 
@@ -36,7 +37,7 @@ FINAL = {"smooth_w_elbow_cm": 0.0}  # the smoothing without elbow rows (the othe
 
 def test_final_settings_add_nothing(stage):
     from extreme_motion_retargeting.tasks.hoi.elbow_rows import SmoothElbowRows, rows_on, smooth_frames
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
 
     assert rows_on(DEFAULTS)  # on by default
     assert not rows_on({**DEFAULTS, **FINAL})

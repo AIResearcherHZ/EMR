@@ -38,7 +38,7 @@ from typing import Any
 import numpy as np
 
 from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
-from extreme_motion_retargeting.tasks.hoi.floating import PARTS_SETTINGS, parts_setting
+from extreme_motion_retargeting.tasks.hoi.floating import parts_setting
 from extreme_motion_retargeting.tasks.hoi.types import SIDES, HOIInput, HOIResult
 
 DEFAULTS: dict[str, Any] = {
@@ -79,7 +79,13 @@ class DecoupledMethod:
 
         self.robot_cfg = HumanoidConfig.load(self.robot)
         self.hoi_cfg = HOIRobotConfig.load(self.robot)
-        self._loco = LocomotionRetargeter(cfg["body_robot"], human_model="smplx")
+        # the body config with HOI's floor and self-collision settings (config.load_body_config)
+        from extreme_motion_retargeting.tasks.hoi.config import load_body_config
+
+        body = HumanoidConfig.load(cfg["body_robot"]).name
+        # no self-collision: the reference method's body stage (explicit: the locomotion default is on)
+        self._loco = LocomotionRetargeter(cfg["body_robot"], load_body_config(f"smplx_to_{body}"), human_model="smplx",
+                                          self_collision=False)
         self._floating = FloatingHandSolver(cfg["hand"], object_parts=cfg["object_parts"],
                                             object_parts_arctic=cfg["object_parts_arctic"],
                                             object_parts_humoto=cfg["object_parts_humoto"],

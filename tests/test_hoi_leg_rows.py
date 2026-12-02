@@ -17,7 +17,8 @@ GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "mug_pass_1.npz
 
 @pytest.fixture(scope="module")
 def stage():
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS, BodyStage
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.body_stage import BodyStage
 
     return BodyStage("unitree_g1_sharpa_wave", dict(DEFAULTS))
 
@@ -48,7 +49,7 @@ OFF = {"smooth_pelvis_point": "pelvis_joint", "smooth_w_knee_deg": 0.0}  # both 
 
 def test_off_settings_add_nothing():
     """With both row groups off: no extra smoothing inputs, no rows."""
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
     from extreme_motion_retargeting.tasks.hoi.leg_rows import smooth_frames
 
     body = _leg_body(20.0)
@@ -181,11 +182,11 @@ def test_hip_centre_target_is_the_root_target_minus_offset(stage):
     import jax.numpy as jnp
 
     from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi.hand_first import HandFirstMethod
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
     from extreme_motion_retargeting.tasks.hoi.leg_rows import hip_centre_xy
 
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-194")
-    m = HandFirstMethod()
+    m = HOIPipeline()
     m.body = stage
     m.robot_leg = 0.0
     from extreme_motion_retargeting.tasks.locomotion.engine import chain_length

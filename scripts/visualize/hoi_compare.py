@@ -33,9 +33,9 @@ Examples::
     uv run python scripts/visualize/hoi_compare.py --clips grab:s1/cup_drink_1@132-1018 \\
         --run decoupled=hoi/small/decoupled --run hand_first=hoi/small/hand_first --out hoi/videos/compare
 
-    # a clip list, one fresh process per clip on cores 8-11, each in a 10 GB scope; sheets only
+    # a clip list, one fresh process per clip on cores 0-3, each in a 10 GB scope; sheets only
     uv run python scripts/visualize/hoi_compare.py --clips hoi_small17 --run decoupled=hoi/small/decoupled \\
-        --run hand_first=hoi/small/hand_first --out hoi/videos/compare_small17 --cores 8-11 --memory-max 10G --sheet-only
+        --run hand_first=hoi/small/hand_first --out hoi/videos/compare_small17 --cores 0-3 --memory-max 10G --sheet-only
 """
 
 from __future__ import annotations
@@ -377,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sheet-frames", type=int, default=6, help="evenly spaced frames on the contact sheet")
     ap.add_argument("--sheet-scale", type=float, default=0.6, help="contact-sheet panel size / video panel size")
     ap.add_argument("--still", type=int, nargs="*", default=[], help="also save these frames as <clip>_f<frame>.png")
-    ap.add_argument("--cores", default=None, help="one fresh process per clip, pinned, at most one per core (8-11)")
+    ap.add_argument("--cores", default=None, help="one fresh process per clip, pinned, at most one per core (e.g. 0-3)")
     ap.add_argument("--memory-max", default=None, help="run each clip's process in a systemd-run --user scope "
                                                        "with this MemoryMax (10G)")
     ap.add_argument("--overwrite", action="store_true", help="re-render clips whose outputs exist")

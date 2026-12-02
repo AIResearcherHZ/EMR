@@ -23,18 +23,47 @@ ROBOTS = {  # robot -> (hand, body config, foot link suffix, head joints held at
 @pytest.mark.parametrize("robot", list(ROBOTS))
 def test_robot_settings(robot):
     """The hand and the body config follow the robot id; the other settings are the DEFAULTS on every robot."""
-    from extreme_motion_retargeting.tasks.hoi.hand_first import DEFAULTS, HandFirstMethod, robot_settings
+    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS, robot_settings
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
 
     hand, body, _, _ = ROBOTS[robot]
     assert robot_settings(robot) == {"hand": hand, "body_config": body}
-    m = HandFirstMethod(robot)
+    m = HOIPipeline(robot)
     assert m.config["hand"] == hand and m.config["body_config"] == body
     assert {k: v for k, v in m.config.items() if k not in ("hand", "body_config")} == \
         {k: v for k, v in DEFAULTS.items() if k not in ("hand", "body_config")}
     assert list(m.config) == list(DEFAULTS)  # same order: meta.settings keeps its layout
     other = "unitree_dex5" if hand == "sharpa_wave" else "sharpa_wave"
     with pytest.raises(ValueError, match="hand"):
-        HandFirstMethod(robot, config={"hand": other})
+        HOIPipeline(robot, config={"hand": other})
+
+
+@pytest.mark.parametrize("body", ["smplx_to_unitree_g1", "smplx_to_unitree_h2"])
+def test_body_config_keeps_hoi_floor_and_self_collision(body):
+    """HOI uses its own floor and self-collision settings (sphere floor rows off the feet, sphere self-collision
+    "links") and the robot's own head-joint limits instead of the locomotion defaults (whole-body floor points,
+    capsules, the H2 head lock), and its own stance / smoothing settings (no stance target lock, no-slip 600, no
+    root / SCA-local smoothing); the rest is the locomotion config's."""
+    import dataclasses
+
+    from extreme_motion_retargeting.tasks.hoi.config import (HOI_BODY_CONTACT_LOCK, HOI_BODY_SELF_COLLISION,
+                                                             HOI_BODY_SOLVER, HOI_UNLOCKED_JOINTS, load_body_config)
+    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
+
+    lcfg, loco = load_body_config(body), load_locomotion_config(*body.split("_to_"))
+    assert lcfg.floor.body_points is None and lcfg.self_collision.selection == "links"
+    assert dataclasses.asdict(lcfg.self_collision) == {
+        **dataclasses.asdict(type(lcfg.self_collision)()), **{k: (tuple(map(tuple, v)) if k == "extra_pairs" else v)
+                                                              for k, v in HOI_BODY_SELF_COLLISION[lcfg.robot].items()}}
+    assert lcfg.joint_limit_overrides == {k: v for k, v in loco.joint_limit_overrides.items()
+                                          if k not in HOI_UNLOCKED_JOINTS}
+    # HOI's stance task (no target lock, no-slip 600) and no root / SCA-local smoothing, not the locomotion defaults
+    assert lcfg.contact_lock == dataclasses.replace(loco.contact_lock, **HOI_BODY_CONTACT_LOCK)
+    assert lcfg.contact_lock.target_lock_frames == 0 and lcfg.contact_lock.no_slip_weight == 600
+    assert lcfg.solver == dataclasses.replace(loco.solver, **HOI_BODY_SOLVER)
+    assert dataclasses.replace(lcfg, floor=loco.floor, self_collision=loco.self_collision,
+                               joint_limit_overrides=loco.joint_limit_overrides, contact_lock=loco.contact_lock,
+                               solver=loco.solver) == loco
 
 
 @pytest.mark.parametrize("robot", ["unitree_g1_sharpa_wave", "unitree_h2_sharpa_wave"])
@@ -44,10 +73,10 @@ def test_body_stage_robot_geometry(robot):
     import mujoco
 
     from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.tasks.hoi.hand_first import HandFirstMethod
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
 
     _, _, foot, head_joints = ROBOTS[robot]
-    m = HandFirstMethod(robot)
+    m = HOIPipeline(robot)
     m._setup()
     b = m.body
     assert b.torso_link == "torso_link"
@@ -88,12 +117,13 @@ def test_hand_first_short_clip(robot):
     from extreme_motion_retargeting.robots.hoi_robot import hand_joints
     from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
     from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
-    from extreme_motion_retargeting.tasks.hoi.hand_first import HandFirstMethod, human_leg
+    from extreme_motion_retargeting.tasks.hoi.object_stage import human_leg
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
     from extreme_motion_retargeting.tasks.hoi.types import SIDES
 
     hand, body, _, head_joints = ROBOTS[robot]
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-794", max_frames=20)
-    m = HandFirstMethod(robot)
+    m = HOIPipeline(robot)
     m._setup()
     init = DexterousSetup(m._hand, SolverConfig()).initializer
     floating = {s: np.asarray(init.initialize(clip.dexterous[s].hand), dtype=np.float64) for s in SIDES}
