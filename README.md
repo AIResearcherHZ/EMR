@@ -7,18 +7,12 @@
 [![GitHub stars](https://img.shields.io/github/stars/RCL-Robotics/EMR?style=social)](https://github.com/RCL-Robotics/EMR/stargazers)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
+<img src="docs/media/cover.jpg" width="100%" alt="Unitree G1 and H2 results standing in formation to spell EMR, with SHARPA Wave and Unitree Dex5-1 hands holding objects in front">
+
 </div>
 
-EMR retargets human motion to robots, kinematically, for three tasks:
-
-- **Locomotion**: whole-body human motion (SOMA or SMPL-X) to humanoids (Unitree G1, Unitree H2),
-  with the feet on the floor, each foot held in place while it is in contact (and released smoothly,
-  without a per-step snap), and self-collision avoidance.
-- **Dexterous manipulation**: a human hand holding an object (MANO hand, object mesh and poses; GRAB,
-  ARCTIC, OakInk2; one or two hands) to a robot hand (SHARPA Wave, Unitree Dex5-1), keeping the
-  contacts with the object and the hand out of it.
-- **Human-object interaction (HOI)**: whole-body motion with both hands on an object (SMPL-X body,
-  MANO hands, object; GRAB, ARCTIC, HUMOTO) to a humanoid with a dexterous hand on each wrist.
+EMR retargets human motion to robots, kinematically, for three tasks: locomotion (humanoids), dexterous
+manipulation (robot hands) and whole-body human-object interaction (humanoids with hands).
 
 Every optimization runs on [frax](https://github.com/StanfordASL/frax) (JAX kinematics, QPs solved by
 ElastiQP) on the CPU in float64. No GPU is needed; throughput grows with the number of CPU cores.
