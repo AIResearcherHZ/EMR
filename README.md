@@ -11,11 +11,12 @@
 
 </div>
 
-EMR retargets human motion to robots, kinematically, for three tasks: locomotion (humanoids), dexterous
-manipulation (robot hands) and whole-body human-object interaction (humanoids with hands).
+EMR retargets human motion to robots, kinematically, for three tasks:
 
-Every optimization runs on [frax](https://github.com/StanfordASL/frax) (JAX kinematics, QPs solved by
-ElastiQP) on the CPU in float64. No GPU is needed; throughput grows with the number of CPU cores.
+- **Locomotion**: human body motion to humanoids (Unitree G1, H2).
+- **Dexterous manipulation**: a human hand holding an object to a robot hand (SHARPA Wave, Unitree Dex5-1).
+- **Whole-body human-object interaction (HOI)**: whole-body motion with an object to a humanoid with a
+  robot hand on each wrist.
 
 ## News
 
@@ -30,6 +31,8 @@ ElastiQP) on the CPU in float64. No GPU is needed; throughput grows with the num
 | Humanoids | Unitree G1 (29 DoF), Unitree H2 (31 DoF) |
 | Robot hands | SHARPA Wave (22 DoF), Unitree Dex5-1 (20 DoF) |
 | Humanoids with hands (HOI) | G1 or H2 with SHARPA Wave or Dex5-1 hands |
+
+We plan to support more robots. Pull requests that add a robot are welcome.
 
 ## Quick install
 
@@ -109,6 +112,17 @@ uv run pytest -q   # after the robot-assets step; see docs/INSTALL.md
 ## Citation
 
 Coming soon.
+
+## Acknowledgements
+
+Every optimization runs on [frax](https://github.com/StanfordASL/frax) (JAX kinematics, QPs solved by
+ElastiQP) on the CPU in float64. No GPU is needed; throughput grows with the number of CPU cores.
+
+EMR builds on these open-source projects:
+
+- [frax](https://github.com/StanfordASL/frax): the kinematics and QP solver framework every optimization in EMR runs on.
+- [JAX](https://github.com/jax-ml/jax): the array library under frax, used for CPU compilation and batching.
+- [SOMA-X](https://github.com/NVlabs/SOMA-X): the SOMA human body model, EMR's default input for locomotion.
 
 ## Licence
 
