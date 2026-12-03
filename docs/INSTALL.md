@@ -11,7 +11,7 @@
 ## Environment
 
 ```bash
-git clone https://github.com/RCL-Robotics/EMR emr && cd emr
+git clone https://github.com/Beat-in-our-hearts/EMR emr && cd emr
 uv sync --python 3.11 --extra vis --extra eval
 ```
 
