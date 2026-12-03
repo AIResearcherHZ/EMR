@@ -4,7 +4,7 @@
 
 [![arXiv](https://img.shields.io/badge/arXiv-coming%20soon-b31b1b.svg)](#)
 [![Project Page](https://img.shields.io/badge/Project-Page-2ea44f.svg)](https://rcl-robotics.github.io/emr-project/)
-[![GitHub stars](https://img.shields.io/github/stars/Beat-in-our-hearts/EMR?style=social)](https://github.com/Beat-in-our-hearts/EMR/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/Beat-in-our-hearts/EMR?style=social)](https://github.com/Beat-in-our-hearts/EMR)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 <img src="docs/media/cover.jpg" width="100%" alt="Unitree G1 and H2 results standing in formation to spell EMR, with SHARPA Wave and Unitree Dex5-1 hands holding objects in front">
