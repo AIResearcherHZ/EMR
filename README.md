@@ -25,6 +25,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
+- **2026-12**: Paper on [arXiv](https://arxiv.org/abs/2612.03948).
 - **2026-12**: Code release: locomotion, dexterous and HOI retargeting, evaluation and benchmark
   splits.
 
