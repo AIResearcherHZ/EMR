@@ -14,6 +14,11 @@
 
 <img src="docs/media/cover.jpg" width="100%" alt="Unitree G1 and H2 results standing in formation to spell EMR, with SHARPA Wave and Unitree Dex5-1 hands holding objects in front">
 
+<br><br>
+<a href="https://youtu.be/x8dq0EiZ_So"><img src="docs/media/video_thumbnail.jpg" width="80%" alt="EMR video on YouTube (click to watch)"></a>
+
+<sub>Video: <a href="https://youtu.be/x8dq0EiZ_So">watch on YouTube</a></sub>
+
 </div>
 
 EMR retargets human motion to robots, kinematically, for three tasks:
@@ -25,6 +30,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
+- **2026-12**: Video on [YouTube](https://youtu.be/x8dq0EiZ_So).
 - **2026-12**: Paper on [arXiv](https://arxiv.org/abs/2612.03948).
 - **2026-12**: Code release: locomotion, dexterous and HOI retargeting, evaluation and benchmark
   splits.
