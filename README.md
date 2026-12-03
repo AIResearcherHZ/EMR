@@ -2,10 +2,15 @@
 
 # EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands
 
-[![arXiv](https://img.shields.io/badge/arXiv-coming%20soon-b31b1b.svg)](#)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.03948-b31b1b.svg)](https://arxiv.org/abs/2612.03948)
 [![Project Page](https://img.shields.io/badge/Project-Page-2ea44f.svg)](https://rcl-robotics.github.io/emr-project/)
 [![GitHub stars](https://img.shields.io/github/stars/Beat-in-our-hearts/EMR?style=social)](https://github.com/Beat-in-our-hearts/EMR)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
+<b>Zuxing Lu</b><sup>1,2</sup>, <b>Jinyi Sun</b><sup>2</sup>, <b>Han Zhou</b><sup>2</sup>, <b>Changyin Sun</b><sup>1,&#42;</sup>, <b>Xingxing Zuo</b><sup>2,&#42;</sup>
+
+<sup>1</sup>Southeast University &nbsp; <sup>2</sup>Mohamed bin Zayed University of Artificial Intelligence (MBZUAI)<br>
+<sup>&#42;</sup>Corresponding authors
 
 <img src="docs/media/cover.jpg" width="100%" alt="Unitree G1 and H2 results standing in formation to spell EMR, with SHARPA Wave and Unitree Dex5-1 hands holding objects in front">
 
@@ -119,7 +124,14 @@ Questions and discussion: open a GitHub issue, or join the EMR WeChat group (EMR
 
 ## Citation
 
-Coming soon.
+```bibtex
+@article{lu2026emr,
+  title   = {EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands},
+  author  = {Lu, Zuxing and Sun, Jinyi and Zhou, Han and Sun, Changyin and Zuo, Xingxing},
+  journal = {arXiv preprint arXiv:2612.03948},
+  year    = {2026}
+}
+```
 
 ## Acknowledgements
 
