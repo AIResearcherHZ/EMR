@@ -31,10 +31,10 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
-- **2026-12**: v0.1.1: locomotion for X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2 Ultra and Booster K1.
-- **2026-12**: Video on [YouTube](https://youtu.be/x8dq0EiZ_So).
-- **2026-12**: Paper on [arXiv](https://arxiv.org/abs/2612.03948).
-- **2026-12**: Code release: locomotion, dexterous and HOI retargeting, evaluation and benchmark
+- **2026-12-04**: v0.1.1: locomotion for X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2 Ultra and Booster K1.
+- **2026-12-03**: Video on [YouTube](https://youtu.be/x8dq0EiZ_So).
+- **2026-12-03**: Paper on [arXiv](https://arxiv.org/abs/2612.03948).
+- **2026-12-02**: Code release: locomotion, dexterous and HOI retargeting, evaluation and benchmark
   splits.
 
 ## Supported models
