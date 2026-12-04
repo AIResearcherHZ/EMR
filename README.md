@@ -158,3 +158,13 @@ EMR builds on these open-source projects:
 
 EMR's code is released under the [Apache License 2.0](LICENSE). Datasets, body models and robot models
 keep their own licences (see [docs/INSTALL.md](docs/INSTALL.md#data) and [docs/ASSETS.md](docs/ASSETS.md)).
+
+## Star History
+
+<a href="https://www.star-history.com/#Beat-in-our-hearts/EMR&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Beat-in-our-hearts/EMR&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Beat-in-our-hearts/EMR&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Beat-in-our-hearts/EMR&type=Date" />
+ </picture>
+</a>
