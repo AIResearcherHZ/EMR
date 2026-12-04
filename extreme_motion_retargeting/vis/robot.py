@@ -150,11 +150,26 @@ def human_skeleton(motion: Any, scale: float, floor_dz: float = 0.0,
     """Body joints of a :class:`~extreme_motion_retargeting.human.body.HumanMotion` scaled to the
     robot like the retargeting targets (positions times the leg scale, dropped by the floor offset;
     see :class:`~extreme_motion_retargeting.tasks.locomotion.engine.ClipParams`)."""
-    names = list(joints) if joints is not None else list(motion.joint_names[:22])
+    if joints is not None:
+        names = list(joints)
+    elif motion.human_model == "soma":
+        # SOMA orders the left fingers before the right arm and the legs last: take the body joints
+        # (no fingers, jaw or eyes) by name instead of the first 22 (SMPL-X's body joints).
+        names = [n for n in motion.joint_names if n not in ("Jaw", "LeftEye", "RightEye")
+                 and not (n.startswith(("LeftHand", "RightHand")) and n not in ("LeftHand", "RightHand"))]
+    else:
+        names = list(motion.joint_names[:22])
     idx = motion.indices(names)
     pos = motion.positions[:, idx] * scale - np.array([0.0, 0.0, floor_dz])
     lookup = {int(j): k for k, j in enumerate(idx)}
-    parents = np.array([lookup.get(int(motion.parents[j]), -1) for j in idx])
+
+    def drawn_parent(j: int) -> int:  # nearest ancestor that is drawn (skipped joints are bridged)
+        p = int(motion.parents[j])
+        while p >= 0 and p not in lookup:
+            p = int(motion.parents[p])
+        return lookup.get(p, -1)
+
+    parents = np.array([drawn_parent(int(j)) for j in idx])
     return {"points": pos, "parents": parents}
 
 

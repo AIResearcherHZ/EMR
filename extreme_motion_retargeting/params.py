@@ -104,6 +104,15 @@ ROBOTS: dict[str, RobotEntry] = {
     "unitree_h2": RobotEntry(
         "humanoid", "implemented", "robots/unitree_h2/H2.urdf", "robots/unitree_h2.json", "unitree_ros",
         "Unitree H2, 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
+    "agibot_x2": RobotEntry(
+        "humanoid", "implemented", "robots/agibot_x2/X2-Ultra.urdf", "robots/agibot_x2.json", "agibot_x2",
+        "AgiBot Lingxi X2 Ultra (about 1.3 m), 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
+    "booster_k1": RobotEntry(
+        "humanoid", "implemented", "robots/booster_k1/K1_22dof.urdf", "robots/booster_k1.json", "booster_k1",
+        "Booster Robotics K1 (kid size, about 0.95 m), 22 DoF (12 leg, 2 head, 8 arm; no waist, no wrist)"),
+    "tienkung": RobotEntry(
+        "humanoid", "implemented", "robots/tienkung/urdf/tiangong3_emr.urdf", "robots/tienkung.json", "tienkung",
+        "X-Humanoid Tien Kung 3.0 (tiangong3 V3, about 1.7 m), 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
     # ---- humanoids with dexterous hands (HOI; the model is derived: robots/hoi_robot.py)
     "unitree_g1_sharpa_wave": RobotEntry(
         "humanoid", "implemented", None, "robots/unitree_g1_sharpa_wave.json", "unitree_ros",
@@ -121,7 +130,7 @@ ROBOTS: dict[str, RobotEntry] = {
 
 # Robots not supported yet; no files, no code.
 TODO_ROBOTS: dict[str, str] = {
-    "unitree_h1": "humanoid", "unitree_h1_2": "humanoid", "booster_t1": "humanoid", "booster_k1": "humanoid",
+    "unitree_h1": "humanoid", "unitree_h1_2": "humanoid", "booster_t1": "humanoid",
     "fourier_n1": "humanoid", "fourier_gr3": "humanoid", "engineai_pm01": "humanoid", "kuavo_s45": "humanoid",
     "pnd_adam_lite": "humanoid", "agibot_a2": "humanoid", "galaxea_r1_pro": "humanoid",
     "unitree_dex3": "hand", "inspire_rh56": "hand", "allegro": "hand", "leap": "hand", "shadow": "hand",
@@ -150,7 +159,13 @@ TASKS: dict[str, TaskEntry] = {
         {("smplx", "unitree_g1"): "locomotion/smplx_to_unitree_g1.json",
          ("smplx", "unitree_h2"): "locomotion/smplx_to_unitree_h2.json",
          ("soma", "unitree_g1"): "locomotion/soma_to_unitree_g1.json",
-         ("soma", "unitree_h2"): "locomotion/soma_to_unitree_h2.json"},
+         ("soma", "unitree_h2"): "locomotion/soma_to_unitree_h2.json",
+         ("smplx", "agibot_x2"): "locomotion/smplx_to_agibot_x2.json",
+         ("soma", "agibot_x2"): "locomotion/soma_to_agibot_x2.json",
+         ("smplx", "booster_k1"): "locomotion/smplx_to_booster_k1.json",
+         ("soma", "booster_k1"): "locomotion/soma_to_booster_k1.json",
+         ("smplx", "tienkung"): "locomotion/smplx_to_tienkung.json",
+         ("soma", "tienkung"): "locomotion/soma_to_tienkung.json"},
         "whole-body humanoid retargeting by config-driven frax differential IK"),
     "hoi": TaskEntry(
         "implemented", "extreme_motion_retargeting.tasks.hoi", {},

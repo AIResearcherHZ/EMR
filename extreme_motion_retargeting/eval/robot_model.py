@@ -127,10 +127,28 @@ def _spec(config: HumanoidConfig) -> tuple[Any, Path | None]:
         path = evaluation_model_path(config)
         if not path.is_file():
             raise FileNotFoundError(f"evaluation model not found: {paths.show_path(path)} (scripts/setup/fetch_assets.py)")
-        spec = mujoco.MjSpec.from_file(str(path))  # transient absolute path for MuJoCo's parser, never stored
-    if path is not None and path.suffix.lower() == ".urdf":
-        spec.meshdir = ""  # URDF mesh file names already include their directory
-        spec.compiler.discardvisual = False  # visual geoms are kept (contype = conaffinity = 0)
+        if path.suffix.lower() == ".urdf":
+            urdf_root = ET.parse(path).getroot()
+            mj = urdf_root.find("mujoco")
+            comp = mj.find("compiler") if mj is not None else None
+            if comp is not None and comp.get("discardvisual", "").lower() == "false":
+                spec = mujoco.MjSpec.from_file(str(path))  # transient absolute path for MuJoCo's parser, never stored
+                spec.meshdir = ""  # URDF mesh file names already include their directory
+            else:
+                # MuJoCo's URDF parser defaults to discardvisual=true before MjSpec returns; inject
+                # discardvisual=false in memory so visual geoms are preserved for rendering without
+                # modifying the upstream URDF file.
+                if mj is None:
+                    mj = ET.SubElement(urdf_root, "mujoco")
+                if comp is None:
+                    comp = ET.SubElement(mj, "compiler")
+                comp.set("discardvisual", "false")
+                comp.attrib.setdefault("strippath", "false")
+                spec = mujoco.MjSpec.from_string(ET.tostring(urdf_root, encoding="unicode"))
+                spec.meshdir = str(path.parent)
+            spec.compiler.discardvisual = False  # visual geoms are kept (contype = conaffinity = 0)
+        else:
+            spec = mujoco.MjSpec.from_file(str(path))  # transient absolute path for MuJoCo's parser, never stored
     root = spec.body(config.root_link)
     if root is None:
         raise ValueError(f"{config.name}: the evaluation model has no body {config.root_link!r}")
@@ -283,8 +301,13 @@ class MjRobotModel:
         self.free_adr = int(m.jnt_qposadr[free[0]])
         self.limits = np.array([m.jnt_range[m.joint(n).id] for n in self.joint_names], dtype=np.float64)
         self.vel_limits = velocity_limits_from_urdf(self.config.urdf_path, self.joint_names)
-        self.keypoint_bodies: dict[str, str] = dict(ev.get("keypoints", {}))
+        # A keypoint is a body name (its frame origin) or {"body": name, "offset": [x, y, z]}: a point fixed in
+        # that body's frame, for a robot without a body at the joint (Booster K1's hands: no wrist link).
+        kps = dict(ev.get("keypoints", {}))
+        self.keypoint_bodies: dict[str, str] = {k: v if isinstance(v, str) else v["body"] for k, v in kps.items()}
         self.kp_ids = {k: m.body(b).id for k, b in self.keypoint_bodies.items()}
+        self.kp_offsets = {k: np.asarray(v["offset"], dtype=np.float64) for k, v in kps.items()
+                           if not isinstance(v, str) and any(v.get("offset", (0, 0, 0)))}
         self.root_id = m.body(self.config.root_link).id
         self.floor_geoms = {g for g in range(m.ngeom) if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_PLANE}
         self.collision_geoms = list(self.geoms.collision)  # the benchmark's geometry
@@ -393,7 +416,15 @@ class MjRobotModel:
         """Keypoints at the zero pose with the base at ``base_height`` (default the config's)."""
         z = self.config.default_base_height if base_height is None else base_height
         self.set_qpos(np.array([0.0, 0.0, z]), np.array([1.0, 0, 0, 0]), np.zeros(len(self.joint_names)))
-        return {k: self.data.xpos[b].copy() for k, b in self.kp_ids.items()}
+        return {k: self._keypoint(k, b) for k, b in self.kp_ids.items()}
+
+    def _keypoint(self, name: str, body: int) -> np.ndarray:
+        """World position of a keypoint at the current kinematics (body origin, or the offset point)."""
+        d = self.data
+        off = self.kp_offsets.get(name)
+        if off is None:
+            return d.xpos[body].copy()
+        return d.xpos[body] + d.xmat[body].reshape(3, 3) @ off
 
     def lowest_point(self, q: np.ndarray | None = None, bench: bool = False) -> float:
         """Height of the lowest point of the evaluation geometry (``bench``: the collision geoms) at
@@ -433,7 +464,7 @@ class MjRobotModel:
         for i in range(t):
             self.set_qpos(root_pos[i], root_quat_wxyz[i], dof_pos[i])
             for k, b in self.kp_ids.items():
-                kp[k][i] = d.xpos[b]
+                kp[k][i] = self._keypoint(k, b)
             pelvis_rot[i] = d.xmat[self.root_id].reshape(3, 3)
             self._world_soles(self._soles, foot_pts[i])
             self._world_soles(self._bench_soles, bench_pts[i])
