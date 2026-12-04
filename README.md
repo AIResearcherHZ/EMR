@@ -24,13 +24,14 @@
 EMR retargets human motion to robots, kinematically, for three tasks:
 
 - **Locomotion**: human body motion to humanoids (Unitree G1, H2, X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2,
-  Booster K1).
+  AgiBot Expedition A3, Booster K1).
 - **Dexterous manipulation**: a human hand holding an object to a robot hand (SHARPA Wave, Unitree Dex5-1).
 - **Whole-body human-object interaction (HOI)**: whole-body motion with an object to a humanoid with a
   robot hand on each wrist.
 
 ## News
 
+- **2026-12-04**: v0.1.2: locomotion for AgiBot Expedition A3 (31 DoF) and opt-in monocular input corrector for CalTennis.
 - **2026-12-04**: v0.1.1: locomotion for X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2 Ultra and Booster K1.
 - **2026-12-03**: Video on [YouTube](https://youtu.be/x8dq0EiZ_So).
 - **2026-12-03**: Paper on [arXiv](https://arxiv.org/abs/2612.03948).
@@ -42,7 +43,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 | | Supported |
 |---|---|
 | Human models | SOMA (default for locomotion), SMPL-X with hands, MANO |
-| Humanoids | Unitree G1 (29 DoF), Unitree H2 (31 DoF), X-Humanoid Tien Kung 3.0 (31 DoF), AgiBot Lingxi X2 Ultra (31 DoF), Booster K1 (22 DoF) |
+| Humanoids | Unitree G1 (29 DoF), Unitree H2 (31 DoF), X-Humanoid Tien Kung 3.0 (31 DoF), AgiBot Lingxi X2 Ultra (31 DoF), AgiBot Expedition A3 (31 DoF), Booster K1 (22 DoF) |
 | Robot hands | SHARPA Wave (22 DoF), Unitree Dex5-1 (20 DoF) |
 | Humanoids with hands (HOI) | G1 or H2 with SHARPA Wave or Dex5-1 hands |
 

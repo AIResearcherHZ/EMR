@@ -9,6 +9,8 @@ Assets are not tracked by git. Every asset group is pinned to an upstream commit
   (sparse checkout of ``robots/g1_description``, ``robots/h2_description`` and
   ``robots/dexterous_hand_description/dex5_1``) -> ``robots/unitree_g1``,
   ``robots/unitree_h2``, ``robots/unitree_dex5``.
+* ``agibot_a3``: AgiBot Expedition A3 (P1.0, 31 DoF) from AgibotTech/A3-A3U-robot-model
+  (sparse checkout of ``a3_p1d0`` and ``LICENSE.txt``) -> ``robots/agibot_a3``.
 * ``booster_k1``: Booster Robotics K1 (22 DoF) from BoosterRobotics/booster_assets
   (sparse checkout of ``robots/K1``) -> ``robots/booster_k1``.
 * ``agibot_x2``: AgiBot Lingxi X2 Ultra (new version, 31 DoF) from AgibotTech/agibot_x2_urdf
@@ -68,6 +70,9 @@ GROUPS: dict[str, Group] = {
         "BSD-3-Clause",
         {"robots/unitree_g1": "robots/g1_description", "robots/unitree_h2": "robots/h2_description",
          "robots/unitree_dex5": "robots/dexterous_hand_description/dex5_1"}),
+    "agibot_a3": Group(
+        "https://github.com/AgibotTech/A3-A3U-robot-model", "4a7d69bd5d09a1d4f92e3954dcd60bfbb98d2a77",
+        "MulanPSL-2.0", {"robots/agibot_a3": "a3_p1d0"}),
     "booster_k1": Group(
         "https://github.com/BoosterRobotics/booster_assets", "12a97516f57469078707afb587a5f84c1cb110d1",
         "BSD-3-Clause", {"robots/booster_k1": "robots/K1"}),
@@ -250,6 +255,7 @@ class Sparse:
 
 
 SPARSE: dict[str, Sparse] = {
+    "agibot_a3": Sparse("/LICENSE.txt"),
     "booster_k1": Sparse("LICENSE"),
     "agibot_x2": Sparse("/LICENSE", symlinks=True),
     "tienkung": Sparse("/licence", licence_as="LICENSE", derive=_derive_tienkung),

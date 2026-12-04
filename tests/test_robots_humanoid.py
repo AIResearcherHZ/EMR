@@ -141,7 +141,7 @@ def test_h2_joints_follow_the_urdf():
     np.testing.assert_allclose(tfs[model.link_joint_index("pelvis"), :3, 3], [0, 0, 1.04])
 
 
-@pytest.mark.parametrize("robot", ["unitree_g1", "unitree_h2"])
+@pytest.mark.parametrize("robot", ["unitree_g1", "unitree_h2", "agibot_a3"])
 def test_fitted_sphere_sets_are_relative_and_have_no_overlapping_pairs(robot):
     import yaml
 
@@ -170,3 +170,53 @@ def test_format_config_json_roundtrip():
     text = format_config_json(raw)
     assert json.loads(text) == raw
     assert '["left_elbow_link", "right_shoulder_pitch_link"]' in text  # pairs stay on one line
+
+
+A3_URDF = paths.ASSETS_DIR / "robots/agibot_a3/urdf/model.urdf"
+needs_a3 = pytest.mark.skipif(not A3_URDF.is_file(), reason="AgiBot A3 assets not fetched (scripts/setup/fetch_assets.py)")
+
+
+def test_agibot_a3_config_parses():
+    cfg = HumanoidConfig.load("agibot_a3")
+    assert cfg.path == "robots/agibot_a3.json" and cfg.urdf == "robots/agibot_a3/urdf/model.urdf"
+    assert len(cfg.joint_names) == 31 and cfg.root_link == "pelvis_link"
+    assert {"head_yaw_joint", "head_pitch_joint", "waist_pitch_joint"} <= set(cfg.joint_names)
+    assert cfg.joint_to_child[cfg.end_effectors["left_foot"].parent_joint] == "left_ankle_roll_Link"
+    assert cfg.default_spheres == "fitted" and cfg.sphere_source() == "config:robots/collision/agibot_a3.yml"
+    assert cfg.pairs_for() == cfg.sphere_pairs["fitted"] and len(cfg.pairs_for()) > 100
+
+
+@needs_a3
+def test_agibot_a3_joints_follow_the_urdf_and_t_pose():
+    import xml.etree.ElementTree as ET
+    from scipy.spatial.transform import Rotation
+
+    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
+    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
+
+    cfg = HumanoidConfig.load("agibot_a3")
+    root = ET.parse(A3_URDF).getroot()
+    urdf = {j.get("name"): j.find("child").get("link") for j in root.iter("joint") if j.get("type") == "revolute"}
+    assert cfg.joint_to_child == urdf
+    model = load_humanoid("agibot_a3")
+    assert model.spheres == "fitted" and model.robot.nq == 38 and model.robot.has_sc_data
+    tfs = model.zero_pose_transforms()
+    ankle = tfs[model.link_joint_index("left_ankle_roll_Link"), :3, 3]
+    assert ankle[2] == pytest.approx(cfg.ankle_height + 0.0009, abs=3e-4)
+    # Offsets follow matching pose and T-pose reproduces robot T-pose
+    loc_path = params.task_config_path("locomotion", "smplx", "agibot_a3")
+    raw = json.loads(loc_path.read_text())
+    links = {f["robot"]: tfs[model.link_joint_index(f["robot"]), :3, :3] for f in raw["frames"]}
+    derived = matching_offsets_wxyz(links, {f["robot"]: f["match_pose"] for f in raw["frames"]})
+    for f in raw["frames"]:
+        np.testing.assert_allclose(f["rot_offset_wxyz"], derived[f["robot"]], atol=1e-10, err_msg=f["robot"])
+    loc_cfg = load_locomotion_config(loc_path)
+    q = np.array(model.robot.default_configuration)
+    for joint, value in (("left_shoulder_roll_joint", np.pi / 2), ("right_shoulder_roll_joint", -np.pi / 2),
+                         ("left_elbow_joint", np.pi / 2), ("right_elbow_joint", np.pi / 2)):
+        q[7 + model.joint_names.index(joint)] = value
+    tfs_t = np.asarray(model.robot.joint_to_world_transforms(q))
+    for f in loc_cfg.frames:
+        target = SMPLX_TO_WORLD @ f.rot_offset_matrix()
+        ang = float(np.degrees(np.linalg.norm(Rotation.from_matrix(target.T @ tfs_t[model.link_joint_index(f.robot), :3, :3]).as_rotvec())))
+        assert ang < 0.05, f.robot

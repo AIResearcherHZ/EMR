@@ -104,6 +104,9 @@ ROBOTS: dict[str, RobotEntry] = {
     "unitree_h2": RobotEntry(
         "humanoid", "implemented", "robots/unitree_h2/H2.urdf", "robots/unitree_h2.json", "unitree_ros",
         "Unitree H2, 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
+    "agibot_a3": RobotEntry(
+        "humanoid", "implemented", "robots/agibot_a3/urdf/model.urdf", "robots/agibot_a3.json", "agibot_a3",
+        "AgiBot Expedition A3 (P1.0, about 1.7 m), 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
     "agibot_x2": RobotEntry(
         "humanoid", "implemented", "robots/agibot_x2/X2-Ultra.urdf", "robots/agibot_x2.json", "agibot_x2",
         "AgiBot Lingxi X2 Ultra (about 1.3 m), 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
@@ -160,6 +163,8 @@ TASKS: dict[str, TaskEntry] = {
          ("smplx", "unitree_h2"): "locomotion/smplx_to_unitree_h2.json",
          ("soma", "unitree_g1"): "locomotion/soma_to_unitree_g1.json",
          ("soma", "unitree_h2"): "locomotion/soma_to_unitree_h2.json",
+         ("smplx", "agibot_a3"): "locomotion/smplx_to_agibot_a3.json",
+         ("soma", "agibot_a3"): "locomotion/soma_to_agibot_a3.json",
          ("smplx", "agibot_x2"): "locomotion/smplx_to_agibot_x2.json",
          ("soma", "agibot_x2"): "locomotion/soma_to_agibot_x2.json",
          ("smplx", "booster_k1"): "locomotion/smplx_to_booster_k1.json",

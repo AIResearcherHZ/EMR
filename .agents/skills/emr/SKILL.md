@@ -1,6 +1,6 @@
 ---
 name: emr
-description: Help a user install, run, understand and extend EMR (Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands), a CPU-only toolkit that retargets human motion to robots - SOMA / SMPL-X body motion to Unitree G1 / H2, Tien Kung 3.0, AgiBot X2 and Booster K1 humanoids (locomotion), MANO hands holding objects to SHARPA Wave / Unitree Dex5-1 hands (dexterous), and whole-body human-object interaction to humanoids with hands (HOI). Use for any task in this repository - setting it up, preparing GRAB / ARCTIC / OakInk2 / LAFAN1 / 100STYLE / HUMOTO data, retargeting their own motions, evaluating or visualising results, reading the code, or adding a robot, dataset or setting.
+description: Help a user install, run, understand and extend EMR (Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands), a CPU-only toolkit that retargets human motion to robots - SOMA / SMPL-X body motion to Unitree G1 / H2, Tien Kung 3.0, AgiBot X2 / A3 and Booster K1 humanoids (locomotion), MANO hands holding objects to SHARPA Wave / Unitree Dex5-1 hands (dexterous), and whole-body human-object interaction to humanoids with hands (HOI). Use for any task in this repository - setting it up, preparing GRAB / ARCTIC / OakInk2 / LAFAN1 / 100STYLE / HUMOTO data, retargeting their own motions, evaluating or visualising results, reading the code, or adding a robot, dataset or setting.
 ---
 
 # EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands
@@ -10,7 +10,7 @@ optimization runs on frax (JAX kinematics, QPs solved by ElastiQP) on the CPU in
 
 | Task | Human input | Robots (`--robot`) | Script |
 |---|---|---|---|
-| Locomotion | SOMA or SMPL-X body motion, one `.npz` per clip | `unitree_g1`, `unitree_h2` | `scripts/retarget/locomotion.py` |
+| Locomotion | SOMA or SMPL-X body motion, one `.npz` per clip | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1` | `scripts/retarget/locomotion.py` |
 | Dexterous | MANO hand + object mesh and poses: GRAB, ARCTIC, OakInk2; one or two hands | `sharpa_wave`, `unitree_dex5` | `scripts/retarget/dexterous.py` |
 | HOI | SMPL-X body + both MANO hands + object: GRAB, ARCTIC, HUMOTO | `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave`, `unitree_h2_dex5` | `scripts/retarget/hoi.py` |
 

@@ -1,0 +1,80 @@
+{
+  "name": "soma_to_agibot_a3_caltennis",
+  "description": "SOMA (CalTennis 3D stroke joints after input corrector) -> AgiBot Expedition A3 (31 DoF): tuned for noisy monocular athletic tennis strokes. Inherits the standard soma_to_agibot_a3 config and adds stronger root/pose smoothing, stronger stance-foot planting and slightly higher lower-body/wrist damping to suppress residual monocular jitter while keeping fast racket-arm swings responsive.",
+  "base": "locomotion/soma_to_agibot_a3.json",
+  "human_model": "soma",
+  "damping": {
+    "default": 15.0,
+    "groups": {
+      "shoulder": {
+        "joints": [
+          "left_shoulder_pitch_joint",
+          "left_shoulder_roll_joint",
+          "left_shoulder_yaw_joint",
+          "right_shoulder_pitch_joint",
+          "right_shoulder_roll_joint",
+          "right_shoulder_yaw_joint"
+        ],
+        "value": 1000.0
+      },
+      "wrist": {
+        "joints": [
+          "left_wrist_roll_joint",
+          "left_wrist_pitch_joint",
+          "left_wrist_yaw_joint",
+          "right_wrist_roll_joint",
+          "right_wrist_pitch_joint",
+          "right_wrist_yaw_joint"
+        ],
+        "value": 140.0
+      },
+      "ankle": {
+        "joints": [
+          "left_ankle_pitch_joint",
+          "left_ankle_roll_joint",
+          "right_ankle_pitch_joint",
+          "right_ankle_roll_joint"
+        ],
+        "value": 400.0
+      },
+      "hip": {
+        "joints": [
+          "left_hip_pitch_joint",
+          "left_hip_roll_joint",
+          "left_hip_yaw_joint",
+          "right_hip_pitch_joint",
+          "right_hip_roll_joint",
+          "right_hip_yaw_joint"
+        ],
+        "value": 400.0
+      }
+    }
+  },
+  "contact_lock": {
+    "enabled": true,
+    "ankles": ["LeftFoot", "RightFoot"],
+    "toes": ["LeftToeBase", "RightToeBase"],
+    "target_lock_frames": 8,
+    "target_lock_settle": 5,
+    "no_slip_weight": 280,
+    "no_slip_points": 32,
+    "speed_thresh": 0.5,
+    "ramp_in_frames": 5,
+    "blend_frames": 5,
+    "height_margin": 0.055,
+    "plant_weight": 140,
+    "plant_gain": 12,
+    "plant_sigma": 0.03
+  },
+  "smoothing": {"sigma_rot": 0.05, "sigma_pos": 0.01},
+  "solver": {
+    "solver_tol": 1e-05,
+    "converge_max_iters": 300,
+    "converge_tol": 0.001,
+    "bucket": 1024,
+    "steps_per_frame": 2,
+    "root_smooth_weight": 45000,
+    "sca_smooth_weight": 1000,
+    "sca_smooth_decay": 0.85
+  }
+}
