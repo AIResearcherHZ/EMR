@@ -30,7 +30,7 @@ CONFIG = params.task_config_path("locomotion", "smplx", "unitree_g1")
 
 def _without_body_points(path) -> LocomotionConfig:
     """A registered config with the other links' floor points off (their spheres are floor rows again)."""
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     data["floor"]["constraint"].pop("body_points")
     return LocomotionConfig.from_dict(data)
 
@@ -67,7 +67,7 @@ def test_registered_config_parses():
     (lambda d: d["rest_calibration"]["bones"].update(left_elbow=["left_wrist", [1, 0, 0]]), "shoulder"),
 ])
 def test_invalid_configs_raise(change, match):
-    data = json.loads(CONFIG.read_text())
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
     change(data)
     with pytest.raises(ValueError, match=match):
         LocomotionConfig.from_dict(data)
@@ -83,7 +83,7 @@ def g1():
 @needs_g1
 def test_rotation_offsets_follow_the_matching_pose(g1):
     """The stored offsets are ``G^T C^T R_link`` of each frame's ``match_pose``."""
-    raw = json.loads(CONFIG.read_text())
+    raw = json.loads(CONFIG.read_text(encoding="utf-8"))
     tfs = g1.zero_pose_transforms()
     links = {f["robot"]: tfs[g1.link_joint_index(f["robot"]), :3, :3] for f in raw["frames"]}
     derived = matching_offsets_wxyz(links, {f["robot"]: f["match_pose"] for f in raw["frames"]})
@@ -274,9 +274,10 @@ def test_result_roundtrip_and_relative_meta(tmp_path):
     np.testing.assert_array_equal(back.dof_pos, q[:, 7:])
     with np.load(tmp_path / "r.npz") as f:
         np.testing.assert_array_equal(f["root_quat_wxyz"], q[:, 3:7])
-    bad = LocomotionResult("unitree_g1", 30.0, q, res.joint_names, meta={"human_meta": {"source": str(tmp_path / "x.npz")}})
-    with pytest.raises(ValueError):
-        bad.save(tmp_path / "bad.npz")
+    for source in (str(tmp_path / "x.npz"), "\\\\nas\\share\\x.npz"):
+        bad = LocomotionResult("unitree_g1", 30.0, q, res.joint_names, meta={"human_meta": {"source": source}})
+        with pytest.raises(ValueError, match="absolute"):
+            bad.save(tmp_path / "bad.npz")
 
 
 # ---------------------------------------------------------------- Unitree H2, link-pair selection, steps
@@ -308,7 +309,7 @@ def test_h2_config_parses():
 
 @needs_h2
 def test_h2_rotation_offsets_follow_the_matching_pose(h2):
-    raw = json.loads(H2_CONFIG.read_text())
+    raw = json.loads(H2_CONFIG.read_text(encoding="utf-8"))
     tfs = h2.zero_pose_transforms()
     links = {f["robot"]: tfs[h2.link_joint_index(f["robot"]), :3, :3] for f in raw["frames"]}
     derived = matching_offsets_wxyz(links, {f["robot"]: f["match_pose"] for f in raw["frames"]})
@@ -350,12 +351,12 @@ def test_h2_engine_runs_on_a_synthetic_clip(h2):
 
 
 def test_new_config_fields_validate():
-    data = json.loads(CONFIG.read_text())
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
     cfg = LocomotionConfig.from_dict(data)
     assert cfg.self_collision.selection in ("spheres", "links", "capsules") and cfg.solver.steps_per_frame >= 1
     for change in (lambda d: d["self_collision"].update(selection="pairs"),
                    lambda d: d.setdefault("solver", {}).update(steps_per_frame=0)):
-        bad = json.loads(CONFIG.read_text())
+        bad = json.loads(CONFIG.read_text(encoding="utf-8"))
         change(bad)
         with pytest.raises(ValueError):
             LocomotionConfig.from_dict(bad)
@@ -409,7 +410,7 @@ def test_zero_pose_clearance_adds_pairs_with_per_sphere_pair_margins():
     from extreme_motion_retargeting.robots.humanoid import load_humanoid
     from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
 
-    data = json.loads(CONFIG.read_text())
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
     extra = [["torso_link", "left_shoulder_yaw_link"], ["torso_link", "right_shoulder_yaw_link"]]
     # the sphere link-pair selection (the default is capsules, tests/test_locomotion_contact.py)
     data["self_collision"].update(selection="links", extra_pairs=extra, zero_pose_clearance=True)
@@ -434,7 +435,7 @@ def test_zero_pose_clearance_adds_pairs_with_per_sphere_pair_margins():
     # without avoidance the pairs are not added
     assert len(np.asarray(LocomotionRetargeter("unitree_g1", cfg, self_collision=False).model.robot.sc_pairs)) == len(
         np.asarray(base.sc_pairs))
-    bad = json.loads(CONFIG.read_text())
+    bad = json.loads(CONFIG.read_text(encoding="utf-8"))
     bad["self_collision"].update(selection="spheres", zero_pose_clearance=True)
     with pytest.raises(ValueError, match="zero_pose_clearance"):
         LocomotionConfig.from_dict(bad)
@@ -445,7 +446,7 @@ def test_contact_labels_config_and_weights():
 
     assert contact_intervals(np.array([0, 1, 1, 0, 1, 1, 1, 1, 0], bool), min_frames=3) == [(4, 8)]
     assert contact_intervals(np.ones(4, bool)) == [(0, 4)]
-    data = json.loads(CONFIG.read_text())
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
     cl = LocomotionConfig.from_dict(data).contact_lock  # the registered G1 config: the stance target lock, no-slip at 200
     assert cl.enabled and cl.speed_thresh == 0.45 and cl.no_slip_weight == 200
     assert cl.target_lock_frames == 8 and cl.target_lock_settle == 5
@@ -494,7 +495,7 @@ def test_no_slip_holds_the_feet_in_contact(g1):
     pelvis, and the foot targets pull them along)."""
     from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
 
-    data = json.loads(CONFIG.read_text())
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
     data["contact_lock"] = {"enabled": True, "no_slip_weight": 300, "no_slip_points": 16}
     eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
     assert [type(t).__name__ for t in eng.solver.tasks] == ["FrameTask", "NoSlipTask"]
@@ -536,7 +537,7 @@ def test_foot_plant_draws_contact_feet_to_the_floor(g1):
     from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
 
     def run(plant: float) -> np.ndarray:
-        data = json.loads(CONFIG.read_text())
+        data = json.loads(CONFIG.read_text(encoding="utf-8"))
         data["contact_lock"] = {"enabled": True, "no_slip_weight": 300, "no_slip_points": 16, "plant_weight": plant}
         eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
         assert eng.solver.tasks[1].num_rows == 2 * 2 + (2 * 16 if plant else 0)
@@ -558,7 +559,7 @@ def test_two_steps_per_frame_runs(g1):
 
     reg = LocomotionRetargeter(g1, CONFIG, self_collision=False)  # the registered config: two steps per frame, with
     assert type(reg.retargeter).__name__ == "AccelSmoothRetargeter" and reg.retargeter.steps == 2  # root smoothing
-    data = json.loads(CONFIG.read_text())
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
     data["solver"] = {**data["solver"], "root_smooth_weight": 0, "sca_smooth_weight": 0}  # plain differential IK
     eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
     assert type(eng.retargeter).__name__ == "MultiStepRetargeter" and eng.retargeter.steps == 2
@@ -595,7 +596,7 @@ def test_h2_mesh_feet_use_floor_points_instead_of_their_spheres(h2):
     assert len(eng.floor_sphere_idxs) == np.count_nonzero(~np.isin(owners, foot_joints))
     names = [type(c).__name__ for c in eng.solver.constraints]
     assert "PointFloorConstraint" in names
-    data = json.loads(H2_CONFIG.read_text())
+    data = json.loads(H2_CONFIG.read_text(encoding="utf-8"))
     data["floor"]["constraint"]["link_points"] = False
     data["floor"]["constraint"].pop("body_points")
     off = LocomotionRetargeter(h2, LocomotionConfig.from_dict(data), self_collision=False)

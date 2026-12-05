@@ -111,10 +111,10 @@ def robot_head_landmarks(robot: str) -> dict[str, np.ndarray] | None:
 
     from extreme_motion_retargeting.robots.humanoid import resolve_humanoid_config
 
-    data = json.loads(resolve_humanoid_config(robot).read_text())
+    data = json.loads(resolve_humanoid_config(robot).read_text(encoding="utf-8"))
     lm = data.get("head_landmarks")
     if lm is None and data.get("body"):
-        lm = json.loads(resolve_humanoid_config(data["body"]).read_text()).get("head_landmarks")
+        lm = json.loads(resolve_humanoid_config(data["body"]).read_text(encoding="utf-8")).get("head_landmarks")
     if not lm:
         return None
     return {k: np.asarray(v, dtype=np.float64) for k, v in lm["points"].items()}

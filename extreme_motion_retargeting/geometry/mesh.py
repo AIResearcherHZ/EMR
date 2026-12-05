@@ -19,6 +19,8 @@ import numpy as np
 import torch
 import trimesh
 
+from extreme_motion_retargeting._platform import default_torch_device
+
 # Upper bound on the number of (point, triangle) pairs evaluated at once.
 _MAX_PAIRS = 1 << 22
 
@@ -303,10 +305,7 @@ def _large_query_device() -> str:
     one by rounding only, ~1e-15), so this changes the speed of the inside test, not its
     answer.
     """
-    dev = os.environ.get("EMR_GEOMETRY_DEVICE")
-    if dev:
-        return dev
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    return os.environ.get("EMR_GEOMETRY_DEVICE") or default_torch_device()
 
 
 # Inside test of open meshes: below this many (point, face) pairs the brute-force winding

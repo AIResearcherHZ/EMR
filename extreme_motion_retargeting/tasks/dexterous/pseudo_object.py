@@ -26,6 +26,7 @@ import numpy as np
 import torch
 import trimesh
 
+from extreme_motion_retargeting._platform import default_torch_device
 from extreme_motion_retargeting.geometry.convex_sdf import ConvexHullSDF
 from scipy.optimize import linprog
 from scipy.spatial import cKDTree
@@ -580,9 +581,7 @@ class MeshObjectSDF:
 
     @staticmethod
     def _device(device: torch.device | str | None) -> torch.device:
-        if device is not None:
-            return torch.device(device)
-        return torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
+        return torch.device(default_torch_device() if device is None else device)
 
     def _exact_distance(self, nodes: np.ndarray, device: torch.device | str | None) -> np.ndarray:
         """Brute-force exact distance of every node to every triangle (CUDA if available)."""

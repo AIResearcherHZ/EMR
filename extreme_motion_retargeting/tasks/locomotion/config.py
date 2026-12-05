@@ -495,7 +495,7 @@ def resolve_config_dict(data: dict[str, Any], _depth: int = 0) -> dict[str, Any]
     base_path = paths.CONFIG_DIR / data["base"]
     if not base_path.is_file():
         raise FileNotFoundError(f"base config not found: {data['base']}")
-    base = resolve_config_dict(json.loads(base_path.read_text()), _depth + 1)
+    base = resolve_config_dict(json.loads(base_path.read_text(encoding="utf-8")), _depth + 1)
     joint_map = data.get("joint_map", {})
     out = apply_joint_map(base, joint_map) if joint_map else dict(base)
     for k, v in data.items():
@@ -511,7 +511,7 @@ def load_locomotion_config(config: str | os.PathLike[str], robot: str | None = N
     resolved = path.resolve()
     rel = resolved.relative_to(paths.CONFIG_DIR.resolve()).as_posix() \
         if resolved.is_relative_to(paths.CONFIG_DIR.resolve()) else path.name
-    return LocomotionConfig.from_dict(resolve_config_dict(json.loads(path.read_text())), rel)
+    return LocomotionConfig.from_dict(resolve_config_dict(json.loads(path.read_text(encoding="utf-8"))), rel)
 
 
 __all__ = [

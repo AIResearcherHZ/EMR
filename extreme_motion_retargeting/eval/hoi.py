@@ -462,7 +462,7 @@ METRICS_CONFIG = "benchmarks/hoi_metrics.json"
 def load_metrics_config(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """The metric groups, thresholds and gates (``configs/benchmarks/hoi_metrics.json`` by default)."""
     p = Path(path or METRICS_CONFIG)
-    return json.loads((p if p.is_absolute() or p.exists() else paths.CONFIG_DIR / p).read_text())
+    return json.loads((p if p.is_absolute() or p.exists() else paths.CONFIG_DIR / p).read_text(encoding="utf-8"))
 
 
 # ----------------------------------------------------------------------------- evaluation

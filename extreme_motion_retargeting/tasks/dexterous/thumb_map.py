@@ -181,7 +181,7 @@ class ThumbAffineMap:
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix == ".json":
             tmp = path.with_name(f".{path.name}.tmp{os.getpid()}")
-            tmp.write_text(json.dumps(self.to_json_dict(), indent=1, sort_keys=True) + "\n")
+            tmp.write_text(json.dumps(self.to_json_dict(), indent=1, sort_keys=True) + "\n", encoding="utf-8")
             os.replace(tmp, path)
             return path
         arrays = {
@@ -205,7 +205,7 @@ class ThumbAffineMap:
         """Read a map written by :meth:`save`: ``.json`` or ``.npz`` (the ``.npz`` suffix may be omitted)."""
         path = Path(path)
         if path.suffix == ".json":
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             return cls(A=np.asarray(data["A"], np.float64), b=np.asarray(data["b"], np.float64),
                        joint_names=[str(n) for n in data["joint_names"]], meta=dict(data.get("meta", {})))
         if not path.is_file() and path.suffix != ".npz":

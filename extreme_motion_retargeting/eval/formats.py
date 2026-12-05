@@ -37,24 +37,11 @@ from typing import Any
 
 import numpy as np
 
+from extreme_motion_retargeting.paths import check_relative
+
 FORMAT = "emr_result_v1"
 KEYS: tuple[str, ...] = ("format", "method", "robot", "fps", "qpos", "joint_names", "base_link", "reference",
                          "reference_root", "reference_start", "meta_json")
-
-
-def _is_absolute(s: str) -> bool:
-    return s.startswith(("/", "\\")) or (len(s) > 2 and s[1] == ":" and s[2] in "\\/")
-
-
-def _check_relative(obj: Any, where: str) -> None:
-    if isinstance(obj, Mapping):
-        for k, v in obj.items():
-            _check_relative(v, f"{where}.{k}")
-    elif isinstance(obj, (list, tuple)):
-        for i, v in enumerate(obj):
-            _check_relative(v, f"{where}[{i}]")
-    elif isinstance(obj, str) and _is_absolute(obj):
-        raise ValueError(f"{where} is an absolute path; store it relative to a named root")
 
 
 @dataclass
@@ -124,8 +111,8 @@ class RetargetResult:
                             ("reference_root", self.reference_root), ("base_link", self.base_link)):
             if not isinstance(value, str) or not value:
                 raise ValueError(f"{name} must be a non-empty string")
-        _check_relative(self.reference, "reference")
-        _check_relative(self.meta, "meta")
+        check_relative(self.reference, "reference")
+        check_relative(self.meta, "meta")
         return self
 
     def save(self, path: str | os.PathLike[str]) -> Path:

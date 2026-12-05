@@ -125,7 +125,7 @@ class HumanoidConfig:
         path = resolve_humanoid_config(name_or_path)
         rel = path.resolve().relative_to(paths.CONFIG_DIR.resolve()).as_posix() \
             if path.resolve().is_relative_to(paths.CONFIG_DIR.resolve()) else path.name
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("kind") == "humanoid_with_hands":  # a humanoid with dexterous hands (robots/hoi_robot.py)
             from extreme_motion_retargeting.robots.hoi_robot import humanoid_dict
 
@@ -305,7 +305,7 @@ class HumanoidModel:
         if self._floor_points is None:  # the file is parsed once per model (libyaml's parser when built in)
             import yaml
 
-            text = resolve_sphere_source(self.config.sphere_source(self.spheres)).read_text()
+            text = resolve_sphere_source(self.config.sphere_source(self.spheres)).read_text(encoding="utf-8")
             data = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
             self._floor_points = data.get("floor_points") or {}
         return {link: np.asarray(pts, dtype=np.float64).reshape(-1, 3) for link, pts in self._floor_points.items()}

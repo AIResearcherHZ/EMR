@@ -46,6 +46,7 @@ from extreme_motion_retargeting.eval.metrics import AnchorFrameRecords, ClipMetr
 from extreme_motion_retargeting.human.mano import MANO_DIR_ENV, MANO_FINGER_ORDER, ManoAdapter
 from extreme_motion_retargeting.human.regions import FINGERS, TIP_KEYPOINTS
 from extreme_motion_retargeting.human.synthetic import build_hand
+from extreme_motion_retargeting.paths import check_relative
 
 T_SRC = 48  # source frames at 120 fps
 OBJ = "ball"
@@ -231,6 +232,7 @@ def test_contact_window() -> None:
 
 
 def _assert_relative(obj) -> None:
+    check_relative(obj, "episode")
     text = json.dumps(obj)
     assert "/home/" not in text and "/tmp" not in text and "\\\\" not in text
 
@@ -484,7 +486,7 @@ def test_manifest_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     chosen = build_manifest(path, tmp_path, SelectionRule(num_clips=10, min_contact_s=0.1))
     assert sorted(chosen) == ["s1/ball_lift.npz", "s1/ball_pass_1.npz", "s1/cube_lift.npz"]
     assert read_manifest(path) == chosen
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert str(tmp_path) not in text
     data = json.loads(text)
     assert data["num_eligible"] == 3 and data["num_candidates"] == 4 and data["selection"]["min_contact_s"] == 0.1
@@ -576,7 +578,7 @@ def test_runner_resume_key_and_template_check(tmp_path: Path) -> None:
                     penetration_mm=np.zeros(2))
     np.savez(run_dir / "c.npz", **m.to_npz_dict("metrics_contact_frax_"))
     (run_dir / "c.json").write_text(json.dumps({"settings_key": key, "methods": {"contact_frax": {}},
-                                                "hand_template": "mano_mean"}))
+                                                "hand_template": "mano_mean"}), encoding="utf-8")
     assert load_clip(run_dir, "c", key, ["contact_frax"], "mano_mean") is not None
     assert load_clip(run_dir, "c", key, ["contact_frax"]) is not None
     assert load_clip(run_dir, "c", key, ["contact_frax"], "tools/subject_meshes/male/s1_rhand.ply") is None

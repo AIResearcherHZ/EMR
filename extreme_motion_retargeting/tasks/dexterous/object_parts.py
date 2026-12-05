@@ -382,7 +382,7 @@ def load_object_parts(directory: Any, name: str) -> list[np.ndarray]:
     folder = Path(directory) / name
     sidecar = folder / "collision.json"
     if sidecar.is_file():
-        files = [folder / g["file"] for g in json.loads(sidecar.read_text())["geoms"]]
+        files = [folder / g["file"] for g in json.loads(sidecar.read_text(encoding="utf-8"))["geoms"]]
     else:
         files = [f for f in (folder / "mesh.stl", folder / "mesh.obj") if f.is_file()][:1]
     if not files:

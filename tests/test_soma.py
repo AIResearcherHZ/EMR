@@ -182,6 +182,6 @@ def test_engine_gives_the_same_solve_for_soma_named_joints(g1):
 
 def test_registered_config_files_are_plain_json():
     for robot in ("unitree_g1", "unitree_h2"):
-        data = json.loads((paths.CONFIG_DIR / f"locomotion/soma_to_{robot}.json").read_text())
+        data = json.loads((paths.CONFIG_DIR / f"locomotion/soma_to_{robot}.json").read_text(encoding="utf-8"))
         assert data["base"] == f"locomotion/smplx_to_{robot}.json" and data["human_model"] == "soma"
-        LocomotionConfig.from_dict({**json.loads((paths.CONFIG_DIR / data["base"]).read_text())})
+        LocomotionConfig.from_dict({**json.loads((paths.CONFIG_DIR / data["base"]).read_text(encoding="utf-8"))})

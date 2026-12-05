@@ -113,7 +113,7 @@ def test_capsule_rows_are_the_closest_capsule_pairs_with_their_distance_jacobian
 
 
 def test_body_points_and_capsules_parse_and_are_the_default():
-    base = json.loads(CONFIG.read_text())
+    base = json.loads(CONFIG.read_text(encoding="utf-8"))
     cfg = LocomotionConfig.from_dict(base)
     assert cfg.floor.body_points == FLOOR_POINTS and cfg.floor.body_rows_per_link == 4
     assert cfg.self_collision.selection == "capsules" and cfg.self_collision.capsules == CAPSULES
@@ -139,7 +139,7 @@ def test_engine_with_body_points_and_capsules(g1):
     ``capsules``: the capsule CBF replaces the sphere-pair one, with every capsule pair of the link pairs."""
     from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
 
-    base = json.loads(CONFIG.read_text())
+    base = json.loads(CONFIG.read_text(encoding="utf-8"))
     spheres = json.loads(json.dumps(base))  # the sphere alternatives: sphere floor rows and the sphere link-pair SCA
     spheres["floor"]["constraint"].pop("body_points")
     spheres["self_collision"].update(selection="links")

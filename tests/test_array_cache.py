@@ -20,10 +20,10 @@ def test_key_follows_the_content_not_the_location(tmp_path):
     a = np.arange(6, dtype=np.float64).reshape(2, 3)
     f1, f2 = tmp_path / "one.txt", tmp_path / "sub" / "two.txt"
     f2.parent.mkdir()
-    f1.write_text("same")
-    f2.write_text("same")
+    f1.write_text("same", encoding="utf-8")
+    f2.write_text("same", encoding="utf-8")
     assert array_key(a, f1, "x", 3) == array_key(a.copy(), f2, "x", 3)
-    f2.write_text("other")
+    f2.write_text("other", encoding="utf-8")
     assert array_key(a, f1) != array_key(a, f2)
     # shape, dtype, value, order and kind of the parts all count
     keys = {array_key(a), array_key(a.reshape(3, 2)), array_key(a.astype(np.float32)), array_key(a + 1e-16 * (a > 0) + 0.0),

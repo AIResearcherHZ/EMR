@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from extreme_motion_retargeting import params, paths
+from extreme_motion_retargeting.paths import check_relative
 from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 ROBOT = "tienkung"
@@ -43,7 +44,7 @@ def test_config_files_hold_no_absolute_paths():
              params.task_config_path("locomotion", "soma", ROBOT)]
     files += [paths.CONFIG_DIR / f"robots/collision/tienkung{s}.yml" for s in ("", "_capsules", "_floor_points")]
     for f in files:
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         assert "/home/" not in text and "/tmp/" not in text, f
 
 
@@ -79,7 +80,7 @@ def test_zero_pose_offsets_and_t_pose():
     assert ankle[2] == pytest.approx(cfg.ankle_height + 0.0008, abs=3e-4)  # sole 0.8 mm above the floor
     # the rotation offsets are the matching-pose offsets of the robot's zero pose
     loc_path = params.task_config_path("locomotion", "smplx", ROBOT)
-    raw = json.loads(loc_path.read_text())
+    raw = json.loads(loc_path.read_text(encoding="utf-8"))
     links = {f["robot"]: tfs[model.link_joint_index(f["robot"]), :3, :3] for f in raw["frames"]}
     derived = matching_offsets_wxyz(links, {f["robot"]: f["match_pose"] for f in raw["frames"]})
     for f in raw["frames"]:
@@ -102,20 +103,21 @@ def test_fitted_sets_are_relative_and_have_no_overlapping_pairs():
     import yaml
 
     cfg = HumanoidConfig.load(ROBOT)
-    raw = json.loads(params.ROBOTS[ROBOT].config_path.read_text())
+    raw = json.loads(params.ROBOTS[ROBOT].config_path.read_text(encoding="utf-8"))
     assert raw["collision_spheres"]["fitted"]["source"].startswith("config:")
     path = resolve_sphere_source(cfg.collision_spheres["fitted"])
-    data = yaml.safe_load(path.read_text())
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     meta = data["meta"]
     assert meta["source_model"] == "assets:robots/tienkung/urdf/tiangong3_emr.urdf"
     assert len(meta["source_model_sha256"]) == 64
-    assert not any(str(v).startswith("/") for v in meta.values())
+    check_relative(meta)
     assert set(data["collision_spheres"]) <= set(cfg.link_names)
     assert set(data["floor_points"]) == {"ankle_roll_l_link", "ankle_roll_r_link"}
     for a, b in cfg.pairs_for("fitted"):
         assert a in data["collision_spheres"] and b in data["collision_spheres"]
     for suffix, key in (("_capsules", "capsules"), ("_floor_points", "floor_points")):
-        other = yaml.safe_load((paths.CONFIG_DIR / f"robots/collision/tienkung{suffix}.yml").read_text())
+        other_path = paths.CONFIG_DIR / f"robots/collision/tienkung{suffix}.yml"
+        other = yaml.safe_load(other_path.read_text(encoding="utf-8"))
         assert other["meta"]["source_model"] == meta["source_model"]
         assert set(other[key]) <= set(cfg.link_names)
     if not URDF.is_file():

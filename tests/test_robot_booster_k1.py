@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from extreme_motion_retargeting import params, paths
+from extreme_motion_retargeting.paths import check_relative
 from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 K1_URDF = paths.ASSETS_DIR / "robots/booster_k1/K1_22dof.urdf"
@@ -48,9 +49,9 @@ def test_booster_k1_joints_follow_the_urdf_and_t_pose():
     # Offsets follow the matching pose (K1's zero pose is the T-pose: identity matching pose for every frame) ...
     for human in ("smplx", "soma"):
         loc_path = params.task_config_path("locomotion", human, "booster_k1")
-        raw = json.loads(loc_path.read_text())
+        raw = json.loads(loc_path.read_text(encoding="utf-8"))
         if "base" in raw:
-            raw = json.loads((paths.CONFIG_DIR / raw["base"]).read_text())
+            raw = json.loads((paths.CONFIG_DIR / raw["base"]).read_text(encoding="utf-8"))
         links = {f["robot"]: tfs[model.link_joint_index(f["robot"]), :3, :3] for f in raw["frames"]}
         derived = matching_offsets_wxyz(links, {f["robot"]: f["match_pose"] for f in raw["frames"]})
         for f in raw["frames"]:
@@ -77,20 +78,21 @@ def test_booster_k1_fitted_sets_are_relative_and_have_no_overlapping_pairs():
     import yaml
 
     cfg = HumanoidConfig.load("booster_k1")
-    raw = json.loads(params.ROBOTS["booster_k1"].config_path.read_text())
+    raw = json.loads(params.ROBOTS["booster_k1"].config_path.read_text(encoding="utf-8"))
     assert raw["collision_spheres"]["fitted"]["source"].startswith("config:")
     path = resolve_sphere_source(cfg.collision_spheres["fitted"])
-    data = yaml.safe_load(path.read_text())
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     meta = data["meta"]
     assert meta["source_model"].startswith("assets:") and len(meta["source_model_sha256"]) == 64
-    assert "/home" not in path.read_text() and not any(str(v).startswith("/") for v in meta.values())
+    assert "/home" not in path.read_text(encoding="utf-8")
+    check_relative(meta)
     assert set(data["collision_spheres"]) <= set(cfg.link_names)
     assert set(data["floor_points"]) == {"left_ankle_roll_link", "right_ankle_roll_link"}
     for a, b in cfg.pairs_for("fitted"):
         assert a in data["collision_spheres"] and b in data["collision_spheres"]
     for name in ("booster_k1_capsules.yml", "booster_k1_floor_points.yml"):
         other = paths.CONFIG_DIR / "robots/collision" / name
-        text = other.read_text()
+        text = other.read_text(encoding="utf-8")
         assert "/home" not in text and "/tmp" not in text
         omet = yaml.safe_load(text)["meta"]
         assert omet["robot"] == "booster_k1" and omet["source_model"] == meta["source_model"]

@@ -345,7 +345,7 @@ def load_clip(run_dir: Path, label: str, key: str, methods: list[str],
     if not (js.is_file() and npz.is_file()):
         return None
     try:
-        row = json.loads(js.read_text())
+        row = json.loads(js.read_text(encoding="utf-8"))
         if row.get("settings_key") != key or not set(methods) <= set(row.get("methods", {})):
             return None
         if hand_template is not None and row.get("hand_template") != hand_template:

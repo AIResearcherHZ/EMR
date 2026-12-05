@@ -31,39 +31,39 @@ def test_agibot_x2_config_parses():
     assert cfg.pairs_for() == cfg.sphere_pairs["fitted"] and len(cfg.pairs_for()) > 100
     for human in ("smplx", "soma"):
         path = params.task_config_path("locomotion", human, ROBOT)
-        assert path.is_file() and "/home" not in path.read_text()
+        assert path.is_file() and "/home" not in path.read_text(encoding="utf-8")
 
 
 def test_agibot_x2_collision_sets_are_relative():
     import yaml
 
     cfg = HumanoidConfig.load(ROBOT)
-    raw = json.loads(params.ROBOTS[ROBOT].config_path.read_text())
+    raw = json.loads(params.ROBOTS[ROBOT].config_path.read_text(encoding="utf-8"))
     assert raw["collision_spheres"]["fitted"]["source"].startswith("config:")
-    loc = json.loads(params.task_config_path("locomotion", "smplx", ROBOT).read_text())
+    loc = json.loads(params.task_config_path("locomotion", "smplx", ROBOT).read_text(encoding="utf-8"))
     sources = {
         "spheres": resolve_sphere_source(cfg.collision_spheres["fitted"]),
         "capsules": resolve_sphere_source(loc["self_collision"]["capsules"]),
         "floor_points": resolve_sphere_source(loc["floor"]["constraint"]["body_points"]["source"]),
     }
     for kind, path in sources.items():
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         data = yaml.safe_load(text)
         meta = data["meta"]
         assert meta["robot"] == ROBOT, kind
         assert meta["source_model"] == "assets:robots/agibot_x2/X2-Ultra.urdf", kind
         assert len(meta["source_model_sha256"]) == 64, kind
         assert "/home" not in text and "/tmp" not in text, kind
-    spheres = yaml.safe_load(sources["spheres"].read_text())
+    spheres = yaml.safe_load(sources["spheres"].read_text(encoding="utf-8"))
     assert set(spheres["collision_spheres"]) == set(cfg.link_names)
     assert set(spheres["floor_points"]) == {"left_ankle_roll_link", "right_ankle_roll_link"}
     for a, b in cfg.pairs_for("fitted"):
         assert a in spheres["collision_spheres"] and b in spheres["collision_spheres"]
-    capsules = yaml.safe_load(sources["capsules"].read_text())["capsules"]
+    capsules = yaml.safe_load(sources["capsules"].read_text(encoding="utf-8"))["capsules"]
     assert set(capsules) == set(cfg.link_names)
     for link in ("left_wrist_roll_link", "right_wrist_roll_link", "left_ankle_roll_link", "right_ankle_roll_link"):
         assert len(capsules[link]) == 2, link  # the hands and feet carry two capsules
-    floor = yaml.safe_load(sources["floor_points"].read_text())["floor_points"]
+    floor = yaml.safe_load(sources["floor_points"].read_text(encoding="utf-8"))["floor_points"]
     assert set(floor) == set(cfg.link_names) - {"left_ankle_roll_link", "right_ankle_roll_link"}
 
 
@@ -100,7 +100,7 @@ def test_agibot_x2_offsets_and_t_pose(human):
     model = load_humanoid(ROBOT)
     tfs = np.asarray(model.zero_pose_transforms())
     loc_path = params.task_config_path("locomotion", "smplx", ROBOT)
-    raw = json.loads(loc_path.read_text())
+    raw = json.loads(loc_path.read_text(encoding="utf-8"))
     links = {f["robot"]: tfs[model.link_joint_index(f["robot"]), :3, :3] for f in raw["frames"]}
     derived = matching_offsets_wxyz(links, {f["robot"]: f["match_pose"] for f in raw["frames"]})
     for f in raw["frames"]:

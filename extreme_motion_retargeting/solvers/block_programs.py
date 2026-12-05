@@ -241,7 +241,7 @@ def map_count() -> int | None:
 def map_limit() -> int | None:
     """``vm.max_map_count`` of this machine (Linux; None elsewhere)."""
     try:
-        with open("/proc/sys/vm/max_map_count") as f:
+        with open("/proc/sys/vm/max_map_count", encoding="utf-8") as f:
             return int(f.read())
     except (OSError, ValueError):
         return None

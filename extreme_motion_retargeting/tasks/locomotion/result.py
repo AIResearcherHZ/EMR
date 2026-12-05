@@ -23,16 +23,7 @@ from typing import Any
 
 import numpy as np
 
-
-def _check_relative(obj: Any, where: str = "meta") -> None:
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            _check_relative(v, f"{where}.{k}")
-    elif isinstance(obj, (list, tuple)):
-        for i, v in enumerate(obj):
-            _check_relative(v, f"{where}[{i}]")
-    elif isinstance(obj, str) and (obj.startswith("/") or (len(obj) > 2 and obj[1] == ":" and obj[2] in "\\/")):
-        raise ValueError(f"{where} is an absolute path; store it relative to a root")
+from extreme_motion_retargeting.paths import check_relative
 
 
 @dataclass
@@ -76,7 +67,7 @@ class LocomotionResult:
 
     def save(self, path: str | os.PathLike[str]) -> Path:
         path = Path(path)
-        _check_relative(self.meta)
+        check_relative(self.meta)
         meta = {"robot": self.robot, "root_link": self.root_link, "timing": self.timing, **self.meta}
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez(path, q=np.asarray(self.q, dtype=np.float64), fps=np.float64(self.fps),

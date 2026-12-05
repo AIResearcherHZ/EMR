@@ -53,7 +53,7 @@ def arctic_body(sequence: str, frames: np.ndarray, fps: float, root: Any = None,
                             np.asarray(d["right_hand_pose"]).reshape(T, 15, 3)], axis=1)[frames]
     vt_rel = f"meta/subject_vtemplates/{info['subject']}.obj"
     vt = np.asarray(trimesh.load(base / vt_rel, process=False, force="mesh").vertices, dtype=np.float64)
-    gender = json.loads((base / "meta" / "misc.json").read_text())[info["subject"]]["gender"]
+    gender = json.loads((base / "meta" / "misc.json").read_text(encoding="utf-8"))[info["subject"]]["gender"]
     meta = {"format": "arctic", "dataset": "arctic", "source": f"raw_seqs/{rel}.smplx.npy", "source_root": "arctic",
             "vtemplate": vt_rel, "subject": info["subject"], "object": info["object"], "intent": info["intent"],
             "source_fps": 30.0, "source_frames": [int(frames[0]), int(frames[-1]) + 1]}

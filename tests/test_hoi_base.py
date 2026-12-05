@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import DATA_DIR
+from extreme_motion_retargeting.paths import DATA_DIR, check_relative
 
 
 def _result(T=5, n=3, **kw):
@@ -29,14 +29,15 @@ def test_result_roundtrip(tmp_path):
     r = _result(table_poses=np.tile(np.eye(4), (5, 1, 1)), table_scale=0.8, timing={"solve_s": 0.5, "frames": 5},
                 meta={"object_parts": "assets"}, extra={"theta": np.ones((5, 2))})
     r.save(tmp_path)
-    info = json.loads((tmp_path / "s1_x_1.json").read_text())
+    info = json.loads((tmp_path / "s1_x_1.json").read_text(encoding="utf-8"))
     assert info["format"] == RESULT_FORMAT and info["joint_names"] == ["j0", "j1", "j2"]
     back = HOIResult.load(tmp_path / "s1_x_1.npz")
     np.testing.assert_array_equal(back.q, r.q)
     assert back.table_scale == 0.8 and back.timing["solve_s"] == 0.5 and back.extra["theta"].shape == (5, 2)
     np.testing.assert_array_equal(back.frames, np.arange(5))
-    with pytest.raises(ValueError, match="absolute"):
-        _result(meta={"x": "/home/someone/data"}).save(tmp_path / "bad")
+    for absolute in ("/home/someone/data", "\\\\nas\\share\\data"):
+        with pytest.raises(ValueError, match="absolute"):
+            _result(meta={"x": absolute}).save(tmp_path / "bad")
     with pytest.raises(ValueError):
         _result().__class__(robot="r", method="m", clip="c", fps=30, q=np.zeros((5, 9)), joint_names=["a"],
                             object_poses=np.tile(np.eye(4), (5, 1, 1)))
@@ -93,7 +94,7 @@ def test_clip_lists():
     groups = read_groups("hoi_grab22")
     assert len(groups["development"]) == 15 and len(groups["fresh"]) == 7
     assert sorted(groups["development"] + groups["fresh"]) == sorted(clip_name(x) for x in g22)
-    assert all(not x.startswith("/") for x in g22)
+    check_relative(g22, "hoi_grab22")
     assert sequence_of(clip_name("s1/cup_drink_1")) == "s1/cup_drink_1"
     tune = read_clip_entries("hoi_tune4")
     assert all("rigid" in e.tags for e in tune) and any("bimanual" in e.tags for e in tune)

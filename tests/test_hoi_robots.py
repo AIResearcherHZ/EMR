@@ -58,7 +58,7 @@ def test_layout_and_stock_hands_removed(robot):
     from extreme_motion_retargeting.robots import RobotHand
 
     assert set(right) == set(RobotHand.from_config(hoi.hand, dtype=torch.float64).joint_names)
-    urdf = hm.config.urdf_path.read_text()
+    urdf = hm.config.urdf_path.read_text(encoding="utf-8")
     assert "/home/" not in urdf
     for stock in STOCK[hoi.body]:
         assert f'"{stock}"' not in urdf
@@ -298,7 +298,7 @@ def test_velocity_limit_zero_means_not_given(tmp_path):
                    for n, lim in joints.items())
     urdf = tmp_path / "r.urdf"
     links = "".join(f'<link name="c{n}"/>' for n in joints)
-    urdf.write_text(f'<robot name="r"><link name="p"/>{links}{body}</robot>')
+    urdf.write_text(f'<robot name="r"><link name="p"/>{links}{body}</robot>', encoding="utf-8")
     v = velocity_limits_from_urdf(urdf, ("a", "b", "c", "d", "e", "absent"))
     assert v[0] == 2.5 and np.isinf(v[1:]).all()
 

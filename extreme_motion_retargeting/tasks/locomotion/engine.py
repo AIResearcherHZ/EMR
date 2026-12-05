@@ -385,7 +385,7 @@ class LocomotionRetargeter:
         from extreme_motion_retargeting.tasks.locomotion.constraints import CapsuleSelfCollision
 
         sc, model = self.config.self_collision, self.model
-        data = yaml.safe_load(resolve_sphere_source(sc.capsules).read_text())
+        data = yaml.safe_load(resolve_sphere_source(sc.capsules).read_text(encoding="utf-8"))
         caps = data["capsules"]
         exclude = {tuple(sorted(p)) for p in data.get("exclude_pairs") or ()}
         owner, p0, p1, radius = [], [], [], []
@@ -422,7 +422,8 @@ class LocomotionRetargeter:
 
         from extreme_motion_retargeting.robots.humanoid import resolve_sphere_source
 
-        data = yaml.safe_load(resolve_sphere_source(fl.body_points).read_text()).get("floor_points") or {}
+        text = resolve_sphere_source(fl.body_points).read_text(encoding="utf-8")
+        data = yaml.safe_load(text).get("floor_points") or {}
         links = tuple(data)
         known = set(self.model.config.link_names)
         if any(k not in known for k in links):

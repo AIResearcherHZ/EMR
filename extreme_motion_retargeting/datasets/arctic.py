@@ -113,7 +113,7 @@ def load_arctic_object(name: str, root: str | os.PathLike[str] | None = None) ->
         folder = base / "meta" / "object_vtemplates" / name
         mesh = trimesh.load(folder / "mesh.obj", process=False, force="mesh")
         mesh = trimesh.Trimesh(np.asarray(mesh.vertices, np.float64) / 1000.0, np.asarray(mesh.faces), process=False)
-        labels = np.asarray(json.loads((folder / "parts.json").read_text()), np.int64)
+        labels = np.asarray(json.loads((folder / "parts.json").read_text(encoding="utf-8")), np.int64)
         if len(labels) != len(mesh.vertices):
             raise ValueError(f"{name}: {len(labels)} part labels for {len(mesh.vertices)} vertices")
         face_top = (labels[np.asarray(mesh.faces)] == TOP_LABEL).sum(1) >= 2

@@ -10,6 +10,7 @@ import torch
 
 import extreme_motion_retargeting.tasks.dexterous.thumb_map as tm
 from extreme_motion_retargeting.human.regions import FINGERS
+from extreme_motion_retargeting.paths import check_relative
 from extreme_motion_retargeting.tasks.dexterous.init import robot_hand_sequence, wrist_rotation
 from extreme_motion_retargeting.tasks.dexterous.thumb_map import (
     ThumbAffineMap,
@@ -144,7 +145,7 @@ def test_save_load_roundtrip(tmp_path, thumb_map):
     np.testing.assert_array_equal(loaded.b, thumb_map.b)
     assert loaded.joint_names == thumb_map.joint_names
     assert loaded.meta == thumb_map.meta
-    # No absolute paths in the stored metadata.
+    check_relative(loaded.meta)
     flat = repr(loaded.meta)
     assert "/home/" not in flat and "/tmp/" not in flat
 

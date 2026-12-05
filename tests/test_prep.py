@@ -25,7 +25,7 @@ def test_build_lock_builds_once(tmp_path):
                 return
             builds.append(1)
             time.sleep(0.05)
-            path.write_text("x")
+            path.write_text("x", encoding="utf-8")
 
     th = [threading.Thread(target=worker) for _ in range(4)]
     [t.start() for t in th]

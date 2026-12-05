@@ -32,7 +32,9 @@ Configs shipped with the package (robot configs, task configs, the GRAB clip man
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 # extreme_motion_retargeting/paths.py -> parents[0] = package, [1] = repository root.
 PACKAGE_DIR: Path = Path(__file__).resolve().parent
@@ -142,6 +144,20 @@ def relative_to_root(path: str | os.PathLike[str], root: str | os.PathLike[str])
     return None
 
 
+def check_relative(obj: Any, where: str = "meta") -> None:
+    """Refuse a value to be stored when any string in it (nested mappings, lists, tuples) is an absolute
+    path on POSIX or Windows, whichever OS runs: ``/x``, ``\\x``, ``\\\\server\\share\\x``, ``C:\\x``,
+    ``C:/x``. ``where`` names the value in the error."""
+    if isinstance(obj, Mapping):
+        for k, v in obj.items():
+            check_relative(v, f"{where}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            check_relative(v, f"{where}[{i}]")
+    elif isinstance(obj, str) and (obj.startswith(("/", "\\")) or (len(obj) > 2 and obj[1] == ":" and obj[2] in "\\/")):
+        raise ValueError(f"{where} is an absolute path ({obj!r}); store it relative to a named root")
+
+
 def show_path(path: str | os.PathLike[str]) -> str:
     """Path for printing / storing: repository-relative when inside the repository, else its name."""
     rel = relative_to_root(path, REPO_ROOT)
@@ -190,6 +206,7 @@ __all__ = [
     "RAW_DATASETS",
     "REPO_ROOT",
     "TASKS",
+    "check_relative",
     "default_arctic_dir",
     "default_body_models_dir",
     "default_grab_dir",

@@ -7,6 +7,7 @@ import dataclasses
 import importlib
 import importlib.util
 import json
+import os
 import pkgutil
 import subprocess
 import sys
@@ -91,7 +92,7 @@ def test_task_config_json_matches_the_dataclass_defaults():
     assert set(task.frax) == set(FRAX_VARIANTS) and task.default_variant == "fast"
     for v in FRAX_VARIANTS:
         assert task.settings(v) == frax_settings(v)
-    raw = json.loads(path.read_text())
+    raw = json.loads(path.read_text(encoding="utf-8"))
     fields = {f.name for f in dataclasses.fields(SolverConfig)}
     assert set(raw["objective"]) | {"init_thumb_map"} == fields
 
@@ -115,22 +116,28 @@ def test_grab_manifest_is_shipped():
 
     seqs = read_manifest(DEFAULT_MANIFEST)
     assert len(seqs) == 100 and len(set(seqs)) == 100 and all(s.startswith("s1/") and s.endswith(".npz") for s in seqs)
-    dev = json.loads((paths.CONFIG_DIR / "datasets" / "grab_dev22.json").read_text())
+    dev = json.loads((paths.CONFIG_DIR / "datasets" / "grab_dev22.json").read_text(encoding="utf-8"))
     assert len(dev) == 22
+
+
+def bare_env(**variables: str) -> dict[str, str]:
+    """``variables``, an empty ``PATH`` and the one variable a Windows Python cannot start without
+    (``SYSTEMROOT``, absent elsewhere)."""
+    return {**{k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}, "PATH": "", **variables}
 
 
 def test_roots_are_configurable(tmp_path):
     code = ("from extreme_motion_retargeting import paths as p; "
             "print(p.ASSETS_DIR, p.DATA_DIR, p.CACHE_DIR, p.OUTPUTS_DIR, p.default_grab_dir(), p.default_mano_dir(), "
             "sep='|')")
-    env = {"EMR_ASSETS_DIR": str(tmp_path / "a"), "EMR_DATA_DIR": "rel_data", "EMR_CACHE_DIR": str(tmp_path / "c"),
-           "EMR_OUTPUTS_DIR": str(tmp_path / "o"), "EMR_GRAB_DIR": str(tmp_path / "g"), "PATH": ""}
+    env = bare_env(EMR_ASSETS_DIR=str(tmp_path / "a"), EMR_DATA_DIR="rel_data", EMR_CACHE_DIR=str(tmp_path / "c"),
+                   EMR_OUTPUTS_DIR=str(tmp_path / "o"), EMR_GRAB_DIR=str(tmp_path / "g"))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, env=env)
     a, d, c, o, g, m = out.stdout.strip().split("|")
     assert (a, c, o, g) == (str(tmp_path / "a"), str(tmp_path / "c"), str(tmp_path / "o"), str(tmp_path / "g"))
     assert d == str(paths.REPO_ROOT / "rel_data") and m == str(paths.REPO_ROOT / "rel_data" / "body_models")
     defaults = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
-                              env={"PATH": ""}).stdout.strip().split("|")
+                              env=bare_env()).stdout.strip().split("|")
     assert defaults[:4] == [str(paths.REPO_ROOT / n) for n in ("assets", "data", "cache", "outputs")]
 
 
@@ -180,9 +187,9 @@ def test_agent_skill_copies_match_and_name_existing_files():
     assert files and files == sorted(p.relative_to(claude) for p in claude.rglob("*") if p.is_file())
     for rel in files:
         assert (codex / rel).read_bytes() == (claude / rel).read_bytes(), rel
-    skill = (codex / "SKILL.md").read_text()
+    skill = (codex / "SKILL.md").read_text(encoding="utf-8")
     assert re.match(r"---\nname: emr\ndescription: .+\n---\n", skill)
-    text = "\n".join((codex / rel).read_text() for rel in files)
+    text = "\n".join((codex / rel).read_text(encoding="utf-8") for rel in files)
     named = set(re.findall(r"(?:scripts|docs)/[\w./-]+\.(?:py|md)", text))
     assert named and not [p for p in named if not (paths.REPO_ROOT / p).is_file()]
 

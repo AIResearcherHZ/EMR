@@ -31,6 +31,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable
 
+from extreme_motion_retargeting._platform import file_lock
+
 FAST_PREP_ENV = "EMR_FAST_PREP"
 
 
@@ -97,26 +99,8 @@ def build_lock(path: Any):
     """Hold an exclusive lock on ``<path>.lock`` while building the cache file ``path``: worker processes
     that start on the same object (``--queue --order object``) build it once; the others wait and then
     read it (re-check ``path`` inside the block). Where locking is unavailable the block just runs."""
-    try:
-        import fcntl
-    except ImportError:  # not POSIX
+    with file_lock(Path(path).with_name(Path(path).name + ".lock")):
         yield
-        return
-    lock = Path(path).with_name(Path(path).name + ".lock")
-    try:
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        fh = open(lock, "a")
-    except OSError:
-        yield
-        return
-    try:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        yield
-    finally:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_UN)
-        finally:
-            fh.close()
 
 
 def reserve(n: int) -> None:

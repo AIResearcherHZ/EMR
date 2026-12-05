@@ -29,6 +29,8 @@ import numpy as np
 import torch
 import trimesh
 
+from extreme_motion_retargeting._platform import default_torch_device
+
 # Upper bound on the number of (triangle, pixel) pairs processed at once.
 _MAX_PAIRS = 1 << 23
 _EMPTY_KEY = torch.iinfo(torch.int64).max
@@ -240,9 +242,7 @@ class Scene:
         self.ambient = float(ambient)
         self.diffuse = float(diffuse)
         self.light_dir = None if light_dir is None else np.asarray(light_dir, dtype=np.float64)
-        if device is None:
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.device = torch.device(device)
+        self.device = torch.device(default_torch_device() if device is None else device)
         self._meshes: list[_Mesh] = []
         self._cache: tuple[torch.Tensor, ...] | None = None
 

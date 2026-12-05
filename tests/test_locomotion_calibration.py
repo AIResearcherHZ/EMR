@@ -72,7 +72,7 @@ def test_reference_arm_frames_carry_the_canonical_arm_onto_the_true_bones():
 
 
 def test_rest_calibration_config_parses_validates_and_follows_the_joint_map():
-    base = json.loads((paths.CONFIG_DIR / "locomotion" / "smplx_to_unitree_g1.json").read_text())
+    base = json.loads((paths.CONFIG_DIR / "locomotion" / "smplx_to_unitree_g1.json").read_text(encoding="utf-8"))
     cfg = LocomotionConfig.from_dict(base)
     assert cfg.rest_calibration.enabled and cfg.arm_frames.enabled
     assert cfg.rest_calibration.bones == {"left_shoulder": ("left_elbow", (1.0, 0.0, 0.0)),

@@ -69,11 +69,11 @@ def test_evaluator_scores_a_shared_format_result(tmp_path, monkeypatch):
                    meta={"solve_s": 0.01}).save(run / "clip.npz")
     out = tmp_path / "eval"
     assert evaluator.main(["--run", f"standing={run}", "--out", str(out)]) == 0
-    report = json.loads((out / "eval.json").read_text())
+    report = json.loads((out / "eval.json").read_text(encoding="utf-8"))
     (row,) = report["rows"]
     assert row["clip"] == "clip" and row["n_frames"] == t and row["robot"] == "unitree_g1"
     for k in ("lit_mpjpe_m", "limb_err_mean_deg", "foot_pen_max_m", "float_frac", "jjerk_rms", "lit_jump_frames"):
         assert np.isfinite(row[k]), k
     assert row["foot_pen_max_m"] < 1e-6 and row["lit_jump_frames"] == 0
     assert report["runs"]["standing"]["timing"]["solve_fps"] == pytest.approx(t / 0.01)
-    assert "solve fps" in (out / "eval.md").read_text()
+    assert "solve fps" in (out / "eval.md").read_text(encoding="utf-8")

@@ -171,7 +171,7 @@ def read_primitives(sequence: str, root: str | os.PathLike[str] | None = None) -
     import ast
 
     base = resolve_oakink2_root(root)
-    info = json.loads((base / "program" / "program_info" / f"{sequence}.json").read_text())
+    info = json.loads((base / "program" / "program_info" / f"{sequence}.json").read_text(encoding="utf-8"))
     out = []
     for key, v in info.items():
         lh, rh = ast.literal_eval(key)
@@ -328,7 +328,7 @@ def load_oakink2_clip(
 
 def read_oakink2_manifest(path: str | os.PathLike[str]) -> list[dict[str, Any]]:
     """The clips of an OakInk2 manifest (``configs/datasets/oakink2_*.json``)."""
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data.get("dataset") != "oakink2":
         raise ValueError(f"{Path(path).name} is not an OakInk2 manifest")
     return list(data["clips"])

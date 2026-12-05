@@ -232,7 +232,7 @@ def test_floor_points_bound_the_true_foot_from_below(model):
     from extreme_motion_retargeting.robots.humanoid import resolve_sphere_source
 
     cfg = model.config
-    data = yaml.safe_load(resolve_sphere_source(cfg.collision_spheres["fitted"]).read_text())
+    data = yaml.safe_load(resolve_sphere_source(cfg.collision_spheres["fitted"]).read_text(encoding="utf-8"))
     rng = np.random.default_rng(11)
     rots = Rotation.random(2000, random_state=rng).as_matrix()
     for link in model.foot_links:
@@ -245,7 +245,7 @@ def test_floor_points_bound_the_true_foot_from_below(model):
         low_pts = np.einsum("rij,pj->rpi", rots, pts)[..., 2].min(axis=1)
         gap = low_pts - low_true
         assert gap.min() >= -2e-6 and gap.max() <= 0.0011, link  # the YAML keeps 6 digits (1 micrometre)
-    assert not any(str(v).startswith("/") for v in data["meta"].values())
+    paths.check_relative(data["meta"])
 
 
 def test_fitted_spheres_cover_every_link_of_the_evaluation_geometry(model):
@@ -258,7 +258,7 @@ def test_fitted_spheres_cover_every_link_of_the_evaluation_geometry(model):
     from extreme_motion_retargeting.robots.humanoid import resolve_sphere_source
 
     cfg = model.config
-    data = yaml.safe_load(resolve_sphere_source(cfg.collision_spheres["fitted"]).read_text())
+    data = yaml.safe_load(resolve_sphere_source(cfg.collision_spheres["fitted"]).read_text(encoding="utf-8"))
     spheres = data["collision_spheres"]
     parts = collision_parts(model.model, cfg.link_names, cfg.root_link)
     assert set(parts) == set(spheres)
@@ -290,8 +290,8 @@ def test_fit_script_reproduces_the_committed_g1_sets(g1, tmp_path, args, committ
     spec.loader.exec_module(fit_collision_spheres)
     out = tmp_path / "g1.yml"
     assert fit_collision_spheres.main(["--robot", "unitree_g1", "--out", str(out), *args]) == 0
-    new = yaml.safe_load(out.read_text())
-    ref = yaml.safe_load((paths.CONFIG_DIR / "robots" / "collision" / committed).read_text())
+    new = yaml.safe_load(out.read_text(encoding="utf-8"))
+    ref = yaml.safe_load((paths.CONFIG_DIR / "robots" / "collision" / committed).read_text(encoding="utf-8"))
     assert new["collision_spheres"] == ref["collision_spheres"]
     assert new.get("floor_points") == ref.get("floor_points")
     feet = ("left_ankle_roll_link", "right_ankle_roll_link")

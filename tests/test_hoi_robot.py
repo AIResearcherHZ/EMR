@@ -43,7 +43,7 @@ def test_config_and_joint_layout(models):
     assert all(n.startswith("left_") for n in names[51:])
     hoi = HOIRobotConfig.load(ROBOT)
     np.testing.assert_allclose(hoi.mount_transform("right")[:3, 3], [0.0415, 0, 0])
-    assert not cfg.urdf_path.read_text().count("/home/")
+    assert not cfg.urdf_path.read_text(encoding="utf-8").count("/home/")
 
 
 def test_frax_matches_mujoco(models):

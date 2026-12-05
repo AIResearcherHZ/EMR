@@ -37,6 +37,8 @@ from typing import Any
 
 import numpy as np
 
+from extreme_motion_retargeting.paths import check_relative
+
 RESULT_FORMAT = "emr_hoi_result_v1"  # v1 + part_poses / part_names (read back without them: one part)
 SIDES: tuple[str, ...] = ("right", "left")
 
@@ -151,18 +153,6 @@ class HOIInput:
 
     def bimanual(self, min_frames: int = 1) -> bool:
         return all(int(np.sum(self.contact_frames.get(s, 0))) >= min_frames for s in SIDES)
-
-
-def _check_relative(obj: Any, where: str) -> None:
-    """Refuse absolute paths in stored metadata."""
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            _check_relative(v, f"{where}.{k}")
-    elif isinstance(obj, (list, tuple)):
-        for i, v in enumerate(obj):
-            _check_relative(v, f"{where}[{i}]")
-    elif isinstance(obj, str) and (obj.startswith("/") or (len(obj) > 2 and obj[1] == ":" and obj[2] in "\\/")):
-        raise ValueError(f"{where} holds an absolute path: {obj!r}")
 
 
 def _jsonable(x: Any) -> Any:
@@ -282,8 +272,8 @@ class HOIResult:
             "object_scale": float(self.object_scale),
             "table_scale": float(self.table_scale), "timing": self.timing, "diagnostics": self.diagnostics,
             "meta": self.meta})
-        _check_relative(info["meta"], "meta")
-        _check_relative(info["diagnostics"], "diagnostics")
+        check_relative(info["meta"], "meta")
+        check_relative(info["diagnostics"], "diagnostics")
         arrays = {"q": self.q, "object_poses": self.object_poses, "frames": self.frames, "part_poses": self.part_poses}
         if self.table_poses is not None:
             arrays["table_poses"] = self.table_poses
@@ -292,7 +282,7 @@ class HOIResult:
         tmp = npz.with_name(f"{npz.stem}.{os.getpid()}.tmp.npz")
         np.savez_compressed(tmp, **arrays)
         os.replace(tmp, npz)
-        (run_dir / f"{self.clip}.json").write_text(json.dumps(info, indent=1) + "\n")
+        (run_dir / f"{self.clip}.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
         return npz
 
     @classmethod
@@ -300,7 +290,7 @@ class HOIResult:
         """Read a stored result (``<clip>.npz`` or ``<clip>.json``)."""
         path = Path(path)
         npz, js = path.with_suffix(".npz"), path.with_suffix(".json")
-        info = json.loads(js.read_text())
+        info = json.loads(js.read_text(encoding="utf-8"))
         if info.get("format") != RESULT_FORMAT:
             raise ValueError(f"{js.name}: not an {RESULT_FORMAT} result")
         with np.load(npz) as d:

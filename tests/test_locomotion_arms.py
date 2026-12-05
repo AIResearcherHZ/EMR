@@ -92,4 +92,4 @@ def cfg_dict() -> dict:
 
     from extreme_motion_retargeting import paths
 
-    return json.loads((paths.CONFIG_DIR / "locomotion" / "smplx_to_unitree_g1.json").read_text())
+    return json.loads((paths.CONFIG_DIR / "locomotion" / "smplx_to_unitree_g1.json").read_text(encoding="utf-8"))

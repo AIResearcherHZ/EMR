@@ -676,13 +676,13 @@ def write_manifest(path: str | os.PathLike[str], sequences: Sequence[str], **inf
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"dataset": "grab", "root_env": GRAB_DIR_ENV, **info, "num_clips": len(seqs), "sequences": seqs}
-    path.write_text(json.dumps(payload, indent=1))
+    path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
     return path
 
 
 def read_manifest(path: str | os.PathLike[str]) -> list[str]:
     """Relative sequence paths of a manifest written by :func:`write_manifest`."""
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     return [str(s) for s in data["sequences"]]
 
 

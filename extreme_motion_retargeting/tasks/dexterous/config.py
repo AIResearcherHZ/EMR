@@ -433,7 +433,7 @@ def load_task_config(path: str | os.PathLike[str]) -> TaskConfig:
     """
     from extreme_motion_retargeting.paths import CONFIG_DIR, REPO_ROOT
 
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     over = dict(data.get("objective", {}))
     unknown = set(over) - {f.name for f in dataclasses.fields(SolverConfig)}
     if unknown:

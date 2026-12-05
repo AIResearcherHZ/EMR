@@ -103,7 +103,7 @@ def is_clip_list(text: str) -> bool:
 
 def read_clip_entries(name_or_path: str | os.PathLike[str]) -> list[ClipEntry]:
     """The clips of a clip list (either form, module docstring)."""
-    data = json.loads(clip_list_path(name_or_path).read_text())
+    data = json.loads(clip_list_path(name_or_path).read_text(encoding="utf-8"))
     if "clips" in data:
         return [ClipEntry(c["dataset"], str(c["sequence"]), tuple(c.get("tags", ())),
                           None if c.get("window") is None else (int(c["window"][0]), int(c["window"][1])))
@@ -115,7 +115,7 @@ def read_clip_entries(name_or_path: str | os.PathLike[str]) -> list[ClipEntry]:
 
 def read_groups(name_or_path: str | os.PathLike[str]) -> dict[str, list[str]]:
     """Named groups of a clip list -> clip names (ids or sequences in the file)."""
-    data = json.loads(clip_list_path(name_or_path).read_text())
+    data = json.loads(clip_list_path(name_or_path).read_text(encoding="utf-8"))
     ds = data.get("dataset", "grab")
     out = {}
     for g, items in data.get("groups", {}).items():

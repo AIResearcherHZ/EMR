@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from extreme_motion_retargeting import params, paths
+from extreme_motion_retargeting.paths import check_relative
 from extreme_motion_retargeting.robots.humanoid import (
     HumanoidConfig,
     expand_link_pairs,
@@ -38,11 +39,12 @@ def test_g1_config_parses_and_matches_frax_tables():
     assert cfg.sphere_source("none") is None
     with pytest.raises(KeyError):
         cfg.sphere_source("fitted_does_not_exist")
-    assert not cfg.urdf.startswith("/") and cfg.urdf_path == G1_URDF
+    check_relative(cfg.urdf, "urdf")
+    assert cfg.urdf_path == G1_URDF
 
 
 def test_config_rejects_absolute_paths_and_bad_end_effectors(tmp_path):
-    raw = json.loads(params.ROBOTS["unitree_g1"].config_path.read_text())
+    raw = json.loads(params.ROBOTS["unitree_g1"].config_path.read_text(encoding="utf-8"))
     with pytest.raises(ValueError):
         HumanoidConfig.from_dict({**raw, "urdf": str(tmp_path / "g1.urdf")})
     bad = json.loads(json.dumps(raw))
@@ -146,13 +148,14 @@ def test_fitted_sphere_sets_are_relative_and_have_no_overlapping_pairs(robot):
     import yaml
 
     cfg = HumanoidConfig.load(robot)
-    raw = json.loads(params.ROBOTS[robot].config_path.read_text())
+    raw = json.loads(params.ROBOTS[robot].config_path.read_text(encoding="utf-8"))
     assert raw["collision_spheres"]["fitted"]["source"].startswith("config:")
     path = resolve_sphere_source(cfg.collision_spheres["fitted"])
-    data = yaml.safe_load(path.read_text())
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     meta = data["meta"]
     assert meta["source_model"].startswith("assets:") and len(meta["source_model_sha256"]) == 64
-    assert "/home" not in path.read_text() and not any(str(v).startswith("/") for v in meta.values())
+    assert "/home" not in path.read_text(encoding="utf-8")
+    check_relative(meta)
     assert set(data["collision_spheres"]) <= set(cfg.link_names)
     for a, b in cfg.pairs_for("fitted"):
         assert a in data["collision_spheres"] and b in data["collision_spheres"]
@@ -166,7 +169,7 @@ def test_fitted_sphere_sets_are_relative_and_have_no_overlapping_pairs(robot):
 def test_format_config_json_roundtrip():
     from extreme_motion_retargeting.robots.humanoid import format_config_json
 
-    raw = json.loads(params.ROBOTS["unitree_g1"].config_path.read_text())
+    raw = json.loads(params.ROBOTS["unitree_g1"].config_path.read_text(encoding="utf-8"))
     text = format_config_json(raw)
     assert json.loads(text) == raw
     assert '["left_elbow_link", "right_shoulder_pitch_link"]' in text  # pairs stay on one line
@@ -205,7 +208,7 @@ def test_agibot_a3_joints_follow_the_urdf_and_t_pose():
     assert ankle[2] == pytest.approx(cfg.ankle_height + 0.0009, abs=3e-4)
     # Offsets follow matching pose and T-pose reproduces robot T-pose
     loc_path = params.task_config_path("locomotion", "smplx", "agibot_a3")
-    raw = json.loads(loc_path.read_text())
+    raw = json.loads(loc_path.read_text(encoding="utf-8"))
     links = {f["robot"]: tfs[model.link_joint_index(f["robot"]), :3, :3] for f in raw["frames"]}
     derived = matching_offsets_wxyz(links, {f["robot"]: f["match_pose"] for f in raw["frames"]})
     for f in raw["frames"]:
