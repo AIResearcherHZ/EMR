@@ -634,7 +634,7 @@ def main(argv: list[str] | None = None) -> None:
             row["score_seconds"] = pipe.score_seconds - score0  # App. G grading inside the clip (not retargeting)
             row["run"] = {"fast_prep": bool(args.fast_prep), "queue": claims is not None, "order": args.order}
             np.savez_compressed(run_dir / f"{clip.name}.npz", **arrays)
-            (run_dir / f"{clip.name}.json").write_text(json.dumps(to_jsonable(row), indent=1))
+            (run_dir / f"{clip.name}.json").write_text(json.dumps(to_jsonable(row), indent=1), encoding="utf-8")
             clip_metrics = {m: r.metrics for m, r in runs.items()}
             status = f"{row['clip_seconds']:.1f}s"
         rows.append(row)
@@ -676,12 +676,12 @@ def main(argv: list[str] | None = None) -> None:
                           if args.pair_rounds > 0 and n != KEYPOINTS and (pair_names is None or n in pair_names)]
         md += bimanual_summary(robot, run_dir, rows, metrics, args.methods, args.pair_rounds, paired_methods)
     stem = f"{args.dataset}_results{args.tag}" + ("" if claims is None else f"_w{os.getpid()}")
-    (out_dir / f"{stem}.md").write_text("\n".join(md) + "\n")
+    (out_dir / f"{stem}.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     payload = {"settings": {**settings, "methods": args.methods, "num_clips": len(rows),
                             "manifest": None if args.clips else show_path(manifest)},
                "fps": fps, "results": {m: {k: v for k, v in a.items() if k != "per_clip"} for m, a in results.items()},
                "clips": [{k: v for k, v in r.items() if k != "settings"} for r in rows]}
-    (out_dir / f"{stem}.json").write_text(json.dumps(to_jsonable(payload), indent=1))
+    (out_dir / f"{stem}.json").write_text(json.dumps(to_jsonable(payload), indent=1), encoding="utf-8")
     print("\n".join(md))
     print(f"wrote {stem}.md / .json to {show_path(out_dir)}")
 

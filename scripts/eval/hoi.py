@@ -10,7 +10,7 @@ pass rates) goes to ``<outputs>/<out>.md`` with the pooled numbers in ``<out>.js
 adds one table per group of the clip list (``hoi_grab22``: development, fresh, bimanual), ``--by-tag``
 one per clip tag (rigid / articulated, tiers).
 
-``--cores 0-3`` scores clips in parallel, one pinned single-threaded worker per core.
+``--cores 0-3`` scores clips in parallel, one single-threaded worker per core (pinned to it on Linux).
 
 Object size is real (1.0): a result with ``object_scale`` != 1 is warned about and its human-scene
 rows (Contact@, F1, Eq. 18, wrist / palm offsets) are left empty;
@@ -30,6 +30,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from extreme_motion_retargeting._platform import pin_process_to_cores
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -96,7 +98,7 @@ def score(args: argparse.Namespace, entries: list) -> None:
                                   allow_scaled_object=args.allow_scaled_object)
             row["eval_s"] = time.perf_counter() - t0
             ev.parent.mkdir(parents=True, exist_ok=True)
-            ev.write_text(json.dumps(to_jsonable(row), indent=1) + "\n")
+            ev.write_text(json.dumps(to_jsonable(row), indent=1) + "\n", encoding="utf-8")
             failed = [g for g, ok in row["gates"].items() if ok is False]
             print(f"{label} {e.name}: pass {row['pass']:.0f} round two {row['pass_r2']:.0f} (failed: {', '.join(failed) or '-'}) within10 "
                   f"{row.get('hands_within10')} contact5 {row.get('hands_contact5')} ({row['eval_s']:.0f} s)", flush=True)
@@ -116,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     cores = parse_cores(args.cores)
     if args.worker or len(cores) <= 1:
         if len(cores) == 1:
-            os.sched_setaffinity(0, cores)
+            pin_process_to_cores(cores)
         import torch
 
         torch.set_num_threads(1)
@@ -138,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         for label, d in runs.items():
             ev = d / "eval" / f"{e.name}.json"
             if ev.is_file():
-                rows[label].append(json.loads(ev.read_text()))
+                rows[label].append(json.loads(ev.read_text(encoding="utf-8")))
     groups = {"all": [e.name for e in entries]}
     if args.groups:
         for it in args.clips:
@@ -166,10 +168,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.out:
         out = paths.OUTPUTS_DIR / args.out
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.with_suffix(".md").write_text(report)
+        out.with_suffix(".md").write_text(report, encoding="utf-8")
         out.with_suffix(".json").write_text(json.dumps(to_jsonable(
             {"runs": {k: paths.show_path(v) for k, v in runs.items()}, "clips": args.clips, "summary": pooled}),
-            indent=1) + "\n")
+            indent=1) + "\n", encoding="utf-8")
         print(f"wrote {paths.show_path(out.with_suffix('.md'))}")
     return 0
 

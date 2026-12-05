@@ -166,7 +166,8 @@ def main(argv: list[str] | None = None) -> int:
     for spec in args.run:
         name, _, rel = spec.partition("=")
         run_dir = _out_path(rel)
-        summary = json.loads((run_dir / "summary.json").read_text()) if (run_dir / "summary.json").exists() else {}
+        summary_path = run_dir / "summary.json"
+        summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
         files = sorted(f for f in run_dir.glob("*.npz") if args.clips is None or f.stem in args.clips)
         rows = []
         solve_s: list[float | None] = []
@@ -208,8 +209,8 @@ def main(argv: list[str] | None = None) -> int:
             "settings": {k: summary.get(k) for k in ("robot", "config", "spheres", "self_collision", "floor")},
         }
     report["eval_s"] = time.perf_counter() - t0
-    (out / "eval.json").write_text(json.dumps(report, indent=1, sort_keys=True, default=float))
-    (out / "eval.md").write_text(markdown(args.title, report))
+    (out / "eval.json").write_text(json.dumps(report, indent=1, sort_keys=True, default=float), encoding="utf-8")
+    (out / "eval.md").write_text(markdown(args.title, report), encoding="utf-8")
     print(f"wrote {paths.show_path(out / 'eval.md')} ({len(report['rows'])} rows, {report['eval_s']:.1f} s)")
     return 0
 

@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     solve = sum(t["batch_solve_s"] for t in batches.values())
     compile_s = sum(t["batch_compile_s"] for t in batches.values())
     summary.update(frames=frames, solve_s=solve, compile_s=compile_s, solve_fps=frames / max(solve, 1e-12))
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True))
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True), encoding="utf-8")
     print(f"{frames} frames: solve {solve:.2f} s ({frames / max(solve, 1e-12):.0f} fps on {devices} device(s)), "
           f"compile {compile_s:.1f} s; wrote {paths.show_path(out_dir)}", flush=True)
     return 0

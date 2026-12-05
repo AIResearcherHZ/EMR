@@ -21,11 +21,12 @@ Assets are not tracked by git. Every asset group is pinned to an upstream commit
   the meshes MuJoCo cannot load (over 200k triangles) or that are slow to render vertex-clustered
   into ``meshes_emr/``.
 
-Instead of downloading, ``--link-from DIR`` reuses a local copy through relative symlinks:
-``DIR`` is either an assets root laid out like ours (``DIR/robots/sharpa_wave``, e.g. another
-checkout's ``assets/``) or a unitree_ros checkout (``DIR/robots/g1_description``). Several
-``--link-from`` may be given; a group found in one of them is linked, the others are downloaded
-(unless ``--no-download``). Existing entries are left alone unless ``--force``.
+Instead of downloading, ``--link-from DIR`` reuses a local copy through relative symlinks (on Windows
+without the symlink privilege: directory junctions, else copies): ``DIR`` is either an assets root laid
+out like ours (``DIR/robots/sharpa_wave``, e.g. another checkout's ``assets/``) or a unitree_ros checkout
+(``DIR/robots/g1_description``). Several ``--link-from`` may be given; a group found in one of them is
+linked, the others are downloaded (unless ``--no-download``). Existing entries are left alone unless
+``--force``.
 
 Examples::
 
@@ -49,7 +50,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from extreme_motion_retargeting.paths import ASSETS_DIR
+from extreme_motion_retargeting._platform import link_or_copy, remove_entry
+from extreme_motion_retargeting.paths import ASSETS_DIR, show_path
 
 
 @dataclass(frozen=True)
@@ -89,27 +91,21 @@ SHARPA_URDF_SHA256 = "7a9ab7f824482d23765b2da40b7e96fc605e7e70eda4615a5ca51fea88
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> str:
-    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def relative_link(target: Path, link: Path, force: bool) -> None:
-    """``link -> target`` as a relative symlink."""
-    if link.is_symlink() or link.exists():
-        if not force:
-            print(f"  keep {link.relative_to(ASSETS_DIR.parent) if link.is_relative_to(ASSETS_DIR.parent) else link.name}"
-                  " (exists; --force replaces it)")
-            return
-        if link.is_symlink() or link.is_file():
-            link.unlink()
-        else:
-            shutil.rmtree(link)
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(os.path.relpath(os.path.abspath(target), link.parent.resolve()), target_is_directory=target.is_dir())
-    print(f"  link {link.relative_to(ASSETS_DIR)} -> {os.path.relpath(os.path.abspath(target), link.parent.resolve())}")
+def link_asset(target: Path, link: Path, force: bool) -> None:
+    """``link -> target`` as a relative symlink, or a junction or copy where Windows cannot make one."""
+    mode = link_or_copy(target, link, force=force)
+    name = link.relative_to(ASSETS_DIR).as_posix()
+    if mode == "kept":
+        print(f"  kept {name} (exists; --force replaces it)")
+    else:
+        print(f"  {mode} {name} -> {Path(os.readlink(link)).as_posix() if mode == 'symlink' else show_path(target)}")
 
 
 def find_local(group: str, sources: list[Path]) -> dict[str, Path] | None:
@@ -141,24 +137,21 @@ def download_sharpa(dst_root: Path, force: bool) -> None:
         src = Path(tmp) / "src"
         run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", g.repo, str(src)])
         run(["git", "checkout", "--quiet", g.commit], cwd=src)
-        if dst.is_symlink() or dst.is_file():
-            dst.unlink()
-        elif dst.exists():
-            shutil.rmtree(dst)
+        remove_entry(dst)
         # The right hand at the top (as before), the left hand in left/ (same mesh file names).
         for side, out in (("right", dst), ("left", dst / "left")):
             hand = src / "wave_01" / f"{side}_sharpa_wave"
             urdf = hand / f"{side}_sharpa_wave.urdf"
             (out / "meshes").mkdir(parents=True)
             shutil.copy2(urdf, out / urdf.name)
-            for mesh in sorted(set(re.findall(r'meshes/[^"]*', urdf.read_text()))):
+            for mesh in sorted(set(re.findall(r'meshes/[^"]*', urdf.read_text(encoding="utf-8")))):
                 shutil.copy2(hand / mesh, out / mesh)
         for name in ("LICENSE.txt", "NOTICE.txt"):
             shutil.copy2(src / name, dst / name)
     (dst / "SOURCE.txt").write_text(
         f"Source: {g.repo.removeprefix('https://')} (wave_01/right_sharpa_wave, wave_01/left_sharpa_wave)\n"
         f"Commit: {g.commit}\nLicense: {g.license} (see LICENSE.txt, NOTICE.txt)\n"
-        "Only the meshes referenced by right_sharpa_wave.urdf and left_sharpa_wave.urdf are kept.\n")
+        "Only the meshes referenced by right_sharpa_wave.urdf and left_sharpa_wave.urdf are kept.\n", encoding="utf-8")
     print("  fetched robots/sharpa_wave")
 
 
@@ -216,7 +209,7 @@ def _write_stl(path: Path, tri, header: str) -> None:
 
 
 def derive_tienkung_urdf(dst: Path) -> list[str]:
-    text = (dst / TIENKUNG_URDF).read_text()
+    text = (dst / TIENKUNG_URDF).read_text(encoding="utf-8")
     if TIENKUNG_PACKAGE_PREFIX not in text:
         raise RuntimeError(f"{TIENKUNG_URDF}: expected mesh URIs under {TIENKUNG_PACKAGE_PREFIX}")
     notes = []
@@ -234,7 +227,8 @@ def derive_tienkung_urdf(dst: Path) -> list[str]:
               "../meshes_emr/* (vertex-clustered); otherwise unmodified. -->\n")
     out = text.replace(TIENKUNG_PACKAGE_PREFIX, "../")
     decl_end = out.find("?>") + 2 if out.lstrip().startswith("<?xml") else 0
-    (dst / TIENKUNG_EMR_URDF).write_text(out[:decl_end] + ("\n" if decl_end else "") + header + out[decl_end:].lstrip("\n"))
+    derived = out[:decl_end] + ("\n" if decl_end else "") + header + out[decl_end:].lstrip("\n")
+    (dst / TIENKUNG_EMR_URDF).write_text(derived, encoding="utf-8")
     return notes
 
 
@@ -276,17 +270,14 @@ def download_sparse(group: str, dst_root: Path, force: bool) -> None:
         run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", "--sparse", g.repo, str(src)])
         run(["git", "sparse-checkout", "set", sub, s.licence], cwd=src)
         run(["git", "checkout", "--quiet", g.commit], cwd=src)
-        if dst.is_symlink() or dst.is_file():
-            dst.unlink()
-        elif dst.exists():
-            shutil.rmtree(dst)
+        remove_entry(dst)
         shutil.copytree(src / sub, dst, symlinks=s.symlinks)
         shutil.copy2(src / upstream, dst / local)
     extra = s.derive(dst) if s.derive is not None else ""
     seen = f"see {local}" + (f", the upstream file '{upstream}'" if local != upstream else "")
     (dst / "SOURCE.txt").write_text(
         f"Source: {g.repo.removeprefix('https://')} ({sub})\nCommit: {g.commit}\nLicense: {g.license} ({seen})\n"
-        + extra)
+        + extra, encoding="utf-8")
     print(f"  fetched {rel}")
 
 
@@ -303,15 +294,12 @@ def download_unitree(dst_root: Path, force: bool) -> None:
         run(["git", "checkout", "--quiet", g.commit], cwd=src)
         for d, u in todo.items():
             dst = dst_root / d
-            if dst.is_symlink() or dst.is_file():
-                dst.unlink()
-            elif dst.exists():
-                shutil.rmtree(dst)
+            remove_entry(dst)
             shutil.copytree(src / u, dst)
             shutil.copy2(src / "LICENSE", dst / "LICENSE")
             (dst / "SOURCE.txt").write_text(
                 f"Source: {g.repo.removeprefix('https://')} ({u})\nCommit: {g.commit}\nLicense: {g.license} "
-                "(see LICENSE)\n")
+                "(see LICENSE)\n", encoding="utf-8")
             print(f"  fetched {d}")
 
 
@@ -343,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
         local = find_local(group, sources)
         if local is not None:
             for dst, src in local.items():
-                relative_link(src, ASSETS_DIR / dst, args.force)
+                link_asset(src, ASSETS_DIR / dst, args.force)
         elif args.no_download:
             print("  no local copy found; skipped (--no-download)")
         elif group == "sharpa_wave":

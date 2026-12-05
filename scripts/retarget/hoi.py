@@ -20,8 +20,9 @@ single-threaded (a fresh process per clip bounds memory: compiled programs accum
 whose programs do not depend on the clip and are bounded, that saves the start-up and most of the
 compilation of the later clips (the reported solve time is counted the same way). A worker that fails
 on a clip stops there: the rest of its batch is not run (run again; stored results are skipped).
-One core (``--cores 0``) also runs in such a worker. Without ``--cores`` everything runs in this process. Wrap wide runs in
-``systemd-run --user --scope -p MemoryMax=...``.
+One core (``--cores 0``) also runs in such a worker. Without ``--cores`` everything runs in this process. Pinning
+to cores is Linux only: on macOS and Windows ``--cores`` sets how many workers run at once and the OS places
+them. On Linux, wrap wide runs in ``systemd-run --user --scope -p MemoryMax=...``.
 
 Object geometry: ``--object-parts DIR`` (convex parts of GRAB objects, ``DIR/<object>/``),
 ``--arctic-parts DIR`` (``DIR/<object>/<body>/``) and ``--humoto-parts DIR``. Method settings:
@@ -44,6 +45,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from extreme_motion_retargeting._platform import peak_rss_gb, pin_process_to_cores
 
 
 def parse_cores(text: str | None) -> list[int]:
@@ -74,7 +77,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--max-frames", type=int, default=None, help="keep the first frames only (quick runs)")
     ap.add_argument("--hand-template", default="auto", choices=("auto", "subject", "mean"))
 
-    ap.add_argument("--cores", default=None, help="CPU list (e.g. 0-3): one pinned worker per core")
+    ap.add_argument("--cores", default=None, help="CPU list (e.g. 0-3): one worker per core, pinned to it on Linux")
     ap.add_argument("--clips-per-process", type=int, default=1,
                     help="with --cores: clips a worker process runs before a fresh one takes over (default 1; "
                          "more saves the start-up and most of the compilation of the later clips)")
@@ -129,7 +132,7 @@ def run_clips(args: argparse.Namespace, entries: list) -> list[dict]:
     for e in entries:
         name = e.name
         if (out / f"{name}.json").is_file() and not args.overwrite:
-            info = json.loads((out / f"{name}.json").read_text())
+            info = json.loads((out / f"{name}.json").read_text(encoding="utf-8"))
             rows.append({"clip": name, "status": "exists", **{k: info["timing"].get(k) for k in ("solve_s", "frames")}})
             print(f"{name}: exists", flush=True)
             continue
@@ -140,9 +143,7 @@ def run_clips(args: argparse.Namespace, entries: list) -> list[dict]:
         res = rt.retarget(clip)
         wall = time.perf_counter() - t1
         res.timing.update(load_s=load_s, wall_s=wall)
-        import resource  # peak RSS of this process so far (one clip per process with --cores)
-
-        res.diagnostics["peak_rss_gb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+        res.diagnostics["peak_rss_gb"] = peak_rss_gb()  # this process so far (one clip per process with --cores)
         res.meta.setdefault("input", {k: clip.meta.get(k) for k in ("clip_id", "dataset", "sequence", "source_frames",
                                                                     "hand_template", "object", "intent", "tags")})
         res.meta["max_frames"] = args.max_frames
@@ -165,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
         # still runs in a worker, with the single-threaded BLAS environment below (in this process the
         # threads started at import ran on every core)
         if len(cores) == 1:
-            os.sched_setaffinity(0, cores)
+            pin_process_to_cores(cores)
         import torch
 
         torch.set_num_threads(1)
@@ -203,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         for e in entries:
             js = out / f"{e.name}.json"
             if js.is_file():
-                t = json.loads(js.read_text())["timing"]
+                t = json.loads(js.read_text(encoding="utf-8"))["timing"]
                 rows.append({"clip": e.name, "solve_s": t["solve_s"], "frames": t["frames"]})
     done = [r for r in rows if r.get("solve_s")]
     frames = sum(r["frames"] for r in done)

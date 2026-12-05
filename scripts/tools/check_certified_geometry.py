@@ -57,7 +57,7 @@ def run(args) -> None:
     timings = {}
     tj = out / "timings.json"
     if tj.is_file():
-        timings = json.loads(tj.read_text())
+        timings = json.loads(tj.read_text(encoding="utf-8"))
     for i, seq in enumerate(seqs):
         label = clip_label(seq)
         if label in timings and (out / f"{label}.npz").is_file():
@@ -85,7 +85,7 @@ def run(args) -> None:
                 arrays.update(metrics.to_npz_dict(f"metrics_{m}_"))
         np.savez_compressed(out / f"{label}.npz", **arrays)
         timings[label] = rec
-        tj.write_text(json.dumps(timings, indent=1))
+        tj.write_text(json.dumps(timings, indent=1), encoding="utf-8")
         print(f"[{i + 1}/{len(seqs)}] {label}: {rec['frames']} f, extract {rec['extract_s']:.1f}s, score "
               + ", ".join(f"{m} {s:.1f}s" for m, s in rec["score_s"].items()), flush=True)
 
@@ -108,7 +108,7 @@ def _solid_for(ep, args):
 
 def compare(args) -> None:
     a, b = rel(args.compare[0]), rel(args.compare[1])
-    ta, tb = json.loads((a / "timings.json").read_text()), json.loads((b / "timings.json").read_text())
+    ta, tb = (json.loads((d / "timings.json").read_text(encoding="utf-8")) for d in (a, b))
     labels = sorted(set(ta) & set(tb))
     from extreme_motion_retargeting.eval.grab_bench import default_cache_dir
 

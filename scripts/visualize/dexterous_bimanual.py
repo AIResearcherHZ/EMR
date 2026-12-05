@@ -66,7 +66,7 @@ def _render(label: str, args: argparse.Namespace) -> Path:
 
     torch.set_num_threads(args.threads)
     run_dir = resolve_repo_path(args.run_dir)
-    row = json.loads((run_dir / f"{label}.json").read_text())
+    row = json.loads((run_dir / f"{label}.json").read_text(encoding="utf-8"))
     st = row.get("settings", {})
     kw = dict(fps=st.get("fps", 30.0), crop=st.get("crop", "contact"), contact_pad_s=st.get("contact_pad_s", 0.5),
               hand_template=st.get("hand_template", "subject"), contact_hands=st.get("contact_hands", "both"))

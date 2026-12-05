@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 import colorsys
 import json
-import os
 import subprocess
 import sys
 import time
@@ -37,6 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
+from extreme_motion_retargeting._platform import ffmpeg_concat_entry
 from extreme_motion_retargeting.paths import resolve_repo_path, show_path
 
 LABELS = {"contact_frax": "Hand mesh only", "contact_surface": "Hand mesh + Object mesh",
@@ -140,7 +140,7 @@ def _render(label: str, args: argparse.Namespace) -> Path:
 
     torch.set_num_threads(args.threads)
     run_dir = resolve_repo_path(args.run_dir)
-    row = json.loads((run_dir / f"{label}.json").read_text())
+    row = json.loads((run_dir / f"{label}.json").read_text(encoding="utf-8"))
     settings = row.get("settings", {})
     seq = row.get("sequence") or label.replace("_", "/", 1) + ".npz"
     methods = list(args.methods)
@@ -258,7 +258,7 @@ def _render(label: str, args: argparse.Namespace) -> Path:
     meta = {"sequence": seq, "methods": methods, "panels": titles[1:], "frames": T, "fps": hand.fps,
             "speed": args.speed, "hand_template": episode.meta.get("hand_template"),
             "run_dir": show_path(run_dir)}
-    path.with_suffix(".json").write_text(json.dumps(meta, indent=1))
+    path.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     return path
 
 
@@ -267,8 +267,7 @@ def concat(paths: list[Path], out: Path) -> None:
     import imageio_ffmpeg
 
     lst = out.with_suffix(".txt")
-    # ffmpeg's concat list resolves relative entries against the list file's directory.
-    lst.write_text("".join(f"file '{os.path.relpath(p, lst.parent)}'\n" for p in paths))
+    lst.write_text("".join(ffmpeg_concat_entry(p, lst.parent) + "\n" for p in paths), encoding="utf-8")
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
                     "-i", lst.name, "-c", "copy", out.name], cwd=out.parent, check=True)
 

@@ -68,7 +68,7 @@ def parse_run(spec: str) -> tuple[str, Path, str]:
 def load(run_dir: Path, method: str, clips: list[str]) -> dict:
     out = {}
     for c in clips:
-        row = json.loads((run_dir / f"{c}.json").read_text())
+        row = json.loads((run_dir / f"{c}.json").read_text(encoding="utf-8"))
         with np.load(run_dir / f"{c}.npz") as z:
             raw_key, init_key = f"q_{method}_raw", f"q_{method}_init"
             out[c] = {"row": row, "m": row["methods"][method],
@@ -163,7 +163,7 @@ def main(argv: list[str] | None = None) -> None:
     common = None
     for _, d, m in specs:
         names = {f.stem for f in d.glob("*.json")}
-        names = {n for n in names if m in json.loads((d / f"{n}.json").read_text()).get("methods", {})}
+        names = {n for n in names if m in json.loads((d / f"{n}.json").read_text(encoding="utf-8")).get("methods", {})}
         common = names if common is None else common & names
     clips = sorted(common or [])
     if not clips:
@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> None:
     subsets = {"all": clips}
     for s in args.subset:
         name, f = s.split("=", 1)
-        members = set(json.loads(resolve(f).read_text()))
+        members = set(json.loads(resolve(f).read_text(encoding="utf-8")))
         subsets[name] = [c for c in clips if c in members]
         subsets[f"not {name}"] = [c for c in clips if c not in members]
 
@@ -273,8 +273,8 @@ def main(argv: list[str] | None = None) -> None:
         md.append("")
     out = resolve(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.with_suffix(".md").write_text("\n".join(md))
-    out.with_suffix(".json").write_text(json.dumps(result, indent=1, default=float))
+    out.with_suffix(".md").write_text("\n".join(md), encoding="utf-8")
+    out.with_suffix(".json").write_text(json.dumps(result, indent=1, default=float), encoding="utf-8")
     print("\n".join(md))
 
 

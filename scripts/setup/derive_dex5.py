@@ -6,7 +6,8 @@ keypoint baseline need. This writes ``<assets>/robots/unitree_dex5_emr/Dex5-URDF
 vendor URDF plus one fixed link per finger, ``<finger>_tip_{R,L}``, on the distal link
 (``Link_<k>4``) at its fingertip: the mean of the distal mesh's vertices within 2 mm of its far end
 along the link's x axis (the axis the finger extends along). ``meshes`` is a relative symlink to the
-vendor folder, so the visual mesh paths stay as they are.
+vendor folder (on Windows without the symlink privilege a junction, else a copy), so the visual mesh paths
+stay as they are.
 
 Collision: the vendor meshes are CAD exports with internal parts (finger links of 2 to 6 separate
 pieces, the palm of about 750; 25 to 50% of their area lies more than 1.5 mm inside the link's convex
@@ -36,13 +37,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 from pathlib import Path
 
 import numpy as np
 import trimesh
 
+from extreme_motion_retargeting._platform import link_or_copy
 from extreme_motion_retargeting.paths import ASSETS_DIR
 
 FINGERS = {"thumb": 1, "index": 2, "middle": 3, "ring": 4, "pinky": 5}
@@ -79,7 +80,7 @@ def derive(side: str, src_root: Path, dst_root: Path) -> dict:
     src = src_root / f"Dex5-URDF-{s}"
     dst = dst_root / f"Dex5-URDF-{s}"
     dst.mkdir(parents=True, exist_ok=True)
-    text = (src / f"Dex5-URDF-{s}.urdf").read_text()
+    text = (src / f"Dex5-URDF-{s}.urdf").read_text(encoding="utf-8")
     tips, extra = {}, []
     for finger, k in FINGERS.items():
         link = f"Link_{k}4{s}"
@@ -133,11 +134,8 @@ def derive(side: str, src_root: Path, dst_root: Path) -> dict:
     if len(hulls) != n_vendor:
         raise ValueError(f"{src.name}: replaced {len(hulls)} of {n_vendor} collision meshes")
     urdf = dst / f"dex5_{side}_emr.urdf"
-    urdf.write_text(out)
-    link = dst / "meshes"
-    if link.is_symlink() or link.exists():
-        link.unlink()
-    link.symlink_to(os.path.relpath(src / "meshes", dst), target_is_directory=True)
+    urdf.write_text(out, encoding="utf-8")
+    link_or_copy(src / "meshes", dst / "meshes", force=True)
     return {"urdf": urdf.relative_to(ASSETS_DIR).as_posix(), "tips": tips, "collision_hulls": hulls, "fingertip_caps": caps}
 
 
@@ -151,7 +149,7 @@ def main() -> None:
     (dst / "SOURCE.txt").write_text(
         f"Derived by scripts/setup/derive_dex5.py from {args.src} (unitree_ros dex5_1): the vendor URDFs plus fixed "
         "fingertip links <finger>_tip_{R,L}, convex-hull collision meshes (collision/) and fingertip caps <finger>_cap_R; "
-        "meshes/ links to the vendor meshes.\n" + json.dumps(info, indent=1) + "\n")
+        "meshes/ links to the vendor meshes.\n" + json.dumps(info, indent=1) + "\n", encoding="utf-8")
     for side, d in info.items():
         print(side, d["urdf"], {f: t["xyz_m"] for f, t in d["tips"].items()})
 

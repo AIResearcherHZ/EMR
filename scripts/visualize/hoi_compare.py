@@ -33,7 +33,7 @@ Examples::
     uv run python scripts/visualize/hoi_compare.py --clips grab:s1/cup_drink_1@132-1018 \\
         --run decoupled=hoi/small/decoupled --run hand_first=hoi/small/hand_first --out hoi/videos/compare
 
-    # a clip list, one fresh process per clip on cores 0-3, each in a 10 GB scope; sheets only
+    # a clip list, one fresh process per clip on cores 0-3, each in a 10 GB scope (Linux); sheets only
     uv run python scripts/visualize/hoi_compare.py --clips hoi_small17 --run decoupled=hoi/small/decoupled \\
         --run hand_first=hoi/small/hand_first --out hoi/videos/compare_small17 --cores 0-3 --memory-max 10G --sheet-only
 """
@@ -42,13 +42,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
+
+from extreme_motion_retargeting._platform import pin_process_to_cores, pinned_command
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hoi import HAND_COLOR, HUMAN_COLOR, OBJECT_COLOR, TABLE_COLOR, camera_for  # noqa: E402  (scripts/visualize/hoi.py)
@@ -121,7 +122,7 @@ class ClipComparison:
         for label, res_path, ev_path in runs:
             if not res_path.is_file():
                 raise FileNotFoundError(f"{label}: no result {res_path.name}")
-            ev = json.loads(ev_path.read_text()) if ev_path is not None else None
+            ev = json.loads(ev_path.read_text(encoding="utf-8")) if ev_path is not None else None
             self.runs.append((label, HOIResult.load(res_path), ev))
         r0 = self.runs[0][1]
         cid = clip_id or r0.meta.get("input", {}).get("clip_id") or r0.clip
@@ -377,12 +378,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sheet-frames", type=int, default=6, help="evenly spaced frames on the contact sheet")
     ap.add_argument("--sheet-scale", type=float, default=0.6, help="contact-sheet panel size / video panel size")
     ap.add_argument("--still", type=int, nargs="*", default=[], help="also save these frames as <clip>_f<frame>.png")
-    ap.add_argument("--cores", default=None, help="one fresh process per clip, pinned, at most one per core (e.g. 0-3)")
-    ap.add_argument("--memory-max", default=None, help="run each clip's process in a systemd-run --user scope "
-                                                       "with this MemoryMax (10G)")
+    ap.add_argument("--cores", default=None, help="one fresh process per clip, at most one per core (e.g. 0-3); "
+                                                  "pinned to its core on Linux")
+    ap.add_argument("--memory-max", default=None, help="Linux only: run each clip's process in a systemd-run --user "
+                                                       "scope with this MemoryMax (10G)")
     ap.add_argument("--overwrite", action="store_true", help="re-render clips whose outputs exist")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    if args.memory_max and sys.platform != "linux":
+        ap.error("--memory-max needs systemd-run, which only Linux has")
 
     import torch
 
@@ -402,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     cores = parse_cores(args.cores)
     if args.worker or len(cores) <= 1 and not args.memory_max:
         if len(cores) == 1:
-            os.sched_setaffinity(0, cores)
+            pin_process_to_cores(cores)
         failed = 0
         for e in todo:
             try:
@@ -429,11 +433,7 @@ def main(argv: list[str] | None = None) -> int:
         while queue and free:
             e, c = queue.pop(0), free.pop(0)
             cmd = [sys.executable, str(Path(__file__).resolve()), *keep, "--worker", "--clips", e.id, "--overwrite"]
-            if c is not None:
-                cmd = ["taskset", "-c", str(c), *cmd]
-            if args.memory_max:
-                cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={args.memory_max}", *cmd]
-            running.append((subprocess.Popen(cmd), c, e))
+            running.append((subprocess.Popen(pinned_command(cmd, core=c, memory_max=args.memory_max)), c, e))
         time.sleep(0.5)
         for item in list(running):
             proc, c, e = item
