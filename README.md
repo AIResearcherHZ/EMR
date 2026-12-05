@@ -32,6 +32,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
+- **2026-12-05**: v0.1.6: real-time online streaming teleoperation (`full` / `five_point` / pure `four_point` humanoids, object-mesh-free single & bimanual dexterous hands) and opt-in adaptive SE(3) Kalman / One-Euro noisy-tracker filters — see [CHANGELOG.md](CHANGELOG.md) and [docs/TELEOP.md](docs/TELEOP.md).
 - **2026-12-05**: v0.1.5: full-stack support for **RoboParty RP1** (locomotion 28 DoF), **RP Hand** (DH116S, 6 actuated + 5 vendor quadratic coupled joints), and **RP1 + RP Hand** whole-body HOI.
 - **2026-12-05**: v0.1.4: dexterous manipulation for Wuji Hand 2.2 (20 DoF) and simulator-aligned convex-parts collision projection.
 - **2026-12-05**: v0.1.3: cross-platform support for Linux, macOS (Apple Silicon) and Windows (x86_64), with `scripts/setup/check_env.py` and 3-OS CI.
