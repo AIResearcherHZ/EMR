@@ -31,6 +31,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
+- **2026-12-05**: v0.1.3: cross-platform support for Linux, macOS (Apple Silicon) and Windows (x86_64), with `scripts/setup/check_env.py` and 3-OS CI.
 - **2026-12-04**: v0.1.2: locomotion for AgiBot Expedition A3 (31 DoF) and opt-in monocular input corrector for [CalTennis](https://huggingface.co/datasets/nosuke113/caltennis-human-stroke-joints).
 - **2026-12-04**: v0.1.1: locomotion for X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2 Ultra and Booster K1.
 - **2026-12-03**: Video on [YouTube](https://youtu.be/x8dq0EiZ_So).
