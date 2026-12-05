@@ -21,8 +21,9 @@ import torch
 from extreme_motion_retargeting.geometry.rotations import axis_angle_nearest
 from extreme_motion_retargeting.human.regions import FINGER_REGIONS, region_index
 from extreme_motion_retargeting.paths import REPO_ROOT
+from extreme_motion_retargeting.robots.config import FUSED_SEGMENTS
 from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-from extreme_motion_retargeting.tasks.dexterous.costs import pad_fractions, region_fractions
+from extreme_motion_retargeting.tasks.dexterous.costs import fused_region_fractions, pad_fractions, region_fractions
 from extreme_motion_retargeting.tasks.dexterous.init import GeometricInitializer
 from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbAffineMap
 
@@ -105,6 +106,8 @@ class DexterousSetup:
         act = np.asarray(anchors.active, bool)
         pc, pd, pf, pa = self.robot.merge_region_anchors(names, c, np.asarray(anchors.d, np.float64), F_reg, act)
         u_reg = region_fractions(c, hand.keypoints, names)  # Eq. 2 u_f
+        if any(spec.segments == FUSED_SEGMENTS for spec in self.robot.config.fingers.values()):
+            u_reg = fused_region_fractions(self.robot, u_reg, hand.keypoints, names)  # along the fused links
         u = pad_fractions(self.robot, names, u_reg, F_reg, act)
         return {"c": pc, "d": pd, "force": pf, "active": pa, "u": u}
 

@@ -3,13 +3,17 @@
 The URDF is parsed once (with ``yourdfpy``, meshes are not loaded) into fixed joint
 tensors; :meth:`KinematicTree.forward` then evaluates all link poses for a batch of joint
 configurations with one vectorized local-transform computation and one matrix product per
-joint. Supports revolute, continuous, prismatic and fixed joints, and mimic joints.
+joint. Supports revolute, continuous, prismatic and fixed joints, URDF mimic joints, and passive
+joints coupled to an actuated one by a polynomial (``coupling``, e.g. a vendor MJCF's
+``equality/joint``), which replaces the joint's URDF mimic.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -62,6 +66,8 @@ class JointSpec:
     lower: float
     upper: float
     mimic: tuple[str, float, float] | None = None  # (source joint, multiplier, offset)
+    # (source joint, polycoef): value = sum_k polycoef[k] * source**k; set instead of ``mimic``
+    coupling: tuple[str, tuple[float, ...]] | None = None
 
 
 def resolve_mesh_uri(uri: str, urdf_dir: Path) -> Path:
@@ -108,9 +114,11 @@ class KinematicTree(torch.nn.Module):
     """Forward kinematics of a URDF tree.
 
     Attributes:
-        joint_names: actuated (non-fixed, non-mimic) joints in URDF order; the columns of
-            ``theta`` in :meth:`forward`.
-        lower, upper: ``[N]`` joint limits (``-inf / inf`` for continuous joints).
+        joint_names: actuated (non-fixed, non-mimic, uncoupled) joints in URDF order; the columns
+            of ``theta`` in :meth:`forward`.
+        lower, upper: ``[N]`` joint limits (``-inf / inf`` for continuous joints). A source of a
+            polynomial coupling is limited further so that its follower stays within its own
+            limits (MuJoCo limits both joints); ``declared_lower / declared_upper`` keep the URDF's.
         link_names: all links, root first, in a parent-before-child order; the link axis of
             the output of :meth:`forward`.
         link_index: link name -> position in ``link_names``.
@@ -155,7 +163,7 @@ class KinematicTree(torch.nn.Module):
         if self.base_link not in self.link_index:
             raise KeyError(f"base link {self.base_link!r} not in the URDF")
 
-        actuated = [j for j in joints if j.type in _ACTUATED_TYPES and j.mimic is None]
+        actuated = [j for j in joints if j.type in _ACTUATED_TYPES and j.mimic is None and j.coupling is None]
         self.joint_names = [j.name for j in actuated]
         self.joint_index = {name: i for i, name in enumerate(self.joint_names)}
         for j in joints:
@@ -167,11 +175,24 @@ class KinematicTree(torch.nn.Module):
             if j.type == "fixed":
                 src.append(0), mult.append(0.0), offs.append(0.0), kind.append(0)
                 continue
-            if j.mimic is None:
+            if j.coupling is not None:  # value set by the polynomial in joint_values
+                src.append(self.joint_index[j.coupling[0]]), mult.append(0.0), offs.append(0.0)
+            elif j.mimic is None:
                 src.append(self.joint_index[j.name]), mult.append(1.0), offs.append(0.0)
             else:
                 src.append(self.joint_index[j.mimic[0]]), mult.append(j.mimic[1]), offs.append(j.mimic[2])
             kind.append(2 if j.type == "prismatic" else 1)
+        coupled = [(k, j) for k, j in enumerate(self.joints) if j.coupling is not None]
+        self._poly_rows = [k for k, _ in coupled]  # positions in self.joints (empty: no polynomial)
+        coef = np.zeros((len(coupled), 5))
+        for i, (_, j) in enumerate(coupled):
+            coef[i, : len(j.coupling[1])] = j.coupling[1]
+        lower = np.asarray([j.lower for j in actuated], np.float64)
+        upper = np.asarray([j.upper for j in actuated], np.float64)
+        self.declared_lower, self.declared_upper = lower.copy(), upper.copy()
+        for i, (_, j) in enumerate(coupled):
+            s = self.joint_index[j.coupling[0]]
+            lower[s], upper[s] = _follower_limited(coef[i], lower[s], upper[s], j.lower, j.upper, j.name)
         self.register_buffer("_origin", torch.as_tensor(np.stack([j.origin for j in self.joints]), dtype=dtype))
         self.register_buffer("_axis", torch.as_tensor(np.stack([j.axis for j in self.joints]), dtype=dtype))
         self.register_buffer("_src", torch.as_tensor(src, dtype=torch.long))
@@ -179,14 +200,24 @@ class KinematicTree(torch.nn.Module):
         self.register_buffer("_offset", torch.as_tensor(offs, dtype=dtype))
         self.register_buffer("_kind", torch.as_tensor(kind, dtype=torch.long))
         self.register_buffer("_parent", torch.as_tensor([self.link_index[j.parent] for j in self.joints]))
-        self.register_buffer("lower", torch.as_tensor([j.lower for j in actuated], dtype=dtype))
-        self.register_buffer("upper", torch.as_tensor([j.upper for j in actuated], dtype=dtype))
+        self.register_buffer("lower", torch.as_tensor(lower, dtype=dtype))
+        self.register_buffer("upper", torch.as_tensor(upper, dtype=dtype))
+        self.register_buffer("_poly_row", torch.as_tensor(self._poly_rows, dtype=torch.long))
+        self.register_buffer("_poly_src", torch.as_tensor([self.joint_index[j.coupling[0]] for _, j in coupled],
+                                                          dtype=torch.long))
+        self.register_buffer("_poly_coef", torch.as_tensor(coef, dtype=dtype))
 
     @classmethod
     def from_urdf(
-        cls, path: str | Path, base_link: str | None = None, dtype: torch.dtype = torch.float32
+        cls, path: str | Path, base_link: str | None = None, dtype: torch.dtype = torch.float32,
+        coupling: Mapping[str, Any] | None = None,
     ) -> "KinematicTree":
-        """Parse ``path`` (meshes resolved next to the URDF, see :func:`resolve_mesh_uri`)."""
+        """Parse ``path`` (meshes resolved next to the URDF, see :func:`resolve_mesh_uri`).
+
+        ``coupling``: {joint: object with ``source`` and ``polycoef``} (``RobotConfig.joint_coupling``);
+        each named joint follows its source by the polynomial instead of its URDF ``<mimic>``.
+        """
+        coupling = dict(coupling or {})
         path = Path(path)
         urdf = yourdfpy.URDF.load(
             str(path), load_meshes=False, build_scene_graph=False, build_collision_scene_graph=False
@@ -207,7 +238,15 @@ class KinematicTree(torch.nn.Module):
                 mult = 1.0 if j.mimic.multiplier is None else float(j.mimic.multiplier)
                 offset = 0.0 if j.mimic.offset is None else float(j.mimic.offset)
                 mimic = (j.mimic.joint, mult, offset)
-            joints.append(JointSpec(j.name, j.type, j.parent, j.child, origin, axis, lower, upper, mimic))
+            poly = None
+            if j.name in coupling:
+                c = coupling.pop(j.name)
+                if j.type not in _ACTUATED_TYPES:
+                    raise ValueError(f"coupled joint {j.name!r} is {j.type}")
+                mimic, poly = None, (str(c.source), tuple(float(v) for v in c.polycoef))
+            joints.append(JointSpec(j.name, j.type, j.parent, j.child, origin, axis, lower, upper, mimic, poly))
+        if coupling:
+            raise KeyError(f"coupled joints not in the URDF: {sorted(coupling)}")
         child_links = {j.child for j in joints}
         roots = [l.name for l in robot.links if l.name not in child_links]
         if len(roots) != 1:
@@ -222,8 +261,15 @@ class KinematicTree(torch.nn.Module):
         return len(self.joint_names)
 
     def joint_values(self, theta: torch.Tensor) -> torch.Tensor:
-        """Per-joint (all joints in ``self.joints`` order) values ``[B, J]``, mimic resolved."""
-        return theta[:, self._src] * self._mult + self._offset
+        """Per-joint (all joints in ``self.joints`` order) values ``[B, J]``, mimic and coupling resolved."""
+        q = theta[:, self._src] * self._mult + self._offset
+        if self._poly_rows:
+            x = theta[:, self._poly_src]
+            val = self._poly_coef[:, -1].expand_as(x)
+            for k in range(self._poly_coef.shape[1] - 2, -1, -1):  # Horner
+                val = val * x + self._poly_coef[:, k]
+            q = q.index_copy(1, self._poly_row, val)
+        return q
 
     def local_transforms(self, theta: torch.Tensor) -> torch.Tensor:
         """Parent-to-child transforms ``[B, J, 4, 4]`` of every joint."""
@@ -263,6 +309,33 @@ class KinematicTree(torch.nn.Module):
         """Same as :meth:`forward` but as ``{link name: [B, 4, 4]}``."""
         out = self.forward(theta, base_T)
         return {name: out[:, i] for i, name in enumerate(self.link_names)}
+
+
+def _follower_limited(coef: np.ndarray, lo: float, hi: float, f_lo: float, f_hi: float,
+                      name: str) -> tuple[float, float]:
+    """The part of a source's range ``[lo, hi]`` where its polynomial follower stays within
+    ``[f_lo, f_hi]``; needs the polynomial increasing on ``[lo, hi]``."""
+    if not (np.isfinite(f_lo) or np.isfinite(f_hi)):
+        return lo, hi
+    if not (np.isfinite(lo) and np.isfinite(hi)):
+        raise NotImplementedError(f"{name}: a limited follower needs a limited source")
+    p = lambda x: np.polynomial.polynomial.polyval(x, coef)  # noqa: E731
+    grid = np.linspace(lo, hi, 1001)
+    if not np.all(np.diff(p(grid)) > 0.0):
+        raise NotImplementedError(f"{name}: the coupling polynomial must increase over its source's range")
+
+    def solve(target: float) -> float:
+        a, b = lo, hi
+        for _ in range(200):
+            m = 0.5 * (a + b)
+            a, b = (m, b) if p(m) < target else (a, m)
+        return 0.5 * (a + b)
+
+    if p(hi) < f_lo or p(lo) > f_hi:
+        raise ValueError(f"{name}: the follower never reaches its range")
+    new_lo = solve(f_lo) if p(lo) < f_lo else lo
+    new_hi = solve(f_hi) if p(hi) > f_hi else hi
+    return float(new_lo), float(new_hi)
 
 
 __all__ = ["GeometrySpec", "JointSpec", "KinematicTree", "resolve_mesh_uri"]

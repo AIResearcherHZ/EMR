@@ -289,11 +289,15 @@ def _finger_metrics(ctx: RobotContext) -> None:
 
     def part(n: str) -> int:
         # the dexterous benchmark's rule (robot_sample_parts of its optional external kinematic scorer,
-        # not shipped in this repository): Unitree Dex5 Link_<finger digit><segment>R, digit 1 = thumb;
+        # not shipped in this repository): Unitree Dex5 Link_<finger digit><segment>R, digit 1 = thumb (RP Hand
+        # finger<digit><segment>_link likewise);
         # else by name (SHARPA; Dex5's <finger>_cap_R); the pinky metacarpal is palm, as MANO's
         dex5 = re.fullmatch(r"Link_([1-5])\d[RL]", n)
         if dex5:
             return int(dex5.group(1))
+        rp = re.fullmatch(r"finger([1-5])\d_link", n)  # RP Hand: finger<digit><segment>_link, digit 1 = thumb
+        if rp:
+            return int(rp.group(1))
         for k, f in enumerate(parts[1:], 1):
             if (f"_{f}_" in n or n.startswith(f"{f}_")) and not n.endswith("pinky_MC"):
                 return k
@@ -729,7 +733,8 @@ def _eval_mj_frames(q: np.ndarray, Pr: np.ndarray, s_obj: float, sdfs: list[Obje
     foot_bodies = [m.body(b).id for b in mj.foot_links]
     foot_mask = [np.isin(m.geom_bodyid[gid], [b]) & (kind == 0) for b in foot_bodies]
     hand_of_body = {b: s for s in SIDES for b in ctx.hand_bodies[s]}
-    torso, pelvis = m.body("torso_link").id, m.body(mj.config.root_link).id
+    # the torso link (G1 / H2: torso_link; the robot config's evaluation.torso_link, RP1: waist_yaw_link)
+    torso, pelvis = m.body(mj.config.evaluation.get("torso_link", "torso_link")).id, m.body(mj.config.root_link).id
     for t in range(T):
         mj.set_qpos(q[t, :3], q[t, 3:7], q[t, 7:])
         X = np.einsum("nij,nj->ni", d.geom_xmat[gid].reshape(-1, 3, 3), loc) + d.geom_xpos[gid]
@@ -1191,7 +1196,10 @@ def _eval_body_and_smoothness(out: dict[str, Any], result: Any, clip: Any, ctx: 
         out["foot_slide_speed"] = 100.0 * float(rs[hst].mean()) if hst.any() else None
         out["foot_float"] = 100.0 * float(np.maximum(foot_low[1:][hst], 0).mean()) if hst.any() else None
         out["human_stance_frac"] = float(hst.mean())
-    hand_j = {s: [ctx.hand_cfg.hand_name(h, s) for h in ctx.hand_robot.joint_names] for s in SIDES}
+    from extreme_motion_retargeting.robots.hoi_robot import hand_joints
+
+    # every moving hand joint (coupled followers too): the rest are the body's
+    hand_j = {s: list(hand_joints(ctx.hand_cfg, s)) for s in SIDES}
     body_j = [n for n in names if n not in set(hand_j["right"]) | set(hand_j["left"])]
     bi = [names.index(n) for n in body_j]
     qq = dof[:, bi]
@@ -1436,11 +1444,15 @@ def glue_object_to_hand(result: Any, clip: Any, ctx: RobotContext, side: str, q_
 
     from extreme_motion_retargeting.tasks.hoi.scene import mirror_pose, palm_from_floating
 
+    from extreme_motion_retargeting.robots.hoi_robot import follower_value, hand_followers
+
     hoi, hand = ctx.hand_cfg, ctx.hand_robot
     q = result.q.copy()
     names = list(result.joint_names)
     for k, n in enumerate(hand.joint_names):
         q[:, 7 + names.index(hoi.hand_name(n, side))] = np.asarray(q_float)[:, 6 + k]
+    for n, k, coef in hand_followers(hand):  # coupled joints (RP Hand): their law of their source
+        q[:, 7 + names.index(hoi.hand_name(n, side))] = follower_value(coef, np.asarray(q_float)[:, 6 + k])
     mj, d = ctx.mj, ctx.mj.data
     dof = q[:, 7:][:, [names.index(n) for n in mj.joint_names]]
     T = len(q)
@@ -1471,9 +1483,12 @@ def floating_hand_overlap(ctx: RobotContext, palm_world: dict[str, np.ndarray], 
     body pairs as ``mj_collision``; the depth is ``mj_geomDistance``'s (the same narrow phase)."""
     import mujoco
 
+    from extreme_motion_retargeting.robots.hoi_robot import follower_value, hand_followers
+
     mj, hoi, hand = ctx.mj, ctx.hand_cfg, ctx.hand_robot
     m, d = mj.model, mj.data
     names = list(mj.joint_names)
+    followers = hand_followers(hand)  # coupled joints (RP Hand): set by their law of their source
     geoms = {s: [g for g in mj.eval_geoms if g not in mj.floor_geoms and int(m.geom_bodyid[g]) in ctx.hand_bodies[s]]
              for s in SIDES}
     pairs = []
@@ -1486,12 +1501,15 @@ def floating_hand_overlap(ctx: RobotContext, palm_world: dict[str, np.ndarray], 
             pairs.append((g1, g2))
     T = len(palm_world["right"])
     jidx = {s: [names.index(hoi.hand_name(n, s)) for n in hand.joint_names] for s in SIDES}
+    fidx = {s: [names.index(hoi.hand_name(n, s)) for n, _, _ in followers] for s in SIDES}
     out = np.zeros(T)
     rb = m.geom_rbound
     for t in range(T):
         dof = np.zeros(len(names))
         for s in SIDES:
             dof[jidx[s]] = fingers[s][t]
+            for i, (_, k, coef) in zip(fidx[s], followers, strict=True):
+                dof[i] = follower_value(coef, fingers[s][t][k])
         mj.set_qpos(np.zeros(3), np.array([1.0, 0.0, 0.0, 0.0]), dof)
         for s in SIDES:
             b = ctx.palm_body[s]

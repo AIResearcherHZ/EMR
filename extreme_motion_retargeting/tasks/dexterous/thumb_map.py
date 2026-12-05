@@ -273,7 +273,8 @@ class ThumbChain:
     the thumb proximal / middle / distal links (their ``long_axis_local``, the e_l of Eq. 10)
     and the thumb pad belly axis ``b(theta)`` (``belly_local``), plus their analytic
     Jacobians with respect to the 5 thumb joints. Only rotations matter for directions,
-    so translations are ignored. Joints on the path that are not thumb joints are held at 0.
+    so translations are ignored. Joints on the path that are not thumb joints are held at 0; a
+    mimic or coupled follower turns with its thumb source (RP Hand: the IP follows the MCP).
     """
 
     def __init__(self, robot: "RobotHand") -> None:
@@ -290,20 +291,24 @@ class ThumbChain:
             path.append(j)
             link = j.parent
         path.reverse()
-        self._steps: list[tuple[np.ndarray, np.ndarray | None, int | None]] = []
+        # (origin rotation, axis, thumb variable, polynomial): the joint turns by
+        # sum_k coef[k] theta[variable]**k (RobotHand.joint_coupling; (0, 1) for an actuated joint,
+        # a mimic or coupled follower moves with its source).
+        self._steps: list[tuple[np.ndarray, np.ndarray | None, int | None, np.ndarray]] = []
         self._link_step: dict[str, int] = {}
         for j in path:
-            if j.mimic is not None:
-                raise NotImplementedError(f"mimic joint {j.name!r} on the thumb chain")
             axis = None
             k = None
+            coef = np.asarray([0.0, 1.0])
             if j.type in ("revolute", "continuous"):
                 axis = np.asarray(j.axis, np.float64)
-                k = var.get(j.name)
+                col, c = robot.joint_coupling[j.name]
+                coef = np.asarray(c, np.float64)
+                k = var.get(robot.joint_names[col])
                 if k is None:
                     # ASSUMPTION: a non-thumb actuated joint on the thumb path is held at 0.
                     axis = None
-            self._steps.append((np.asarray(j.origin, np.float64)[:3, :3], axis, k))
+            self._steps.append((np.asarray(j.origin, np.float64)[:3, :3], axis, k, coef))
             self._link_step[j.child] = len(self._steps)
         missing = [l for l in self.links if l not in self._link_step and l != kin.root_link]
         if missing:
@@ -323,12 +328,13 @@ class ThumbChain:
         theta = np.asarray(theta, np.float64)
         R = np.eye(3)
         rot_at: dict[int, np.ndarray] = {0: R}
-        axes: list[tuple[int, int, np.ndarray]] = []  # (step, joint, world axis)
-        for s, (R0, axis, k) in enumerate(self._steps, start=1):
+        axes: list[tuple[int, int, np.ndarray, float]] = []  # (step, joint, world axis, d angle / d theta)
+        poly = np.polynomial.polynomial
+        for s, (R0, axis, k, coef) in enumerate(self._steps, start=1):
             R = R @ R0
             if axis is not None:
-                axes.append((s, k, R @ axis))
-                R = R @ _rotation(axis, theta[k])
+                axes.append((s, k, R @ axis, float(poly.polyval(theta[k], poly.polyder(coef)))))
+                R = R @ _rotation(axis, float(poly.polyval(theta[k], coef)))
             rot_at[s] = R
         d = np.stack([rot_at[self._link_step[l]] @ v for l, v in zip(self._owner, self._local)])
         if not jacobian:
@@ -336,9 +342,9 @@ class ThumbChain:
         J = np.zeros((4, 3, len(self.joint_names)))
         for i, l in enumerate(self._owner):
             stop = self._link_step[l]
-            for s, k, w in axes:
+            for s, k, w, slope in axes:
                 if s <= stop:
-                    J[i, :, k] = np.cross(w, d[i])
+                    J[i, :, k] += slope * np.cross(w, d[i])  # a follower adds to its source's column
         return d, J
 
 

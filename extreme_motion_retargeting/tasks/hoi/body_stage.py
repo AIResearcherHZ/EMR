@@ -363,7 +363,8 @@ class BodyStage:
                 for f in lcfg.frames))
         if cfg.get("pelvis_pos_weight") is not None:
             lcfg = dataclasses.replace(lcfg, frames=tuple(
-                dataclasses.replace(f, pos_weight=float(cfg["pelvis_pos_weight"])) if f.robot == "pelvis" else f
+                # the frame of the human pelvis (G1 / H2: the robot link pelvis; RP1: base_link)
+                dataclasses.replace(f, pos_weight=float(cfg["pelvis_pos_weight"])) if f.human == "pelvis" else f
                 for f in lcfg.frames))
         if cfg.get("torso_rot_weight") is not None:
             lcfg = dataclasses.replace(lcfg, frames=tuple(

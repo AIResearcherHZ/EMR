@@ -207,6 +207,10 @@ HOI_BODY_SELF_COLLISION: dict[str, dict[str, Any]] = {
                    "zero_pose_clearance": True, "penalty": 1e8, "pairs_per_link": 4, "multi_links": 4},
     "unitree_h2": {"max_rows": 64, "gain": 30.0, "margin": 0.006, "selection": "links", "pairs_per_link": 4,
                    "multi_links": 4},
+    # RP1: H2's settings (its locomotion config's capsule margin is 6 mm too); pairs nearer than the margin at the
+    # zero pose (elbows bent 90 deg, hands by the hips) keep their zero-pose clearance
+    "roboparty_rp1": {"max_rows": 64, "gain": 30.0, "margin": 0.006, "selection": "links", "pairs_per_link": 4,
+                      "multi_links": 4, "zero_pose_clearance": True},
 }
 
 

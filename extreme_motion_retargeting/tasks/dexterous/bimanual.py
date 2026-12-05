@@ -22,9 +22,13 @@ from scipy.spatial.transform import Rotation
 from extreme_motion_retargeting.datasets.grab import MIRROR_X
 
 # The left hand's URDF is the right one reflected by this matrix in every link frame.
+# RP Hand: across the base y axis like SHARPA, same joint angles; the vendor's left DH116S differs
+# from the reflected right by its own CAD (link origins up to 1.5 mm, fingertip frames up to 2.8 mm
+# in the tests).
 ROBOT_LOCAL_MIRROR: dict[str, np.ndarray] = {"sharpa_wave": np.diag([1.0, -1.0, 1.0]),
                                              "unitree_dex5": np.diag([1.0, 1.0, -1.0]),
-                                             "wuji_hand2": np.diag([1.0, -1.0, 1.0])}
+                                             "wuji_hand2": np.diag([1.0, -1.0, 1.0]),
+                                             "rp_hand": np.diag([1.0, -1.0, 1.0])}
 # Joints whose angle changes sign on the left hand (right URDF joint names; others keep theirs).
 # Dex5-1: the left URDF is the right one reflected across the base z axis, with the thumb's CMC
 # roll and every abduction roll reversed (checked against the vendor's left URDF in the tests).

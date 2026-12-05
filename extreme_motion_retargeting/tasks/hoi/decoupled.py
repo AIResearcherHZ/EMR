@@ -4,8 +4,9 @@ The paper's ablation with body and hands solved independently (a lower bound of 
 it is deliberately left untuned.
 
 1. Body: EMR's locomotion solve (:class:`~extreme_motion_retargeting.tasks.locomotion.LocomotionRetargeter`,
-   ``smplx -> unitree_g1`` with its default config: uniform scale ``s``, floor CBF, no self-collision
-   CBF) on the clip's SMPL-X body; the G1's 29 joints and floating base.
+   ``smplx -> <the robot's body>`` (``unitree_g1``; ``roboparty_rp1``) with its default config: uniform
+   scale ``s``, floor CBF, no self-collision CBF) on the clip's SMPL-X body; the body's joints and
+   floating base.
 2. Fingers: the base's floating-hand solve on each hand
    (:class:`~extreme_motion_retargeting.tasks.hoi.floating.FloatingHandSolver`: the dexterous task's
    :class:`~extreme_motion_retargeting.tasks.dexterous.pipeline.DexterousPipeline`, the registered
@@ -17,7 +18,8 @@ it is deliberately left untuned.
    ``fast`` on the per-frame pseudo-object). The left hand is solved in
    its mirrored scene; its joint angles carry over to the mirrored left robot hand unchanged.
 3. Assembly: the finger angles are copied onto the body's wrists (the floating wrist pose of step 2
-   is dropped). The object and the table are moved by the body's scene map ``x -> s x - dz e_z``
+   is dropped); coupled finger joints (RP Hand's followers) get their law's angle. The object and the
+   table are moved by the body's scene map ``x -> s x - dz e_z``
    (:class:`~extreme_motion_retargeting.tasks.hoi.scene.SceneMap`); the object keeps its real size,
    the table is scaled by ``s``; every part moves with the map, so an articulated object keeps the
    human's articulation.
@@ -37,6 +39,7 @@ from typing import Any
 
 import numpy as np
 
+from extreme_motion_retargeting.robots.hoi_robot import follower_value, hand_followers
 from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
 from extreme_motion_retargeting.tasks.hoi.floating import parts_setting
 from extreme_motion_retargeting.tasks.hoi.types import SIDES, HOIInput, HOIResult
@@ -61,8 +64,12 @@ class DecoupledMethod:
     name = "decoupled"
 
     def __init__(self, robot: str = "unitree_g1_sharpa_wave", config: dict[str, Any] | None = None) -> None:
+        from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
+
         self.robot = robot
-        self.config = {**DEFAULTS, **(config or {})}
+        hoi = HOIRobotConfig.load(robot)
+        # the robot's own body and hand (unitree_g1_sharpa_wave: DEFAULTS' unitree_g1 and sharpa_wave)
+        self.config = {**DEFAULTS, "body_robot": hoi.body, "hand": hoi.hand, **(config or {})}
         self._loco = None
         self._floating = None  # FloatingHandSolver (the floating property)
 
@@ -90,7 +97,8 @@ class DecoupledMethod:
                                             object_parts_arctic=cfg["object_parts_arctic"],
                                             object_parts_humoto=cfg["object_parts_humoto"],
                                             max_planes=int(cfg["object_max_planes"]),
-                                            delta_max_mm_with_parts=float(cfg["delta_max_mm_with_parts"]))
+                                            delta_max_mm_with_parts=float(cfg["delta_max_mm_with_parts"]),
+                                            robot=self.robot)  # the overlap check on this robot's hands
 
     @property
     def floating(self) -> Any:
@@ -146,6 +154,8 @@ class DecoupledMethod:
         for side in SIDES:
             for k, n in enumerate(hand_names):  # the robot's hand joints are the hand's, renamed per side
                 q[:, 7 + names.index(self.hoi_cfg.hand_name(n, side))] = theta[side][:, k]
+            for n, k, coef in hand_followers(self.floating.hand):  # coupled joints (RP Hand): their law
+                q[:, 7 + names.index(self.hoi_cfg.hand_name(n, side))] = follower_value(coef, theta[side][:, k])
         scene = SceneMap.from_clip_params(body.meta["clip_params"])
         solve_s = timing["body_solve_s"] + timing["right_hand_solve_s"] + timing["left_hand_solve_s"]
         timing.update(solve_s=solve_s, frames=float(T), fps=T / solve_s if solve_s > 0 else float("inf"),

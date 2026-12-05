@@ -130,10 +130,23 @@ def _wuji_hand2_right() -> KeypointMap:
     return KeypointMap(tuple(links), ("r_index_finger_proximal", "r_middle_finger_proximal"), excluded)
 
 
+def _rp_hand_right() -> KeypointMap:
+    # The same rule on the RP Hand: the wrist on the palm body; the thumb's CMC / MCP / IP on the
+    # origins of finger11_link (the rotation housing) / finger12_link / finger13_link; each finger's
+    # MCP / PIP on finger{k}1_link / finger{k}2_link and its DIP on the DIP frame <finger>_dip_R of
+    # scripts/setup/derive_rp_hand.py (the PIP drives one rigid link to the fingertip); the tips on
+    # the fingertip frames. Every link is a real body surface, so none is left out of the rows.
+    links = ["base_link", "finger11_link", "finger12_link", "finger13_link", "thumb_tip_R"]
+    for k, f in zip((2, 3, 4, 5), ("index", "middle", "ring", "pinky"), strict=True):
+        links += [f"finger{k}1_link", f"finger{k}2_link", f"{f}_dip_R", f"{f}_tip_R"]
+    return KeypointMap(tuple(links), ("finger21_link", "finger31_link"))
+
+
 KEYPOINT_MAPS: dict[str, KeypointMap] = {
     "sharpa_wave": _sharpa_wave_right(),
     "unitree_dex5": _unitree_dex5_right(),
     "wuji_hand2": _wuji_hand2_right(),
+    "rp_hand": _rp_hand_right(),
 }
 
 
@@ -510,9 +523,13 @@ class InteractionMeshRetargeter:
         cl_center, cl_radius = jnp.asarray(self.cl_center), jnp.asarray(self.cl_radius)
         cap_link = jnp.asarray(m.cap_link)
         cap_p0, cap_p1, cap_r = jnp.asarray(m.cap_p0), jnp.asarray(m.cap_p1), jnp.asarray(m.cap_r)
-        ci, cj = jnp.asarray(m.self_pairs[:, 0]), jnp.asarray(m.self_pairs[:, 1])
+        # The rows need no grouping: each capsule pair once (the model repeats a pair to give every
+        # finger pair the same number, see RobotHand.self_pairs; a no-op when the counts match).
+        _, first = np.unique(m.self_pairs, axis=0, return_index=True)
+        pairs = m.self_pairs[np.sort(first)]
+        ci, cj = jnp.asarray(pairs[:, 0]), jnp.asarray(pairs[:, 1])
         M = int(st.rows_per_part)
-        n_pen, n_self = Lc * K * M, len(m.self_pairs)
+        n_pen, n_self = Lc * K * M, len(pairs)
         n_pen_qp = min(n_pen, int(st.max_pen_rows)) if st.max_pen_rows > 0 else n_pen
         n_self_qp = min(n_self, int(st.max_self_rows)) if st.max_self_rows > 0 else n_self
         edge_w = 1.0 / math.sqrt(len(CHAIN_EDGES))

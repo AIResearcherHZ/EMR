@@ -1,0 +1,150 @@
+{
+ "A": [
+  [
+   -0.43422842328154737,
+   0.2382345904784066,
+   -0.462715450804489,
+   -0.4370165043370745,
+   -0.12184122830874193,
+   -0.7685595766989732,
+   -1.0889509661198271,
+   -0.06545584112966561,
+   -0.7093185224363114,
+   -0.7744147774013898,
+   -1.1267420639903203,
+   2.149384085850438
+  ],
+  [
+   0.13508140885168032,
+   -0.10155542565745751,
+   0.18763719512095195,
+   0.02107935200908359,
+   -0.026317676817568816,
+   0.27918570723922265,
+   0.09798235968104221,
+   -0.04947130947988915,
+   0.49948654690875166,
+   0.3585508374302896,
+   0.5130898681987963,
+   -1.025209063854887
+  ]
+ ],
+ "b": [
+  0.28555227754812007,
+  0.3700793470356005
+ ],
+ "joint_names": [
+  "finger11",
+  "finger12"
+ ],
+ "meta": {
+  "crop": "contact",
+  "excluded_clips": [
+   "s1/banana_eat_1.npz",
+   "s1/cup_pour_1.npz",
+   "s1/mug_lift.npz"
+  ],
+  "excluded_manifests": [
+   "extreme_motion_retargeting/configs/datasets/grab_manifest.json"
+  ],
+  "fit_seconds": 20.239623290020972,
+  "fps": 30.0,
+  "frames_per_clip": 36,
+  "hand_template": "subject",
+  "heldout_clips": [
+   "s1/spheremedium_inspect_1.npz",
+   "s1/toruslarge_inspect_1.npz",
+   "s1/cubesmall_inspect_1.npz",
+   "s1/wineglass_offhand_1.npz"
+  ],
+  "heldout_error_deg": {
+   "frame_max_mean": 4.615493337354127,
+   "frame_max_p95": 10.392682764580766,
+   "max": 13.562643603215237,
+   "mean": 3.136036056636569,
+   "median": 2.1676427334392,
+   "p95": 9.44878093606111
+  },
+  "heldout_frames": 144,
+  "num_frames": 720,
+  "ridge": 1e-06,
+  "robot": "rp_hand",
+  "selection": "datasets.grab.select_clips on the remaining sequences",
+  "source": "grab",
+  "subjects": [
+   "s1"
+  ],
+  "theta_max": [
+   0.9513106155599023,
+   0.726939491492703
+  ],
+  "theta_min": [
+   8.143333664349137e-38,
+   0.01624768599867821
+  ],
+  "train_clips": [
+   "s1/spheremedium_inspect_1.npz",
+   "s1/camera_pass_1.npz",
+   "s1/doorknob_use_2.npz",
+   "s1/cup_drink_1.npz",
+   "s1/bowl_drink_2.npz",
+   "s1/mug_offhand_1.npz",
+   "s1/toruslarge_inspect_1.npz",
+   "s1/waterbottle_lift.npz",
+   "s1/flashlight_on_2.npz",
+   "s1/binoculars_offhand_1.npz",
+   "s1/cylindermedium_lift.npz",
+   "s1/mouse_offhand_1.npz",
+   "s1/headphones_pass_1.npz",
+   "s1/cubesmall_inspect_1.npz",
+   "s1/hammer_use_1.npz",
+   "s1/alarmclock_pass_1.npz",
+   "s1/cubelarge_pass_1.npz",
+   "s1/cylindersmall_pass_1.npz",
+   "s1/stamp_pass_1.npz",
+   "s1/wineglass_offhand_1.npz"
+  ],
+  "train_error_deg": {
+   "frame_max_mean": 2.4660824448788796,
+   "frame_max_p95": 6.60326181687904,
+   "max": 13.27859576083862,
+   "mean": 1.7084903133143832,
+   "median": 1.1774588233251173,
+   "p95": 5.2604240283001085
+  },
+  "weights": [
+   0.5,
+   0.7,
+   1.0,
+   1.0
+  ],
+  "x_max": [
+   0.9193811141243079,
+   0.29064838779373553,
+   0.9387029534296836,
+   0.8915393993461981,
+   0.5052028240196001,
+   0.998858319534017,
+   0.7475686522102645,
+   0.31955469107173884,
+   0.9993147359355594,
+   -0.05921225889155496,
+   -0.020743907027942016,
+   0.8033410624927217
+  ],
+  "x_min": [
+   -0.16479557209400728,
+   -0.8772517616836323,
+   0.27737917534183637,
+   -0.1096941733140282,
+   -0.7940466815945845,
+   0.2558354143087988,
+   -0.41829265399031523,
+   -0.9074827694297808,
+   0.311343901903257,
+   -0.996187259642785,
+   -0.8120029499062914,
+   -0.0798334647458343
+  ]
+ }
+}

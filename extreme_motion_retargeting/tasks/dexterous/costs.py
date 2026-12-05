@@ -98,6 +98,31 @@ def region_fractions(c: np.ndarray, keypoints: np.ndarray, region_names: Sequenc
     return np.clip(np.sum((np.asarray(c, np.float64) - j0) * seg, axis=-1) / den, 0.0, 1.0)
 
 
+def fused_region_fractions(robot: Any, u: np.ndarray, keypoints: np.ndarray, region_names: Sequence[str]) -> np.ndarray:
+    """``u[..., R]`` with the middle / distal regions of fused fingers re-expressed along their
+    robot link (``FUSED_SEGMENTS``: one link from the PIP to the fingertip, ``psi_f`` runs over it):
+    the position along the human chain PIP -> DIP -> TIP as a fraction of its length,
+    ``u L_mid / (L_mid + L_dist)`` (middle) and ``(L_mid + u L_dist) / (L_mid + L_dist)`` (distal),
+    with the bone lengths of the frame. Other regions keep ``u``."""
+    from extreme_motion_retargeting.human.regions import FINGER_KEYPOINTS
+    from extreme_motion_retargeting.robots.config import FUSED_SEGMENTS
+
+    out = np.array(u, np.float64, copy=True)
+    kp = np.asarray(keypoints, np.float64)
+    for f, spec in robot.config.fingers.items():
+        if spec.segments != FUSED_SEGMENTS:
+            continue
+        _, pip, dip, tip = FINGER_KEYPOINTS[f]
+        l_mid = np.linalg.norm(kp[..., dip, :] - kp[..., pip, :], axis=-1)
+        l_dist = np.linalg.norm(kp[..., tip, :] - kp[..., dip, :], axis=-1)
+        total = np.maximum(l_mid + l_dist, 1e-12)
+        for seg, (a, b) in (("middle", (0.0, l_mid)), ("distal", (l_mid, l_dist))):
+            if f"{f}_{seg}" in region_names:
+                r = list(region_names).index(f"{f}_{seg}")
+                out[..., r] = (a + out[..., r] * b) / total
+    return out
+
+
 def pad_fractions(robot: Any, region_names: Sequence[str], u: np.ndarray, force: np.ndarray,
                   active: np.ndarray) -> np.ndarray:
     """Per-pad ``u_f[T, F]`` from per-region fractions ``u[T, R]``.
@@ -416,6 +441,7 @@ __all__ = [
     "FrameTargets",
     "evaluate_costs",
     "force_priority",
+    "fused_region_fractions",
     "pad_alphas",
     "pad_fractions",
     "pad_segment_kind",

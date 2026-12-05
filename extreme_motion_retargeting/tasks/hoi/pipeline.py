@@ -27,6 +27,7 @@ from typing import Any
 
 import numpy as np
 
+from extreme_motion_retargeting.robots.hoi_robot import follower_value, hand_followers
 from extreme_motion_retargeting.solvers.block_programs import RowProgram, map_count
 from extreme_motion_retargeting.tasks.hoi import head_still
 from extreme_motion_retargeting.tasks.hoi.body_stage import BodyStage
@@ -359,6 +360,14 @@ class HOIPipeline(HeadAvoidanceMixin):
         for k, side in enumerate(SIDES):
             for j, n in enumerate(hand_names):
                 fingers[:, order.index(names.index(self.hoi_cfg.hand_name(n, side)))] = floating[side][:, 6 + j]
+            # coupled joints (RP Hand): each source within the hand's coupled range (the floating solve can step
+            # past it by a few mrad, where the law leaves the follower's URDF range), the follower on its law of
+            # that source, so the joint-limit clip below moves neither
+            lo_h, hi_h = self._hand.q_lower.numpy(), self._hand.q_upper.numpy()
+            for n, j, coef in hand_followers(self._hand):
+                src = np.clip(floating[side][:, 6 + j], lo_h[j], hi_h[j])
+                fingers[:, order.index(names.index(self.hoi_cfg.hand_name(hand_names[j], side)))] = src
+                fingers[:, order.index(names.index(self.hoi_cfg.hand_name(n, side)))] = follower_value(coef, src)
             P = self.palm_world(floating[side], side)
             P = smooth_off_contact(P, clip.contact_frames[side], int(cfg["contact_ramp"]),
                                    float(cfg["near_pos_sigma_frames"]), float(cfg["near_rot_sigma_frames"]))

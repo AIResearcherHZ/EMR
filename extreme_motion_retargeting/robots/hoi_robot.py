@@ -21,18 +21,35 @@ body {G1, H2} x hand {SHARPA Wave, Dex5-1}: ``unitree_g1_sharpa_wave``, ``unitre
   H2 hand links, whose links also leave both models);
 * ``hand_collision.convex_slabs`` (optional): hand links whose non-convex collision mesh becomes one
   MuJoCo geom per slab (the Dex5 palm; MuJoCo collides every mesh as its convex hull);
+* ``mirror.rename_right`` (optional): regex rules that rename the right hand's links and joints too
+  (RP Hand on RP1: ``[["^", "rh_"]]``, the names of the vendor's ``rp1_hand.urdf``; its palm
+  ``base_link`` would clash with the body's root); without them the right hand keeps its URDF names;
+* ``left_hand`` (optional): the vendor's own left hand instead of the mirrored right one: ``urdf``
+  (the left URDF, the same joints as the right one with the same angles; links and joints renamed
+  by ``mirror.rename``, nothing reflected) and ``mount`` (``rotation`` / ``translation`` of its root
+  in the left wrist link, in place of the mirrored right mount). RoboParty RP1 + RP Hand: the
+  vendor's DH116S left hand and mount of ``rp1_hand.urdf`` (the left hand is not an exact mirror
+  image of the right one);
 * ``collision_spheres`` / ``default_spheres``: the sphere set of the whole robot
   (``scripts/setup/build_hoi_robot.py`` writes it: the body's fitted spheres plus spheres fitted to
   the hands' collision meshes, and the self-collision link pairs).
 
-The left hand is the right one reflected: every link frame ``T_left = W T_right M`` with ``W`` the
+Without ``left_hand``, the left hand is the right one reflected: every link frame ``T_left = W T_right M`` with ``W`` the
 body's mirror and ``M = hand_local``. In a URDF that is ``origin -> M origin M`` (rotation ``M R M``,
 translation ``M p``) and ``axis -> -M axis`` with the same joint angles and limits, so a joint
 angle vector of the right hand means the mirrored pose on the left hand. (The dexterous task's
 :func:`~extreme_motion_retargeting.tasks.dexterous.bimanual.left_from_mirrored` maps to the vendor's
 left URDF instead; for SHARPA Wave that is the same; for Dex5 it negates some joints
 (``LEFT_NEGATED_JOINTS``): use the mirrored-scene angles as they are with this model, and negate
-those five joints of angles meant for the vendor's left URDF.) The left mount is ``W A_right M``.
+those five joints of angles meant for the vendor's left URDF.) The left mount is ``W A_right M``
+(``left_hand.mount`` when given).
+
+Coupled hand joints (URDF ``<mimic>`` followers, or the hand config's ``joint_coupling``, RP Hand's
+quadratic laws): both models carry every moving joint; ``q`` holds the followers' angles too, set by
+their law from their source (:func:`hand_followers`, :func:`follower_value`); the MuJoCo model
+carries the laws as ``<equality><joint polycoef>`` (the config's polynomial replaces the URDF's
+linear mimic). frax treats a follower as a joint of its own: the HOI solvers hold the finger joints
+fixed.
 
 Two models of the same robot, equal in their kinematics (``tests/test_hoi_robot.py``):
 
@@ -103,6 +120,9 @@ class HOIRobotConfig:
     remove_body_meshes: tuple[str, ...]
     raw: dict[str, Any]
     path: str | None = None
+    rename_right: tuple[tuple[str, str], ...] = ()  # rules renaming the right hand too (none: its URDF names)
+    left_urdf: str | None = None  # the vendor's left hand URDF (assets-relative); None: the right one mirrored
+    left_mount: HandMount | None = None  # its root in the left wrist link; None: the mirrored right mount
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], path: str | None = None) -> HOIRobotConfig:
@@ -122,12 +142,24 @@ class HOIRobotConfig:
         rot = np.asarray(m["rotation"], dtype=np.float64)
         if not np.allclose(rot @ rot.T, np.eye(3), atol=1e-9) or np.linalg.det(rot) < 0:
             raise ValueError(f"{data['name']}: hand_mount.rotation is not a rotation")
+        left = data.get("left_hand")
+        left_mount = None
+        if left is not None:
+            from extreme_motion_retargeting.robots.humanoid import mirror_link
+
+            lrot = np.asarray(left["mount"]["rotation"], dtype=np.float64)
+            if not np.allclose(lrot @ lrot.T, np.eye(3), atol=1e-9) or np.linalg.det(lrot) < 0:
+                raise ValueError(f"{data['name']}: left_hand.mount.rotation is not a rotation")
+            left_mount = HandMount(mirror_link(m["parent_link"]), lrot,
+                                   np.asarray(left["mount"]["translation"], dtype=np.float64))
         return cls(
             name=data["name"], body=data["body"], hand=data["hand"],
             mount=HandMount(m["parent_link"], rot, np.asarray(m["translation"], dtype=np.float64)),
             body_mirror=body_mirror, hand_mirror=hand_mirror,
             rename=tuple((str(a), str(b)) for a, b in mirror.get("rename", [["^right_", "left_"]])),
-            remove_body_meshes=tuple(data.get("remove_body_meshes", ())), raw=dict(data), path=path)
+            remove_body_meshes=tuple(data.get("remove_body_meshes", ())), raw=dict(data), path=path,
+            rename_right=tuple((str(a), str(b)) for a, b in mirror.get("rename_right", [])),
+            left_urdf=None if left is None else str(left["urdf"]), left_mount=left_mount)
 
     @classmethod
     def load(cls, name_or_path: str | os.PathLike[str]) -> HOIRobotConfig:
@@ -148,14 +180,28 @@ class HOIRobotConfig:
             raise ValueError(f"{self.name}: rename rules leave {name!r} unchanged")
         return out
 
+    def right_name(self, name: str) -> str:
+        """Right-hand name of a link / joint of the hand's URDF (``rename_right`` rules; none: unchanged)."""
+        out = name
+        for pat, rep in self.rename_right:
+            out = re.sub(pat, rep, out)
+        return out
+
     def hand_name(self, name: str, side: str) -> str:
-        return name if side == "right" else self.left_name(name)
+        """The robot's name of a right-hand URDF link / joint on ``side``."""
+        return self.right_name(name) if side == "right" else self.left_name(name)
+
+    def own_left(self) -> bool:
+        """The left hand is the vendor's left URDF (``left_hand``), not the right one mirrored."""
+        return self.left_urdf is not None
 
     def mount_transform(self, side: str) -> np.ndarray:
-        """``[4, 4]`` hand root in its wrist link (left: ``W A M``)."""
+        """``[4, 4]`` hand root in its wrist link (left: ``left_hand.mount``, else ``W A M``)."""
         A = self.mount.transform()
         if side == "right":
             return A
+        if self.left_mount is not None:
+            return self.left_mount.transform()
         W = np.eye(4)
         W[:3, :3] = self.body_mirror
         M = np.eye(4)
@@ -173,7 +219,11 @@ class HOIRobotConfig:
 
         return RobotConfig.load(self.hand)
 
-    def hand_urdf_path(self) -> Path:
+    def hand_urdf_path(self, side: str = "right") -> Path:
+        """The URDF a hand is built from: the hand config's (right) one; the left hand's own
+        (``left_hand.urdf``) for ``side="left"`` when given."""
+        if side == "left" and self.left_urdf is not None:
+            return paths.ASSETS_DIR / self.left_urdf
         return paths.ASSETS_DIR / self.hand_config().urdf
 
     def body_config(self) -> Any:
@@ -231,22 +281,27 @@ def _mirror_inertial(link: ET.Element, M: np.ndarray) -> None:
 
 
 def hand_urdf_elements(cfg: HOIRobotConfig, side: str) -> tuple[list[ET.Element], list[ET.Element]]:
-    """Links and joints of one hand (geometry stripped), left ones mirrored and renamed."""
-    root = ET.parse(cfg.hand_urdf_path()).getroot()
+    """Links and joints of one hand (geometry stripped), renamed per side; the left ones mirrored,
+    or taken from the vendor's left URDF (``left_hand``) as they are."""
+    root = ET.parse(cfg.hand_urdf_path(side)).getroot()
     links = [copy.deepcopy(lk) for lk in root.iter("link")]
     joints = [copy.deepcopy(j) for j in root.iter("joint")]
     M = cfg.hand_mirror
+    mirrored = side == "left" and not cfg.own_left()
+    rename = side == "left" or bool(cfg.rename_right)
     for lk in links:
         _strip_geometry(lk)
-        if side == "left":
-            lk.set("name", cfg.left_name(lk.get("name")))
+        if rename:
+            lk.set("name", cfg.hand_name(lk.get("name"), side))
+        if mirrored:
             _mirror_inertial(lk, M)
     for j in joints:
-        if side == "left":
-            j.set("name", cfg.left_name(j.get("name")))
+        if rename:
+            j.set("name", cfg.hand_name(j.get("name"), side))
             for tag in ("parent", "child"):
                 el = j.find(tag)
-                el.set("link", cfg.left_name(el.get("link")))
+                el.set("link", cfg.hand_name(el.get("link"), side))
+        if mirrored:
             _mirror_origin(j.find("origin"), M)
             ax = j.find("axis")
             if ax is not None:
@@ -303,6 +358,8 @@ def build_key(cfg: HOIRobotConfig) -> str:
     h.update(json.dumps({"v": BUILD_VERSION, "cfg": cfg.raw}, sort_keys=True, default=str).encode())
     h.update(cfg.body_config().urdf_path.read_bytes())
     h.update(cfg.hand_urdf_path().read_bytes())
+    if cfg.own_left():
+        h.update(cfg.hand_urdf_path("left").read_bytes())
     return h.hexdigest()[:12]
 
 
@@ -460,13 +517,79 @@ def _convex_slabs(spec: Any, slabs: dict[str, Any]) -> None:
                                   contype=g.contype, conaffinity=g.conaffinity, group=g.group, rgba=g.rgba)
 
 
-def _hand_spec(cfg: HOIRobotConfig, side: str) -> Any:
-    """MjSpec of one hand from its URDF (left: mirrored and renamed in memory)."""
+def _couple_spec(cfg: HOIRobotConfig, spec: Any) -> None:
+    """The hand config's coupling laws (``joint_coupling``, RP Hand's quadratic ones) on the joint
+    equalities MuJoCo makes of the URDF's ``<mimic>`` (linear: ``polycoef = [offset, multiplier]``);
+    a hand without couplings is left as it is."""
     import mujoco
+
+    coupling = cfg.hand_config().joint_coupling
+    if not coupling:
+        return
+    eqs = {e.name1: e for e in spec.equalities if e.type == mujoco.mjtEq.mjEQ_JOINT}
+    for joint, c in coupling.items():
+        e = eqs.get(joint)
+        if e is None or e.name2 != c.source:
+            raise ValueError(f"{cfg.name}: coupled joint {joint!r} has no URDF mimic of {c.source!r} to carry its law")
+        data = np.array(e.data, dtype=np.float64)
+        data[:5] = 0.0
+        data[: len(c.polycoef)] = c.polycoef
+        e.data = data
+
+
+def _rename_spec(cfg: HOIRobotConfig, spec: Any, side: str) -> None:
+    """Rename a hand's bodies, joints, named geoms, meshes and joint equalities for ``side``
+    (:meth:`HOIRobotConfig.hand_name`), nothing reflected."""
+    for me in spec.meshes:
+        old = me.name
+        me.name = cfg.hand_name(old, side)
+        for g in spec.geoms:
+            if g.meshname == old:
+                g.meshname = me.name
+    for g in spec.geoms:
+        if g.name:
+            g.name = cfg.hand_name(g.name, side)
+    for b in spec.bodies:
+        if b.name != "world":
+            b.name = cfg.hand_name(b.name, side)
+    for j in spec.joints:
+        j.name = cfg.hand_name(j.name, side)
+    for e in spec.equalities:
+        e.name1, e.name2 = cfg.hand_name(e.name1, side), cfg.hand_name(e.name2, side)
+
+
+def _urdf_spec(path: Path) -> tuple[Any, bool]:
+    """MjSpec of a URDF with its visual geoms, and whether its compiler element was added here.
+
+    A URDF whose ``<mujoco><compiler discardvisual="false">`` keeps them (H2, SHARPA Wave, Dex5-1) is
+    parsed from its file as before; one without (RP1, RP Hand) gets that element in memory, as
+    ``eval.robot_model`` compiles such a body (MuJoCo's URDF parser drops visual geoms by default),
+    its mesh paths resolved from the file's folder."""
+    import mujoco
+
+    root = ET.parse(path).getroot()
+    mj = root.find("mujoco")
+    comp = mj.find("compiler") if mj is not None else None
+    if comp is not None and comp.get("discardvisual", "").lower() == "false":
+        return mujoco.MjSpec.from_file(str(path)), False  # transient absolute path, never stored
+    if mj is None:
+        mj = ET.SubElement(root, "mujoco")
+    if comp is None:
+        comp = ET.SubElement(mj, "compiler")
+    comp.set("discardvisual", "false")
+    comp.attrib.setdefault("strippath", "false")
+    spec = mujoco.MjSpec.from_string(ET.tostring(root, encoding="unicode"))
+    spec.meshdir = str(path.parent)  # transient absolute path for MuJoCo's loader, never stored
+    return spec, True
+
+
+def _hand_spec(cfg: HOIRobotConfig, side: str) -> Any:
+    """MjSpec of one hand from its URDF (left: mirrored and renamed in memory, or the vendor's left
+    URDF renamed; right: renamed by ``rename_right`` when given)."""
     import trimesh
 
-    urdf = cfg.hand_urdf_path()
-    spec = mujoco.MjSpec.from_file(str(urdf))  # transient absolute path for MuJoCo's parser, never stored
+    urdf = cfg.hand_urdf_path(side)
+    spec, _ = _urdf_spec(urdf)  # with its visual geoms (their meshes and the collision ones re-pointed below)
     mesh_dir = urdf.parent / "meshes"
     rels = [_urdf_rel(el.get("filename")) for el in ET.parse(urdf).getroot().iter("mesh")]
     for me in spec.meshes:
@@ -475,7 +598,10 @@ def _hand_spec(cfg: HOIRobotConfig, side: str) -> Any:
             me.file = str(urdf.parent / next(r for r in rels if Path(r).name == Path(me.file).name))
     _fix_collision_meshes(spec, urdf)
     _convex_slabs(spec, cfg.raw.get("hand_collision", {}).get("convex_slabs", {}))
-    if side == "right":
+    _couple_spec(cfg, spec)
+    if side == "right" or cfg.own_left():
+        if side == "left" or cfg.rename_right:
+            _rename_spec(cfg, spec, side)
         return spec
     M = cfg.hand_mirror
     meshes = {}
@@ -519,6 +645,8 @@ def _hand_spec(cfg: HOIRobotConfig, side: str) -> Any:
         j.name = cfg.left_name(j.name)
         j.axis = (-M @ np.asarray(j.axis)).tolist()
         j.pos = (M @ np.asarray(j.pos)).tolist()
+    for e in spec.equalities:  # coupling laws (joint equalities) follow their joints' names
+        e.name1, e.name2 = cfg.left_name(e.name1), cfg.left_name(e.name2)
     return spec
 
 
@@ -533,10 +661,12 @@ def build_mj_spec(name_or_cfg: str | HOIRobotConfig = "unitree_g1_sharpa_wave") 
 
     cfg = name_or_cfg if isinstance(name_or_cfg, HOIRobotConfig) else HOIRobotConfig.load(name_or_cfg)
     body = cfg.body_config()
-    path = evaluation_model_path(body)  # the body's evaluation model (G1: its MJCF; H2: H2.urdf)
-    spec = mujoco.MjSpec.from_file(str(path))  # transient absolute path, never stored
-    if path.suffix.lower() == ".urdf":  # as eval.robot_model compiles a URDF body
-        spec.meshdir = ""
+    path = evaluation_model_path(body)  # the body's evaluation model (G1: its MJCF; H2: H2.urdf; RP1: rp1.urdf)
+    urdf = path.suffix.lower() == ".urdf"
+    spec, added = _urdf_spec(path) if urdf else (mujoco.MjSpec.from_file(str(path)), False)  # transient path
+    if urdf:  # as eval.robot_model compiles a URDF body
+        if not added:  # mesh file names that already include their directory (H2)
+            spec.meshdir = ""
         spec.compiler.discardvisual = False
         # keep the hands' fixed links (palm, fingertips) as bodies, as on an MJCF body; the URDF
         # body's own fixed links without geometry (H2: imu and camera frames) stay as empty bodies
@@ -587,9 +717,30 @@ def hand_links(name_or_cfg: str | HOIRobotConfig, side: str) -> tuple[str, ...]:
 
 
 def hand_joints(name_or_cfg: str | HOIRobotConfig, side: str) -> tuple[str, ...]:
-    """Movable joints of one hand in the order of the hand robot's ``q[6:]`` (its URDF order)."""
+    """Movable joints of one hand in its URDF order: the hand robot's ``q[6:]`` order, coupled
+    followers included (RP Hand: 6 actuated + 5 followers; the hand robot's ``q`` holds the 6)."""
     cfg = name_or_cfg if isinstance(name_or_cfg, HOIRobotConfig) else HOIRobotConfig.load(name_or_cfg)
     return tuple(hand_joint_children(cfg, side))
+
+
+def hand_followers(hand: Any) -> tuple[tuple[str, int, tuple[float, ...]], ...]:
+    """The moving joints of a hand model (:class:`~extreme_motion_retargeting.robots.hand_model.RobotHand`)
+    that follow an actuated one, by a URDF ``<mimic>`` or the config's ``joint_coupling``: ``(URDF
+    joint name, column of its source in the hand's joint angles, polynomial coefficients, constant
+    first)``. Empty for hands whose moving joints are all actuated (SHARPA Wave, Dex5-1); RP Hand: its
+    PIPs and thumb IP by the vendor MJCF's quadratic laws."""
+    return tuple((n, int(src), tuple(float(c) for c in coef)) for n, (src, coef) in hand.joint_coupling.items()
+                 if n not in hand.joint_index)
+
+
+def follower_value(coef: tuple[float, ...], x: np.ndarray) -> np.ndarray:
+    """A follower's angle at its source's angles ``x``: ``sum_k coef[k] x**k`` (Horner, the order of
+    :meth:`~extreme_motion_retargeting.robots.urdf_fk.KinematicTree.joint_values`)."""
+    x = np.asarray(x, dtype=np.float64)
+    out = 0.0 * x + coef[-1]
+    for c in reversed(coef[:-1]):
+        out = out * x + c
+    return out
 
 
 __all__ = [
@@ -601,6 +752,8 @@ __all__ = [
     "build_mj_spec",
     "combined_urdf_text",
     "ensure_urdf",
+    "follower_value",
+    "hand_followers",
     "hand_joints",
     "hand_links",
     "humanoid_dict",

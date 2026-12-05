@@ -309,7 +309,7 @@ class FastModel:
     def kin(self, x):
         rb = self.m.robot
         tfs = rb.joint_to_world_transforms(x)
-        Jv, Jw = rb._joint_jacobians(tfs)  # [nv, 3, nv]: origin velocity / angular velocity
+        Jv, Jw = M.joint_jacobians(rb, x, tfs)  # [nv, 3, nv]: origin velocity / angular velocity
         P = []
         for kind, i, origin in self.m.link_src:
             P.append(P[i] @ jnp.asarray(origin) if kind == "fixed" else tfs[i])

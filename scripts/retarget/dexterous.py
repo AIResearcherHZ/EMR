@@ -137,7 +137,8 @@ ROWS = [("Contact rate (%) ↑", "contact_rate", "rate"), ("Correct region (%) �
         ("Penetration (mm) ↓", "pen_mm_tab1", "mm"), ("Correct pad (%) ↑", "correct_pad_rate", "rate"),
         ("Anchor-frames", "n_anchor_frames", "count"), ("Clips", "n_clips", "count")]
 ROBOT = "sharpa_wave"  # default robot
-ROBOT_TITLES = {"sharpa_wave": "SHARPA Wave", "unitree_dex5": "Unitree Dex5-1", "wuji_hand2": "Wuji Hand 2.2"}
+ROBOT_TITLES = {"sharpa_wave": "SHARPA Wave", "unitree_dex5": "Unitree Dex5-1",
+                "wuji_hand2": "Wuji Hand 2.2", "rp_hand": "RoboParty RP Hand"}
 HUMAN = "mano"
 ARCTIC_MANIFEST = DEFAULT_MANIFEST.with_name("arctic_s01_use.json")
 OAKINK2_MANIFEST = DEFAULT_MANIFEST.with_name("oakink2_sub48.json")

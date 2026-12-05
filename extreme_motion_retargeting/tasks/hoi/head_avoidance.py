@@ -335,12 +335,15 @@ class HeadAvoidanceMixin:
         """The body keypoints' forward kinematics (``TOPO_LINKS``; the head: the head geom centre, as
         :meth:`head_frames`), compiled once."""
         key = ("topo_fk",)
-        humans = [h for h, _ in self.TOPO_LINKS]
+        # a robot without a head geom (RP1: its head is part of the torso mesh) has no head point; the torso is
+        # the body stage's torso link (G1 / H2: torso_link)
+        pairs = [(h, r) for h, r in self.TOPO_LINKS if r != "head" or self._head is not None]
+        humans = [h for h, _ in pairs]
         if key not in self.body._compiled:
             import jax.numpy as jnp
 
-            links = [self.body.model.config.root_link if r is None else
-                     (self._head["link"] if r == "head" else r) for _, r in self.TOPO_LINKS]
+            links = [self.body.model.config.root_link if r is None else self._head["link"] if r == "head" else
+                     self.body.torso_link if r == "torso_link" else r for _, r in pairs]
             js = jnp.asarray([self.body.model.link_joint_index(lk) for lk in links])
             robot = self.body.robot
             self.body._compiled[key] = RowProgram(lambda x: robot.joint_to_world_transforms(x)[js], (np.zeros(robot.nq),))
@@ -350,7 +353,7 @@ class HeadAvoidanceMixin:
         """Compile :meth:`_topo_program` (if not yet); the seconds it took. ``retarget`` calls it before
         the timed stages (as :meth:`_head_program`), so that no compilation falls into the timed
         topology offset."""
-        if self._head is None or ("topo_fk",) in self.body._compiled:
+        if ("topo_fk",) in self.body._compiled:
             return 0.0
         t0 = time.perf_counter()
         self._topo_program()
@@ -388,13 +391,14 @@ class HeadAvoidanceMixin:
         prog, humans = self._topo_program()
         X = prog(q)  # [T, L, 4, 4]
         R_pts = X[:, :, :3, 3].copy()
-        hi = humans.index("head")
-        R_pts[:, hi] = np.einsum("tij,j->ti", X[:, hi, :3, :3], self._head["center"]) + X[:, hi, :3, 3]
+        hi = humans.index("head") if "head" in humans else None
+        if hi is not None:
+            R_pts[:, hi] = np.einsum("tij,j->ti", X[:, hi, :3, :3], self._head["center"]) + X[:, hi, :3, 3]
         b = clip.body
         H_pts = b.positions[:, b.indices(humans)]
         keep = [i for i, h in enumerate(humans) if h != "head"]  # the head: the fitted points below, or none
         R_pts, H_pts = R_pts[:, keep], H_pts[:, keep]
-        if cfg["topo_head"]:  # the standard head's points on both heads (head_fit.py)
+        if cfg["topo_head"] and hi is not None:  # the standard head's points on both heads (head_fit.py)
             from extreme_motion_retargeting.tasks.hoi.head_fit import HEAD_POINTS, human_head_points
 
             Xh = X[:, hi]

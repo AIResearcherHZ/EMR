@@ -143,7 +143,7 @@ def test_h2_joints_follow_the_urdf():
     np.testing.assert_allclose(tfs[model.link_joint_index("pelvis"), :3, 3], [0, 0, 1.04])
 
 
-@pytest.mark.parametrize("robot", ["unitree_g1", "unitree_h2", "agibot_a3"])
+@pytest.mark.parametrize("robot", ["unitree_g1", "unitree_h2", "agibot_a3", "roboparty_rp1"])
 def test_fitted_sphere_sets_are_relative_and_have_no_overlapping_pairs(robot):
     import yaml
 

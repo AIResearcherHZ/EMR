@@ -68,7 +68,8 @@ class RobotHand(torch.nn.Module):
         apex_local, belly_local [5, 3]; tip_link_index [5]; tip_pad_index [5].
         capsule_link_index [C], capsule_p0, capsule_p1 [C, 3], capsule_radius [C],
         capsule_finger [C] (finger index).
-        self_pairs [Q, 2] capsule index pairs, self_pair_id [Q] index into ``finger_pairs``.
+        self_pairs [Q, 2] capsule index pairs, self_pair_id [Q] index into ``finger_pairs``
+        (equal-size groups per finger pair, padded by repeating a pair of the group).
         palm_test_capsules [Cp] capsule of each link tested by the palm-finger hard test
         (``palm_finger_pairs`` names the links), palm_test_link_index [Cp] their link
         indices, palm_test_points_local [Cp, St, 3] their hand-surface samples (padded by
@@ -76,8 +77,10 @@ class RobotHand(torch.nn.Module):
         hand_surface_local, hand_surface_normals_local [Ns, 3]; hand_surface_link_index [Ns].
         palm_keypoints_rest [4, 3] (base frame): hand centre, index, middle, pinky knuckle.
 
-    Plain attributes include ``abduction_sign`` ({finger: +-1}, Eq. 6) and ``pad_regions``
-    ({pad index: regions}); see :meth:`merge_region_anchors` for many-to-one maps.
+    Plain attributes include ``abduction_sign`` ({finger: +-1}, Eq. 6), ``pad_regions``
+    ({pad index: regions}; see :meth:`merge_region_anchors` for many-to-one maps) and
+    ``joint_coupling`` ({moving URDF joint: (theta column, polynomial coefficients)}; mimic and
+    coupled followers move with their actuated source, so ``theta`` holds the actuated joints only).
     """
 
     q_lower: torch.Tensor
@@ -115,11 +118,28 @@ class RobotHand(torch.nn.Module):
             f: float(geometry.abduction_sign[i]) for i, f in enumerate(FINGERS) if geometry.abduction_sign[i] != 0
         }
         self.finger_pairs: list[tuple[str, str]] = [(FINGERS[a], FINGERS[b]) for a, b in finger_pairs()]
-        self.flexion_joint_index = {f: [self.joint_index[j] for j in c.flexion_joints] for f, c in config.fingers.items()}
+        # Every moving URDF joint as a polynomial of one actuated joint (theta column):
+        # value = sum_k coef[k] * theta[source]**k; (j, (0, 1)) for an actuated joint j, (offset,
+        # multiplier) for a URDF <mimic> follower, the config's polycoef for a coupled one (RP Hand:
+        # the PIPs and the thumb IP follow the vendor MJCF's quadratic laws).
+        self.joint_coupling: dict[str, tuple[int, tuple[float, ...]]] = {}
+        for j in kinematics.joints:
+            if j.type == "fixed":
+                continue
+            if j.coupling is not None:
+                self.joint_coupling[j.name] = (self.joint_index[j.coupling[0]], tuple(j.coupling[1]))
+            elif j.mimic is not None:
+                self.joint_coupling[j.name] = (self.joint_index[j.mimic[0]], (float(j.mimic[2]), float(j.mimic[1])))
+            else:
+                self.joint_coupling[j.name] = (self.joint_index[j.name], (0.0, 1.0))
+        # Joint groups as theta columns; a follower stands for its actuated source.
+        self.flexion_joint_index = {f: [self.joint_coupling[j][0] for j in c.flexion_joints]
+                                    for f, c in config.fingers.items()}
         self.abduction_joint_index = {
-            f: [self.joint_index[j] for j in c.abduction_joints] for f, c in config.fingers.items()
+            f: [self.joint_coupling[j][0] for j in c.abduction_joints] for f, c in config.fingers.items()
         }
-        self.finger_joint_index = {f: [self.joint_index[j] for j in c.joints] for f, c in config.fingers.items()}
+        self.finger_joint_index = {f: list(dict.fromkeys(self.joint_coupling[j][0] for j in c.joints))
+                                   for f, c in config.fingers.items()}
         self.capsules = [
             Capsule(link, p0, p1, float(r))
             for link, p0, p1, r in zip(
@@ -180,11 +200,16 @@ class RobotHand(torch.nn.Module):
         buf("capsule_p1", geometry.capsule_p1)
         buf("capsule_radius", geometry.capsule_radius)
         buf("capsule_finger", geometry.capsule_finger, integer=True)
+        groups = [[(ci, cj) for ci in np.flatnonzero(geometry.capsule_finger == a)
+                   for cj in np.flatnonzero(geometry.capsule_finger == b)] for a, b in finger_pairs()]
+        # The solvers read the pairs as one equal-size group per finger pair; a group of a finger
+        # with fewer capsules (a fused finger) repeats its first pair, which leaves every minimum
+        # over the group unchanged.
+        width = max(len(g) for g in groups)
         pairs, pair_id = [], []
-        for k, (a, b) in enumerate(finger_pairs()):
-            for ci in np.flatnonzero(geometry.capsule_finger == a):
-                for cj in np.flatnonzero(geometry.capsule_finger == b):
-                    pairs.append((ci, cj)), pair_id.append(k)
+        for k, g in enumerate(groups):
+            for pair in g + g[:1] * (width - len(g)):
+                pairs.append(pair), pair_id.append(k)
         buf("self_pairs", np.asarray(pairs).reshape(-1, 2), integer=True)
         buf("self_pair_id", pair_id, integer=True)
         buf("palm_test_capsules", palm_caps, integer=True)
@@ -222,7 +247,7 @@ class RobotHand(torch.nn.Module):
         """
         config_path = resolve_config_path(config)
         cfg = RobotConfig.load(config_path)
-        tree = KinematicTree.from_urdf(cfg.urdf_path, dtype=torch.float64)
+        tree = KinematicTree.from_urdf(cfg.urdf_path, dtype=torch.float64, coupling=cfg.joint_coupling)
         cache_file = Path(cache_dir or CACHE_DIR / "robots") / f"{cfg.name}_geometry_{cache_key(cfg, tree)}.npz"
         if cache_file.is_file() and not rebuild:
             geometry = HandGeometry.load(cache_file)

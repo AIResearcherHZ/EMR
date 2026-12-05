@@ -32,7 +32,11 @@ from extreme_motion_retargeting.tasks.hoi.types import RESULT_FORMAT, SIDES, HOI
 
 DEFAULT_ROBOT = "unitree_g1_sharpa_wave"
 # humanoids with a dexterous hand on each wrist (robots/hoi_robot.py)
-HOI_ROBOTS: tuple[str, ...] = ("unitree_g1_sharpa_wave", "unitree_g1_dex5", "unitree_h2_sharpa_wave", "unitree_h2_dex5")
+HOI_ROBOTS: tuple[str, ...] = ("unitree_g1_sharpa_wave", "unitree_g1_dex5", "unitree_h2_sharpa_wave", "unitree_h2_dex5",
+                               "roboparty_rp1_rp_hand")
+
+# robots ``decoupled`` is built and run for (it takes the body and the hand from the robot config)
+DECOUPLED_ROBOTS: tuple[str, ...] = (DEFAULT_ROBOT, "roboparty_rp1_rp_hand")
 
 # method name -> "module:Class" (imported on use, so a method's dependencies load only when it runs)
 METHODS: dict[str, str] = {
@@ -63,7 +67,7 @@ class HOIRetargeter:
 
     Args:
         robot: humanoid-with-hands registry key, one of :data:`HOI_ROBOTS` (default
-            ``unitree_g1_sharpa_wave``; ``decoupled`` is built for the default robot only).
+            ``unitree_g1_sharpa_wave``; ``decoupled`` is built for :data:`DECOUPLED_ROBOTS`).
         hands: the end effector per side (informational; must match the robot's).
         human_model: ``"smplx"``.
         config: method settings (passed to the method).
@@ -90,10 +94,10 @@ class HOIRetargeter:
             raise ValueError(f"retargeter is for {self.human_model}, clip is {clip.human_model}")
         if self.robot not in HOI_ROBOTS:
             raise NotImplementedError(f"HOI retargeting to {self.robot}: a robot with hands is needed, one of {HOI_ROBOTS}")
-        if self.robot != DEFAULT_ROBOT and self.method_name == "decoupled":
-            raise NotImplementedError(f"HOI retargeting to {self.robot}: only {DEFAULT_ROBOT} is built")
+        if self.robot not in DECOUPLED_ROBOTS and self.method_name == "decoupled":
+            raise NotImplementedError(f"HOI retargeting to {self.robot}: decoupled is built for {DECOUPLED_ROBOTS}")
         return self.method.retarget(clip)
 
 
-__all__ = ["DEFAULT_ROBOT", "HOI_ROBOTS", "METHODS", "RESULT_FORMAT", "SIDES", "HOIInput", "HOIResult", "HOIRetargeter", "ObjectPart",
+__all__ = ["DECOUPLED_ROBOTS", "DEFAULT_ROBOT", "HOI_ROBOTS", "METHODS", "RESULT_FORMAT", "SIDES", "HOIInput", "HOIResult", "HOIRetargeter", "ObjectPart",
            "get_method", "register_method"]

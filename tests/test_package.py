@@ -41,10 +41,11 @@ def test_registry_points_to_existing_configs():
     for table in (params.DATASET_MANIFESTS, params.THUMB_MAPS):
         for rel in table.values():
             assert not Path(rel).is_absolute() and (paths.CONFIG_DIR / rel).is_file(), rel
-    assert params.implemented(params.ROBOTS) == ["sharpa_wave", "unitree_dex5", "wuji_hand2", "unitree_g1",
-                                                 "unitree_h2", "agibot_a3", "agibot_x2", "booster_k1", "tienkung",
+    assert params.implemented(params.ROBOTS) == ["sharpa_wave", "unitree_dex5", "wuji_hand2", "rp_hand",
+                                                 "unitree_g1", "unitree_h2", "agibot_a3", "agibot_x2", "booster_k1",
+                                                 "tienkung", "roboparty_rp1",
                                                  "unitree_g1_sharpa_wave", "unitree_g1_dex5", "unitree_h2_sharpa_wave",
-                                                 "unitree_h2_dex5"]
+                                                 "unitree_h2_dex5", "roboparty_rp1_rp_hand"]
     assert params.implemented(params.TASKS) == ["dexterous", "locomotion", "hoi"]
     assert params.implemented(params.HUMAN_MODELS) == ["mano", "smplx", "soma"]
     assert not set(params.TODO_ROBOTS) & set(params.ROBOTS)

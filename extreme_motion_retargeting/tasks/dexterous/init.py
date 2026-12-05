@@ -59,6 +59,19 @@ flexion (the literal reading: 17.5 / 5.8 / 6.4 / 19.8 deg at rest, up to ~75 deg
 MCP_AA in fists) (tested).
 ``mcp_mode="literal"`` keeps the literal text (full 3-D ``arccos`` at the MCP, in-plane
 projection angle for Eq. 6).
+
+Coupled and fused fingers (RP Hand). A flexion joint may be a follower of an actuated joint
+``s``, ``q_j = p_j(theta_s)`` (a URDF mimic, or a polynomial coupling of the robot config:
+``RobotHand.joint_coupling``). Each actuated column then takes the least-squares fit of the hinge
+targets ``phi_j`` of every flexion joint it drives, ``min sum_j (p_j(theta_s) - phi_j)^2`` (closed
+form for linear laws, Gauss-Newton from the linear part otherwise); an uncoupled joint keeps its
+target unchanged (one hinge, ``p = identity``). A fused finger (``FingerConfig.segments ==
+FUSED_SEGMENTS``: one rigid link from the PIP to the fingertip, no DIP) has two hinges: the MCP
+and, at the PIP, ASSUMPTION: the angle between the human proximal bone and the human chord
+PIP -> TIP (keypoints), the direction its rigid link copies. Both are read relative to the robot's
+own geometry: each target is the human angle less the robot's reading of that hinge at
+``theta = 0`` beyond its joint angle there (``fused_rest_bends``; RP Hand MCP 9-11 deg, PIP 5-10
+deg). Unfused fingers keep the plain copy. Fingers without an abduction joint get no Eq. 6 term.
 """
 
 from __future__ import annotations
@@ -72,6 +85,7 @@ import torch
 from extreme_motion_retargeting.geometry.rotations import matrix_to_axis_angle
 from extreme_motion_retargeting.human.hand import HumanHandSequence, palm_frames_from_keypoints
 from extreme_motion_retargeting.human.regions import FINGER_KEYPOINTS, FINGERS, WRIST, distal_region, region_index
+from extreme_motion_retargeting.robots.config import FUSED_SEGMENTS
 from extreme_motion_retargeting.tasks.dexterous.thumb_map import (
     DEFAULT_BONE_WEIGHTS,
     DEFAULT_NORMAL_WEIGHT,
@@ -93,6 +107,7 @@ LONG_FINGERS: tuple[str, ...] = FINGERS[1:]
 # segment wrist -> MCP), in the order of RobotConfig.fingers[f].flexion_joints
 # (MCP_FE, PIP, DIP).
 HINGE_BONES: tuple[tuple[int, int], ...] = ((0, 1), (1, 2), (2, 3))
+FUSED_HINGE = len(HINGE_BONES)  # hinge index of a fused finger's PIP (proximal bone vs chord PIP -> TIP)
 _SMALL_ANGLE = 1e-9
 
 
@@ -224,6 +239,58 @@ def abduction_angles(bones: np.ndarray, W_H: np.ndarray, mcp_mode: McpMode = "li
     return out
 
 
+def fused_chord_angles(keypoints: np.ndarray) -> np.ndarray:
+    """``[T, 4]`` (index..pinky) angle between the proximal bone MCP -> PIP and the chord
+    PIP -> TIP, radians: the hinge a fused finger's PIP copies (module docstring)."""
+    kp = np.asarray(keypoints, np.float64)
+    out = np.zeros((len(kp), len(LONG_FINGERS)))
+    for i, finger in enumerate(LONG_FINGERS):
+        mcp, pip, _, tip = FINGER_KEYPOINTS[finger]
+        prox = kp[:, pip] - kp[:, mcp]
+        chord = kp[:, tip] - kp[:, pip]
+        cos = np.sum(prox * chord, -1) / np.maximum(np.linalg.norm(prox, axis=-1) * np.linalg.norm(chord, axis=-1),
+                                                     1e-12)
+        out[:, i] = np.arccos(np.clip(cos, -1.0, 1.0))
+    return out
+
+
+def fused_rest_bends(robot: "RobotHand", mcp_mode: McpMode = "decomposed") -> np.ndarray:
+    """``[4, 2]`` rest bends ``beta`` (MCP, PIP) of the fused fingers among index..pinky, radians:
+    the robot's own hinge readings at ``theta = 0`` (its keypoints read as a human hand: the Eq. 5
+    MCP in ``mcp_mode`` and :func:`fused_chord_angles`) less ``flexion_sign`` x its joint angles
+    there (``p_j(0)``, the follower's offset). Zero rows for unfused fingers."""
+    out = np.zeros((len(LONG_FINGERS), 2))
+    fused = [i for i, f in enumerate(LONG_FINGERS) if robot.config.fingers[f].segments == FUSED_SEGMENTS]
+    if not fused:
+        return out
+    hand = robot_hand_sequence(robot, np.zeros((1, 6 + robot.n_joints)))
+    flex = flexion_angles(hand.bone_directions(), palm_frames_from_keypoints(hand.keypoints), hand.side, mcp_mode)
+    chord = fused_chord_angles(hand.keypoints)
+    sign = float(robot.config.flexion_sign)
+    for i in fused:
+        spec = robot.config.fingers[LONG_FINGERS[i]]
+        at_rest = [robot.joint_coupling[j][1][0] for j in spec.flexion_joints]  # p_j(0) = coef[0]
+        out[i] = flex[0, i, 0] - sign * at_rest[0], chord[0, i] - sign * at_rest[1]
+    return out
+
+
+def _fit_column(phi: np.ndarray, hinges: list[tuple[int, int, tuple[float, ...]]], iters: int = 20) -> np.ndarray:
+    """``argmin_theta sum_j (p_j(theta) - phi[:, i_j, h_j])^2`` per frame ``[T]`` (module docstring)."""
+    poly = np.polynomial.polynomial
+    coef = [np.asarray(c, np.float64) for _, _, c in hinges]
+    target = [phi[:, i, h] for i, h, _ in hinges]
+    c1 = [c[1] if len(c) > 1 else 0.0 for c in coef]
+    theta = sum(a * (t - c[0]) for a, t, c in zip(c1, target, coef, strict=True)) / sum(a * a for a in c1)
+    if all(len(c) <= 2 for c in coef):
+        return theta
+    dcoef = [poly.polyder(c) for c in coef]
+    for _ in range(iters):  # Gauss-Newton
+        r = [poly.polyval(theta, c) - t for c, t in zip(coef, target, strict=True)]
+        g = [poly.polyval(theta, d) for d in dcoef]
+        theta = theta - sum(a * b for a, b in zip(g, r, strict=True)) / sum(a * a for a in g)
+    return theta
+
+
 # --------------------------------------------------------------------------- robot as a "human"
 
 
@@ -232,7 +299,8 @@ def robot_keypoints(robot: "RobotHand", q: np.ndarray | torch.Tensor) -> np.ndar
 
     ``g_0`` is the robot hand centre (``palm_keypoint_links["hand_centre"]``); per finger the
     four keypoints are the origins of the proximal, middle and distal segment links and of
-    the fingertip frame (thumb: MC origin as CMC, PP origin as MCP, DP origin as IP). The
+    the fingertip frame (thumb: MC origin as CMC, PP origin as MCP, DP origin as IP; a fused
+    finger's DIP is the middle of its PIP -> TIP chord). The
     bone between consecutive keypoints is then exactly the robot link long axis
     (``long_axis_local``, link origin -> next segment origin or tip frame). On SHARPA the
     proximal link origins of index..pinky coincide with the knuckle frames that define
@@ -247,7 +315,14 @@ def robot_keypoints(robot: "RobotHand", q: np.ndarray | torch.Tensor) -> np.ndar
     kp[:, WRIST] = poses[:, idx[cfg.palm_keypoint_links["hand_centre"]], :3, 3]
     for finger in FINGERS:
         spec = cfg.fingers[finger]
-        links = [spec.segment_links[s] for s in ("proximal", "middle", "distal")] + [spec.tip_frame]
+        links = [spec.segment_links[s] for s in spec.segments] + [spec.tip_frame]
+        if spec.segments == FUSED_SEGMENTS:
+            # No DIP joint: the DIP keypoint is the middle of the fused link's chord PIP -> TIP
+            # (only the chord direction enters the initializer).
+            mcp, pip, dip, tip = FINGER_KEYPOINTS[finger]
+            kp[:, mcp], kp[:, pip], kp[:, tip] = (poses[:, idx[l], :3, 3] for l in links)
+            kp[:, dip] = 0.5 * (kp[:, pip] + kp[:, tip])
+            continue
         for j, link in zip(FINGER_KEYPOINTS[finger], links):
             kp[:, j] = poses[:, idx[link], :3, 3]
     return kp
@@ -334,15 +409,31 @@ class GeometricInitializer:
         self.upper = robot.q_upper.detach().cpu().double().numpy()
         self.flexion_sign = float(robot.config.flexion_sign)
         self.thumb_index = thumb_joint_indices(robot)
-        self.flexion_index = np.asarray([robot.flexion_joint_index[f] for f in LONG_FINGERS])  # [4, 3]
-        abd = []
-        for f in LONG_FINGERS:
+        # Eq. 5 hinges grouped by the theta column they drive: column -> [(finger i, hinge h, law)];
+        # hinge h = 0, 1, 2 (MCP, PIP, DIP) of flexion_angles, FUSED_HINGE for a fused PIP; law =
+        # the joint's polynomial in the column (RobotHand.joint_coupling, (0, 1) when actuated).
+        groups: dict[int, list[tuple[int, int, tuple[float, ...]]]] = {}
+        for i, f in enumerate(LONG_FINGERS):
+            spec = robot.config.fingers[f]
+            fused = spec.segments == FUSED_SEGMENTS
+            for h, joint in enumerate(spec.flexion_joints):
+                col, law = robot.joint_coupling[joint]
+                groups.setdefault(col, []).append((i, FUSED_HINGE if fused and h == 1 else h, tuple(law)))
+        self.flexion_groups = list(groups.items())
+        self.fused = np.asarray([robot.config.fingers[f].segments == FUSED_SEGMENTS for f in LONG_FINGERS])
+        self.has_fused = bool(self.fused.any())
+        self.fused_bend = fused_rest_bends(robot, mcp_mode)  # [4, 2] (MCP, PIP); zeros if none fused
+        abd, abd_fingers = [], []
+        for i, f in enumerate(LONG_FINGERS):
+            if not robot.abduction_joint_index[f]:
+                continue  # no abduction joint (RP Hand): no Eq. 6 term
             if len(robot.abduction_joint_index[f]) != 1:
                 raise ValueError(f"{f}: Eq. 6 needs exactly one abduction joint")
-            abd.append(robot.abduction_joint_index[f][0])
-        self.abduction_index = np.asarray(abd)
-        self.abduction_sign = np.asarray([robot.abduction_sign[f] for f in LONG_FINGERS])
-        assigned = set(self.thumb_index) | set(self.flexion_index.ravel()) | set(self.abduction_index)
+            abd.append(robot.abduction_joint_index[f][0]), abd_fingers.append(i)
+        self.abduction_index = np.asarray(abd, dtype=np.int64)
+        self.abduction_fingers = np.asarray(abd_fingers, dtype=np.int64)
+        self.abduction_sign = np.asarray([robot.abduction_sign[LONG_FINGERS[i]] for i in abd_fingers])
+        assigned = set(self.thumb_index) | set(groups) | set(self.abduction_index)
         # ASSUMPTION: joints that none of Eqs. 5, 6, 8 addresses (SHARPA: right_pinky_CMC, the
         # pinky metacarpal cupping joint) stay at 0 (then clipped to the limits; 0 is SHARPA's
         # lower limit, the flat palm). The human palm segment g0 -> pinky MCP is copied by
@@ -389,7 +480,8 @@ class GeometricInitializer:
         Keys: ``R_init [T,3,3]`` and ``omega_init [T,3]`` (Eq. 7), ``t_init [T,3]`` (Eq. 9),
         ``theta_init [T,N]`` (before clipping), ``theta [T,N]`` (clipped, the output),
         ``flexion [T,4,3]`` (raw Eq. 5 angles of index..pinky, before gain and sign; the MCP
-        column is signed in ``mcp_mode="decomposed"``),
+        column is signed in ``mcp_mode="decomposed"``), ``flexion_fused [T,4]`` (raw fused-PIP
+        chord angles, :func:`fused_chord_angles`; None for a robot without fused fingers),
         ``abduction [T,4]`` (raw Eq. 6 angles, positive toward the thumb), ``x_thumb
         [T,12]`` (Eq. 8 features), ``theta_thumb [T,5]`` (Eq. 8 output before clipping),
         ``thumb_in_domain [T]`` (features inside the map's training box; all True in
@@ -405,9 +497,20 @@ class GeometricInitializer:
 
         theta = np.zeros((T, self.robot.n_joints))
         flex = flexion_angles(bones, W_H, hand.side, self.mcp_mode)  # Eq. 5
-        theta[:, self.flexion_index] = self.flexion_gain * self.flexion_sign * flex
+        phi = self.flexion_gain * self.flexion_sign * flex
+        fused = fused_chord_angles(hand.keypoints) if self.has_fused else None
+        if fused is not None:  # fused fingers: relative to the robot's rest bends (module docstring)
+            mcp = self.flexion_sign * (self.flexion_gain * flex[:, :, 0] - self.fused_bend[None, :, 0])
+            phi[:, :, 0] = np.where(self.fused[None], mcp, phi[:, :, 0])
+            fused_phi = self.flexion_sign * (self.flexion_gain * fused - self.fused_bend[None, :, 1])
+            phi = np.concatenate([phi, fused_phi[:, :, None]], axis=2)  # hinge FUSED_HINGE
+        for col, hinges in self.flexion_groups:
+            if len(hinges) == 1 and hinges[0][2] == (0.0, 1.0):
+                theta[:, col] = phi[:, hinges[0][0], hinges[0][1]]
+            else:  # least squares over the hinges this column drives (module docstring)
+                theta[:, col] = _fit_column(phi, hinges)
         abd = abduction_angles(bones, W_H, self.mcp_mode)  # Eq. 6
-        theta[:, self.abduction_index] = self.abduction_sign[None] * abd
+        theta[:, self.abduction_index] = self.abduction_sign[None] * abd[:, self.abduction_fingers]
         x = thumb_features(hand, R)  # Eq. 8 features
         th_thumb, thumb_in_domain = self._thumb(x)
         theta[:, self.thumb_index] = th_thumb
@@ -429,6 +532,7 @@ class GeometricInitializer:
             "theta_init": theta,
             "theta": clipped,
             "flexion": flex,
+            "flexion_fused": fused,
             "abduction": abd,
             "x_thumb": x,
             "theta_thumb": th_thumb,
@@ -451,6 +555,8 @@ __all__ = [
     "abduction_angles",
     "continuous_axis_angle",
     "flexion_angles",
+    "fused_chord_angles",
+    "fused_rest_bends",
     "robot_hand_sequence",
     "robot_keypoints",
     "wrist_rotation",

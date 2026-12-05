@@ -1,0 +1,208 @@
+{
+ "name": "rp_hand",
+ "description": "RoboParty RP Hand (DH116S) right hand, 6 actuated DoF: thumb rotation finger11 and flexion finger12 (IP finger13 follows finger12); each finger an MCP flexion finger{k}1 driving its PIP finger{k}2 (one rigid link from the PIP to the fingertip, no DIP, no abduction); every follower moves by the vendor MJCF's quadratic law. Semantic map of App. D / Fig. 10: thumb regions one-to-one; each finger's middle and distal regions on its fused distal link; palm, upper palm and pinky base on the palm body.",
+ "urdf": "robots/rp_hand_emr/DH116S-R000-A1/rp_hand_right_emr.urdf",
+ "side": "right",
+ "palm_link": "base_link",
+ "flexion_sign": 1.0,
+ "fingers": {
+  "thumb": {
+   "segment_links": {
+    "proximal": "finger11_link",
+    "middle": "finger12_link",
+    "distal": "finger13_link"
+   },
+   "tip_frame": "thumb_tip_R",
+   "joints": [
+    "finger11",
+    "finger12",
+    "finger13"
+   ],
+   "flexion_joints": [
+    "finger11",
+    "finger12",
+    "finger13"
+   ],
+   "abduction_joints": []
+  },
+  "index": {
+   "segment_links": {
+    "proximal": "finger21_link",
+    "distal": "finger22_link"
+   },
+   "tip_frame": "index_tip_R",
+   "joints": [
+    "finger21",
+    "finger22"
+   ],
+   "flexion_joints": [
+    "finger21",
+    "finger22"
+   ],
+   "abduction_joints": []
+  },
+  "middle": {
+   "segment_links": {
+    "proximal": "finger31_link",
+    "distal": "finger32_link"
+   },
+   "tip_frame": "middle_tip_R",
+   "joints": [
+    "finger31",
+    "finger32"
+   ],
+   "flexion_joints": [
+    "finger31",
+    "finger32"
+   ],
+   "abduction_joints": []
+  },
+  "ring": {
+   "segment_links": {
+    "proximal": "finger41_link",
+    "distal": "finger42_link"
+   },
+   "tip_frame": "ring_tip_R",
+   "joints": [
+    "finger41",
+    "finger42"
+   ],
+   "flexion_joints": [
+    "finger41",
+    "finger42"
+   ],
+   "abduction_joints": []
+  },
+  "pinky": {
+   "segment_links": {
+    "proximal": "finger51_link",
+    "distal": "finger52_link"
+   },
+   "tip_frame": "pinky_tip_R",
+   "joints": [
+    "finger51",
+    "finger52"
+   ],
+   "flexion_joints": [
+    "finger51",
+    "finger52"
+   ],
+   "abduction_joints": []
+  }
+ },
+ "semantic_map": {
+  "thumb_proximal": "finger11_link",
+  "thumb_middle": "finger12_link",
+  "thumb_distal": "finger13_link",
+  "index_proximal": "finger21_link",
+  "index_middle": "finger22_link",
+  "index_distal": "finger22_link",
+  "middle_proximal": "finger31_link",
+  "middle_middle": "finger32_link",
+  "middle_distal": "finger32_link",
+  "ring_proximal": "finger41_link",
+  "ring_middle": "finger42_link",
+  "ring_distal": "finger42_link",
+  "pinky_proximal": "finger51_link",
+  "pinky_middle": "finger52_link",
+  "pinky_distal": "finger52_link",
+  "palm": "base_link",
+  "upper_palm": "base_link",
+  "pinky_base": "base_link"
+ },
+ "pad_geometry": {
+  "finger13_link": [
+   "finger13_link",
+   "finger14_link"
+  ],
+  "finger22_link": [
+   "finger22_link",
+   "finger23_link"
+  ],
+  "finger32_link": [
+   "finger32_link",
+   "finger33_link"
+  ],
+  "finger42_link": [
+   "finger42_link",
+   "finger43_link"
+  ],
+  "finger52_link": [
+   "finger52_link",
+   "finger53_link"
+  ]
+ },
+ "palm_group_links": [
+  "base_link"
+ ],
+ "palm_keypoint_links": {
+  "hand_centre": "base_link",
+  "index_knuckle": "finger21_link",
+  "middle_knuckle": "finger31_link",
+  "pinky_knuckle": "finger51_link"
+ },
+ "capsule_segments": [
+  "proximal",
+  "middle",
+  "distal"
+ ],
+ "palm_test_segments": [
+  "middle",
+  "distal"
+ ],
+ "palm_test_exclude": [
+  "finger12_link"
+ ],
+ "joint_coupling": {
+  "finger13": {
+   "source": "finger12",
+   "polycoef": [
+    -0.015082,
+    0.929,
+    -0.045837
+   ]
+  },
+  "finger22": {
+   "source": "finger21",
+   "polycoef": [
+    0.038265,
+    0.8847,
+    0.383882
+   ]
+  },
+  "finger32": {
+   "source": "finger31",
+   "polycoef": [
+    0.035946,
+    0.8485,
+    0.435448
+   ]
+  },
+  "finger42": {
+   "source": "finger41",
+   "polycoef": [
+    0.04317,
+    0.8321,
+    0.452637
+   ]
+  },
+  "finger52": {
+   "source": "finger51",
+   "polycoef": [
+    0.035218,
+    0.7349,
+    0.429718
+   ]
+  }
+ },
+ "notes": [
+  "URDF: the vendor DH116S-R000-A1 (Roboparty/rp_dexhand) with relative mesh paths, fixed fingertip links <finger>_tip_R and DIP links <finger>_dip_R (index..pinky), and convex-hull collision meshes, written by scripts/setup/derive_rp_hand.py.",
+  "joint_coupling: the vendor MJCF's equality/joint laws (DH116S-{R,L}000-A1/mjcf, identical for both hands; follower = c0 + c1 x + c2 x^2 in rad, from the vendor's degree formulas, e.g. index y = 0.0067 x^2 + 0.8847 x + 2.1926 deg), which replace the URDF's linear <mimic> (the same c0 and c1, no x^2 term). The kinematics, the frax solver (CoupledFrax), the thumb chain, the initializer and the evaluator all move the followers by them, so theta holds the 6 actuated joints only. A follower's URDF range then limits its source (MuJoCo limits both): finger21..51 stop where their PIP reaches 1.75 rad and finger12 where the thumb IP stays in [0, 1.13] (KinematicTree.declared_lower / declared_upper keep the URDF's ranges).",
+  "Segments: each finger lists two segments (FUSED_SEGMENTS): proximal finger{k}1_link (MCP to PIP) and distal finger{k}2_link (PIP to fingertip, the human middle and distal phalanges as one rigid link); its flexion joints are the MCP finger{k}1 and the PIP finger{k}2 (a mimic follower, mapped to finger{k}1). The thumb's proximal / middle / distal are finger11_link (the rotation housing on the palm, in the thenar), finger12_link and finger13_link.",
+  "flexion_sign = +1: every joint ranges over [0, upper] with positive angles flexing; finger11 turns the thumb about the palm axis into opposition. No finger has an abduction joint, so Eq. 6 has no term.",
+  "pad_geometry: each distal pad is the distal link plus its elastomer pad link (finger14_link, finger{k}3_link), the counterpart of SHARPA's elastomer: its exposed samples count as palmar face (App. G).",
+  "ASSUMPTION: palm_keypoint_links: base_link's origin (the wrist mount) is the hand centre; the knuckles are the origins of the MCP flexion frames finger{k}1_link.",
+  "Many-to-one maps: <finger>_middle and <finger>_distal both map to the fused distal link, and palm, upper_palm and pinky_base to the palm body; their anchors merge per frame (RobotHand.merge_region_anchors).",
+  "palm_test_exclude: the thumb's middle link finger12_link (its proximal phalanx) rests against the palm housing in the zero pose (palm-hull gap -2.4 mm), so the palm-finger hard test (m = 6 mm) would reject every pose; it is left out of that test like Dex5's Link_13R (the thumb's distal link stays in). Its contact with the palm is still a collision term (Eq. 12)."
+ ]
+}

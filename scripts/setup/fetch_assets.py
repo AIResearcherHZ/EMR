@@ -22,6 +22,12 @@ Assets are not tracked by git. Every asset group is pinned to an upstream commit
   ``urdf/tiangong3_emr.urdf``: the vendor URDF with its ``package://`` mesh URIs made relative and
   the meshes MuJoCo cannot load (over 200k triangles) or that are slow to render vertex-clustered
   into ``meshes_emr/``.
+* ``roboparty_rp1``: RoboParty RP1 humanoid (28 DoF body ``urdf/rp1.urdf``, plus ``rp1_hand.urdf``,
+  MJCF and meshes) from Roboparty/rp1_description -> ``robots/roboparty_rp1``.
+* ``rp_hand``: RoboParty RP Hand (DH116S, 6 active DoF + 5 mimic joints per hand) from
+  Roboparty/rp_dexhand (pinned repository metadata plus the SHA-256-verified
+  ``DH116S_URDF_MJCF_Files_2026_4_9.7z`` release archive) -> ``robots/rp_hand``
+  (derive ``robots/rp_hand_emr`` with ``scripts/setup/derive_rp_hand.py``).
 
 Instead of downloading, ``--link-from DIR`` reuses a local copy through relative symlinks (on Windows
 without the symlink privilege: directory junctions, else copies): ``DIR`` is either an assets root laid
@@ -89,11 +95,24 @@ GROUPS: dict[str, Group] = {
     "tienkung": Group(
         "https://github.com/Open-X-Humanoid/TienKung_URDF", "d9f04ec2b950ba1c4858923f2f5621e4727a5ac2",
         "OpenAtom Open Hardware License 1.0", {"robots/tienkung": "tiangong3_urdf"}),
+    "roboparty_rp1": Group(
+        "https://github.com/Roboparty/rp1_description", "7b7d807e52cbec23f22f36444ed3129f082d76ca",
+        "Unspecified (no LICENSE file upstream)", {"robots/roboparty_rp1": "."}),
+    "rp_hand": Group(
+        "https://github.com/Roboparty/rp_dexhand", "338b53f0aeecff21e72ac2a6a76d45c74dfab9bb",
+        "BSD (URDF package.xml; see LICENSES.md)", {"robots/rp_hand": "DH116S_URDF_MJCF_Files_2026_4_9"}),
 }
 
-# SHA-256 of the SHARPA Wave and Wuji Hand 2.2 files the published results were produced with (docs/ASSETS.md).
+# SHA-256 of the SHARPA Wave, Wuji Hand 2.2 and RoboParty URDF / archive files (docs/ASSETS.md).
 SHARPA_URDF_SHA256 = "7a9ab7f824482d23765b2da40b7e96fc605e7e70eda4615a5ca51fea88afb845"
 WUJI_HAND2_URDF_SHA256 = "9ad34330b2fd30b4d4d192ecd4d8a52e80fa266c938d0d51e9fe454267c42d86"
+RP1_URDF_SHA256 = "a3e366ab03e1a0262dca1a239ca57daada00bc7dd009a9a65361769480ff2b6b"
+RP_HAND_ARCHIVE_URL = (
+    "https://github.com/Roboparty/rp_dexhand/releases/download/resources-2026.10.05/"
+    "DH116S_URDF_MJCF_Files_2026_4_9.7z"
+)
+RP_HAND_ARCHIVE_SHA256 = "8143715828fe7196ff2906aee25f929c1b5b15127d6b6c45c66fd93e60560617"
+RP_HAND_URDF_SHA256 = "48e52920e836e771518846aed2619719885ba8c428358991cd405473413c7fdb"
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> str:
@@ -338,12 +357,103 @@ def download_wuji_hand2(dst_root: Path, force: bool) -> None:
     print("  fetched robots/wuji_hand2")
 
 
+def download_rp1(dst_root: Path, force: bool) -> None:
+    g = GROUPS["roboparty_rp1"]
+    dst = dst_root / "robots" / "roboparty_rp1"
+    if dst.exists() and not force:
+        print("  keep robots/roboparty_rp1 (exists; --force replaces it)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "src"
+        run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", g.repo, str(src)])
+        run(["git", "checkout", "--quiet", g.commit], cwd=src)
+        remove_entry(dst)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".git"))
+    (dst / "SOURCE.txt").write_text(
+        f"Source: {g.repo.removeprefix('https://')}\n"
+        f"Commit: {g.commit}\n"
+        f"License: {g.license}\n"
+        "EMR uses urdf/rp1.urdf (28 DoF body: 12 leg, 2 waist, 14 arm) and aligns HOI hand mounts against "
+        "urdf/rp1_hand.urdf.\n", encoding="utf-8")
+    print("  fetched robots/roboparty_rp1")
+
+
+def _extract_7z(archive: Path, out_dir: Path) -> None:
+    for tool, cmd in (("7z", ["7z", "x", "-y", f"-o{out_dir}", str(archive)]),
+                      ("7za", ["7za", "x", "-y", f"-o{out_dir}", str(archive)]),
+                      ("7zr", ["7zr", "x", "-y", f"-o{out_dir}", str(archive)]),
+                      ("bsdtar", ["bsdtar", "-xf", str(archive), "-C", str(out_dir)])):
+        if shutil.which(tool):
+            run(cmd)
+            return
+    try:
+        import py7zr  # type: ignore[import-not-found]
+
+        py7zr.SevenZipFile(archive).extractall(out_dir)
+        return
+    except ImportError:
+        pass
+    if shutil.which("uv"):
+        run(["uv", "run", "--no-project", "--with", "py7zr", "python", "-c",
+             "import py7zr, sys; py7zr.SevenZipFile(sys.argv[1]).extractall(sys.argv[2])",
+             str(archive), str(out_dir)])
+        return
+    raise RuntimeError("cannot extract .7z archive: install 7z, bsdtar, py7zr or uv")
+
+
+def download_rp_hand(dst_root: Path, force: bool) -> None:
+    import urllib.request
+
+    g = GROUPS["rp_hand"]
+    dst = dst_root / "robots" / "rp_hand"
+    if dst.exists() and not force:
+        print("  keep robots/rp_hand (exists; --force replaces it)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        src = tmp_path / "src"
+        run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", "--sparse", g.repo, str(src)])
+        run(["git", "sparse-checkout", "set", "LICENSES.md", "NOTICE.md", "resources"], cwd=src)
+        run(["git", "checkout", "--quiet", g.commit], cwd=src)
+        archive = tmp_path / "DH116S_URDF_MJCF_Files_2026_4_9.7z"
+        urllib.request.urlretrieve(RP_HAND_ARCHIVE_URL, archive)
+        got = sha256(archive)
+        if got != RP_HAND_ARCHIVE_SHA256:
+            raise RuntimeError(f"DH116S archive SHA-256 mismatch: expected {RP_HAND_ARCHIVE_SHA256}, got {got}")
+        ext = tmp_path / "ext"
+        ext.mkdir()
+        _extract_7z(archive, ext)
+        inner = ext / "DH116S_URDF_MJCF_Files_2026_4_9"
+        remove_entry(dst)
+        dst.mkdir(parents=True)
+        for pkg in ("DH116S-R000-A1", "DH116S-L000-A1"):
+            shutil.copytree(inner / pkg, dst / pkg)
+        for meta_file in ("LICENSES.md", "NOTICE.md",
+                          "resources/model-inspection-2026.10.19.json",
+                          "resources/resources-2026.10.05/manifest.json",
+                          "resources/resources-2026.10.05/SHA256SUMS.txt"):
+            shutil.copy2(src / meta_file, dst / Path(meta_file).name)
+    (dst / "SOURCE.txt").write_text(
+        f"Source: {g.repo.removeprefix('https://')}\n"
+        f"Commit: {g.commit}\n"
+        f"Archive: {RP_HAND_ARCHIVE_URL.removeprefix('https://')}\n"
+        f"Archive-SHA256: {RP_HAND_ARCHIVE_SHA256}\n"
+        f"License: {g.license} (DH116S-*/package.xml declares BSD; see LICENSES.md, NOTICE.txt)\n"
+        "Derive robots/rp_hand_emr with scripts/setup/derive_rp_hand.py.\n", encoding="utf-8")
+    print("  fetched robots/rp_hand")
+
+
 def check(dst_root: Path, groups: list[str] | None = None) -> bool:
+    targets = set(GROUPS if groups is None else groups)
     checks = []
-    if groups is None or "sharpa_wave" in groups:
+    if "sharpa_wave" in targets:
         checks.append(("robots/sharpa_wave/right_sharpa_wave.urdf", SHARPA_URDF_SHA256))
-    if groups is None or "wuji_hand2" in groups:
+    if "wuji_hand2" in targets:
         checks.append(("robots/wuji_hand2/urdf/right.urdf", WUJI_HAND2_URDF_SHA256))
+    if "roboparty_rp1" in targets:
+        checks.append(("robots/roboparty_rp1/urdf/rp1.urdf", RP1_URDF_SHA256))
+    if "rp_hand" in targets:
+        checks.append(("robots/rp_hand/DH116S-R000-A1/urdf/DH116S-R000-A1.urdf", RP_HAND_URDF_SHA256))
     all_ok = True
     for rel, expected in checks:
         urdf = dst_root / rel
@@ -382,11 +492,15 @@ def main(argv: list[str] | None = None) -> int:
             download_sharpa(ASSETS_DIR, args.force)
         elif group == "wuji_hand2":
             download_wuji_hand2(ASSETS_DIR, args.force)
+        elif group == "roboparty_rp1":
+            download_rp1(ASSETS_DIR, args.force)
+        elif group == "rp_hand":
+            download_rp_hand(ASSETS_DIR, args.force)
         elif group in SPARSE:
             download_sparse(group, ASSETS_DIR, args.force)
         else:
             download_unitree(ASSETS_DIR, args.force)
-    if args.check and ({"sharpa_wave", "wuji_hand2"} & set(args.groups)):
+    if args.check and ({"sharpa_wave", "wuji_hand2", "roboparty_rp1", "rp_hand"} & set(args.groups)):
         return 0 if check(ASSETS_DIR, args.groups) else 1
     return 0
 

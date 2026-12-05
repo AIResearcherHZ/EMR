@@ -100,6 +100,10 @@ ROBOTS: dict[str, RobotEntry] = {
     "wuji_hand2": RobotEntry(
         "hand", "implemented", "robots/wuji_hand2/urdf/right.urdf", "robots/wuji_hand2.json",
         "wuji_hand2", "Wuji Hand 2.2 right hand, 20 DoF, tactile fingertip sensor pads"),
+    "rp_hand": RobotEntry(
+        "hand", "implemented", "robots/rp_hand_emr/DH116S-R000-A1/rp_hand_right_emr.urdf", "robots/rp_hand.json",
+        "rp_hand", "RoboParty RP Hand (DH116S) right hand, 6 actuated DoF + 5 quadratic coupled joints (vendor URDF "
+        "plus fingertip / DIP frames and convex collision shells, scripts/setup/derive_rp_hand.py)"),
     # ---- humanoids
     "unitree_g1": RobotEntry(
         "humanoid", "implemented", "robots/unitree_g1/g1_29dof_rev_1_0.urdf", "robots/unitree_g1.json",
@@ -119,6 +123,9 @@ ROBOTS: dict[str, RobotEntry] = {
     "tienkung": RobotEntry(
         "humanoid", "implemented", "robots/tienkung/urdf/tiangong3_emr.urdf", "robots/tienkung.json", "tienkung",
         "X-Humanoid Tien Kung 3.0 (tiangong3 V3, about 1.7 m), 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
+    "roboparty_rp1": RobotEntry(
+        "humanoid", "implemented", "robots/roboparty_rp1/urdf/rp1.urdf", "robots/roboparty_rp1.json", "roboparty_rp1",
+        "RoboParty RP1 (about 1.35 m), 28 DoF (12 leg, 2 waist, 14 arm)"),
     # ---- humanoids with dexterous hands (HOI; the model is derived: robots/hoi_robot.py)
     "unitree_g1_sharpa_wave": RobotEntry(
         "humanoid", "implemented", None, "robots/unitree_g1_sharpa_wave.json", "unitree_ros",
@@ -132,6 +139,10 @@ ROBOTS: dict[str, RobotEntry] = {
     "unitree_h2_dex5": RobotEntry(
         "humanoid", "implemented", None, "robots/unitree_h2_dex5.json", "unitree_ros",
         "Unitree H2, 31 DoF, with a Unitree Dex5-1 hand on each wrist (left = mirrored right), 71 DoF"),
+    "roboparty_rp1_rp_hand": RobotEntry(
+        "humanoid", "implemented", None, "robots/roboparty_rp1_rp_hand.json", "roboparty_rp1",
+        "RoboParty RP1, 28 DoF, with a RoboParty RP Hand (DH116S) on each wrist as the vendor's rp1_hand.urdf mounts "
+        "them (the vendor's left hand), 40 DoF + 10 coupled finger joints"),
 }
 
 # Robots not supported yet; no files, no code.
@@ -159,7 +170,8 @@ TASKS: dict[str, TaskEntry] = {
         "implemented", "extreme_motion_retargeting.tasks.dexterous",
         {("mano", "sharpa_wave"): "dexterous/mano_to_sharpa_wave.json",
          ("mano", "unitree_dex5"): "dexterous/mano_to_unitree_dex5.json",
-         ("mano", "wuji_hand2"): "dexterous/mano_to_wuji_hand2.json"},
+         ("mano", "wuji_hand2"): "dexterous/mano_to_wuji_hand2.json",
+         ("mano", "rp_hand"): "dexterous/mano_to_rp_hand.json"},
         "CARD-style contact-anchored hand retargeting on frax"),
     "locomotion": TaskEntry(
         "implemented", "extreme_motion_retargeting.tasks.locomotion",
@@ -174,7 +186,9 @@ TASKS: dict[str, TaskEntry] = {
          ("smplx", "booster_k1"): "locomotion/smplx_to_booster_k1.json",
          ("soma", "booster_k1"): "locomotion/soma_to_booster_k1.json",
          ("smplx", "tienkung"): "locomotion/smplx_to_tienkung.json",
-         ("soma", "tienkung"): "locomotion/soma_to_tienkung.json"},
+         ("soma", "tienkung"): "locomotion/soma_to_tienkung.json",
+         ("smplx", "roboparty_rp1"): "locomotion/smplx_to_roboparty_rp1.json",
+         ("soma", "roboparty_rp1"): "locomotion/soma_to_roboparty_rp1.json"},
         "whole-body humanoid retargeting by config-driven frax differential IK"),
     "hoi": TaskEntry(
         "implemented", "extreme_motion_retargeting.tasks.hoi", {},
@@ -191,6 +205,7 @@ THUMB_MAPS: dict[tuple[str, str], str] = {
     ("mano", "sharpa_wave"): "dexterous/thumb_maps/sharpa_wave_grab_s1.json",
     ("mano", "unitree_dex5"): "dexterous/thumb_maps/unitree_dex5_grab_s1.json",
     ("mano", "wuji_hand2"): "dexterous/thumb_maps/wuji_hand2_grab_s1.json",
+    ("mano", "rp_hand"): "dexterous/thumb_maps/rp_hand_grab_s1.json",
 }
 
 

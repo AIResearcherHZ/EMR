@@ -22,6 +22,10 @@ CONFIG_DIR = _PACKAGE_CONFIG_DIR / "robots"
 
 FINGERS: tuple[str, ...] = ("thumb", "index", "middle", "ring", "pinky")
 SEGMENTS: tuple[str, ...] = ("proximal", "middle", "distal")
+# A finger whose middle and distal phalanges are one rigid link (RP Hand: the PIP drives a link that
+# runs to the fingertip, no DIP) lists only these two segments; its distal link takes the human
+# middle and distal regions.
+FUSED_SEGMENTS: tuple[str, ...] = ("proximal", "distal")
 PALM_KEYPOINTS: tuple[str, ...] = ("hand_centre", "index_knuckle", "middle_knuckle", "pinky_knuckle")
 
 
@@ -29,9 +33,10 @@ PALM_KEYPOINTS: tuple[str, ...] = ("hand_centre", "index_knuckle", "middle_knuck
 class FingerConfig:
     """Kinematic description of one finger.
 
-    ``flexion_joints[k]`` is the own flexion joint of segment ``SEGMENTS[k]`` (for the thumb
+    ``flexion_joints[k]`` is the own flexion joint of segment ``segments[k]`` (for the thumb
     CMC_FE, MCP_FE, IP), ordered base to tip; the hinge pairs of Eq. 5 and the synergy of
-    the tactile tracker use the same list.
+    the tactile tracker use the same list. A flexion joint may be a URDF mimic follower (RP
+    Hand: the PIPs), which the hand model maps to its actuated source.
     """
 
     name: str
@@ -42,10 +47,45 @@ class FingerConfig:
     abduction_joints: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        if tuple(self.segment_links) != SEGMENTS:
-            raise ValueError(f"{self.name}: segment_links must list {SEGMENTS} in order")
-        if len(self.flexion_joints) != len(SEGMENTS):
+        if self.segments not in (SEGMENTS, FUSED_SEGMENTS):
+            raise ValueError(f"{self.name}: segment_links must list {SEGMENTS} or {FUSED_SEGMENTS} in order")
+        if len(self.flexion_joints) != len(self.segments):
             raise ValueError(f"{self.name}: need one flexion joint per segment")
+
+    @property
+    def segments(self) -> tuple[str, ...]:
+        """The finger's segments, base to tip (``SEGMENTS`` or ``FUSED_SEGMENTS``)."""
+        return tuple(self.segment_links)
+
+
+@dataclass(frozen=True)
+class JointCoupling:
+    """A passive joint driven by an actuated one through a polynomial (MuJoCo ``equality/joint``).
+
+    ``value = sum_k polycoef[k] * source**k`` (radians), MuJoCo's ``polycoef`` with the joints'
+    reference positions at 0. It replaces a URDF ``<mimic>`` of the same joint, whose law is
+    linear (RP Hand: the vendor MJCF couples the PIPs and the thumb IP quadratically).
+    """
+
+    source: str
+    polycoef: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        if not 2 <= len(self.polycoef) <= 5:
+            raise ValueError(f"polycoef needs 2 to 5 coefficients (MuJoCo's quartic), got {self.polycoef}")
+
+    def value(self, x: Any) -> Any:
+        """The follower's angle at source angle(s) ``x`` (Horner; NumPy, torch or JAX arrays)."""
+        out = 0.0 * x + self.polycoef[-1]
+        for c in reversed(self.polycoef[:-1]):
+            out = out * x + c
+        return out
+
+    def mujoco_equality(self, joint: str, name: str | None = None) -> str:
+        """The MJCF ``<joint>`` element of ``<equality>`` that imposes this coupling on ``joint``."""
+        coef = " ".join(f"{c:.9g}" for c in (*self.polycoef, *(0.0,) * (5 - len(self.polycoef))))
+        label = f' name="{name}"' if name else ""
+        return f'<joint{label} joint1="{joint}" joint2="{self.source}" polycoef="{coef}"/>'
 
 
 @dataclass(frozen=True)
@@ -111,6 +151,9 @@ class RobotConfig:
     # contains the true hull. Dex5-1's slab-union palm has a 3,126-facet hull, which 512 planes
     # approximate closely at a fraction of the cost.
     palm_hull_max_planes: int | None = None
+    # Passive joints whose law is given here instead of by the URDF (follower -> coupling); the
+    # kinematics, solvers and evaluator then move them with their source (RobotHand.joint_coupling).
+    joint_coupling: dict[str, JointCoupling] = field(default_factory=dict)
     geometry: GeometryParams = field(default_factory=GeometryParams)
     description: str = ""
     notes: tuple[str, ...] = ()
@@ -165,6 +208,8 @@ class RobotConfig:
             palm_test_segments=tuple(data.get("palm_test_segments", ("middle", "distal"))),
             palm_test_exclude=tuple(data.get("palm_test_exclude", ())),
             palm_hull_max_planes=data.get("palm_hull_max_planes"),
+            joint_coupling={name: JointCoupling(c["source"], tuple(float(v) for v in c["polycoef"]))
+                            for name, c in data.get("joint_coupling", {}).items()},
             geometry=GeometryParams(**geom),
             description=data.get("description", ""),
             notes=tuple(data.get("notes", ())),
@@ -187,9 +232,11 @@ __all__ = [
     "CONFIG_DIR",
     "FINGERS",
     "SEGMENTS",
+    "FUSED_SEGMENTS",
     "PALM_KEYPOINTS",
     "FingerConfig",
     "GeometryParams",
+    "JointCoupling",
     "RobotConfig",
     "resolve_config_path",
 ]

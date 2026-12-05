@@ -38,7 +38,7 @@ import trimesh
 import extreme_motion_retargeting.geometry.mesh as mesh_module
 import extreme_motion_retargeting.robots.urdf_fk as urdf_fk_module
 from extreme_motion_retargeting.geometry.mesh import sample_surface_spacing, voxel_downsample_indices, winding_number_torch
-from extreme_motion_retargeting.robots.config import FINGERS, PALM_KEYPOINTS, SEGMENTS, GeometryParams, RobotConfig
+from extreme_motion_retargeting.robots.config import FINGERS, PALM_KEYPOINTS, GeometryParams, RobotConfig
 from extreme_motion_retargeting.robots.urdf_fk import KinematicTree
 
 # Source files whose code determines the derived geometry; their bytes enter the cache key,
@@ -276,16 +276,17 @@ class _Deriver:
         return _orthogonalize(np.mean(vs, axis=0), self.palm_axis_world())
 
     def segment_of(self, link: str) -> tuple[str, int] | None:
+        """``(finger, k)`` with ``link`` the finger's ``k``-th segment (``FingerConfig.segments``)."""
         for f, spec in self.cfg.fingers.items():
-            for k, seg in enumerate(SEGMENTS):
+            for k, seg in enumerate(spec.segments):
                 if spec.segment_links[seg] == link:
                     return f, k
         return None
 
     def distal_end_world(self, finger: str, k: int) -> np.ndarray:
         spec = self.cfg.fingers[finger]
-        if k + 1 < len(SEGMENTS):
-            return self.origin(spec.segment_links[SEGMENTS[k + 1]])
+        if k + 1 < len(spec.segments):
+            return self.origin(spec.segment_links[spec.segments[k + 1]])
         return self.origin(spec.tip_frame)
 
 
@@ -362,12 +363,15 @@ def _abduction_signs(d: _Deriver) -> np.ndarray:
 
     ASSUMPTION: "toward the thumb" is ``-a`` of the rest palm frame ``W^R`` (Eq. 7, pinky
     knuckle -> index knuckle); ``s_i`` is the sign of the rest-pose fingertip velocity under
-    a positive rotation of the finger's (single) abduction joint, projected on ``-a``.
+    a positive rotation of the finger's (single) abduction joint, projected on ``-a``. A finger
+    without an abduction joint (RP Hand) gets 0: Eq. 6 does not apply to it.
     """
     thumbward = d.thumbward_world()
     signs = np.zeros(len(FINGERS))
     for i, finger in enumerate(FINGERS[1:], start=1):
         spec = d.cfg.fingers[finger]
+        if not spec.abduction_joints:
+            continue
         if len(spec.abduction_joints) != 1:
             raise ValueError(f"{finger}: Eq. 6 needs exactly one abduction joint, got {spec.abduction_joints}")
         v = d.joint_velocity(spec.abduction_joints[0], d.origin(spec.tip_frame))
@@ -456,6 +460,8 @@ def derive_hand_geometry(config: RobotConfig, tree: KinematicTree) -> HandGeomet
     cap_links, cap_finger, cap_seg, cap_p0, cap_p1, cap_r = [], [], [], [], [], []
     for i, finger in enumerate(FINGERS):
         for seg in config.capsule_segments:
+            if seg not in config.fingers[finger].segment_links:  # a fused finger has no middle segment
+                continue
             link = config.fingers[finger].segment_links[seg]
             f = pad_index[link]
             pts = samples[f][0]

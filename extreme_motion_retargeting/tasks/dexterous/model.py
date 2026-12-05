@@ -164,9 +164,72 @@ def farthest_normals(normals: np.ndarray, k: int) -> np.ndarray:
     return np.asarray(idx)
 
 
+# --------------------------------------------------------------------------- coupled joints
+class CoupledFrax:
+    """A frax robot seen in the hand's actuated coordinates (mimic or polynomial followers).
+
+    frax models every moving URDF joint as its own coordinate, followers included. Here the
+    configuration is ``x = [t, wxyz, theta]`` with ``theta`` the actuated joints only, and frax joint
+    ``i`` takes ``p_i(theta[source_i]) = sum_k coef[i, k] theta[source_i]**k`` (``RobotHand.joint_coupling``),
+    so the velocity is ``v = [base linear, base angular, theta_dot]`` and a frax Jacobian maps to it
+    through ``E(x) = d v_frax / d v`` (``p_i'`` in the follower rows). It offers what the dexterous
+    solvers use of a ``frax.Robot``: ``nq``, ``nv``, ``joint_names``, ``joint_to_world_transforms``
+    (frax's frames, one per moving joint), ``integrate``, and the Jacobians through
+    :func:`joint_jacobians` (they depend on ``x``, not only on the frames).
+    """
+
+    def __init__(self, robot: Any, source: np.ndarray, coef: np.ndarray, joint_names: list[str]) -> None:
+        self.base = robot
+        n = len(joint_names)
+        self.joint_names = list(robot.joint_names[:6]) + list(joint_names)
+        self.nq, self.nv = 7 + n, 6 + n
+        self._src = np.asarray(source, np.int64)
+        coef = np.asarray(coef, np.float64)
+        self._coef = jnp.asarray(coef)
+        self._dcoef = jnp.asarray(coef[:, 1:] * np.arange(1, coef.shape[1]))
+        self._rows = 6 + np.arange(len(self._src))
+
+    @staticmethod
+    def _horner(c, x):
+        out = c[:, -1] + 0.0 * x
+        for k in range(c.shape[1] - 2, -1, -1):
+            out = out * x + c[:, k]
+        return out
+
+    def expand(self, x):
+        """frax configuration ``[t, wxyz, every moving joint]`` of ``x``."""
+        return jnp.concatenate([x[:7], self._horner(self._coef, x[7:][self._src])])
+
+    def joint_to_world_transforms(self, x):
+        return self.base.joint_to_world_transforms(self.expand(x))
+
+    def joint_jacobians(self, x, tfs):
+        """frax's joint-frame Jacobians ``[nv_frax, 3, nv]`` in ``v`` at ``x`` (``tfs`` its frames)."""
+        Jv, Jw = self.base._joint_jacobians(tfs)
+        E = jnp.zeros((self.base.nv, self.nv)).at[:6, :6].set(jnp.eye(6))
+        E = E.at[self._rows, 6 + self._src].set(self._horner(self._dcoef, x[7:][self._src]))
+        return Jv @ E, Jw @ E
+
+    def integrate(self, x, v, dt):
+        """frax's quaternion-base ``integrate``: it moves the base by ``v[:6]`` and adds ``v[6:] dt``
+        to ``x[7:]``, whatever their length, so it applies to the actuated coordinates as is."""
+        return self.base.integrate(x, v, dt)
+
+
+def joint_jacobians(robot: Any, x, tfs):
+    """Joint-frame Jacobians ``(Jv, Jw)`` of a ``frax.Robot`` (``_joint_jacobians(tfs)``) or of a
+    :class:`CoupledFrax` at ``x``; ``tfs = robot.joint_to_world_transforms(x)``."""
+    if isinstance(robot, CoupledFrax):
+        return robot.joint_jacobians(x, tfs)
+    return robot._joint_jacobians(tfs)
+
+
 # --------------------------------------------------------------------------- model
 class HandModel:
-    """frax robot + CARD geometry. ``poses(x)`` gives CARD's 33 link poses ``[L, 4, 4]``."""
+    """frax robot + CARD geometry. ``poses(x)`` gives CARD's 33 link poses ``[L, 4, 4]``.
+
+    ``x`` holds the actuated joints only: with mimic or coupled followers (``R["mech_joint_names"]``)
+    ``robot`` is a :class:`CoupledFrax` over a frax model of every moving joint."""
 
     def __init__(self, R: dict, urdf_path: str, *, palm_coarse_planes: int = 64, palm_candidates: int = 8):
         import frax
@@ -175,7 +238,14 @@ class HandModel:
         self.link_names = [str(s) for s in R["link_names"]]
         self.joint_names = [str(s) for s in R["joint_names"]]
         # The URDF path is only used to build the frax model in this process (never stored).
-        self.robot = frax.Robot(str(urdf_path), joint_ordering=self.joint_names, floating_base="quaternion")
+        if "mech_joint_names" in R:
+            mech = [str(s) for s in R["mech_joint_names"]]
+            frames = frax.Robot(str(urdf_path), joint_ordering=mech, floating_base="quaternion")
+            assert list(frames.joint_names[6:]) == mech
+            self.robot = CoupledFrax(frames, R["mech_source"], R["mech_coef"], self.joint_names)
+        else:
+            self.robot = frames = frax.Robot(str(urdf_path), joint_ordering=self.joint_names,
+                                             floating_base="quaternion")
         self._urdf_file = Path(urdf_path)  # read for the key of :meth:`rest_poses`
         rb = self.robot
         assert list(rb.joint_names[6:]) == self.joint_names
@@ -183,7 +253,7 @@ class HandModel:
         # CARD link -> how to get its world pose from frax's joint frames.
         L = len(self.link_names)
         self.link_src: list[tuple[str, int, Any]] = [("base", 5, None)] + [None] * (L - 1)
-        jidx = {n: i for i, n in enumerate(rb.joint_names)}
+        jidx = {n: i for i, n in enumerate(frames.joint_names)}
         for k in range(len(R["kin_name"])):  # parent-before-child order
             child, parent, typ = int(R["kin_child"][k]), int(R["kin_parent"][k]), str(R["kin_type"][k])
             if typ == "fixed":
@@ -244,8 +314,15 @@ class HandModel:
             "palm_link_index": np.asarray(r.palm_link_index), "palm_hull_equations": r.palm_hull.equations,
             "num_finger_pairs": np.asarray(len(r.finger_pairs)),
         }
-        if any(j.mimic is not None for j in kin.joints):
-            raise NotImplementedError("mimic joints are not supported by the frax solver")
+        moving = [j for j in kin.joints if j.type != "fixed"]  # parent-before-child order
+        if any(j.mimic is not None or j.coupling is not None for j in moving):
+            coupling = [r.joint_coupling[j.name] for j in moving]
+            R["mech_joint_names"] = np.asarray([j.name for j in moving])
+            R["mech_source"] = np.asarray([c[0] for c in coupling])
+            coef = np.zeros((len(coupling), max(len(c[1]) for c in coupling)))
+            for i, (_, c) in enumerate(coupling):
+                coef[i, : len(c)] = c
+            R["mech_coef"] = coef
         for name in ("q_lower", "q_upper", "pad_link_index", "pad_points_local", "pad_normals_local", "pad_valid",
                      "long_axis_local", "palmar_dir_local", "tip_link_index", "apex_local", "belly_local", "capsule_link_index",
                      "capsule_p0", "capsule_p1", "capsule_radius", "self_pairs", "self_pair_id",
@@ -288,9 +365,12 @@ class HandModel:
         from extreme_motion_retargeting.array_cache import array_key, cached_arrays
 
         x0 = np.r_[np.zeros(3), 1.0, np.zeros(3), np.zeros(self.n_joints)]
-        frax_code = Path(inspect.getsourcefile(type(self.robot).joint_to_world_transforms))
+        frames = getattr(self.robot, "base", self.robot)  # the frax model under a CoupledFrax
+        frax_code = Path(inspect.getsourcefile(type(frames).joint_to_world_transforms))
+        coupled = () if frames is self.robot else (inspect.getsource(CoupledFrax), *(
+            np.asarray(self.R[k]) for k in ("mech_joint_names", "mech_source", "mech_coef")))
         key = array_key(self._urdf_file, self.joint_names, self.link_names, [list(src) for src in self.link_src], x0,
-                        frax_code, HandModel.poses, jax.__version__, np.__version__)
+                        frax_code, HandModel.poses, jax.__version__, np.__version__, *coupled)
         return cached_arrays("hand_rest_poses", key, lambda: {"P": np.asarray(self.poses(jnp.asarray(x0)))})["P"]
 
     def poses_card(self, q):
