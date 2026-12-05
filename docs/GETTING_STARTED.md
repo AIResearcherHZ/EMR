@@ -45,8 +45,9 @@ result = LocomotionRetargeter("unitree_g1").retarget(motion)   # result.q: [T, 7
 uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder>
 # Keypoints + Object mesh
 uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder> --methods interaction_mesh
-# Unitree Dex5-1; both hands of ARCTIC clips
+# Unitree Dex5-1 or Wuji Hand 2.2; both hands of ARCTIC clips
 uv run python scripts/retarget/dexterous.py --robot unitree_dex5 --hand-template subject --object-parts <parts folder>
+uv run python scripts/retarget/dexterous.py --robot wuji_hand2 --hand-template subject --object-parts <parts folder>
 uv run python scripts/retarget/dexterous.py --dataset arctic --sides right left --object-parts <ARCTIC parts folder>
 # compare runs; render human hand vs robot hand
 uv run python scripts/eval/compare_dexterous_runs.py --run "emr=<run folder>:contact_surface" --out <folder>

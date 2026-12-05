@@ -18,7 +18,7 @@ def _visualizer():
 
 def test_run_robot_follows_the_task_config():
     vis = _visualizer()
-    for robot in ("sharpa_wave", "unitree_dex5"):
+    for robot in ("sharpa_wave", "unitree_dex5", "wuji_hand2"):
         rel = paths.show_path(paths.resolve_repo_path(params.task_config_path("dexterous", "mano", robot)))
         assert vis.run_robot({"task_config": rel}) == robot
     assert vis.run_robot({"robot": "unitree_dex5", "task_config": "ignored.json"}) == "unitree_dex5"

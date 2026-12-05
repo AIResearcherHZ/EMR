@@ -30,8 +30,9 @@ _spec = importlib.util.spec_from_file_location("emr_scripts_visualize_dexterous"
 _single = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_single)
 (BACKGROUND, CONTACT, OBJECT, PAD, ROBOT, SKIN, LABELS, concat, load_stored, region_color, robot_link_meshes,
- smooth) = (getattr(_single, n) for n in ("BACKGROUND", "CONTACT", "OBJECT", "PAD", "ROBOT", "SKIN", "LABELS", "concat",
-                                          "load_stored", "region_color", "robot_link_meshes", "smooth"))
+ run_robot, smooth) = (getattr(_single, n) for n in ("BACKGROUND", "CONTACT", "OBJECT", "PAD", "ROBOT", "SKIN",
+                                                     "LABELS", "concat", "load_stored", "region_color",
+                                                     "robot_link_meshes", "run_robot", "smooth"))
 
 from extreme_motion_retargeting.paths import resolve_repo_path, show_path  # noqa: E402
 
@@ -90,7 +91,7 @@ def _render(label: str, args: argparse.Namespace) -> Path:
     stored = {"right": load_stored(run_dir / f"{label}.npz", args.methods),
               "left": load_stored(run_dir / f"{label}_left.npz", args.methods)}
     T = clips["right"].num_frames if args.max_frames is None else min(args.max_frames, clips["right"].num_frames)
-    robot = RobotHand.from_config(st.get("robot", "sharpa_wave"), dtype=torch.float32)  # the run's robot
+    robot = RobotHand.from_config(run_robot(st), dtype=torch.float32)  # the run's robot
     links = robot_link_meshes(robot)
     poses = {}
     with torch.no_grad():

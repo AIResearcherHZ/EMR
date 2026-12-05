@@ -1,0 +1,187 @@
+{
+  "name": "wuji_hand2",
+  "description": "Wuji Hand 2.2 right hand, 20 DoF (five fingers with four revolute joints each and tactile fingertip sensor pads). Semantic map of App. D / Fig. 10: one-to-one region-to-link for the 15 finger regions; palm, upper palm and pinky base on the palm body r_wrist.",
+  "urdf": "robots/wuji_hand2/urdf/right.urdf",
+  "side": "right",
+  "palm_link": "r_wrist",
+  "flexion_sign": 1.0,
+  "fingers": {
+    "thumb": {
+      "segment_links": {
+        "proximal": "r_thumb_proximal_abd",
+        "middle": "r_thumb_middle",
+        "distal": "r_thumb_distal"
+      },
+      "tip_frame": "r_thumb_tip",
+      "joints": [
+        "r_thumb_cmc_flex",
+        "r_thumb_cmc_abd",
+        "r_thumb_mcp",
+        "r_thumb_ip"
+      ],
+      "flexion_joints": [
+        "r_thumb_cmc_flex",
+        "r_thumb_mcp",
+        "r_thumb_ip"
+      ],
+      "abduction_joints": [
+        "r_thumb_cmc_abd"
+      ]
+    },
+    "index": {
+      "segment_links": {
+        "proximal": "r_index_finger_proximal_abd",
+        "middle": "r_index_finger_middle",
+        "distal": "r_index_finger_distal"
+      },
+      "tip_frame": "r_index_finger_tip",
+      "joints": [
+        "r_index_finger_mcp_flex",
+        "r_index_finger_mcp_abd",
+        "r_index_finger_pip",
+        "r_index_finger_dip"
+      ],
+      "flexion_joints": [
+        "r_index_finger_mcp_flex",
+        "r_index_finger_pip",
+        "r_index_finger_dip"
+      ],
+      "abduction_joints": [
+        "r_index_finger_mcp_abd"
+      ]
+    },
+    "middle": {
+      "segment_links": {
+        "proximal": "r_middle_finger_proximal_abd",
+        "middle": "r_middle_finger_middle",
+        "distal": "r_middle_finger_distal"
+      },
+      "tip_frame": "r_middle_finger_tip",
+      "joints": [
+        "r_middle_finger_mcp_flex",
+        "r_middle_finger_mcp_abd",
+        "r_middle_finger_pip",
+        "r_middle_finger_dip"
+      ],
+      "flexion_joints": [
+        "r_middle_finger_mcp_flex",
+        "r_middle_finger_pip",
+        "r_middle_finger_dip"
+      ],
+      "abduction_joints": [
+        "r_middle_finger_mcp_abd"
+      ]
+    },
+    "ring": {
+      "segment_links": {
+        "proximal": "r_ring_finger_proximal_abd",
+        "middle": "r_ring_finger_middle",
+        "distal": "r_ring_finger_distal"
+      },
+      "tip_frame": "r_ring_finger_tip",
+      "joints": [
+        "r_ring_finger_mcp_flex",
+        "r_ring_finger_mcp_abd",
+        "r_ring_finger_pip",
+        "r_ring_finger_dip"
+      ],
+      "flexion_joints": [
+        "r_ring_finger_mcp_flex",
+        "r_ring_finger_pip",
+        "r_ring_finger_dip"
+      ],
+      "abduction_joints": [
+        "r_ring_finger_mcp_abd"
+      ]
+    },
+    "pinky": {
+      "segment_links": {
+        "proximal": "r_pinky_proximal_abd",
+        "middle": "r_pinky_middle",
+        "distal": "r_pinky_distal"
+      },
+      "tip_frame": "r_pinky_tip",
+      "joints": [
+        "r_pinky_mcp_flex",
+        "r_pinky_mcp_abd",
+        "r_pinky_pip",
+        "r_pinky_dip"
+      ],
+      "flexion_joints": [
+        "r_pinky_mcp_flex",
+        "r_pinky_pip",
+        "r_pinky_dip"
+      ],
+      "abduction_joints": [
+        "r_pinky_mcp_abd"
+      ]
+    }
+  },
+  "semantic_map": {
+    "thumb_proximal": "r_thumb_proximal_abd",
+    "thumb_middle": "r_thumb_middle",
+    "thumb_distal": "r_thumb_distal",
+    "index_proximal": "r_index_finger_proximal_abd",
+    "index_middle": "r_index_finger_middle",
+    "index_distal": "r_index_finger_distal",
+    "middle_proximal": "r_middle_finger_proximal_abd",
+    "middle_middle": "r_middle_finger_middle",
+    "middle_distal": "r_middle_finger_distal",
+    "ring_proximal": "r_ring_finger_proximal_abd",
+    "ring_middle": "r_ring_finger_middle",
+    "ring_distal": "r_ring_finger_distal",
+    "pinky_proximal": "r_pinky_proximal_abd",
+    "pinky_middle": "r_pinky_middle",
+    "pinky_distal": "r_pinky_distal",
+    "palm": "r_wrist",
+    "upper_palm": "r_wrist",
+    "pinky_base": "r_wrist"
+  },
+  "pad_geometry": {
+    "r_thumb_distal": [
+      "r_thumb_distal",
+      "r_thumb_tip_sensor_frame"
+    ],
+    "r_index_finger_distal": [
+      "r_index_finger_distal",
+      "r_index_finger_tip_sensor_frame"
+    ],
+    "r_middle_finger_distal": [
+      "r_middle_finger_distal",
+      "r_middle_finger_tip_sensor_frame"
+    ],
+    "r_ring_finger_distal": [
+      "r_ring_finger_distal",
+      "r_ring_finger_tip_sensor_frame"
+    ],
+    "r_pinky_distal": [
+      "r_pinky_distal",
+      "r_pinky_tip_sensor_frame"
+    ]
+  },
+  "palm_group_links": [
+    "r_wrist"
+  ],
+  "palm_keypoint_links": {
+    "hand_centre": "r_wrist",
+    "index_knuckle": "r_index_finger_proximal",
+    "middle_knuckle": "r_middle_finger_proximal",
+    "pinky_knuckle": "r_pinky_proximal"
+  },
+  "capsule_segments": [
+    "proximal",
+    "middle",
+    "distal"
+  ],
+  "palm_test_segments": [
+    "middle",
+    "distal"
+  ],
+  "notes": [
+    "URDF: wuji-technology/wuji-description hand2/hand2_2/body/urdf/right.urdf (root r_mount, palm body r_wrist fixed onto it, 20 actuated revolute joints, fingertip query frames r_*_tip and tactile fingertip sensor pads r_*_tip_sensor_frame).",
+    "Segments: each finger's short universal-joint yoke r_*_proximal (14.5 mm between mcp_flex/cmc_flex and mcp_abd/cmc_abd) is in no semantic region, matching SHARPA's MCP_VL and Dex5's Link_k1R; proximal / middle / distal are r_*_proximal_abd / r_*_middle / r_*_distal.",
+    "flexion_sign = +1: positive rotation about each flexion joint's +x axis moves the link's distal end toward local +y (palmar), where the fingertip tactile sensor pads sit.",
+    "pad_geometry: each distal pad combines r_*_distal with its tactile sensor pad r_*_tip_sensor_frame; exposed sensor-pad samples count as palmar face (App. G), like SHARPA's elastomers.",
+    "palm, upper_palm and pinky_base all map to r_wrist (Wuji Hand 2 has no pinky metacarpal) and merge per frame (RobotHand.merge_region_anchors)."
+  ]
+}

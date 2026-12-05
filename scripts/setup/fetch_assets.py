@@ -9,6 +9,8 @@ Assets are not tracked by git. Every asset group is pinned to an upstream commit
   (sparse checkout of ``robots/g1_description``, ``robots/h2_description`` and
   ``robots/dexterous_hand_description/dex5_1``) -> ``robots/unitree_g1``,
   ``robots/unitree_h2``, ``robots/unitree_dex5``.
+* ``wuji_hand2``: Wuji Hand 2.2 right and left hands from wuji-technology/wuji-description
+  (``hand2/hand2_2/body``; right and left URDFs and the meshes they reference) -> ``robots/wuji_hand2``.
 * ``agibot_a3``: AgiBot Expedition A3 (P1.0, 31 DoF) from AgibotTech/A3-A3U-robot-model
   (sparse checkout of ``a3_p1d0`` and ``LICENSE.txt``) -> ``robots/agibot_a3``.
 * ``booster_k1``: Booster Robotics K1 (22 DoF) from BoosterRobotics/booster_assets
@@ -72,6 +74,9 @@ GROUPS: dict[str, Group] = {
         "BSD-3-Clause",
         {"robots/unitree_g1": "robots/g1_description", "robots/unitree_h2": "robots/h2_description",
          "robots/unitree_dex5": "robots/dexterous_hand_description/dex5_1"}),
+    "wuji_hand2": Group(
+        "https://github.com/wuji-technology/wuji-description", "829c9aa27cb12c3a49d5b8d63c9869dd8f656702",
+        "MIT", {"robots/wuji_hand2": "hand2/hand2_2/body"}),
     "agibot_a3": Group(
         "https://github.com/AgibotTech/A3-A3U-robot-model", "4a7d69bd5d09a1d4f92e3954dcd60bfbb98d2a77",
         "MulanPSL-2.0", {"robots/agibot_a3": "a3_p1d0"}),
@@ -86,8 +91,9 @@ GROUPS: dict[str, Group] = {
         "OpenAtom Open Hardware License 1.0", {"robots/tienkung": "tiangong3_urdf"}),
 }
 
-# SHA-256 of the SHARPA Wave files the published results were produced with (docs/ASSETS.md).
+# SHA-256 of the SHARPA Wave and Wuji Hand 2.2 files the published results were produced with (docs/ASSETS.md).
 SHARPA_URDF_SHA256 = "7a9ab7f824482d23765b2da40b7e96fc605e7e70eda4615a5ca51fea88afb845"
+WUJI_HAND2_URDF_SHA256 = "9ad34330b2fd30b4d4d192ecd4d8a52e80fa266c938d0d51e9fe454267c42d86"
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> str:
@@ -303,14 +309,52 @@ def download_unitree(dst_root: Path, force: bool) -> None:
             print(f"  fetched {d}")
 
 
-def check(dst_root: Path) -> bool:
-    urdf = dst_root / "robots" / "sharpa_wave" / "right_sharpa_wave.urdf"
-    if not urdf.is_file():
-        print("  missing robots/sharpa_wave/right_sharpa_wave.urdf")
-        return False
-    ok = sha256(urdf) == SHARPA_URDF_SHA256
-    print(f"  robots/sharpa_wave/right_sharpa_wave.urdf: {'ok' if ok else 'CHECKSUM MISMATCH'}")
-    return ok
+def download_wuji_hand2(dst_root: Path, force: bool) -> None:
+    g = GROUPS["wuji_hand2"]
+    dst = dst_root / "robots" / "wuji_hand2"
+    if dst.exists() and not force:
+        print("  keep robots/wuji_hand2 (exists; --force replaces it)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "src"
+        sub = g.items["robots/wuji_hand2"]
+        run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", "--sparse", g.repo, str(src)])
+        run(["git", "sparse-checkout", "set", f"{sub}/urdf", f"{sub}/meshes", "LICENSE"], cwd=src)
+        run(["git", "checkout", "--quiet", g.commit], cwd=src)
+        remove_entry(dst)
+        body = src / sub
+        (dst / "urdf").mkdir(parents=True)
+        for side in ("right", "left"):
+            urdf = body / "urdf" / f"{side}.urdf"
+            shutil.copy2(urdf, dst / "urdf" / urdf.name)
+            (dst / "meshes" / side).mkdir(parents=True, exist_ok=True)
+            for mesh in sorted(set(re.findall(r'\.\./(meshes/[^"]*)', urdf.read_text(encoding="utf-8")))):
+                shutil.copy2(body / mesh, dst / mesh)
+        shutil.copy2(src / "LICENSE", dst / "LICENSE")
+    (dst / "SOURCE.txt").write_text(
+        f"Source: {g.repo.removeprefix('https://')} ({sub})\n"
+        f"Commit: {g.commit}\nLicense: {g.license} (see LICENSE)\n"
+        "Only urdf/{right,left}.urdf and the meshes they reference are kept.\n", encoding="utf-8")
+    print("  fetched robots/wuji_hand2")
+
+
+def check(dst_root: Path, groups: list[str] | None = None) -> bool:
+    checks = []
+    if groups is None or "sharpa_wave" in groups:
+        checks.append(("robots/sharpa_wave/right_sharpa_wave.urdf", SHARPA_URDF_SHA256))
+    if groups is None or "wuji_hand2" in groups:
+        checks.append(("robots/wuji_hand2/urdf/right.urdf", WUJI_HAND2_URDF_SHA256))
+    all_ok = True
+    for rel, expected in checks:
+        urdf = dst_root / rel
+        if not urdf.is_file():
+            print(f"  missing {rel}")
+            all_ok = False
+            continue
+        ok = sha256(urdf) == expected
+        print(f"  {rel}: {'ok' if ok else 'CHECKSUM MISMATCH'}")
+        all_ok &= ok
+    return all_ok
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -321,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
                         "relative paths resolve against the current directory)")
     p.add_argument("--no-download", action="store_true", help="only link; skip groups without a local copy")
     p.add_argument("--force", action="store_true", help="replace existing entries")
-    p.add_argument("--check", action="store_true", help="verify the SHARPA Wave URDF checksum afterwards")
+    p.add_argument("--check", action="store_true", help="verify the SHARPA Wave and Wuji Hand 2.2 URDF checksums afterwards")
     args = p.parse_args(argv)
 
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
@@ -336,12 +380,14 @@ def main(argv: list[str] | None = None) -> int:
             print("  no local copy found; skipped (--no-download)")
         elif group == "sharpa_wave":
             download_sharpa(ASSETS_DIR, args.force)
+        elif group == "wuji_hand2":
+            download_wuji_hand2(ASSETS_DIR, args.force)
         elif group in SPARSE:
             download_sparse(group, ASSETS_DIR, args.force)
         else:
             download_unitree(ASSETS_DIR, args.force)
-    if args.check and "sharpa_wave" in args.groups:
-        return 0 if check(ASSETS_DIR) else 1
+    if args.check and ({"sharpa_wave", "wuji_hand2"} & set(args.groups)):
+        return 0 if check(ASSETS_DIR, args.groups) else 1
     return 0
 
 

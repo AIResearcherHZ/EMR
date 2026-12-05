@@ -98,6 +98,56 @@ def test_dex5_config_derives():
     assert g.pad_tactile[k].any() and (g.pad_palmar[k] >= g.pad_tactile[k]).all()
 
 
+WUJI_RIGHT = ASSETS_DIR / "robots" / "wuji_hand2" / "urdf" / "right.urdf"
+WUJI_LEFT = ASSETS_DIR / "robots" / "wuji_hand2" / "urdf" / "left.urdf"
+
+
+@pytest.mark.skipif(not WUJI_LEFT.is_file(), reason="fetch the Wuji Hand 2.2 assets (scripts/setup/fetch_assets.py)")
+def test_wuji_hand2_left_robot_is_the_mirrored_right_robot():
+    """Wuji Hand 2.2: FK of the vendor's left URDF at left_from_mirrored(q) equals the right URDF's
+    FK at q reflected by MIRROR_X, for every mount, palm, finger link, fingertip and tactile pad."""
+    import yourdfpy
+
+    R = yourdfpy.URDF.load(str(WUJI_RIGHT), load_meshes=False)
+    L = yourdfpy.URDF.load(str(WUJI_LEFT), load_meshes=False)
+    names = R.actuated_joint_names
+    lo = np.array([R.joint_map[j].limit.lower for j in names])
+    hi = np.array([R.joint_map[j].limit.upper for j in names])
+    rng = np.random.default_rng(0)
+    for _ in range(3):
+        q = np.r_[rng.uniform(-0.3, 0.3, 3), Rotation.random(random_state=rng).as_rotvec(), rng.uniform(lo, hi)][None]
+        ql = left_from_mirrored(q, "wuji_hand2", names)[0]
+        Tr = np.eye(4)
+        Tr[:3, :3], Tr[:3, 3] = Rotation.from_rotvec(q[0, 3:6]).as_matrix(), q[0, :3]
+        Tl = np.eye(4)
+        Tl[:3, :3], Tl[:3, 3] = Rotation.from_rotvec(ql[3:6]).as_matrix(), ql[:3]
+        R.update_cfg(dict(zip(names, q[0, 6:])))
+        L.update_cfg(dict(zip(["l_" + n[2:] for n in names], ql[6:])))
+        for link in R.link_map:
+            if not link.startswith("r_") or link == "r_wrist_imu_frame":
+                continue
+            pr = (Tr @ R.get_transform(link))[:3, 3] @ MIRROR_X
+            pl = (Tl @ L.get_transform("l_" + link[2:]))[:3, 3]
+            np.testing.assert_allclose(pl, pr, atol=1e-5)
+
+
+def test_wuji_hand2_config_derives():
+    """The Wuji Hand 2.2 config loads; its fingertip sensor pads count as palmar and all rest-pose
+    finger-finger and palm-finger gaps are positive."""
+    if not WUJI_RIGHT.is_file():
+        pytest.skip("fetch the Wuji Hand 2.2 assets (scripts/setup/fetch_assets.py)")
+    robot = RobotHand.from_config("wuji_hand2", dtype=torch.float64)
+    assert robot.n_joints == 20 and len(robot.pad_links) == 16
+    g = robot.geometry
+    for finger in ("thumb", "index", "middle", "ring", "pinky"):
+        distal = robot.config.fingers[finger].segment_links["distal"]
+        k = list(g.pad_links).index(distal)
+        assert g.pad_tactile[k].any() and (g.pad_palmar[k] >= g.pad_tactile[k]).all()
+    p0 = robot.link_poses(torch.zeros(1, robot.dof, dtype=torch.float64))
+    assert (robot.self_collision_gaps(p0) > 0.0).all()
+    assert (robot.palm_finger_gaps(p0) > 0.0).all()
+
+
 def test_hand_gap_far_and_overlapping():
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float64)
     q = np.zeros((2, robot.dof))

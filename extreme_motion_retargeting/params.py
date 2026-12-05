@@ -97,6 +97,9 @@ ROBOTS: dict[str, RobotEntry] = {
     "unitree_dex5": RobotEntry(
         "hand", "implemented", "robots/unitree_dex5_emr/Dex5-URDF-R/dex5_right_emr.urdf", "robots/unitree_dex5.json",
         "unitree_ros", "Unitree Dex5-1 right hand, 20 DoF (vendor URDF plus fingertip frames, scripts/setup/derive_dex5.py)"),
+    "wuji_hand2": RobotEntry(
+        "hand", "implemented", "robots/wuji_hand2/urdf/right.urdf", "robots/wuji_hand2.json",
+        "wuji_hand2", "Wuji Hand 2.2 right hand, 20 DoF, tactile fingertip sensor pads"),
     # ---- humanoids
     "unitree_g1": RobotEntry(
         "humanoid", "implemented", "robots/unitree_g1/g1_29dof_rev_1_0.urdf", "robots/unitree_g1.json",
@@ -155,7 +158,8 @@ TASKS: dict[str, TaskEntry] = {
     "dexterous": TaskEntry(
         "implemented", "extreme_motion_retargeting.tasks.dexterous",
         {("mano", "sharpa_wave"): "dexterous/mano_to_sharpa_wave.json",
-         ("mano", "unitree_dex5"): "dexterous/mano_to_unitree_dex5.json"},
+         ("mano", "unitree_dex5"): "dexterous/mano_to_unitree_dex5.json",
+         ("mano", "wuji_hand2"): "dexterous/mano_to_wuji_hand2.json"},
         "CARD-style contact-anchored hand retargeting on frax"),
     "locomotion": TaskEntry(
         "implemented", "extreme_motion_retargeting.tasks.locomotion",
@@ -186,6 +190,7 @@ DATASET_MANIFESTS: dict[str, str] = {
 THUMB_MAPS: dict[tuple[str, str], str] = {
     ("mano", "sharpa_wave"): "dexterous/thumb_maps/sharpa_wave_grab_s1.json",
     ("mano", "unitree_dex5"): "dexterous/thumb_maps/unitree_dex5_grab_s1.json",
+    ("mano", "wuji_hand2"): "dexterous/thumb_maps/wuji_hand2_grab_s1.json",
 }
 
 

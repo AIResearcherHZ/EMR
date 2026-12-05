@@ -325,6 +325,34 @@ class FraxSettings:
     # body's grid, its cavity filled as for the polish); False keeps it to rigid objects. On in the
     # "surface" preset.
     anchor_band_bodies: bool = False
+    # Simulator-aligned convex-parts collision and projection (tasks/dexterous/parts_collision.py).
+    # Off by default so existing presets and robots stay bit-identical unless opted in:
+    # - collision_geometry: "surface" (hand STL surface samples) or "convex_hull" (per-geom convex
+    #   hulls of non-excluded URDF collision elements, matching MuJoCo's mesh collision);
+    # - keypoint_parts_per_link / keypoint_row_penalty: overrides on the keypoint prior's
+    #   InteractionMeshSettings when > 0 (collision_geometry also propagates to that prior);
+    # - hard_eps_mm: overrides SolverConfig.eps_mm for this variant when >= 0;
+    # - surface_geometry: "mesh" (true-mesh ObjectSDFGrid) or "parts" (ObjectSDFGrid of the union
+    #   of --object-parts convex hulls, for both anchor depth clamping and surface polish);
+    # - parts_project_iters > 0: post-polish bidirectional convex-hull clearance projection against
+    #   the --object-parts convex decomposition.
+    collision_geometry: str = "surface"
+    keypoint_collision_geometry: str = ""
+    keypoint_parts_per_link: int = 0
+    keypoint_row_penalty: float = 0.0
+    hard_eps_mm: float = -1.0
+    surface_geometry: str = "mesh"
+    anchor_geometry: str = ""
+    parts_project_iters: int = 0
+    parts_project_tol_mm: float = 0.60
+    parts_project_wt: float = 30.0
+    parts_project_wr: float = 3000.0
+    parts_project_wj: float = 300.0
+    parts_project_smooth: float = 1.0
+    parts_project_info_lambda: float = 2000.0
+    parts_project_w_gap: float = 20.0
+    parts_project_passes: int = 2
+    parts_project_sg_window: int = 7
 
 
 FRAX_VARIANTS: tuple[str, ...] = ("fast", "surface", "surface_strict")
@@ -522,6 +550,9 @@ class InteractionMeshSettings:
     # thin wall into its cavity. < 0: the convex parts of the wall only. The same depth as the
     # surface preset, so one solve serves as both the method and that preset's prior.
     cavity_plug_mm: float = 0.0
+    # Hand collision samples: "surface" (link STL surface samples) or "convex_hull" (per-geom convex
+    # hulls of non-excluded URDF collision elements, matching MuJoCo's mesh collision).
+    collision_geometry: str = "surface"
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)

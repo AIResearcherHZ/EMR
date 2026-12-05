@@ -48,7 +48,9 @@ def clip_object(clip: BenchClip, parts_dir: Any, max_planes: int = 32) -> Any:
         body_parts = [(load_object_parts(parts_dir, ep.meta["object"]), ep.object_poses)]
     if ep.meta.get("mirrored"):  # the episode's object is mirrored: so are its parts
         body_parts = [([p @ MIRROR_X for p in ps], P) for ps, P in body_parts]
-    return ConvexPartsObject.from_bodies(body_parts, max_planes=max_planes)
+    out = ConvexPartsObject.from_bodies(body_parts, max_planes=max_planes)
+    out.body_parts_local = [ps for ps, _ in body_parts]
+    return out
 
 
 def object_grid(mesh: Any, cache_dir: Any) -> Any:
@@ -184,7 +186,8 @@ class DexterousPipeline:
         self.keypoint_settings = keypoint_settings
         self._frax: dict[str, Any] = {}
         self._keypoints: Any = None
-        self._body_surface: tuple[Any, Any, Any] | None = None  # (clip, plug mm, value) of the last body_surface
+        self._keypoints_variants: dict[Any, Any] = {}
+        self._body_surface: tuple[Any, ...] | None = None  # (clip, plug mm, geom, value) of the last body_surface
         self.score_seconds = 0.0  # time spent grading (App. G metrics) so far: not part of the retargeting
 
     # ------------------------------------------------------------------ solvers
@@ -209,6 +212,32 @@ class DexterousPipeline:
             self._keypoints = InteractionMeshRetargeter(self.robot, self.keypoint_settings)
         return self._keypoints
 
+    def _keypoints_for(self, variant: str | None) -> Any:
+        """Keypoint retargeter for ``variant``'s prior (honouring opt-in convex-hull / part overrides when
+        ``self.keypoint_settings`` was not fixed by the caller)."""
+        if self.keypoint_settings is not None or variant is None or variant == KEYPOINTS:
+            return self.keypoints
+        st = self.settings(variant)
+        kp_geom = st.keypoint_collision_geometry or st.collision_geometry
+        if kp_geom == "surface" and st.keypoint_parts_per_link <= 0 and st.keypoint_row_penalty <= 0:
+            return self.keypoints
+        from dataclasses import replace
+
+        from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
+        from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import InteractionMeshRetargeter
+
+        kw: dict[str, Any] = {}
+        if kp_geom != "surface":
+            kw["collision_geometry"] = kp_geom
+        if st.keypoint_parts_per_link > 0:
+            kw["parts_per_link"] = int(st.keypoint_parts_per_link)
+        if st.keypoint_row_penalty > 0:
+            kw["row_penalty"] = float(st.keypoint_row_penalty)
+        kp_st = replace(InteractionMeshSettings(), **kw)
+        if kp_st not in self._keypoints_variants:
+            self._keypoints_variants[kp_st] = InteractionMeshRetargeter(self.robot, kp_st)
+        return self._keypoints_variants[kp_st]
+
     def needs_keypoints(self, names: Sequence[str]) -> bool:
         """Whether running ``names`` solves the keypoints + object mesh method (itself or as a prior)."""
         return any(n == KEYPOINTS or self.settings(n).init_source == "keypoints" for n in names)
@@ -219,9 +248,11 @@ class DexterousPipeline:
             fx.release()
         if self._keypoints is not None:
             self._keypoints.release()
+        for kp in self._keypoints_variants.values():
+            kp.release()
 
     # ------------------------------------------------------------------ one method on one clip
-    def run_keypoints(self, clip: BenchClip, obj: Any, *, score: bool = True) -> MethodRun:
+    def run_keypoints(self, clip: BenchClip, obj: Any, *, score: bool = True, solver: Any = None) -> MethodRun:
         """The keypoints + object mesh method on one clip: the 21 keypoints, the object mesh (its
         bodies for an articulated object), its convex parts and poses only (no anchors, no hand
         mesh), graded like the frax methods. ``score=False``: no metrics (``metrics`` None), for a
@@ -229,7 +260,8 @@ class DexterousPipeline:
         ep = clip.episode
         t0 = time.perf_counter()
         mesh = list(ep.object_bodies) if ep.object_bodies else ep.object_mesh
-        res = self.keypoints.retarget(clip.hand.keypoints, mesh, ep.object_poses, obj, fps=clip.hand.fps)
+        kp_solver = self.keypoints if solver is None else solver
+        res = kp_solver.retarget(clip.hand.keypoints, mesh, ep.object_poses, obj, fps=clip.hand.fps)
         wall = time.perf_counter() - t0
         info = {"timing": dict(res.timing), "object_info": {"kind": "mesh", "parts": obj.info()},
                 "diagnostics": dict(res.diagnostics), "q_raw": res.q_raw, "q_init": res.q}
@@ -240,7 +272,7 @@ class DexterousPipeline:
                  solver_hand: Any = None, prior: MethodRun | None = None,
                  cavity: tuple[Any, float, dict] | None = None, other_hand: dict | None = None,
                  keep_state: bool = False, resume: dict | None = None, window: np.ndarray | None = None,
-                 window_opts: dict | None = None) -> MethodRun:
+                 window_opts: dict | None = None, raw_obj: Any = None) -> MethodRun:
         """One frax variant on one clip, graded with the App. G metrics (against the clip's anchors).
         ``obj``: the object the solver collides with (None: the anchors' pseudo-object).
         ``solver_hand`` / ``solver_anchors`` replace what the solver sees (e.g. the penetration-
@@ -260,29 +292,46 @@ class DexterousPipeline:
             raise ValueError(f"frax variant {variant!r} starts from the keypoints + object mesh solve: pass prior "
                              "(DexterousPipeline.run_clip solves it)")
         anchors = clip.anchors if solver_anchors is None else solver_anchors
+        base_obj = obj if raw_obj is None else raw_obj
+        anc_geom = st.anchor_geometry or st.surface_geometry
+        if st.surface_geometry not in ("mesh", "parts") or anc_geom not in ("mesh", "parts"):
+            raise ValueError(f"surface_geometry / anchor_geometry must be 'mesh' or 'parts', got {st.surface_geometry!r} / {anc_geom!r}")
+        has_parts = base_obj is not None and hasattr(base_obj, "parts")
         clamp = None
         grid = None
+        anc_grid = None
         if (st.anchor_max_depth_mm >= 0 or st.surface_iters > 0) and not clip.episode.object_bodies:
-            # preprocessing (not solve time): the mesh's distance grid, united with the inside of an open object
-            from extreme_motion_retargeting.human.penetration_fix import ObjectSDFGrid
+            # preprocessing (not solve time): the mesh's (or convex parts') distance grid, united with the inside of an open object
+            def _make_grid(geom_kind: str) -> Any:
+                if geom_kind == "parts" and has_parts:
+                    from extreme_motion_retargeting.tasks.dexterous.parts_collision import parts_sdf_grid
 
-            grid = object_grid(clip.episode.object_mesh, self._sdf_cache())
-            if cavity is not None:
-                from extreme_motion_retargeting.tasks.dexterous.object_parts import plug_signed_distance
+                    g = parts_sdf_grid(base_obj.parts, self._sdf_cache())
+                else:
+                    g = object_grid(clip.episode.object_mesh, self._sdf_cache())
+                if cavity is not None:
+                    g = united(g, cavity[0], cavity[1], cavity[0] is clip.penetration_solid)
+                return g
 
-                grid = united(grid, cavity[0], cavity[1], cavity[0] is clip.penetration_solid)
-        if st.anchor_max_depth_mm >= 0 and grid is not None:
+            if st.surface_iters > 0:
+                grid = _make_grid(st.surface_geometry)
+            if st.anchor_max_depth_mm >= 0:
+                anc_grid = grid if (grid is not None and anc_geom == st.surface_geometry) else _make_grid(anc_geom)
+        if st.anchor_max_depth_mm >= 0 and anc_grid is not None:
             from extreme_motion_retargeting.contact.anchor_depth import clamp_anchor_depth
 
             anchors, clamp = clamp_anchor_depth(anchors, clip.episode.object_mesh, clip.episode.object_poses,
-                                                1e-3 * st.anchor_max_depth_mm, grid=grid,
+                                                1e-3 * st.anchor_max_depth_mm, grid=anc_grid,
                                                 min_depth_m=1e-3 * st.anchor_min_depth_mm if st.anchor_min_depth_mm >= 0 else None,
                                                 pull_m=1e-3 * st.anchor_pull_mm)
         if st.anchor_max_depth_mm >= 0 and clip.episode.object_bodies and getattr(st, "anchor_band_bodies", False):
             # an articulated object: the band in the union of its bodies (the polish's grids, cavities included)
+            from dataclasses import replace as _dc_replace
+
             from extreme_motion_retargeting.contact.anchor_depth import clamp_anchor_depth_bodies
 
-            (grids, body_poses), _ = self.body_surface(clip, st)
+            st_anc = st if anc_geom == st.surface_geometry else _dc_replace(st, surface_geometry=anc_geom)
+            (grids, body_poses), _ = self.body_surface(clip, st_anc, obj=base_obj)
             anchors, clamp = clamp_anchor_depth_bodies(
                 anchors, grids, body_poses, 1e-3 * st.anchor_max_depth_mm,
                 min_depth_m=1e-3 * st.anchor_min_depth_mm if st.anchor_min_depth_mm >= 0 else None,
@@ -291,12 +340,12 @@ class DexterousPipeline:
         surface = (grid, clip.episode.object_poses) if st.surface_iters > 0 and grid is not None else None
         body_report = None
         if st.surface_iters > 0 and clip.episode.object_bodies:
-            surface, body_report = self.body_surface(clip, st)
+            surface, body_report = self.body_surface(clip, st, obj=base_obj)
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message=".*thumb map's training range.*")
             res = fx.retarget(clip.hand if solver_hand is None else solver_hand, anchors, obj, q_init=q_init,
                               surface=surface, prepared=True, other_hand=other_hand, keep_state=keep_state,
-                              resume=resume, window=window, window_opts=window_opts)
+                              resume=resume, window=window, window_opts=window_opts, project_object=base_obj)
         if q_init is not None:  # the reference solve is part of this method's solve time
             res.timing["prior_solve_s"] = float(prior.info["timing"]["solve_s"])
             res.timing["solve_s"] += res.timing["prior_solve_s"]
@@ -333,7 +382,7 @@ class DexterousPipeline:
 
         return default_cache_dir() / "sdf"
 
-    def body_surface(self, clip: BenchClip, st: Any) -> tuple[tuple[list, list], list[dict]]:
+    def body_surface(self, clip: BenchClip, st: Any, obj: Any = None) -> tuple[tuple[list, list], list[dict]]:
         """The surface polish's object for an articulated clip (preprocessing, not solve time):
         ``([distance grid of each rigid body, body frame], [poses [T, 4, 4] of each body])`` and a
         report per body. With ``st.cavity_plug_mm >= 0`` a body with a cavity-filled solid
@@ -342,13 +391,15 @@ class DexterousPipeline:
         :func:`cavity_plug` gives the polish of a rigid open object. The last clip's result is kept,
         so the variants of one clip share it (the cavity steps take ~15-30 s per body)."""
         from extreme_motion_retargeting.geometry.cavity import hand_free_solid
-        from extreme_motion_retargeting.human.penetration_fix import ObjectSDFGrid
-        from extreme_motion_retargeting.tasks.dexterous.object_parts import plug_signed_distance, points_in_object_frame
+        from extreme_motion_retargeting.tasks.dexterous.object_parts import points_in_object_frame
 
         plug = float(st.cavity_plug_mm) if st.cavity_plug_mm >= 0 else None
+        body_parts = getattr(obj, "body_parts_local", None)
+        use_parts = getattr(st, "surface_geometry", "mesh") == "parts" and body_parts is not None
+        geom_key = "parts" if use_parts else "mesh"
         last = self._body_surface
-        if last is not None and last[0] is clip and last[1] == plug:
-            return last[2]
+        if last is not None and last[0] is clip and last[1] == plug and last[2] == geom_key:
+            return last[3]
         bodies = list(clip.episode.object_bodies)
         if _fast_prep():  # room for every body's grid / shell / union, both hands of a two-hand clip
             from extreme_motion_retargeting.prep import reserve
@@ -359,9 +410,14 @@ class DexterousPipeline:
             solids = [None] * len(bodies)
         cache = self._sdf_cache()
         grids, report = [], []
-        for body, solid in zip(bodies, solids):
-            grid = object_grid(body.mesh, cache)
-            rep = {"body": body.name, "cavity": False}
+        for idx_b, (body, solid) in enumerate(zip(bodies, solids, strict=True)):
+            if use_parts and idx_b < len(body_parts):
+                from extreme_motion_retargeting.tasks.dexterous.parts_collision import parts_sdf_grid
+
+                grid = parts_sdf_grid(body_parts[idx_b], cache)
+            else:
+                grid = object_grid(body.mesh, cache)
+            rep = {"body": body.name, "cavity": False, "geometry": geom_key}
             if solid is not None and st.cavity_plug_mm >= 0:
                 free, pocket = hand_free_solid(solid, body.mesh, points_in_object_frame(clip.hand.vertices, body.poses))
                 depth = 1e-3 * st.cavity_plug_mm
@@ -370,7 +426,7 @@ class DexterousPipeline:
             grids.append(grid)
             report.append(rep)
         out = (grids, [np.asarray(b.poses, np.float64) for b in bodies]), report
-        self._body_surface = (clip, plug, out)
+        self._body_surface = (clip, plug, geom_key, out)
         return out
 
     def _metrics(self, q: np.ndarray, clip: BenchClip) -> Any:
@@ -426,21 +482,28 @@ class DexterousPipeline:
         def seen(pl: Any) -> Any:  # the object a run collides with: plugged when there is a plug
             return obj if pl is None or pl[0] is None else pl[0]
 
-        prior_obj = kp_plug = kp_obj = None
+        prior_obj = kp_plug = kp_obj = prior_solver = None
         if KEYPOINTS in names:
             kp_plug = plugged(KEYPOINTS)
             kp_obj = seen(kp_plug)
         if self.needs_keypoints(names):
             first = next((n for n in names if n != KEYPOINTS and self.settings(n).init_source == "keypoints"), None)
             prior_obj = kp_obj if first is None else seen(plugged(first))
+            prior_solver = self._keypoints_for(first)
+            same_kp = KEYPOINTS in names and prior_obj is kp_obj and prior_solver is self.keypoints
             # graded only when it is also the keypoints method's own run (below); a prior alone is not
             if prior is None:
-                prior = self.run_keypoints(clip, prior_obj, score=KEYPOINTS in names and prior_obj is kp_obj)
+                if prior_solver is self.keypoints:
+                    prior = self.run_keypoints(clip, prior_obj, score=same_kp)
+                else:
+                    prior = self.run_keypoints(clip, prior_obj, score=same_kp, solver=prior_solver)
         self.last_prior = prior
         runs: dict[str, MethodRun] = {}
         for n in names:
             if n == KEYPOINTS:  # the keypoints + object mesh method itself
-                runs[n] = prior if prior_obj is kp_obj else self.run_keypoints(clip, kp_obj)
+                runs[n] = (
+                    prior if (prior_obj is kp_obj and prior_solver is self.keypoints) else self.run_keypoints(clip, kp_obj)
+                )
                 if kp_plug is not None:
                     runs[n].info["diagnostics"]["cavity_plug"] = kp_plug[1][2]
                 continue
@@ -451,7 +514,7 @@ class DexterousPipeline:
             runs[n] = self.run_frax(clip, n, seen_obj, other_hand=oh,
                                     solver_anchors=solver_anchors, solver_hand=solver_hand, prior=prior,
                                     cavity=None if pl is None else pl[1], keep_state=keep_state, resume=rs,
-                                    window=None if rs is None else window, window_opts=window_opts)
+                                    window=None if rs is None else window, window_opts=window_opts, raw_obj=obj)
         return runs
 
     def run_pair(self, clip_r: BenchClip, clip_l: BenchClip, names: Sequence[str], obj_r: Any, obj_l: Any, *,

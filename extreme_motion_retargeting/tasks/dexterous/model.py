@@ -254,6 +254,19 @@ class HandModel:
             R[name] = t(getattr(r, name))
         return cls(R, r.config.urdf_path)
 
+    def with_surface(self, surf: np.ndarray, surf_link: np.ndarray) -> "HandModel":
+        """Shallow copy with replaced hand-object collision samples ``(surf [Ns, 3], surf_link [Ns])``,
+        sorted by link index so per-link sample blocks stay contiguous."""
+        import copy
+
+        sl = np.asarray(surf_link, np.int64).reshape(-1)
+        pts = np.asarray(surf, np.float64).reshape(len(sl), 3)
+        order = np.argsort(sl, kind="stable")
+        out = copy.copy(self)
+        out.surf = jnp.asarray(pts[order])
+        out.surf_link = sl[order]
+        return out
+
     # ------------------------------------------------------------------ kinematics
     def poses(self, x):
         tfs = self.robot.joint_to_world_transforms(x)

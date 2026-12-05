@@ -953,17 +953,33 @@ class FraxRetargeter:
         self.settings = settings or frax_settings(variant)
         if self.settings.hard_delta_max_mm >= 0:
             self.config = self.config.replace(delta_max_mm=float(self.settings.hard_delta_max_mm))
+        if self.settings.hard_eps_mm >= 0:
+            self.config = self.config.replace(eps_mm=float(self.settings.hard_eps_mm))
         self.variant = variant
         # the per-clip setup (initializer, pad anchors, style regions) on the CPU
         self.setup = DexterousSetup(robot, self.config)
         self.robot = self.setup.robot
         self.model = M.HandModel.from_robot(self.robot)
+        self._hull_collision: dict[str, np.ndarray] | None = None
+        if self.settings.collision_geometry == "convex_hull":
+            from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
+            from extreme_motion_retargeting.tasks.dexterous.parts_collision import robot_hull_collision
+
+            kmap = KEYPOINT_MAPS.get(str(self.robot.config.name))
+            excl = kmap.collision_excluded if kmap is not None else ()
+            self._hull_collision = robot_hull_collision(self.robot, excl)
+            self.model = self.model.with_surface(self._hull_collision["surf_local"], self._hull_collision["surf_link"])
+        elif self.settings.collision_geometry != "surface":
+            raise ValueError(
+                f"collision_geometry must be 'surface' or 'convex_hull', not {self.settings.collision_geometry!r}"
+            )
         self.fm = FastModel(self.model, cluster_size=self.settings.cluster_size, cull_k=self.settings.cull_k)
         from extreme_motion_retargeting.solvers.jax_setup import CompiledCache
 
         self._compiled: CompiledCache = CompiledCache(MAX_COMPILED)
         # the surface polish programs by shape signature (object grid sizes), under the same budget
         self._surface: CompiledCache = CompiledCache(MAX_COMPILED)
+        self._project: CompiledCache = CompiledCache(MAX_COMPILED)
         self._surface_m_mm: float | None = None
 
     # ------------------------------------------------------------------ preprocessing
@@ -1121,6 +1137,7 @@ class FraxRetargeter:
         """Drop the compiled programs (rebuilt, and warmed up again, on the next clip)."""
         self._compiled.clear()
         self._surface.clear()
+        self._project.clear()
         self._surface_m_mm = None
         gc.collect()
         jax.clear_caches()
@@ -1129,7 +1146,7 @@ class FraxRetargeter:
                  surface: tuple[Any, np.ndarray] | None = None, prepared: bool = False,
                  verbose: bool = False, other_hand: dict | None = None, keep_state: bool = False,
                  resume: dict | None = None, window: np.ndarray | None = None,
-                 window_opts: dict | None = None) -> Any:
+                 window_opts: dict | None = None, project_object: Any = None) -> Any:
         """``surface``: ``(ObjectSDFGrid of the object mesh, object poses [T, 4, 4])`` for the surface
         polish (``FraxSettings.surface_iters``); without it that pass is skipped. An articulated object:
         ``([grid of each rigid body, body frame], [poses [T, 4, 4] of each body])``.
@@ -1374,6 +1391,26 @@ class FraxRetargeter:
             if frames is not None:
                 surface_info = {**surface_info, "skipped_far_frac": 1.0 - len(frames) / max(T, 1)}
             timing["solve_s"] += timing["surface_s"]
+        project_info = None
+        proj_obj = object_sdf if project_object is None else project_object
+        if st.parts_project_iters > 0 and proj_obj is not None and hasattr(proj_obj, "num_parts"):
+            from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
+            from extreme_motion_retargeting.tasks.dexterous.parts_collision import (
+                project_parts_trajectory,
+                robot_hull_collision,
+            )
+
+            if self._hull_collision is None:
+                kmap = KEYPOINT_MAPS.get(str(self.robot.config.name))
+                excl = kmap.collision_excluded if kmap is not None else ()
+                self._hull_collision = robot_hull_collision(self.robot, excl)
+            tp = time.perf_counter()
+            q, project_info, proj_compile_s = project_parts_trajectory(
+                self._project, self.fm, self._hull_collision, st, q, fr, proj_obj, lower, upper, m_mm=float(cfg.m_mm)
+            )
+            timing["compile_s"] += proj_compile_s
+            timing["project_s"] = max(0.0, time.perf_counter() - tp - proj_compile_s)
+            timing["solve_s"] += timing["project_s"]
         timing["fps"] = T / timing["solve_s"] if timing["solve_s"] > 0 else float("inf")
         t4 = time.perf_counter()
         terms = score_trajectory(self.model, ccfg, fr, q_raw, comp)
@@ -1419,12 +1456,17 @@ class FraxRetargeter:
         if verbose:
             print(f"frax[{self.variant}] {T} frames, solve {timing['solve_s']:.2f}s ({timing['fps']:.1f} FPS), "
                   f"compile {timing['compile_s']:.1f}s")
+        extra_diag = dict(diag)
+        if surface_info is not None:
+            extra_diag["surface_polish"] = surface_info
+        if project_info is not None:
+            extra_diag["parts_project"] = project_info
         return RetargetResult(
             q=q, q_raw=q_raw, q_init=fr["q_init"], s_star_local=s_loc, s_star_world=s_world,
             active_pads=act.copy(), pad_c=pads["c"], pad_d=pads["d"], pad_force=pads["force"], cost_log=log,
             timing=timing, pad_links=list(robot.pad_links),
             config={**cfg.to_dict(), "frax": {**self.settings.__dict__, "variant": self.variant}},
-            object_info=object_info, diagnostics=diag if surface_info is None else {**diag, "surface_polish": surface_info},
+            object_info=object_info, diagnostics=extra_diag,
             state={"R": R, "surface": surface_state} if keep_state else None)
 
 

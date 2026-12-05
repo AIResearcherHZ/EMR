@@ -115,7 +115,26 @@ def _unitree_dex5_right() -> KeypointMap:
     return KeypointMap(tuple(links), ("Link_22R", "Link_32R"), excluded)
 
 
-KEYPOINT_MAPS: dict[str, KeypointMap] = {"sharpa_wave": _sharpa_wave_right(), "unitree_dex5": _unitree_dex5_right()}
+def _wuji_hand2_right() -> KeypointMap:
+    # TopoRetarget's mapping for Wuji Hand 2.2 (wujihand2_right.json):
+    # * wrist (keypoint 0) on the URDF root r_mount; palm alignment uses the index and middle MCP
+    #   flexion links (r_*_proximal);
+    # * every finger's root keypoint uses its "link2" surrogate (r_*_proximal_abd), followed by
+    #   middle, distal and the fingertip query frame;
+    # * the five short proximal yokes (r_*_proximal) stay out of hand-object collision rows.
+    links = ["r_mount", "r_thumb_proximal_abd", "r_thumb_middle", "r_thumb_distal", "r_thumb_tip"]
+    for f in ("index_finger", "middle_finger", "ring_finger", "pinky"):
+        links += [f"r_{f}_proximal_abd", f"r_{f}_middle", f"r_{f}_distal", f"r_{f}_tip"]
+    excluded = ("r_thumb_proximal", "r_index_finger_proximal", "r_middle_finger_proximal",
+                "r_ring_finger_proximal", "r_pinky_proximal")
+    return KeypointMap(tuple(links), ("r_index_finger_proximal", "r_middle_finger_proximal"), excluded)
+
+
+KEYPOINT_MAPS: dict[str, KeypointMap] = {
+    "sharpa_wave": _sharpa_wave_right(),
+    "unitree_dex5": _unitree_dex5_right(),
+    "wuji_hand2": _wuji_hand2_right(),
+}
 
 
 # --------------------------------------------------------------------------- geometry helpers (NumPy)
@@ -331,7 +350,15 @@ class InteractionMeshRetargeter:
             raise ValueError("keypoint 0 must map to the robot's root link")
         # Collision samples: up to samples_per_link farthest-point samples per link, padded.
         st = self.settings
-        surf, sl = np.asarray(m.surf), np.asarray(m.surf_link)
+        if st.collision_geometry == "convex_hull":
+            from extreme_motion_retargeting.tasks.dexterous.parts_collision import robot_hull_collision
+
+            hc = robot_hull_collision(self.robot, self.kmap.collision_excluded)
+            surf, sl = np.asarray(hc["surf_local"]), np.asarray(hc["surf_link"])
+        elif st.collision_geometry == "surface":
+            surf, sl = np.asarray(m.surf), np.asarray(m.surf_link)
+        else:
+            raise ValueError(f"collision_geometry must be 'surface' or 'convex_hull', not {st.collision_geometry!r}")
         excl = {idx[n] for n in self.kmap.collision_excluded}
         links = [l for l in np.unique(sl) if l not in excl]
         S = int(st.samples_per_link)

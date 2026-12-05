@@ -574,7 +574,7 @@ def test_surface_preset_is_one_rule_for_every_object():
     assert surface.filter_frame_follow
     assert strict.filter_frame_window == 0 and strict.surface_wt == 40.0 and strict.surface_wt_bodies < 0
     assert not strict.filter_frame_follow
-    for robot in ("sharpa_wave", "unitree_dex5"):
+    for robot in ("sharpa_wave", "unitree_dex5", "wuji_hand2"):
         task = load_task_config(CONFIG_DIR / "dexterous" / f"mano_to_{robot}.json")
         for name, ref in (("surface", surface), ("surface_strict", strict)):
             st = task.frax[name]

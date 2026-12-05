@@ -84,13 +84,15 @@ def robot_link_meshes(robot) -> list[tuple[int, np.ndarray, np.ndarray, bool]]:
     (``is_pad`` marks the fingertip elastomers, the tactile pads, drawn in a second color)."""
     import trimesh
 
+    tactile_links = {c for link, comps in robot.config.pad_geometry.items() for c in comps if c != link}
     out = []
     for link, specs in robot.kinematics.visual.items():
         if not specs:
             continue
         parts = [s.load() for s in specs]
         mesh = trimesh.util.concatenate(parts) if len(parts) > 1 else parts[0]
-        out.append((robot.link_index[link], np.asarray(mesh.vertices), np.asarray(mesh.faces), "elastomer" in link))
+        is_pad = ("elastomer" in link) or (link in tactile_links)
+        out.append((robot.link_index[link], np.asarray(mesh.vertices), np.asarray(mesh.faces), is_pad))
     return out
 
 
