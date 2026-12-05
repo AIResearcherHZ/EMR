@@ -91,6 +91,26 @@ uv run python scripts/visualize/hoi_compare.py --clips grab:s1/cup_drink_1@132-1
 Clip lists are `configs/datasets/hoi_*.json`; the settings and what they do are the commented
 fields of the `HOIConfig` dataclass in `tasks/hoi/config.py` (`DEFAULTS` is its dict form).
 
+## Streaming teleoperation
+
+```bash
+# humanoid teleop, synthetic clip (no external dataset needed), full or 5-point without pelvis position
+uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode full --max-frames 60
+uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode five_point --omit-root-pos
+uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --compare-offline
+# a LAFAN1 clip from data/datasets/locomotion/lafan1_soma
+uv run python scripts/teleop/locomotion.py --lafan1 walk1_subject1 --robot unitree_g1 --mode five_point --omit-root-pos
+
+# dexterous teleop, object-mesh-free synthetic 21-keypoint pinch stream (single-hand or bimanual)
+uv run python scripts/teleop/dexterous.py --synthetic --robot sharpa_wave --max-frames 40
+uv run python scripts/teleop/dexterous.py --synthetic --bimanual --robot unitree_dex5 --max-frames 40
+# a GRAB hand stream (keypoints only, no object mesh)
+uv run python scripts/teleop/dexterous.py --dataset grab --clip s1/mug_pass_1 --robot sharpa_wave
+```
+
+Settings, measured accuracy and latency, known limitations and the Python API (`LocomotionTeleopRetargeter`,
+`DexterousTeleopRetargeter`): `docs/TELEOP.md`.
+
 ## Tests
 
 ```bash

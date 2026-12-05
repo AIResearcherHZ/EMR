@@ -89,12 +89,31 @@ with `--no-self-collision`; the runs with self-collision avoidance are its ablat
 Every task's commands (retargeting, evaluation, videos), its methods and the Python API:
 [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
+## Streaming teleoperation
+
+Causal, frame-by-frame retargeters for six humanoids (`full` body poses, `five_point` with or without a pelvis
+position, or pure `four_point` hands + feet only) and for the SHARPA Wave and Dex5-1 hands (object-mesh-free 21
+keypoints or MANO hand input, one or two hands with self and hand-to-hand collision avoidance). On one CPU core a
+Unitree G1 step on LAFAN1 takes 1.6-2.1 ms (p50); a hand step takes 1.7-1.8 ms single-hand and 3.5-3.7 ms bimanual.
+
+```bash
+# humanoid: five trackers without a pelvis position, Unitree G1
+uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode five_point --omit-root-pos
+# robot hands: two-hand 21-keypoint stream, Unitree Dex5-1
+uv run python scripts/teleop/dexterous.py --synthetic --bimanual --robot unitree_dex5
+```
+
+Settings, measured accuracy, limitations and the Python API (`LocomotionTeleopRetargeter`,
+`DexterousTeleopRetargeter`): [docs/TELEOP.md](docs/TELEOP.md).
+
 ## Documentation
 
 | Document | Content |
 |---|---|
+| [CHANGELOG.md](CHANGELOG.md) | release notes and demos per version |
 | [docs/INSTALL.md](docs/INSTALL.md) | installation per OS, robot models, data roots and layout |
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | usage per task: command line and Python |
+| [docs/TELEOP.md](docs/TELEOP.md) | causal streaming teleoperation for humanoids and dexterous hands |
 | [docs/benchmarks/](docs/benchmarks/README.md) | datasets and splits, result format, metrics, speed protocol, baselines |
 | [docs/ASSETS.md](docs/ASSETS.md) | robot assets with sources, pinned commits and licences; shipped configs |
 
@@ -112,7 +131,7 @@ code, and add robots or datasets.
 │   ├── configs/                  # robot and task configs, clip lists, splits
 │   ├── human/                    # human models: SOMA, SMPL-X, MANO
 │   ├── robots/                   # robot hands, humanoids, humanoids with hands
-│   ├── tasks/                    # locomotion, dexterous, hoi
+│   ├── tasks/                    # locomotion, dexterous, hoi, teleop
 │   ├── eval/                     # metrics and the shared result format
 │   ├── datasets/                 # GRAB, ARCTIC, OakInk2, HUMOTO loaders
 │   ├── geometry/                 # meshes, convex parts, signed distances
@@ -123,6 +142,7 @@ code, and add robots or datasets.
 │   ├── setup/                    # robot assets, collision spheres / capsules, floor points, thumb maps, HOI robots
 │   ├── data/                     # dataset conversion, one folder per task
 │   ├── retarget/                 # locomotion.py, dexterous.py, hoi.py
+│   ├── teleop/                   # streaming teleop: locomotion.py, dexterous.py
 │   ├── eval/                     # evaluation and run comparison
 │   ├── visualize/                # videos
 │   └── tools/                    # diagnostics

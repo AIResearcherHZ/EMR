@@ -68,6 +68,18 @@ Scripts: `retarget/hoi.py`, `eval/hoi.py` (metric groups and gates in
 `setup/build_hoi_robot.py`, `data/hoi/*` (HUMOTO conversion and object parts). Clip lists:
 `configs/datasets/hoi_*.json`; clip ids look like `grab:s1/cup_drink_1@132-1018`.
 
+## Streaming teleoperation (`emr/tasks/teleop/`)
+
+| File | What |
+|---|---|
+| `types.py` | `Pose`, `FullBodyFrame`, `FivePointFrame`, `FourPointFrame`, `HandTeleopFrame`, `CalibrationData`, `LatencyStats`, `LocomotionStepResult`, `DexterousStepResult` |
+| `filters.py` | causal filters: `OneEuroFilter` (isotropic + deadzone), `CausalSO3Filter`, `CausalPoseFilter`, `CausalPositionGate`, `CausalCVKalmanFilter`, `CausalSO3ESKF`, `CausalSE3KalmanFilter`, `CausalJointLimiter` (per-axis or isotropic) |
+| `config.py` | `LocomotionTeleopConfig`, `DexterousTeleopConfig`, `ROBUST_*` / `HYBRID_*` input-filter presets, `TeleopFrameSpec`, `HAND_KEYPOINT_SPECS` |
+| `locomotion.py` | `LocomotionTeleopRetargeter`, `NullspacePostureTask` (`full`, `five_point`, and pure `four_point` modes, pelvis inference without `root_pos`/`root_rot`, single-frame calibration, offset hand frames, soft joint-acceleration band, floor and self-collision barriers scaled by `dt`) |
+| `dexterous.py` | `DexterousTeleopRetargeter` (object-mesh-free 21-keypoint and MANO single-frame SQP, pads synthesized from keypoints, proximity-gated pinch rows, isotropic wrist translation + SLERP angular velocity caps, joint speed/acceleration bounds inside the QP, left and two-hand mirroring) |
+
+Scripts: `scripts/teleop/locomotion.py`, `scripts/teleop/dexterous.py`. Guide: `docs/TELEOP.md`.
+
 ## Tests
 
 `tests/test_<module>*.py`, one file per module or feature; `tests/test_package.py` checks the

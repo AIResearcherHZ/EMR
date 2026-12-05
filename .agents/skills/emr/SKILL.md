@@ -13,13 +13,15 @@ optimization runs on frax (JAX kinematics, QPs solved by ElastiQP) on the CPU in
 | Locomotion | SOMA or SMPL-X body motion, one `.npz` per clip | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1`, `roboparty_rp1` | `scripts/retarget/locomotion.py` |
 | Dexterous | MANO hand + object mesh and poses: GRAB, ARCTIC, OakInk2; one or two hands | `sharpa_wave`, `unitree_dex5`, `wuji_hand2`, `rp_hand` | `scripts/retarget/dexterous.py` |
 | HOI | SMPL-X body + both MANO hands + object: GRAB, ARCTIC, HUMOTO | `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave`, `unitree_h2_dex5`, `roboparty_rp1_rp_hand` | `scripts/retarget/hoi.py` |
+| Teleop (locomotion) | Causal frame-by-frame `FullBodyFrame`, `FivePointFrame`, or `FourPointFrame` | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1` | `scripts/teleop/locomotion.py` |
+| Teleop (dexterous) | Causal frame-by-frame object-mesh-free 21 keypoints or MANO hand, single-hand or bimanual | `sharpa_wave`, `unitree_dex5` | `scripts/teleop/dexterous.py` |
 
 ## How to help
 
 1. **Work from the repository root** (the folder with `pyproject.toml`). Read `README.md`, then the
    document for the user's question:
    `docs/INSTALL.md` (environment, robot models, data), `docs/GETTING_STARTED.md` (commands and
-   Python API per task), `docs/benchmarks/` (datasets, splits, metrics, baselines),
+   Python API per task), `docs/TELEOP.md` (causal streaming teleoperation), `docs/benchmarks/` (datasets, splits, metrics, baselines),
    `docs/ASSETS.md` (robot models and their licences).
 2. **Check the set-up before running anything** ([references/recipes.md](references/recipes.md),
    "Check the set-up"): the `uv` environment, `assets/robots/`, the data the task needs, and the
