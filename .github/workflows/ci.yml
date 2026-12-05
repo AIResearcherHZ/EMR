@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14, windows-latest]
+        python-version: ["3.11"]
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install
+        run: uv sync --locked --python ${{ matrix.python-version }} --extra vis --extra eval
+
+      - name: Check the environment
+        run: uv run python scripts/setup/check_env.py
+
+      - name: Tests that need no robot models or data
+        run: >-
+          uv run pytest -q
+          tests/test_platform_utils.py
+          tests/test_check_env.py
+          tests/test_paths.py
+          tests/test_package.py
+          tests/test_scripts_platform.py
+          tests/test_array_cache.py
+          tests/test_prep.py
+          tests/test_geometry_rotations.py
+          tests/test_geometry_winding_inside.py
+          tests/test_sphere_fit.py
+          tests/test_eval_formats.py
+          tests/test_eval_locomotion_scoring.py
+          tests/test_soma.py
+          tests/test_human_hand.py
+          tests/test_human_regions.py
+          tests/test_human_synthetic.py
+          tests/test_human_corrector.py
+          tests/test_human_mano.py
+          tests/test_human_penetration_fix.py
+          tests/test_human_smplx.py
+          tests/test_contact_anchors.py
+          tests/test_contact_force_balance.py
+          tests/test_contact_keypoint_anchors.py
+          tests/test_contact_postprocess.py
+          tests/test_contact_sources.py
+          tests/test_object_bodies.py
+          tests/test_dexterous_pair.py
+          tests/test_hoi_head_still.py
+          tests/test_hoi_humoto.py
+          tests/test_hoi_parts_dataset.py
+          tests/test_hoi_hand_first_speed.py
+          tests/test_solvers_block_programs.py
+          tests/test_locomotion_arms.py
+          tests/test_locomotion_calibration.py
+          tests/test_locomotion_contact.py
+          tests/test_locomotion_eval.py
+          tests/test_robots_humanoid.py
+          tests/test_vis_render.py
+          tests/test_vis_dexterous_robot.py
+          tests/test_vis_robot.py

@@ -46,7 +46,9 @@ uv run python scripts/setup/fetch_assets.py --link-from ../other_project/assets 
 ```
 
 `--link-from DIR` accepts an assets root laid out like ours (e.g. another checkout's `assets/`) or a
-unitree_ros checkout, and creates relative symlinks. `--check` verifies the SHARPA Wave URDF checksum.
+unitree_ros checkout, and creates relative symlinks. On Windows, symlinks need Developer Mode or an
+administrator shell; without them a folder is linked as a directory junction (copied when the junction
+fails) and a file is copied. `--check` verifies the SHARPA Wave URDF checksum.
 
 ## Shipped with the package (tracked configs)
 

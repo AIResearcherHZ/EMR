@@ -6,6 +6,7 @@ its full options.
 ## Check the set-up
 
 ```bash
+uv run python scripts/setup/check_env.py                                           # platform, Python, torch, solver packages, extras
 uv run python -c "import extreme_motion_retargeting, jax; print(jax.devices())"   # env works, CPU devices
 uv run python scripts/setup/fetch_assets.py --check                                # robot models present
 ls assets/robots/                                                                  # sharpa_wave, unitree_g1, unitree_h2, unitree_dex5(_emr)
@@ -16,7 +17,9 @@ Missing pieces and their fix:
 
 | Missing | Fix |
 |---|---|
-| `.venv` / imports fail | `uv sync --python 3.11 --extra vis --extra eval` |
+| `.venv` / imports fail | `uv sync --python 3.11 --extra vis --extra eval`, then `scripts/setup/check_env.py` says what is still wrong |
+| unsupported platform (Intel Mac, Windows on ARM) | no JAX / torch wheels: use Linux, an Apple Silicon Mac or Windows x86_64 |
+| Windows, NVIDIA GPU unused | optional: `uv pip install --reinstall --torch-backend cu128 "torch==2.11.0"`, then `uv run --no-sync ...` or `UV_NO_SYNC=1` (a plain `uv run` puts the CPU build back) |
 | `assets/robots/...` | `uv run python scripts/setup/fetch_assets.py` (then `scripts/setup/derive_dex5.py` for the Dex5-1) |
 | `No module named 'mujoco'` | the `eval` extra (evaluation, HOI `hand_first`, fitting collision spheres, capsules and floor points) |
 | MP4 writing fails | the `vis` extra (`imageio-ffmpeg`) |
@@ -24,8 +27,9 @@ Missing pieces and their fix:
 | GRAB / ARCTIC / OakInk2 | download the releases, set `EMR_GRAB_DIR` / `EMR_ARCTIC_DIR` / `EMR_OAKINK2_DIR` |
 | object convex parts | a folder `<parts>/<object>/` of convex pieces per object (ARCTIC: `<parts>/<object>/<body>/`), see `docs/benchmarks/dexterous.md`; passed with `--object-parts` / `--arctic-parts` |
 
-Run processes pinned and single-threaded when several share a machine:
-`taskset -c 4 env OMP_NUM_THREADS=1 uv run python ...`.
+Run processes single-threaded when several share a machine, and on Linux pinned to a core:
+`taskset -c 4 env OMP_NUM_THREADS=1 uv run python ...`. `taskset` is Linux only; on macOS and Windows set
+`OMP_NUM_THREADS=1` and run unpinned.
 
 ## Locomotion
 
@@ -112,7 +116,8 @@ for f in sorted(a.glob("*.npz")):
 EOF
 ```
 
-Run both on the same CPU core type (`taskset`), and do the same for the dexterous and HOI scripts
+Run both on the same CPU core type (`taskset -c <core>` on Linux; macOS and Windows cannot pin a process,
+so a difference there can come from the core type), and do the same for the dexterous and HOI scripts
 when the change touches shared code (`geometry/`, `robots/`, `human/`, `solvers/`).
 
 ## Add a robot

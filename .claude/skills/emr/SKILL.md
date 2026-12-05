@@ -37,10 +37,18 @@ flag.
 
 ## Things to know
 
+- **Platforms.** Linux (x86_64, arm64), macOS on Apple Silicon and Windows x86_64.
+  `uv run python scripts/setup/check_env.py` checks the set-up (`--json` for a JSON report) and prints
+  the set-up command for the OS. torch is the CUDA 12.8 build on Linux, CPU only on macOS (EMR never
+  uses MPS: float64) and the CPU build by default on Windows; the CUDA opt-in on Windows is in
+  `docs/INSTALL.md` ("Windows with an NVIDIA GPU"). Linux only: core pinning (`--cores` and `taskset`;
+  elsewhere processes run unpinned), `hoi_compare.py --memory-max`, the converters in `scripts/data/`
+  and `downstream/`. On Windows without the symlink privilege, `fetch_assets.py --link-from` makes
+  junctions or copies.
 - **CPU only, one thread per process.** The solver modules set `JAX_PLATFORMS=cpu`,
   `JAX_ENABLE_X64=1` and single-threaded XLA unless the environment sets them. Throughput comes from
   processes: `--devices N` (locomotion batches clips over N CPU devices), `--cores 0-3` (HOI, one
-  pinned process per core), several `dexterous.py --clips ...` processes. Each process needs a few
+  process per core, pinned on Linux), several `dexterous.py --clips ...` processes. Each process needs a few
   GB of memory (HOI the most). The first run of a task compiles JAX programs (tens of seconds to a
   few minutes); the compilation cache under `cache/jax` makes later runs start faster.
 - **Paths.** Roots come from environment variables with repository-relative defaults:

@@ -8,6 +8,7 @@ below). Every module starts with a docstring that explains it in detail.
 | Path | What |
 |---|---|
 | `emr/paths.py` | path roots (`ASSETS_DIR`, `DATA_DIR`, `CACHE_DIR`, `OUTPUTS_DIR`, `CONFIG_DIR`), `resolve_data_path` |
+| `emr/_platform.py` | every OS-specific step: core pinning, the pinned subprocess command (`taskset` / `systemd-run` on Linux), peak memory, file locks, symlink with the Windows junction / copy fallback and its removal, ffmpeg concat entries, the torch device (CUDA or CPU, never MPS) |
 | `emr/params.py` | registry: robots (`ROBOTS`), human models, tasks and their config files |
 | `emr/array_cache.py` | disk cache of derived tables under `cache/derived/`, keyed by their inputs and builder source (`EMR_ARRAY_CACHE=0` turns it off) |
 | `emr/prep.py` | in-process memos of the dexterous clip preparation, used with `scripts/retarget/dexterous.py --fast-prep` (`EMR_FAST_PREP=1`): per-object work done once per process, identical results |
@@ -70,4 +71,5 @@ Scripts: `retarget/hoi.py`, `eval/hoi.py` (metric groups and gates in
 ## Tests
 
 `tests/test_<module>*.py`, one file per module or feature; `tests/test_package.py` checks the
-registry, the shipped configs and what importing the package pulls in.
+registry, the shipped configs and what importing the package pulls in. `.github/workflows/ci.yml` runs
+`scripts/setup/check_env.py` and the tests that need no robot models or data on Linux, macOS and Windows.

@@ -2,18 +2,34 @@
 
 ## Requirements
 
-- Linux, Python 3.11 or 3.12, and [uv](https://docs.astral.sh/uv/). The published numbers were produced
-  with Python 3.11.
+- Python 3.11 or 3.12, and [uv](https://docs.astral.sh/uv/). The published numbers were produced
+  with Python 3.11 on Linux.
 - A CPU. Every optimization runs on [frax](https://github.com/StanfordASL/frax) (JAX kinematics, QPs
   solved by ElastiQP) on the CPU in float64; no GPU is needed. Throughput grows with the number of
   cores: run one process per core (each solver process is single-threaded).
+- Linux, macOS or Windows:
+
+| OS | CPU | torch installed by `uv sync` |
+|---|---|---|
+| Linux | x86_64, arm64 | 2.11.0+cu128, the CUDA 12.8 build; it runs on the CPU when there is no NVIDIA GPU |
+| macOS | Apple Silicon (arm64) | 2.11.0, CPU only. EMR does not use Apple's MPS: it computes in float64, which MPS does not support |
+| Windows | x86_64 | 2.11.0, the CPU build; the CUDA build is an opt-in ([Windows with an NVIDIA GPU](#windows-with-an-nvidia-gpu)) |
+
+Intel Macs and Windows on ARM are not supported: JAX and torch publish no wheels for them. `uv lock`
+checks that the lock installs on Linux x86_64, macOS arm64 and Windows x86_64.
 
 ## Environment
 
 ```bash
 git clone https://github.com/Beat-in-our-hearts/EMR emr && cd emr
 uv sync --python 3.11 --extra vis --extra eval
+uv run python scripts/setup/check_env.py
 ```
+
+`scripts/setup/check_env.py` reports the platform, Python, torch (its CUDA build and the device EMR
+uses), NVIDIA GPUs (`nvidia-smi`), the solver packages (JAX on the CPU in float64, ElastiQP, frax) and
+the extras, then prints the set-up command for the OS. It exits with 1 when a required check fails;
+`--json` prints the report as JSON.
 
 The extras are optional:
 
@@ -22,11 +38,47 @@ The extras are optional:
 | `vis` | `imageio-ffmpeg` | MP4 output of the `scripts/visualize/` scripts |
 | `eval` | `mujoco` | the locomotion and HOI evaluation, robot collision fitting (`scripts/setup/fit_collision_spheres.py`, `fit_collision_capsules.py`, `fit_floor_points.py`), and the HOI method `hand_first` (it builds the robot head from the MuJoCo model) |
 
-`uv.lock` pins every dependency (frax at a fixed commit; torch from the CUDA 12.8 index, so the
-CUDA 12.8 wheels are installed). The solver is CPU-only. Some preprocessing (mesh inside tests and
-object distance fields of the dexterous and HOI tasks) and the video renderer use CUDA when a GPU is
-present; the results are the same up to rounding. `EMR_GEOMETRY_DEVICE` sets the device of the mesh
-inside tests (e.g. `cpu`).
+`uv.lock` pins every dependency: frax at a fixed commit, and torch 2.11.0 on every OS (on Linux from
+the CUDA 12.8 index). The solver is CPU-only. Some preprocessing (mesh inside tests and object
+distance fields of the dexterous and HOI tasks) and the video renderer use CUDA when torch can use a
+GPU; the results are the same up to rounding. `EMR_GEOMETRY_DEVICE` sets the device of the mesh inside
+tests (e.g. `cpu`).
+
+### Windows with an NVIDIA GPU
+
+`uv sync` installs the CPU build of torch on Windows. To run the preprocessing and the video renderer
+on an NVIDIA GPU, replace it with the CUDA 12.8 build after the sync (PowerShell):
+
+```powershell
+uv pip install --reinstall --torch-backend cu128 "torch==2.11.0"
+$env:UV_NO_SYNC = "1"
+uv run python scripts/setup/check_env.py
+```
+
+With `UV_NO_SYNC=1` (or `uv run --no-sync ...`), `uv run` keeps the CUDA build; a plain `uv run` or
+`uv sync` installs the locked CPU build again. `check_env.py` shows which build is installed, and
+prints these commands when it finds an NVIDIA GPU next to the CPU build. The solver runs on the CPU
+either way.
+
+### Platform differences
+
+- **Core pinning and memory caps are Linux only.** `--cores` of `scripts/retarget/hoi.py`,
+  `scripts/eval/hoi.py` and `scripts/visualize/hoi_compare.py` pins each process to its core on Linux
+  (`sched_setaffinity`, `taskset`); on macOS and Windows the processes run unpinned. `--memory-max` of
+  `scripts/visualize/hoi_compare.py` runs each process in a `systemd-run` scope and is refused on macOS
+  and Windows.
+- **Symlinks on Windows.** `fetch_assets.py --link-from` and `derive_dex5.py` link instead of copy.
+  Windows creates symlinks only with Developer Mode on or as administrator; without that privilege a
+  folder becomes a directory junction (a copy when the junction fails) and a file becomes a copy.
+- **Unicode output on Windows.** `scripts/retarget/dexterous.py` and `scripts/eval/compare_dexterous_runs.py`
+  print their result tables with `↑` and `↓`. When that output goes to a file or a pipe, Windows encodes
+  it in the ANSI code page, which has no arrows, and the script stops with a `UnicodeEncodeError`. Set
+  `PYTHONUTF8=1` first (PowerShell: `$env:PYTHONUTF8 = "1"`). The `.md` and `.json` files the scripts
+  write are UTF-8 on every OS.
+- **Linux only:** the dataset converters in `scripts/data/` and the motion-tracking study in
+  `downstream/`.
+- Commands in these documents are written for bash. In PowerShell, set a variable with
+  `$env:EMR_DATA_DIR = "../emr-data"` and write a multi-line command on one line.
 
 ## Robot models
 
@@ -38,12 +90,16 @@ uv run python scripts/setup/fetch_assets.py --check   # SHARPA Wave, Unitree G1 
 uv run python scripts/setup/derive_dex5.py            # Dex5-1 model with fingertip frames and convex collision meshes
 ```
 
-`--link-from DIR` links an existing local copy instead of downloading. [ASSETS.md](ASSETS.md) lists
-every asset with its source, pinned commit and licence, and the configs shipped with the package.
+`--link-from DIR` links an existing local copy instead of downloading (on Windows without the symlink
+privilege: junctions or copies, see [Platform differences](#platform-differences)).
+[ASSETS.md](ASSETS.md) lists every asset with its source, pinned commit and licence, and the configs
+shipped with the package.
 
 Run the tests with `uv run pytest -q` once both commands above have run: the tests need the fetched
 robot models and the derived Dex5-1 hand, and the environment with the `eval` extra. Tests that need a
-licensed dataset or body model skip themselves when it is missing.
+licensed dataset or body model skip themselves when it is missing. The CI workflow
+(`.github/workflows/ci.yml`) runs `check_env.py` and the tests that need no robot models or data on
+Linux, macOS and Windows.
 
 ## Data
 

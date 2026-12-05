@@ -1,7 +1,10 @@
 # Getting started
 
-Install EMR, the robot models and the data first ([INSTALL.md](INSTALL.md)). Every script prints its
-options with `--help`.
+Install EMR, the robot models and the data first ([INSTALL.md](INSTALL.md)), and check the set-up with
+`uv run python scripts/setup/check_env.py`. Every script prints its options with `--help`. The
+commands below are written for bash and run the same on Linux, macOS and Windows; in PowerShell write
+a command that continues with `\` on one line. Core pinning (`--cores`) and `--memory-max` act on Linux
+only ([INSTALL.md](INSTALL.md#platform-differences)).
 
 ## Locomotion: SOMA / SMPL-X to a humanoid
 
@@ -82,7 +85,7 @@ q = run.q                                                                # [T, 6
 # one GRAB clip (id with its frame window) to the G1 with SHARPA Wave hands
 uv run python scripts/retarget/hoi.py --robot unitree_g1_sharpa_wave \
     --clips grab:s1/cup_drink_1@132-1018 --object-parts <GRAB parts folder>
-# the 17-clip benchmark list, one pinned process per core on cores 0-3
+# the 17-clip benchmark list, one process per core on cores 0-3 (pinned on Linux)
 uv run python scripts/retarget/hoi.py --clips hoi_small17 --cores 0-3 \
     --object-parts <GRAB parts folder> --arctic-parts <ARCTIC parts folder>
 # score and render

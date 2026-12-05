@@ -53,9 +53,14 @@ We plan to support more robots. Pull requests that add a robot are welcome.
 
 ```bash
 uv sync --python 3.11 --extra vis --extra eval        # Python 3.11 or 3.12, CPU only
+uv run python scripts/setup/check_env.py              # checks the set-up, prints the command for your OS
 uv run python scripts/setup/fetch_assets.py --check   # robot models into assets/
 uv run python scripts/setup/derive_dex5.py            # Dex5-1 hand model with fingertip frames
 ```
+
+EMR runs on Linux (x86_64, arm64), macOS on Apple Silicon and Windows x86_64. torch is the CUDA 12.8
+build on Linux, the CPU build on macOS, and the CPU build by default on Windows, where `check_env.py`
+prints the CUDA opt-in when it finds an NVIDIA GPU. The solver always runs on the CPU.
 
 Datasets and body models (SMPL-X, MANO, GRAB, ARCTIC, OakInk2, ...) are licensed and not bundled.
 Requirements, the optional extras, the robot assets and where to put the data:
@@ -83,7 +88,7 @@ Every task's commands (retargeting, evaluation, videos), its methods and the Pyt
 
 | Document | Content |
 |---|---|
-| [docs/INSTALL.md](docs/INSTALL.md) | installation, robot models, data roots and layout |
+| [docs/INSTALL.md](docs/INSTALL.md) | installation per OS, robot models, data roots and layout |
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | usage per task: command line and Python |
 | [docs/benchmarks/](docs/benchmarks/README.md) | datasets and splits, result format, metrics, speed protocol, baselines |
 | [docs/ASSETS.md](docs/ASSETS.md) | robot assets with sources, pinned commits and licences; shipped configs |
