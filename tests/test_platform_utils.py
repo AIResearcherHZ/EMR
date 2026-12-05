@@ -137,7 +137,7 @@ def test_file_lock_excludes_another_open(tmp_path):
 
 
 def test_file_lock_runs_unlocked_when_the_file_cannot_open(tmp_path):
-    (tmp_path / "file").write_text("")
+    (tmp_path / "file").write_text("", encoding="utf-8")
     ran = False
     with file_lock(tmp_path / "file" / "x.lock") as held:
         ran = True
@@ -191,8 +191,8 @@ def test_file_lock_windows_other_errors_run_unlocked(monkeypatch, tmp_path):
 def tree(tmp_path):
     """``src/`` (a folder with a file) and ``src.txt`` to link to, and ``out/`` to link from."""
     (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "a.txt").write_text("a")
-    (tmp_path / "src.txt").write_text("b")
+    (tmp_path / "src" / "a.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "src.txt").write_text("b", encoding="utf-8")
     return tmp_path
 
 
@@ -201,7 +201,7 @@ def test_link_is_a_relative_symlink(tree):
     dst = tree / "out" / "deep" / "src"
     assert link_or_copy(tree / "src", dst) == "symlink"
     assert os.readlink(dst) == os.path.join("..", "..", "src")
-    assert (dst / "a.txt").read_text() == "a"
+    assert (dst / "a.txt").read_text(encoding="utf-8") == "a"
     assert link_or_copy(tree / "src.txt", tree / "out" / "src.txt") == "symlink"
     assert os.readlink(tree / "out" / "src.txt") == os.path.join("..", "src.txt")
 
@@ -230,14 +230,14 @@ def test_link_inside_a_linked_root(tmp_path):
 def test_link_keeps_or_replaces(tree):
     dst = tree / "out" / "src"
     dst.mkdir(parents=True)
-    (dst / "old.txt").write_text("old")
+    (dst / "old.txt").write_text("old", encoding="utf-8")
     assert link_or_copy(tree / "src", dst) == "kept" and (dst / "old.txt").is_file()
     assert link_or_copy(tree / "src", dst, force=True) in ("symlink", "junction", "copy")
-    assert (dst / "a.txt").read_text() == "a" and not (dst / "old.txt").exists()
+    assert (dst / "a.txt").read_text(encoding="utf-8") == "a" and not (dst / "old.txt").exists()
     assert link_or_copy(tree / "src.txt", dst, force=True) in ("symlink", "copy")
-    assert dst.read_text() == "b"
+    assert dst.read_text(encoding="utf-8") == "b"
     assert link_or_copy(tree / "src", dst, force=True) in ("symlink", "junction", "copy")
-    assert (dst / "a.txt").read_text() == "a" and (tree / "src.txt").read_text() == "b"
+    assert (dst / "a.txt").read_text(encoding="utf-8") == "a" and (tree / "src.txt").read_text(encoding="utf-8") == "b"
 
 
 def no_symlinks(monkeypatch, platform: str = "win32") -> None:
@@ -266,14 +266,38 @@ def test_link_windows_copies_a_folder_without_a_junction(monkeypatch, tree, erro
     monkeypatch.setattr(_platform, "_make_junction", fail)
     dst = tree / "out" / "src"
     assert link_or_copy(tree / "src", dst) == "copy"
-    assert not dst.is_symlink() and (dst / "a.txt").read_text() == "a"
+    assert not dst.is_symlink() and (dst / "a.txt").read_text(encoding="utf-8") == "a"
+
+
+def test_link_windows_copies_a_folder_with_self_symlink(monkeypatch, tree):
+    (tree / "src" / "meshes").mkdir()
+    (tree / "src" / "meshes" / "a.stl").write_text("mesh", encoding="utf-8")
+    (tree / "src" / "meshes" / "meshes").symlink_to(".", target_is_directory=True)
+    no_symlinks(monkeypatch)
+    monkeypatch.setattr(_platform, "_make_junction", lambda target, dst: (_ for _ in ()).throw(OSError("no junction")))
+    dst = tree / "out" / "src"
+    assert link_or_copy(tree / "src", dst) == "copy"
+    assert (dst / "meshes" / "a.stl").read_text(encoding="utf-8") == "mesh"
+    assert not (dst / "meshes" / "meshes").exists()
+
+
+def test_remove_entry_handles_missing_and_junction(monkeypatch, tmp_path):
+    missing = tmp_path / "does_not_exist"
+    _platform.remove_entry(missing)
+    junc = tmp_path / "junc"
+    junc.mkdir()
+    unlinked: list[Path] = []
+    monkeypatch.setattr(_platform, "_is_junction", lambda p: p == junc)
+    monkeypatch.setattr(_platform.os, "unlink", lambda p: unlinked.append(Path(p)))
+    _platform.remove_entry(junc)
+    assert unlinked == [junc]
 
 
 def test_link_windows_copies_a_file(monkeypatch, tree):
     no_symlinks(monkeypatch)
     dst = tree / "out" / "src.txt"
     assert link_or_copy(tree / "src.txt", dst) == "copy"
-    assert not dst.is_symlink() and dst.read_text() == "b"
+    assert not dst.is_symlink() and dst.read_text(encoding="utf-8") == "b"
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
@@ -307,7 +331,7 @@ def test_ffmpeg_reads_the_entries(tmp_path):
                         "-c:v", "mpeg4", str(part)], check=True)
     lists = tmp_path / "lists"
     lists.mkdir()
-    (lists / "all.txt").write_text("".join(ffmpeg_concat_entry(p, lists) + "\n" for p in parts))
+    (lists / "all.txt").write_text("".join(ffmpeg_concat_entry(p, lists) + "\n" for p in parts), encoding="utf-8")
     subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "all.txt", "-c", "copy",
                     "all.mp4"], cwd=lists, check=True)
     assert (lists / "all.mp4").stat().st_size > 0

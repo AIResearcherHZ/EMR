@@ -148,7 +148,7 @@ def link_or_copy(target: Path, dst: Path, *, force: bool = False) -> LinkMode:
     if os.path.lexists(dst):
         if not force:
             return "kept"
-        _remove(dst)
+        remove_entry(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     is_dir = target.is_dir()
     try:
@@ -162,7 +162,7 @@ def link_or_copy(target: Path, dst: Path, *, force: bool = False) -> LinkMode:
             _make_junction(target, dst)
             return "junction"
         except (OSError, subprocess.CalledProcessError):
-            shutil.copytree(target, dst)
+            _copy_tree(target, dst)
     else:
         shutil.copy2(target, dst)
     return "copy"
@@ -182,13 +182,40 @@ def _relative_target(target: Path, dst: Path) -> str:
         return target_abs
 
 
+def _copy_tree(src: Path, dst: Path) -> None:
+    """Copy a folder skipping cyclic or broken symlinks (e.g. ``agibot_x2``'s ``meshes/meshes -> .``)
+    without creating symlinks on Windows."""
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        dir_real = os.path.realpath(directory)
+        skip: set[str] = set()
+        for name in names:
+            entry = os.path.join(directory, name)
+            if not os.path.islink(entry):
+                continue
+            if not os.path.exists(entry):
+                skip.add(name)
+                continue
+            target_real = os.path.realpath(entry)
+            try:
+                if os.path.commonpath([target_real, dir_real]) == target_real:
+                    skip.add(name)
+            except ValueError:
+                pass
+        return skip
+
+    shutil.copytree(src, dst, ignore=ignore)
+
+
 def _make_junction(target: Path, dst: Path) -> None:
     """Windows directory junction ``dst -> target`` (no privilege needed; local volumes only).
     ``mklink`` stores the target absolute, as every junction does."""
     subprocess.run(["cmd", "/c", "mklink", "/J", str(dst), os.path.abspath(target)], check=True, capture_output=True)
 
 
-def _remove(path: Path) -> None:
+def remove_entry(path: Path) -> None:
+    """Remove ``path`` if it exists: unlinks symlinks, files and Windows junctions, and deletes directories."""
+    if not os.path.lexists(path):
+        return
     if path.is_symlink() or path.is_file() or _is_junction(path):
         os.unlink(path)
     else:
@@ -223,4 +250,5 @@ __all__ = [
     "peak_rss_gb",
     "pin_process_to_cores",
     "pinned_command",
+    "remove_entry",
 ]
