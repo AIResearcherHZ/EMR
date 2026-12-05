@@ -24,7 +24,7 @@ def _rot(v) -> np.ndarray:
 
 
 def _angle(a: np.ndarray, b: np.ndarray) -> float:
-    return float(np.degrees(np.arccos(np.clip((np.trace(a.T @ b) - 1.0) / 2.0, -1.0, 1.0))))
+    return float(np.degrees(Rotation.from_matrix(a.T @ b).magnitude()))
 
 
 def _arm(rs: np.ndarray, re: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
