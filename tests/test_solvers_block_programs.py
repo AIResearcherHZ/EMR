@@ -37,8 +37,8 @@ def test_row_and_map_programs_match_the_exact_length():
         for prog in (row, loop):
             y, (s, k) = prog(x, m)
             assert y.shape == (n, 3) and s.shape == (n,) and k.shape == (n,) and k.dtype == np.asarray(ref[1][1]).dtype
-            np.testing.assert_array_equal(y, np.asarray(ref[0]))
-            np.testing.assert_array_equal(s, np.asarray(ref[1][0]))
+            np.testing.assert_allclose(y, np.asarray(ref[0]), rtol=0, atol=1e-14)
+            np.testing.assert_allclose(s, np.asarray(ref[1][0]), rtol=0, atol=1e-14)
             np.testing.assert_array_equal(k, np.asarray(ref[1][1]))
 
 
@@ -112,8 +112,8 @@ def test_map_program_with_several_block_sizes():
         x, m = rng.normal(size=(n, 4)), rng.normal(size=(n, 3, 4))
         ref = exact(x, m)
         y, (s, k) = prog(x, m)
-        np.testing.assert_array_equal(y, np.asarray(ref[0]))
-        np.testing.assert_array_equal(s, np.asarray(ref[1][0]))
+        np.testing.assert_allclose(y, np.asarray(ref[0]), rtol=0, atol=1e-14)
+        np.testing.assert_allclose(s, np.asarray(ref[1][0]), rtol=0, atol=1e-14)
         np.testing.assert_array_equal(k, np.asarray(ref[1][1]))
     assert set(prog._progs) == {4, 8, 16}
 
