@@ -95,7 +95,10 @@ uv run python scripts/visualize/hoi.py --result hoi/hand_first/s1_cup_drink_1.np
 ```
 
 `--robot` is one of `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave` and
-`unitree_h2_dex5`. The method is `hand_first` (`--method decoupled` solves body and hands
+`unitree_h2_dex5`. The method is `hand_first` (`--method hand_first_fast` runs it with cheaper
+settings, about 2x faster solve / 10x faster wall time on one core; `--method two_stage` is the lean
+two-stage HOI solver with wrist-feasible hands and held-object-as-link body solve, see
+[benchmarks/hoi.md](benchmarks/hoi.md#running-emr); `--method decoupled` solves body and hands
 independently). Method settings can be changed with `--set key=value`.
 
 ## Benchmarks

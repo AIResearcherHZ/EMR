@@ -66,9 +66,14 @@ flag.
   `--no-self-collision` (self-collision avoidance is on by default).
 - **Dexterous methods**: `contact_surface` (Hand mesh + Object mesh, the main mode),
   `contact_surface_strict` (no penetration band), `interaction_mesh` (Keypoints + Object mesh),
-  `contact_frax` (Hand mesh only, no object geometry). **HOI methods**: `hand_first` (the default)
-  and `decoupled` (body and hands solved independently, a lower bound).
+  `contact_frax` (Hand mesh only, no object geometry). **HOI methods**: `hand_first` (the default),
+  `hand_first_fast` (the same cascade with cheaper settings, `HOIConfig.fast()`; no core metric more
+  than 5 % worse) and `decoupled` (body and hands solved independently, a lower bound).
 - **Speed** is reported for solving only (no start-up, compilation, preprocessing or writing).
+  `scripts/tools/profile_hoi.py` profiles an HOI method on one pinned core and checks it against a
+  baseline report (`docs/benchmarks/hoi.md`, Speed). On `hoi_smoke6` (1,996 frames, G1 + SHARPA Wave,
+  one loaded P-core of a Core Ultra 7 265K): `hand_first` 14.13 s solve (141.2 FPS), `hand_first_fast`
+  7.12 s (280.5 FPS), against 26.45 s (75.5 FPS) before the speed-up (commit 2a4df09).
 - **Licences.** EMR's code is Apache-2.0. SMPL-X, MANO, GRAB, ARCTIC and the `smplx` package are for
   non-commercial research; check the user's use against `docs/INSTALL.md` and `docs/ASSETS.md`.
 

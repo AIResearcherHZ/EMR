@@ -14,7 +14,11 @@ This package holds what every HOI method shares, so that methods can be compared
 * :class:`HOIRetargeter`, which runs a registered method;
 * the HOI cascade (:mod:`~extreme_motion_retargeting.tasks.hoi.pipeline`, registered as
   ``"hand_first"``): floating dexterous hands decide contact in the object frame, the whole body then
-  follows the palms;
+  follows the palms; ``"hand_first_fast"`` runs it with the faster settings of
+  :meth:`~extreme_motion_retargeting.tasks.hoi.config.HOIConfig.fast`;
+* the two-stage HOI solver (:mod:`~extreme_motion_retargeting.tasks.hoi.pipeline_b`, registered as
+  ``"two_stage"``, alias ``"arch_b"``): a wrist-feasible hand plan in the object frame, one body solve
+  with the held object as a link, and fingers refit at the achieved palms;
 * the reference method ``decoupled`` (:mod:`~extreme_motion_retargeting.tasks.hoi.decoupled`): the
   locomotion solve for the body and the dexterous floating-hand solve for the fingers, without
   coupling (the paper's ablation with body and hands solved independently);
@@ -40,8 +44,11 @@ DECOUPLED_ROBOTS: tuple[str, ...] = (DEFAULT_ROBOT, "roboparty_rp1_rp_hand")
 
 # method name -> "module:Class" (imported on use, so a method's dependencies load only when it runs)
 METHODS: dict[str, str] = {
+    "arch_b": "extreme_motion_retargeting.tasks.hoi.pipeline_b:ArchBPipeline",
     "decoupled": "extreme_motion_retargeting.tasks.hoi.decoupled:DecoupledMethod",
     "hand_first": "extreme_motion_retargeting.tasks.hoi.pipeline:HOIPipeline",
+    "hand_first_fast": "extreme_motion_retargeting.tasks.hoi.pipeline:HOIFastPipeline",
+    "two_stage": "extreme_motion_retargeting.tasks.hoi.pipeline_b:ArchBPipeline",
 }
 
 

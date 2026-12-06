@@ -110,8 +110,9 @@ def add_hip_centre_rows(Hb: np.ndarray, g0: np.ndarray, p_hc: np.ndarray, J_hc: 
     if weight <= 0:
         return
     w2 = float(weight) ** 2
-    Hb += w2 * np.einsum("tri,trj->tij", J_hc, J_hc)
-    g0 -= w2 * np.einsum("tri,tr->ti", J_hc, p_hc - h_xy)
+    JT = J_hc.transpose(0, 2, 1)
+    Hb += w2 * np.matmul(JT, J_hc)
+    g0 -= w2 * np.matmul(JT, (p_hc - h_xy)[:, :, None])[:, :, 0]
 
 
 def hip_centre_program(robot: Any, hip_joints: Any, active: np.ndarray, T: int | None = None) -> Any:
@@ -155,21 +156,15 @@ class SmoothLegRows:
 
     def __init__(self, stage: Any, T: int, frames: dict[str, Any]) -> None:
         cfg = stage.cfg
+        self._stage = stage
+        self._T = T
         self.hip_centre = "hip_xy" in frames and cfg.get("smooth_pelvis_point", "pelvis_joint") == "hip_centre"
         self.w_knee = float(cfg.get("smooth_w_knee_deg", 0.0)) if "knee_flex" in frames else 0.0
         self.compile_s = 0.0
+        self.prog = None
         if self.hip_centre:
-            import time
-
             self.h_xy = np.asarray(frames["hip_xy"], dtype=np.float64)
             self.w_pel = 1e3 * float(cfg["smooth_w_pelvis_mm"])
-            key = ("leg_hc",)
-            if key not in stage._compiled:
-                t0 = time.perf_counter()
-                hips = [stage.model.link_joint_index(h) for h in hip_links(stage)]
-                stage._compiled[key] = hip_centre_program(stage.robot, hips, stage.active, T)
-                self.compile_s = time.perf_counter() - t0
-            self.prog = stage._compiled[key]
         if self.w_knee > 0:
             self.theta = np.asarray(frames["knee_flex"], dtype=np.float64)
             self.cols = knee_columns(stage.joint_names, stage.active, stage.robot.nv_floating)
@@ -179,11 +174,19 @@ class SmoothLegRows:
         rows = cls(stage, T, frames)
         return rows if (rows.hip_centre or rows.w_knee > 0) else None
 
-    def add(self, Hb: np.ndarray, g0: np.ndarray, y: np.ndarray, qc: Any) -> None:
+    def add(self, Hb: np.ndarray, g0: np.ndarray, y: np.ndarray, qc: Any,
+            p_hc: np.ndarray | None = None, J_hc: np.ndarray | None = None) -> None:
         """Add the rows at the current trajectory ``qc`` (``y``: the smoothing's stacked coordinates)."""
         if self.hip_centre:
-            p, J = (np.asarray(x) for x in self.prog(qc))
-            add_hip_centre_rows(Hb, g0, p, J, self.h_xy, self.w_pel)
+            if p_hc is None or J_hc is None:
+                if self.prog is None:
+                    key = ("leg_hc",)
+                    if key not in self._stage._compiled:
+                        hips = [self._stage.model.link_joint_index(h) for h in hip_links(self._stage)]
+                        self._stage._compiled[key] = hip_centre_program(self._stage.robot, hips, self._stage.active, self._T)
+                    self.prog = self._stage._compiled[key]
+                p_hc, J_hc = (np.asarray(x) for x in self.prog(qc))
+            add_hip_centre_rows(Hb, g0, p_hc, J_hc, self.h_xy, self.w_pel)
         if self.w_knee > 0:
             add_knee_rows(Hb, g0, y, self.cols, self.theta, self.w_knee)
 

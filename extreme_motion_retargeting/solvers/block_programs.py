@@ -37,8 +37,14 @@ def _block(tree: Any, start: int, size: int) -> Any:
     import jax
 
     def cut(x: Any) -> np.ndarray:
-        x = np.asarray(x)[start:start + size]
-        return x if len(x) == size else np.concatenate([x, np.repeat(x[-1:], size - len(x), axis=0)])
+        s = np.asarray(x)[start:start + size]
+        m = len(s)
+        if m == size:
+            return s
+        out = np.empty((size,) + s.shape[1:], dtype=s.dtype)
+        out[:m] = s
+        out[m:] = s[-1]
+        return out
 
     return jax.tree.map(cut, tree)
 
@@ -88,7 +94,7 @@ def _join(outs: list, shapes: Any, total: int, counts: list[int] | None = None) 
         return jax.tree.map(lambda x: np.asarray(x)[:total], outs[0])
     if counts is None:
         return jax.tree.map(lambda *xs: np.concatenate([np.asarray(x) for x in xs])[:total], *outs)
-    return jax.tree.map(lambda *xs: np.concatenate([np.asarray(x)[:n] for x, n in zip(xs, counts)]), *outs)
+    return jax.tree.map(lambda *xs: np.concatenate([np.asarray(x)[:n] for x, n in zip(xs, counts, strict=True)]), *outs)
 
 
 class RowProgram:
@@ -176,13 +182,12 @@ class MapProgram:
         return time.perf_counter() - t0
 
     def __call__(self, *args: Any) -> Any:
-        import jax.numpy as jnp
-
         arrays, consts = args[:self._n_rows], tuple(args[self._n_rows:])
         total = _rows(arrays)
-        outs = [self._program(size)(jnp.asarray(n, jnp.int32), _block(arrays, start, size), consts)
-                for start, n, size in self._plan(total)]
-        return _join(outs, self._shapes, total, [n for _, n, _ in self._plan(total)])
+        plan = self._plan(total)
+        outs = [self._program(size)(np.int32(n), _block(arrays, start, size), consts)
+                for start, n, size in plan]
+        return _join(outs, self._shapes, total, [n for _, n, _ in plan])
 
 
 class ScanProgram:
@@ -215,13 +220,12 @@ class ScanProgram:
         self._prog = jax.jit(run).lower(state, jnp.zeros((), jnp.int32), _zeros(self.block, row), tuple(consts)).compile()
 
     def __call__(self, state: Any, rows: Any, *consts: Any) -> tuple[Any, Any]:
-        import jax.numpy as jnp
-
         total = _rows(rows)
         outs = []
+        c = tuple(consts)
         for s in range(0, total, self.block):
             n = min(self.block, total - s)
-            state, out = self._prog(state, jnp.asarray(n, jnp.int32), _block(rows, s, self.block), tuple(consts))
+            state, out = self._prog(state, np.int32(n), _block(rows, s, self.block), c)
             outs.append(out)
         return state, _join(outs, self._shapes, total)
 
@@ -233,7 +237,10 @@ def map_count() -> int | None:
     process ("LLVM ERROR: Unable to allocate section memory")."""
     try:
         with open("/proc/self/maps", "rb") as f:
-            return sum(1 for _ in f)
+            n = 0
+            while chunk := f.read(65536):
+                n += chunk.count(b"\n")
+            return n
     except OSError:
         return None
 

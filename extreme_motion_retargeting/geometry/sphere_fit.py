@@ -173,14 +173,15 @@ def _segment_distance(points: np.ndarray, p0: np.ndarray, p1: np.ndarray) -> np.
     return np.linalg.norm(points - (p0 + t[:, None] * d), axis=1)
 
 
-def part_depth(points: np.ndarray, part: Part) -> np.ndarray:
+def part_depth(points: np.ndarray, part: Part, planes: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
     """Signed depth of points in a part (> 0 inside; for a hull the smallest plane distance, which
-    is the exact depth inside and a lower bound of the distance outside, negated)."""
+    is the exact depth inside and a lower bound of the distance outside, negated). ``planes``: the hull's
+    :func:`hull_planes`, if already computed."""
     if isinstance(part, SpherePart):
         return part.radius - np.linalg.norm(points - np.asarray(part.center), axis=1)
     if isinstance(part, CapsulePart):
         return part.radius - _segment_distance(points, np.asarray(part.p0, float), np.asarray(part.p1, float))
-    normals, offsets = hull_planes(part.vertices)
+    normals, offsets = hull_planes(part.vertices) if planes is None else planes
     return (offsets[None] - points @ normals.T).min(axis=1)
 
 
@@ -190,12 +191,13 @@ def union_surface_samples(parts: Sequence[Part], n_total: int, rng: np.random.Ge
     inside another part are dropped)."""
     areas = np.array([part_area(p) for p in parts])
     counts = np.maximum(min_per_part, np.round(n_total * areas / areas.sum()).astype(int))
+    planes = [None if isinstance(p, (SpherePart, CapsulePart)) else hull_planes(p.vertices) for p in parts]
     out = []
-    for k, (part, c) in enumerate(zip(parts, counts)):
+    for k, (part, c) in enumerate(zip(parts, counts, strict=True)):
         pts = part_surface_samples(part, int(c), rng)
         for j, other in enumerate(parts):
             if j != k and len(pts):
-                pts = pts[part_depth(pts, other) <= eps]
+                pts = pts[part_depth(pts, other, planes[j]) <= eps]
         out.append(pts)
     return np.concatenate(out) if out else np.zeros((0, 3))
 
@@ -281,8 +283,8 @@ def _grid_candidates(vertices: np.ndarray, normals: np.ndarray, offsets: np.ndar
     lo, hi = vertices.min(axis=0), vertices.max(axis=0)
     ext = hi - lo
     h = min(grid, max(1e-3, 0.5 * float(np.sort(ext)[0])))  # thin hulls get points too
-    axes = [np.arange(a + 0.5 * ((b - a) % h), b + 1e-9, h) for a, b in zip(lo, hi)]
-    axes = [x if len(x) else np.array([(a + b) / 2]) for x, a, b in zip(axes, lo, hi)]
+    axes = [np.arange(a + 0.5 * ((b - a) % h), b + 1e-9, h) for a, b in zip(lo, hi, strict=True)]
+    axes = [x if len(x) else np.array([(a + b) / 2]) for x, a, b in zip(axes, lo, hi, strict=True)]
     g = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
     depth = (offsets[None] - g @ normals.T).min(axis=1)
     keep = depth > max(0.0, min_radius - inflate)

@@ -58,14 +58,16 @@ Scripts: `retarget/dexterous.py`, `eval/compare_dexterous_runs.py`, `visualize/d
 | File | What |
 |---|---|
 | `__init__.py`, `types.py` | method registry (`METHODS`), `HOIRetargeter`, `HOIInput`, `HOIResult` |
-| `pipeline.py`, `config.py`, `object_stage.py`, `body_stage.py`, `head_avoidance.py` | the HOI cascade (`HOIPipeline`, registered as `hand_first`): typed `HOIConfig` / `DEFAULTS`, scene and object placement, floating dexterous hands (`floating.py`), whole-body QP and smoothing (`BodyStage`), head clearance and object feedback |
+| `pipeline.py`, `config.py`, `object_stage.py`, `body_stage.py`, `head_avoidance.py` | the HOI cascade (`HOIPipeline`, registered as `hand_first`; `HOIFastPipeline` with `HOIConfig.fast()`, as `hand_first_fast`): typed `HOIConfig` / `DEFAULTS`, scene and object placement, floating dexterous hands (`floating.py`), whole-body QP and smoothing (`BodyStage`), head clearance and object feedback |
+| `pipeline_b.py`, `hand_stage.py`, `body_solver.py`, `held_object.py` | Two-stage HOI (`ArchBPipeline`, registered as `two_stage`, alias `arch_b`, settings `ArchBConfig` in `config.py`): the hand plan (`HandStage`), one finger-free body solve with a held object as a link of its hand (`BodySolver`, `ObjectModel`), fingers refit at the achieved palms |
 | `elbow_rows.py`, `leg_rows.py`, `head_still.py`, `head_fit.py` | posture rows of the smoothing; the robot head model |
 | `scene.py` | `SceneMap` (human world -> robot world), palm frames, mirroring |
 | `decoupled.py` | body and hands solved independently |
 
 Scripts: `retarget/hoi.py`, `eval/hoi.py` (metric groups and gates in
 `configs/benchmarks/hoi_metrics.json`), `visualize/hoi.py`, `visualize/hoi_compare.py`,
-`setup/build_hoi_robot.py`, `data/hoi/*` (HUMOTO conversion and object parts). Clip lists:
+`tools/profile_hoi.py` (pinned single-core profile, metric budget against a stored report, wrist-bound
+diagnostic), `tools/hand_stage_bench.py` / `tools/body_solver_bench.py` (the `two_stage` stages alone), `setup/build_hoi_robot.py`, `data/hoi/*` (HUMOTO conversion and object parts). Clip lists:
 `configs/datasets/hoi_*.json`; clip ids look like `grab:s1/cup_drink_1@132-1018`.
 
 ## Streaming teleoperation (`emr/tasks/teleop/`)

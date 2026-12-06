@@ -33,6 +33,15 @@
     "head_mesh": "head_yaw_link",
     "head_note": "the H2 head shell is the head_yaw_link mesh (G1: the head_link mesh of its torso)"
   },
+  "arch_b_body": {
+    "forearm_weight": 18.0,
+    "refine_w_forearm_deg": 0.35,
+    "elbow_pos_weight": 8.0,
+    "refine_elbow_scale": 2.5,
+    "refine_upper_arm_scale": 2.9,
+    "refine_acc_scale": 1.12,
+    "body_head_max_offset_m": 0.108
+  },
   "collision_spheres": {
     "fitted": {
       "source": "config:robots/collision/unitree_h2_dex5.yml",

@@ -15,12 +15,24 @@ Pure NumPy / SciPy geometric utilities (no JAX or MuJoCo imports):
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+from collections import OrderedDict
 from typing import Any
 
 import numpy as np
 
 from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
 from extreme_motion_retargeting.tasks.hoi.types import HOIInput, ObjectPart
+
+_HULL_POINTS: OrderedDict[tuple[tuple[int, ...], bytes], np.ndarray] = OrderedDict()
+_VERTEX_TREES: OrderedDict[tuple[tuple[int, ...], bytes], Any] = OrderedDict()
+_MAX_MESH_CACHE = 64
+
+
+def _vertices_key(vertices: Any) -> tuple[np.ndarray, tuple[tuple[int, ...], bytes]]:
+    vc = np.ascontiguousarray(vertices, dtype=np.float64)
+    digest = hashlib.blake2b(memoryview(vc).cast("B"), digest_size=16).digest()
+    return vc, (vc.shape, digest)
 
 
 def human_leg(body: Any) -> float:
@@ -36,13 +48,20 @@ def hull_points(part: Any) -> np.ndarray:
     below run over a few hundred points instead of the whole mesh (20,000-50,000 vertices)."""
     pts = part.__dict__.get("_hull_points")
     if pts is None:
-        from scipy.spatial import ConvexHull, QhullError
+        v, key = _vertices_key(part.vertices)
+        pts = _HULL_POINTS.get(key)
+        if pts is None:
+            from scipy.spatial import ConvexHull, QhullError
 
-        v = np.asarray(part.vertices, dtype=np.float64)
-        try:
-            pts = v[np.sort(ConvexHull(v).vertices)]
-        except (QhullError, ValueError):  # a flat or degenerate mesh: every vertex
-            pts = v
+            try:
+                pts = v[np.sort(ConvexHull(v).vertices)]
+            except (QhullError, ValueError):  # a flat or degenerate mesh: every vertex
+                pts = v
+            _HULL_POINTS[key] = pts
+            if len(_HULL_POINTS) > _MAX_MESH_CACHE:
+                _HULL_POINTS.popitem(last=False)
+        else:
+            _HULL_POINTS.move_to_end(key)
         part.__dict__["_hull_points"] = pts
     return pts
 
@@ -101,7 +120,7 @@ def rest_hold(clip: HOIInput, obj_poses: np.ndarray, speed: float, ramp: int = 4
     w = np.zeros(T)
     runs = np.flatnonzero(np.diff(np.r_[0, rest.astype(int), 0]))
     n = 0
-    for a, b in zip(runs[::2], runs[1::2]):
+    for a, b in zip(runs[::2], runs[1::2], strict=True):
         if b - a < 2:
             continue
         n += 1
@@ -170,6 +189,28 @@ def moved(T: np.ndarray, delta: np.ndarray) -> np.ndarray:
     return out
 
 
+def vertex_tree(part: Any) -> Any:
+    """A part's KD-tree of its vertices: kept on the part and, by vertex hash, across parts (and clips)
+    with the same mesh."""
+    tree = part.__dict__.get("_vertex_tree")
+    raw = part.vertices
+    if tree is not None and getattr(tree, "n", -1) == len(raw):
+        return tree
+    from scipy.spatial import cKDTree
+
+    v, key = _vertices_key(raw)
+    tree = _VERTEX_TREES.get(key)
+    if tree is None:
+        tree = cKDTree(v)
+        _VERTEX_TREES[key] = tree
+        if len(_VERTEX_TREES) > _MAX_MESH_CACHE:
+            _VERTEX_TREES.popitem(last=False)
+    else:
+        _VERTEX_TREES.move_to_end(key)
+    part.__dict__["_vertex_tree"] = tree
+    return tree
+
+
 def hand_object_distance(clip: HOIInput, side: str, frames: np.ndarray | None = None,
                          upper: float = np.inf) -> np.ndarray:
     """``[T]`` distance (m) from the human hand (MANO vertices) to the object's vertices (all parts).
@@ -177,8 +218,6 @@ def hand_object_distance(clip: HOIInput, side: str, frames: np.ndarray | None = 
     distance beyond it is returned as ``inf`` (the tree search stops early). Both leave
     :func:`distance_blend` of the result unchanged when ``upper`` is its ``far`` and the skipped
     frames do not need it."""
-    from scipy.spatial import cKDTree
-
     V = np.asarray(clip.hands[side].vertices, dtype=np.float64)[:, ::4]  # every 4th MANO vertex
     out = np.full(len(V), np.inf)
     sel = np.arange(len(V)) if frames is None else np.flatnonzero(frames)
@@ -186,9 +225,7 @@ def hand_object_distance(clip: HOIInput, side: str, frames: np.ndarray | None = 
         return out
     rows = np.arange(len(sel))
     for part in clip.parts:
-        tree = part.__dict__.get("_vertex_tree")
-        if tree is None:
-            tree = part.__dict__["_vertex_tree"] = cKDTree(part.vertices)
+        tree = vertex_tree(part)
         P = part.poses[sel]
         L = np.einsum("tvj,tji->tvi", V[sel] - P[:, None, :3, 3], P[:, :3, :3])
         # The per-frame minimum, exactly, from fewer tree searches: the distance to the vertices' box
@@ -294,4 +331,5 @@ __all__ = [
     "smooth_poses",
     "support_heights",
     "support_lift",
+    "vertex_tree",
 ]

@@ -114,15 +114,14 @@ class FilledSolid:
 
 
 def shell_solid(mesh: trimesh.Trimesh, pitch: float = DEFAULT_PITCH) -> tuple[np.ndarray, np.ndarray]:
-    """Rasterized and hole-filled solid of ``mesh``: ``(origin[3], occupancy[nx, ny, nz])``.
-
-    With ``EMR_FAST_PREP`` on (:mod:`extreme_motion_retargeting.prep`) the result is kept in memory
-    and in the disk cache of derived tables (the same arrays, bit for bit)."""
+    """Rasterized and hole-filled solid of ``mesh``: ``(origin[3], occupancy[nx, ny, nz])``."""
+    from extreme_motion_retargeting.array_cache import array_cache_dir
     from extreme_motion_retargeting.prep import fast_prep
 
-    if fast_prep():
-        return _shell_solid_cached(mesh, pitch)
-    return _shell_solid(mesh, pitch)
+    cache_dir = array_cache_dir()
+    if cache_dir is None and not fast_prep():
+        return _shell_solid(mesh, pitch)
+    return _shell_solid_cached(mesh, pitch, cache_dir)
 
 
 _SHELL_MEMO = None
@@ -130,19 +129,22 @@ _SHELL_MEMO = None
 
 def _shell_key(mesh: trimesh.Trimesh, pitch: float) -> str:
     from extreme_motion_retargeting.array_cache import array_key
+    from extreme_motion_retargeting.geometry import mesh as M
 
-    return array_key(_shell_solid, surface_cover_batches, np.asarray(mesh.vertices, dtype=np.float64),
-                     np.asarray(mesh.faces, dtype=np.int64), float(pitch), _MARGIN_VOXELS, trimesh.__version__)
+    return array_key(_shell_solid, surface_cover_batches, int(M.SUBDIVIDE_FACE_BUDGET),
+                     np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.int64),
+                     float(pitch), _MARGIN_VOXELS, trimesh.__version__)
 
 
-def _shell_solid_cached(mesh: trimesh.Trimesh, pitch: float) -> tuple[np.ndarray, np.ndarray]:
+def _shell_solid_cached(mesh: trimesh.Trimesh, pitch: float, cache_dir: Any = None) -> tuple[np.ndarray, np.ndarray]:
     global _SHELL_MEMO
     from extreme_motion_retargeting.array_cache import cached_arrays
     from extreme_motion_retargeting.prep import Memo
 
     if _SHELL_MEMO is None:
-        _SHELL_MEMO = Memo(limit=4)
+        _SHELL_MEMO = Memo(limit=8)
     key = _shell_key(mesh, pitch)
+    memo_key = (None if cache_dir is None else str(cache_dir), key)
 
     def build() -> tuple[np.ndarray, np.ndarray]:
         def arrays() -> dict[str, np.ndarray]:
@@ -154,20 +156,35 @@ def _shell_solid_cached(mesh: trimesh.Trimesh, pitch: float) -> tuple[np.ndarray
         occ = np.unpackbits(a["bits"], count=int(np.prod(shape))).astype(bool).reshape(shape)
         return np.asarray(a["origin"], np.float64), occ
 
-    lo, occ = _SHELL_MEMO.get(key, build)
+    lo, occ = _SHELL_MEMO.get(memo_key, build)
     return lo.copy(), occ.copy()
 
 
 def _shell_wall_distance(mesh: trimesh.Trimesh, pitch: float, shell: np.ndarray) -> np.ndarray:
-    """``distance_transform_edt(~shell)`` (voxels), memoised per mesh with ``EMR_FAST_PREP`` on."""
+    """``distance_transform_edt(~shell)`` (voxels), cached in memory and ``array_cache``."""
+    import scipy
+
+    from extreme_motion_retargeting.array_cache import array_cache_dir, array_key, cached_arrays
     from extreme_motion_retargeting.prep import Memo, fast_prep
 
-    if not fast_prep():
+    cache_dir = array_cache_dir()
+    if cache_dir is None and not fast_prep():
         return ndimage.distance_transform_edt(~shell)
     global _WALL_MEMO
     if _WALL_MEMO is None:
-        _WALL_MEMO = Memo(limit=4)
-    return _WALL_MEMO.get(_shell_key(mesh, pitch), lambda: ndimage.distance_transform_edt(~shell))
+        _WALL_MEMO = Memo(limit=8)
+    key = array_key(_shell_wall_distance, _shell_key(mesh, pitch), scipy.__version__)
+    memo_key = (None if cache_dir is None else str(cache_dir), key)
+
+    def build() -> np.ndarray:
+        dist = np.asarray(
+            cached_arrays("shell_wall_dist", key, lambda: {"dist": ndimage.distance_transform_edt(~shell)})["dist"],
+            dtype=np.float64,
+        )
+        dist.setflags(write=False)
+        return dist
+
+    return _WALL_MEMO.get(memo_key, build)
 
 
 _WALL_MEMO = None
@@ -203,43 +220,81 @@ def cavity_fill(mesh: trimesh.Trimesh, pitch: float = DEFAULT_PITCH) -> FilledSo
 
 
 def hand_free_solid(solid: FilledSolid, mesh: trimesh.Trimesh, hand_points: np.ndarray, *, seed_m: float = 6e-3,
-                    radius_m: float = 10e-3) -> tuple[FilledSolid, dict[str, Any]]:
+                    radius_m: float = 10e-3, object_poses: np.ndarray | None = None) -> tuple[FilledSolid, dict[str, Any]]:
     """The filled solid minus the pocket a hand occupies inside the cavity.
 
     A hand on an open object is found inside the filled solid for two reasons. Either it reaches
     into the cavity (a thumb hooked into a mug, fingers inside a bowl): then part of its surface
     is in the cavity's air well away from the wall. Or a mocap hand pressed against the outside
     has sunk through the thin wall: then its points in the air lie just behind the wall. Points of
-    ``hand_points`` (``[N, 3]``, object frame: the hand's vertices over a clip) that are in the
-    cavity's air at least ``seed_m`` from the wall mark the first case; the air within
-    ``radius_m`` of them (a finger's thickness: it reaches the pad that touches the inner wall) is
-    the pocket. The returned solid is the filled solid without that pocket: what a hand that
-    follows this clip should treat as the object. Without such points it is the filled solid
-    itself.
+    ``hand_points`` (``[N, 3]`` in object frame, or world-frame ``[T, V, 3]`` when ``object_poses``
+    is provided) that are in the cavity's air at least ``seed_m`` from the wall mark the first
+    case; the air within ``radius_m`` of them (a finger's thickness: it reaches the pad that
+    touches the inner wall) is the pocket. The returned solid is the filled solid without that
+    pocket: what a hand that follows this clip should treat as the object. Without such points it
+    is the filled solid itself.
 
     Returns the solid and a report (points in the air, their largest distance to the wall, pocket
     volume).
     """
+    pitch = float(solid.pitch)
+    b_lo, b_hi = np.asarray(mesh.bounds[0], dtype=np.float64), np.asarray(mesh.bounds[1], dtype=np.float64)
+    expect_shape = tuple(int(s) for s in (np.ceil(((b_hi + _MARGIN_VOXELS * pitch) - (b_lo - _MARGIN_VOXELS * pitch))
+                                                  / pitch).astype(np.int64) + 1))
+    if expect_shape != solid.filled.shape:
+        raise ValueError("the filled solid was not built from this mesh at this pitch")
+    report = {"hand_points_in_air": 0, "wall_distance_mm_max": 0.0, "pocket_cm3": 0.0}
+    shape = np.asarray(solid.filled.shape, dtype=np.int64)
+    origin0 = np.asarray(solid.origin, dtype=np.float64)
+    box_lo = origin0 - 0.5 * pitch - 1e-9
+    box_hi = origin0 + (shape - 0.5) * pitch + 1e-9
+    if object_poses is not None:
+        hp = np.asarray(hand_points, dtype=np.float64)
+        if hp.size == 0:
+            return solid, report
+        poses = np.asarray(object_poses, dtype=np.float64)
+        poses = np.broadcast_to(poses, (len(hp), 4, 4)) if poses.ndim == 2 else poses
+        R, trans = poses[:, :3, :3], poses[:, :3, 3]
+        c_w = R @ (0.5 * (box_lo + box_hi)) + trans
+        half_w = np.abs(R) @ (0.5 * (box_hi - box_lo))
+        h_lo, h_hi = hp.min(axis=1), hp.max(axis=1)
+        near_t = np.all((h_hi >= c_w - half_w) & (h_lo <= c_w + half_w), axis=1)
+        if not near_t.any():
+            return solid, report
+        pts = np.einsum("tji,tnj->tni", R[near_t], hp[near_t] - trans[near_t, None]).reshape(-1, 3)
+    else:
+        pts = np.asarray(hand_points, dtype=np.float64).reshape(-1, 3)
+        if not len(pts):
+            return solid, report
+    in_box = np.all((pts >= box_lo) & (pts <= box_hi), axis=1)
+    if not in_box.any():
+        return solid, report
+    pts = pts[in_box]
     origin, shell = shell_solid(mesh, solid.pitch)
     if shell.shape != solid.filled.shape:
         raise ValueError("the filled solid was not built from this mesh at this pitch")
     air = solid.filled & ~shell
-    pts = np.asarray(hand_points, dtype=np.float64).reshape(-1, 3)
-    idx = np.rint((pts - origin) / solid.pitch).astype(np.int64)
-    idx = idx[np.all((idx >= 0) & (idx < np.asarray(shell.shape)), axis=1)]
+    idx = np.rint((pts - origin) / pitch).astype(np.int64)
+    idx = idx[np.all((idx >= 0) & (idx < shape), axis=1)]
     idx = idx[air[idx[:, 0], idx[:, 1], idx[:, 2]]]
-    report = {"hand_points_in_air": int(len(idx)), "wall_distance_mm_max": 0.0, "pocket_cm3": 0.0}
+    report["hand_points_in_air"] = int(len(idx))
     if not len(idx):
         return solid, report
-    wall = _shell_wall_distance(mesh, solid.pitch, shell)[idx[:, 0], idx[:, 1], idx[:, 2]] * solid.pitch
+    wall = _shell_wall_distance(mesh, solid.pitch, shell)[idx[:, 0], idx[:, 1], idx[:, 2]] * pitch
     report["wall_distance_mm_max"] = 1e3 * float(wall.max())
     idx = idx[wall >= seed_m]
     if not len(idx):
         return solid, report
-    seeds = np.ones(shell.shape, dtype=bool)
-    seeds[idx[:, 0], idx[:, 1], idx[:, 2]] = False
-    pocket = air & (ndimage.distance_transform_edt(seeds) * solid.pitch <= radius_m)
-    report["pocket_cm3"] = float(pocket.sum()) * solid.pitch ** 3 * 1e6
+    r_vox = int(np.ceil(radius_m / pitch)) + 1
+    s_lo = np.maximum(idx.min(axis=0) - r_vox, 0)
+    s_hi = np.minimum(idx.max(axis=0) + r_vox + 1, shape)
+    sub_sl = tuple(slice(int(s_lo[d]), int(s_hi[d])) for d in range(3))
+    seeds_sub = np.ones(tuple(int(s_hi[d] - s_lo[d]) for d in range(3)), dtype=bool)
+    sub_idx = idx - s_lo
+    seeds_sub[sub_idx[:, 0], sub_idx[:, 1], sub_idx[:, 2]] = False
+    pocket = np.zeros(shell.shape, dtype=bool)
+    pocket[sub_sl] = air[sub_sl] & (ndimage.distance_transform_edt(seeds_sub) * pitch <= radius_m)
+    report["pocket_cm3"] = float(pocket.sum()) * pitch ** 3 * 1e6
     return FilledSolid(solid.origin, solid.pitch, solid.filled & ~pocket, solid.solid_voxels,
                        solid.cavity_voxels - int(pocket.sum()), kind="hand_free"), report
 

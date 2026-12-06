@@ -23,6 +23,7 @@
     "note": "left link frames are the right ones reflected: T_left = W T_right M, W = diag(1, -1, 1) (G1 sagittal mirror), M = hand_local (SHARPA Wave: across its base y axis, tasks/dexterous/bimanual.py ROBOT_LOCAL_MIRROR); same joint angles and limits on both hands"
   },
   "remove_body_meshes": ["left_rubber_hand", "right_rubber_hand"],
+  "arch_b_body": {"forearm_weight": 0.0, "refine_w_forearm_deg": 0.0},
   "collision_spheres": {
     "fitted": {
       "source": "config:robots/collision/unitree_g1_sharpa_wave.yml",

@@ -3,8 +3,8 @@
 Mixin :class:`HeadAvoidanceMixin` encapsulates the geometric stages that adjust a held object's
 placement relative to the robot body and head:
 
-* robot head geometry and slab decomposition (:meth:`_head_model`, :meth:`_head_slabs`,
-  :meth:`_reduce_head_hull`);
+* robot head geometry and slab decomposition (:func:`robot_head`, :func:`head_slabs`,
+  :func:`reduce_head_pieces`; the mixin's :meth:`_head_model` / :meth:`_reduce_head_hull` use them);
 * head-phase rotation and placement (:meth:`head_turn`, :meth:`head_offset`, :meth:`head_clear`,
   :meth:`head_repush`, :meth:`head_push`);
 * body-object Laplacian interaction-mesh placement (:meth:`topology_offset`, :meth:`lift_weight`).
@@ -12,7 +12,9 @@ placement relative to the robot body and head:
 
 from __future__ import annotations
 
+import hashlib
 import time
+from collections import OrderedDict
 from typing import Any
 
 import numpy as np
@@ -28,6 +30,68 @@ from extreme_motion_retargeting.tasks.hoi.object_stage import (
 )
 from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
 from extreme_motion_retargeting.tasks.hoi.types import HOIInput
+
+_HEAD_PIECE_HULLS: OrderedDict[tuple[int, tuple[int, ...], bytes], tuple[np.ndarray, np.ndarray]] = OrderedDict()
+_MAX_HEAD_PIECE_HULLS = 128
+
+
+def _interp_frames(sub: np.ndarray, values: np.ndarray, total: int) -> np.ndarray:
+    t = np.arange(total, dtype=np.int64)
+    i1 = np.clip(np.searchsorted(sub, t, side="right"), 1, len(sub) - 1)
+    i0 = i1 - 1
+    alpha = ((t - sub[i0]) / (sub[i1] - sub[i0])).reshape((total,) + (1,) * (values.ndim - 1))
+    return (1.0 - alpha) * values[i0] + alpha * values[i1]
+
+
+def _farthest_hull_subset(hv: np.ndarray, n_keep: int) -> np.ndarray:
+    hx = np.ascontiguousarray(hv[:, 0], dtype=np.float64)
+    hy = np.ascontiguousarray(hv[:, 1], dtype=np.float64)
+    hz = np.ascontiguousarray(hv[:, 2], dtype=np.float64)
+    dx, dy, dz = np.empty_like(hx), np.empty_like(hy), np.empty_like(hz)
+    d2, d2min = np.empty_like(hx), np.empty_like(hx)
+    keep = np.empty(n_keep, dtype=np.intp)
+
+    def dist2_into(px: float, py: float, pz: float, out: np.ndarray) -> None:
+        np.subtract(hx, px, out=dx)
+        np.multiply(dx, dx, out=out)
+        np.subtract(hy, py, out=dy)
+        np.multiply(dy, dy, out=dy)
+        np.add(out, dy, out=out)
+        np.subtract(hz, pz, out=dz)
+        np.multiply(dz, dz, out=dz)
+        np.add(out, dz, out=out)
+
+    dist2_into(float(hx.mean()), float(hy.mean()), float(hz.mean()), d2)
+    idx = int(d2.argmax())
+    keep[0] = idx
+    dist2_into(float(hx[idx]), float(hy[idx]), float(hz[idx]), d2min)
+    for k in range(1, n_keep):
+        idx = int(d2min.argmax())
+        keep[k] = idx
+        dist2_into(float(hx[idx]), float(hy[idx]), float(hz[idx]), d2)
+        np.minimum(d2min, d2, out=d2min)
+    return hv[keep]
+
+
+def _head_piece_hull(v: np.ndarray, n_keep: int) -> tuple[np.ndarray, np.ndarray]:
+    vc = np.ascontiguousarray(v, dtype=np.float64)
+    key = (n_keep, vc.shape, hashlib.blake2b(memoryview(vc).cast("B"), digest_size=16).digest())
+    cached = _HEAD_PIECE_HULLS.get(key)
+    if cached is not None:
+        _HEAD_PIECE_HULLS.move_to_end(key)
+        return cached
+    from scipy.spatial import ConvexHull
+
+    hv = vc[ConvexHull(vc).vertices]
+    if len(hv) > n_keep:
+        hv = _farthest_hull_subset(hv, n_keep)
+    hull = ConvexHull(hv)
+    res = (hv[hull.vertices], hull.equations)
+    _HEAD_PIECE_HULLS[key] = res
+    if len(_HEAD_PIECE_HULLS) > _MAX_HEAD_PIECE_HULLS:
+        _HEAD_PIECE_HULLS.popitem(last=False)
+    return res
+
 
 TOPO_LINKS = (
     ("pelvis", None),
@@ -52,108 +116,15 @@ class HeadAvoidanceMixin:
     TOPO_LINKS = TOPO_LINKS
 
     def _head_model(self, torso: str) -> None:
-        """The robot head (the evaluator's head geom: the mesh ``evaluation.head_mesh`` of the robot config,
-        G1: ``head_link`` on ``torso_link``; H2: ``head_yaw_link`` on its head joints): its centre and the
-        planes of its convex hull in the frame of the ``torso`` link, for the head-phase object placement.
-        Joints between the torso and the head (H2: ``head_pitch_joint``, ``head_yaw_joint``; G1: none)
-        are held at 0 (``fixed_joints``): the head is rigid on the torso, as the G1 head, and the body
-        locomotion config does not track them either."""
-        import mujoco
-        from scipy.spatial import ConvexHull
-        from scipy.spatial.transform import Rotation
-
-        from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-
-        mj = MjRobotModel(self.robot)
-        self._mj = mj  # only read here; the floating hands' overlap check takes it instead of compiling its own
-        m = mj.model
-        head_mesh = mj.config.evaluation.get("head_mesh", "head_link")  # as eval.hoi.build_context
-        geoms = [g for g in mj.eval_geoms + mj.visual_geoms if m.geom_dataid[g] >= 0
-                 and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and m.mesh(m.geom_dataid[g]).name == head_mesh]
-        self._head = None
-        if not geoms:
-            return
-        g = geoms[0]
-        mid = m.geom_dataid[g]
-        v = np.asarray(m.mesh_vert[m.mesh_vertadr[mid]: m.mesh_vertadr[mid] + m.mesh_vertnum[mid]], dtype=np.float64)
-        R = Rotation.from_quat(np.asarray(m.geom_quat[g]), scalar_first=True).as_matrix()
-        pos = np.asarray(m.geom_pos[g], dtype=np.float64)
-        body, tb = int(m.geom_bodyid[g]), m.body(torso).id
-        fixed: list[str] = []
-        if body != tb:  # the head on joints of its own: the geom in the torso frame at the zero pose
-            b = body
-            while b != tb:
-                if b == 0:
-                    raise ValueError(f"{self.robot}: the head mesh {head_mesh!r} is not on {torso}")
-                fixed += [m.joint(int(j)).name for j in range(m.body_jntadr[b], m.body_jntadr[b] + m.body_jntnum[b])]
-                b = int(m.body_parentid[b])
-            d = mujoco.MjData(m)
-            d.qpos[:] = m.qpos0
-            mujoco.mj_kinematics(m, d)
-            Rt = d.xmat[tb].reshape(3, 3)
-            R = Rt.T @ d.geom_xmat[g].reshape(3, 3)
-            pos = Rt.T @ (d.geom_xpos[g] - d.xpos[tb])
-        pts = v @ R.T + pos
-        hull = ConvexHull(pts)
-        faces = np.asarray(m.mesh_face[m.mesh_faceadr[mid]: m.mesh_faceadr[mid] + m.mesh_facenum[mid]])
-        # the standard skeleton's head points on this robot's head (tasks/hoi/head_fit.py: SMPL-X's head box
-        # aligned per axis with the robot head's above its neck); the eye point is the eyes' midpoint
-        from extreme_motion_retargeting.tasks.hoi.head_fit import fit_head_points, robot_head_landmarks
-
-        fit = fit_head_points(pts)
-        labels = robot_head_landmarks(self.robot)  # the robot config's labelled head points win
-        if labels:
-            fit.update({k: v for k, v in labels.items() if k in fit})
-        eye = 0.5 * (fit["left_eye"] + fit["right_eye"])
-        self._head = {"link": torso, "mesh": head_mesh, "center": pos, "planes": hull.equations, "points": pts[hull.vertices],
-                      "eye": eye, "fit": fit,
-                      "pieces": self._head_slabs(pts, faces, int(self.config["head_slabs"])),
-                      "fixed_joints": tuple(reversed(fixed))}
-
-    @staticmethod
-    def _head_slabs(pts: np.ndarray, faces: np.ndarray, n: int) -> list[tuple[np.ndarray, np.ndarray]]:
-        """The head mesh (``pts`` in the torso frame, triangles ``faces``) cut into ``n`` slabs of equal height
-        across the torso's z axis, each slab's convex hull as ``(vertices, planes)``. A slab of the solid
-        lies in the hull of its surface between the two cuts (cut lines included), so the hulls together
-        cover the head; each is narrower than the one hull where the head is."""
-        import trimesh
-        from scipy.spatial import ConvexHull
-
-        if n <= 1:
-            h = ConvexHull(pts)
-            return [(pts[h.vertices], h.equations)]
-        mesh = trimesh.Trimesh(pts, faces, process=False)
-        z = np.linspace(pts[:, 2].min(), pts[:, 2].max(), n + 1)
-        out = []
-        for z0, z1 in zip(z[:-1], z[1:]):
-            sl = trimesh.intersections.slice_mesh_plane(mesh, (0.0, 0.0, 1.0), (0.0, 0.0, z0))
-            sl = trimesh.intersections.slice_mesh_plane(sl, (0.0, 0.0, -1.0), (0.0, 0.0, z1))
-            v = np.asarray(sl.vertices, dtype=np.float64)
-            if len(v) < 4 or np.ptp(v, axis=0).min() < 1e-6:
-                continue
-            h = ConvexHull(v)
-            out.append((v[h.vertices], h.equations))
-        return out
+        """The robot head of :func:`robot_head` (``head_slabs`` pieces) and its MuJoCo model (the floating
+        hands' overlap check takes it instead of compiling its own)."""
+        self._head, self._mj = robot_head(self.robot, torso, int(self.config["head_slabs"]))
 
     def _reduce_head_hull(self) -> None:
-        """The head barrier's pieces (``pieces`` of the head model, ``head_slabs`` hulls), each on a
-        farthest-point subset of ``head_robot_hull_points`` of its vertices, as the object parts' hulls."""
-        from scipy.spatial import ConvexHull
-
-        from extreme_motion_retargeting.tasks.locomotion.engine import farthest_points
-
+        """The head barrier's pieces on ``head_robot_hull_points`` vertices each (:func:`reduce_head_pieces`)."""
         n = self.config["head_robot_hull_points"]
-        if self._head is None or n is None:
-            return
-        pieces = []
-        for pts, planes in self._head["pieces"]:
-            if len(pts) > int(n):
-                pts = np.asarray(pts, dtype=np.float64)
-                pts = pts[farthest_points(pts, int(n))]
-                hull = ConvexHull(pts)
-                pts, planes = pts[hull.vertices], hull.equations
-            pieces.append((pts, planes))
-        self._head = {**self._head, "pieces": pieces}
+        if self._head is not None and n is not None:
+            self._head = reduce_head_pieces(self._head, int(n))
 
     def head_offset(self, clip: HOIInput, scene: SceneMap, delta: np.ndarray, q: np.ndarray, capped: bool = True
                     ) -> tuple[np.ndarray | None, dict[str, Any]]:
@@ -373,11 +344,11 @@ class HeadAvoidanceMixin:
         capped at ``topo_max_m``."""
         from scipy.ndimage import gaussian_filter1d
 
-        from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import laplacian_topology
+        from extreme_motion_retargeting.tasks.dexterous import interaction_mesh as im_mod
         from extreme_motion_retargeting.tasks.locomotion.engine import farthest_points
 
         cfg = self.config
-        T = len(q)
+        T = clip.num_frames
         # only where the human's object is off its support: a resting object stays on the table
         w = np.clip(np.asarray(held, dtype=np.float64), 0.0, 1.0) * self.lift_weight(clip)
         if cfg["head_relation"] and self._head is not None:  # near the head the head placement decides alone (both
@@ -388,8 +359,18 @@ class HeadAvoidanceMixin:
             w = w * (1.0 - hw)
         if w.max() <= 0:
             return None, {"topology": "no held frames"}
+        stride = max(int(cfg.get("topo_stride", 1)), 1)
+        decimated = cfg.get("topo_mode", "full") == "decimated" and stride > 1 and T > 2
+        if decimated:
+            sub = np.arange(0, T, stride, dtype=np.int64)
+            if sub[-1] != T - 1:
+                sub = np.append(sub, T - 1)
+            q_eval = q if len(q) == len(sub) else q[sub]
+        else:
+            sub = None
+            q_eval = q
         prog, humans = self._topo_program()
-        X = prog(q)  # [T, L, 4, 4]
+        X = prog(q_eval)
         R_pts = X[:, :, :3, 3].copy()
         hi = humans.index("head") if "head" in humans else None
         if hi is not None:
@@ -402,9 +383,11 @@ class HeadAvoidanceMixin:
             from extreme_motion_retargeting.tasks.hoi.head_fit import HEAD_POINTS, human_head_points
 
             Xh = X[:, hi]
-            fp = np.stack([self._head["fit"][n] for n in HEAD_POINTS])
+            fp = np.stack([self._head["landmarks"][n] for n in HEAD_POINTS])
             R_pts = np.concatenate([R_pts, np.einsum("tij,pj->tpi", Xh[:, :3, :3], fp) + Xh[:, None, :3, 3]], 1)
             H_pts = np.concatenate([H_pts, human_head_points(b, HEAD_POINTS)], 1)
+        if sub is not None:
+            R_pts = _interp_frames(sub, R_pts, T)
         # object points: a farthest-point subset of every part's hull points, in the part's frame
         n_obj = int(cfg["topo_object_points"])
         per = max(4, n_obj // max(1, len(clip.parts)))
@@ -441,14 +424,44 @@ class HeadAvoidanceMixin:
         reg = float(cfg["topo_reg"])
         t_off = np.zeros((T, 3))
         idx = np.flatnonzero(w > 0)
-        for t in idx:
-            Ph = np.concatenate([H_pts[t], Ch[t], Oh[t]])
-            L = laplacian_topology(Ph, k)
-            Pr0 = np.concatenate([R_pts[t], Cr[t], Or[t]])
-            a = L[:, nb + nc:].sum(1)  # d(L Pr)/dt per row
-            r = s * (L @ Ph) - L @ Pr0  # wanted change of L Pr
-            num = a @ r
-            t_off[t] = num / (a @ a + reg * no)
+        if decimated:
+            N = nb + nc + no
+            Ph_all = np.concatenate([H_pts[idx], Ch[idx], Oh[idx]], axis=1)
+            Pr_all = np.concatenate([R_pts[idx], Cr[idx], Or[idx]], axis=1)
+            p = 0
+            n_idx = len(idx)
+            while p < n_idx:
+                t0 = idx[p]
+                p1 = min(p + stride, n_idx)
+                while p1 > p + 1 and idx[p1 - 1] - t0 >= stride:
+                    p1 -= 1
+                Ph_g = Ph_all[p:p1]
+                Pr_g = Pr_all[p:p1]
+                indptr, j_e = im_mod.delaunay_neighbors(Ph_g[0])
+                deg = np.diff(indptr)
+                i_e = np.repeat(np.arange(N), deg)
+                has = np.flatnonzero(deg > 0)
+                w_e = np.exp(-k * np.linalg.norm(Ph_g[:, j_e] - Ph_g[:, i_e], axis=2))
+                L = np.zeros((p1 - p, N, N))
+                L[:, i_e, j_e] = w_e
+                row = L.sum(axis=2, keepdims=True)
+                L /= -np.where(row > 1e-6, row, 1.0)
+                L[:, has, has] = 1.0
+                a = L[:, :, nb + nc:].sum(axis=2)
+                r = s * np.matmul(L, Ph_g) - np.matmul(L, Pr_g)
+                num = np.einsum("bn,bnd->bd", a, r)
+                den = np.einsum("bn,bn->b", a, a) + reg * no
+                t_off[idx[p:p1]] = num / den[:, None]
+                p = p1
+        else:
+            for t in idx:
+                Ph = np.concatenate([H_pts[t], Ch[t], Oh[t]])
+                L = im_mod.laplacian_topology(Ph, k)
+                Pr0 = np.concatenate([R_pts[t], Cr[t], Or[t]])
+                a = L[:, nb + nc:].sum(1)  # d(L Pr)/dt per row
+                r = s * (L @ Ph) - L @ Pr0  # wanted change of L Pr
+                num = a @ r
+                t_off[t] = num / (a @ a + reg * no)
         t_off *= w[:, None]
         t_off = gaussian_filter1d(t_off, float(cfg["topo_sigma_frames"]), axis=0, mode="nearest")
         nrm = np.linalg.norm(t_off, axis=1, keepdims=True)
@@ -532,8 +545,6 @@ class HeadAvoidanceMixin:
         ``(frames, gaps [t, axes], head face normals (world) [t, planes, 3], object rotations [t, 3, 3],
         object hull planes)``; the gap along every separating axis is linear in the push, with the rate
         ``n . u`` (head normals) or ``-m . (R^T u)`` (object normals)."""
-        from scipy.spatial import ConvexHull
-
         clear = float(self.config["head_clearance_m"])
         idx = np.flatnonzero(frames)
         tables: list[tuple] = []
@@ -547,60 +558,37 @@ class HeadAvoidanceMixin:
             if cached is not None and cached[0] == key:  # the head offset and each re-push use the same hulls
                 hulls += [(j, *h) for h in cached[1]]
                 continue
-            pieces = []
-            for v in self._head_object_pieces(clip, part):
-                hv = v[ConvexHull(v).vertices]
-                if len(hv) > n_keep:  # farthest-point subset of the hull vertices (the hull shrinks by < ~1 mm)
-                    keep = [int(np.argmax(np.linalg.norm(hv - hv.mean(0), axis=1)))]
-                    dmin = np.linalg.norm(hv - hv[keep[0]], axis=1)
-                    for _ in range(n_keep - 1):
-                        keep.append(int(np.argmax(dmin)))
-                        dmin = np.minimum(dmin, np.linalg.norm(hv - hv[keep[-1]], axis=1))
-                    hv = hv[keep]
-                hull = ConvexHull(hv)
-                pieces.append((hv[hull.vertices], hull.equations))
+            pieces = [_head_piece_hull(v, n_keep) for v in self._head_object_pieces(clip, part)]
             part.__dict__["_head_hull"] = (key, pieces)
             hulls += [(j, *h) for h in pieces]
-        spheres = [(ov.mean(0), float(np.linalg.norm(ov - ov.mean(0), axis=1).max())) for _, ov, _ in hulls]
+        if not hulls:
+            return tables
         pieces = self._head.get("pieces") or [(self._head["points"], self._head["planes"])]  # (one hull: a bare head)
-        for hx, hp in pieces:  # torso frame; the object clear of every piece of the head
-            hc = hx.mean(0)
-            hr = float(np.linalg.norm(hx - hc, axis=1).max())
-            Hc = np.einsum("tij,j->ti", Tt[idx, :3, :3], hc) + Tt[idx, :3, 3]
-            for (j, ov, op), (oc, orad) in zip(hulls, spheres):
-                # bounding spheres apart by the clearance: that pair needs no push (exact, only skips work)
-                Oc = np.einsum("tij,j->ti", Pp[idx, j, :3, :3], oc) + Pp[idx, j, :3, 3]
-                near = np.linalg.norm(Oc - Hc, axis=1) < hr + orad + clear
-                act = idx[near]
-                if len(act):  # one axis that already separates the pair by the clearance: no push (exact)
-                    act = act[~self._separated(ov, op, Tt, Pp, j, act, hp, hx, Oc[near] - Hc[near], clear)]
-                for c0 in range(0, len(act), 32):  # frame chunks: the vertex x plane tables stay small
-                    tables.append(self._head_gap_chunk(j, ov, op, Tt, Pp, act[c0:c0 + 32], hp, hx))
+        hc_mat = np.stack([hx.mean(0) for hx, _ in pieces])
+        hr_vec = np.array([float(np.linalg.norm(hx - hc, axis=1).max()) for (hx, _), hc in zip(pieces, hc_mat, strict=True)])
+        oc_mat = np.stack([ov.mean(0) for _, ov, _ in hulls])
+        orad_vec = np.array([float(np.linalg.norm(ov - oc, axis=1).max()) for (_, ov, _), oc in zip(hulls, oc_mat, strict=True)])
+        j_arr = np.array([j for j, _, _ in hulls], dtype=np.int64)
+        Tt_idx = Tt[idx]
+        Hc_all = np.einsum("tij,sj->tsi", Tt_idx[:, :3, :3], hc_mat) + Tt_idx[:, None, :3, 3]
+        Pp_idx = Pp[idx][:, j_arr]
+        Oc_all = np.einsum("thij,hj->thi", Pp_idx[:, :, :3, :3], oc_mat) + Pp_idx[:, :, :3, 3]
+        d_all = Oc_all[:, None] - Hc_all[:, :, None]
+        near_all = np.linalg.norm(d_all, axis=-1) < (hr_vec[:, None] + orad_vec[None, :] + clear)
+        for s_i, h_i in zip(*np.nonzero(near_all.any(axis=0)), strict=True):
+            hx, hp = pieces[s_i]
+            j, ov, op = hulls[h_i]
+            near = near_all[:, s_i, h_i]
+            act = idx[near]
+            act = act[~self._separated(ov, op, Tt, Pp, j, act, hp, hx, d_all[near, s_i, h_i], clear)]
+            for c0 in range(0, len(act), 32):  # frame chunks: the vertex x plane tables stay small
+                tables.append(self._head_gap_chunk(j, ov, op, Tt, Pp, act[c0:c0 + 32], hp, hx))
         return tables
 
     def _head_object_pieces(self, clip: HOIInput, part: Any) -> list[np.ndarray]:
-        """Vertex sets (the part's frame) whose convex hulls stand for an object part in the head barrier:
-        its convex decomposition (``object_parts`` / ``object_parts_arctic``, the floating hands' parts)
-        when the object has no open cavity, else the part's own vertices (one hull). One hull of the
-        eyeglasses spans the gap between the temples, so a head between them is inside it; an open cup
-        keeps its one hull, because the evaluator fills the cavity and counts head points in it."""
-        v = np.asarray(part.vertices, dtype=np.float64)
+        """:func:`object_pieces` with this method's object parts (``object_parts`` / ``object_parts_arctic``)."""
         meta = getattr(clip, "meta", None) or {}
-        if meta.get("object_open_cavity", False):
-            return [v]
-        from extreme_motion_retargeting.tasks.dexterous.object_parts import load_object_parts
-
-        d = self.config[parts_setting(meta.get("dataset"), len(clip.parts) > 1)]
-        obj = meta.get("object")
-        if d is None or obj is None:
-            return [v]
-        name = f"{obj}/{part.name}" if len(clip.parts) > 1 else obj
-        try:
-            pieces = [np.asarray(x, dtype=np.float64) for x in load_object_parts(d, name)]
-        except FileNotFoundError:
-            return [v]
-        pieces = [x for x in pieces if len(x) >= 4 and np.ptp(x, axis=0).min() > 1e-6]
-        return pieces or [v]
+        return object_pieces(clip, part, self.config[parts_setting(meta.get("dataset"), len(clip.parts) > 1)])
 
     @staticmethod
     def _separated(ov, op, Tt, Pp, j, idx, hp, hx, d, clear) -> np.ndarray:
@@ -641,4 +629,129 @@ class HeadAvoidanceMixin:
         return idx, np.concatenate([a1, a2], 1), Nw, R, op
 
 
-__all__ = ["TOPO_LINKS", "HeadAvoidanceMixin"]
+def robot_head(robot: str, torso: str, slabs: int) -> tuple[dict[str, Any] | None, Any]:
+    """The robot head (the evaluator's head geom: the mesh ``evaluation.head_mesh`` of the robot config,
+    G1: ``head_link`` on ``torso_link``; H2: ``head_yaw_link`` on its head joints): its centre and the
+    planes of its convex hull in the frame of the ``torso`` link, for the head-phase object placement,
+    and the compiled MuJoCo model of ``robot`` (None for the head when the robot has no head mesh).
+    Joints between the torso and the head (H2: ``head_pitch_joint``, ``head_yaw_joint``; G1: none)
+    are held at 0 (``fixed_joints``): the head is rigid on the torso, as the G1 head, and the body
+    locomotion config does not track them either. ``pieces``: the head cut into ``slabs`` convex slabs."""
+    import mujoco
+    from scipy.spatial import ConvexHull
+    from scipy.spatial.transform import Rotation
+
+    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+
+    mj = MjRobotModel(robot)
+    m = mj.model
+    head_mesh = mj.config.evaluation.get("head_mesh", "head_link")  # as eval.hoi.build_context
+    geoms = [g for g in mj.eval_geoms + mj.visual_geoms if m.geom_dataid[g] >= 0
+             and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and m.mesh(m.geom_dataid[g]).name == head_mesh]
+    if not geoms:
+        return None, mj
+    g = geoms[0]
+    mid = m.geom_dataid[g]
+    v = np.asarray(m.mesh_vert[m.mesh_vertadr[mid]: m.mesh_vertadr[mid] + m.mesh_vertnum[mid]], dtype=np.float64)
+    R = Rotation.from_quat(np.asarray(m.geom_quat[g]), scalar_first=True).as_matrix()
+    pos = np.asarray(m.geom_pos[g], dtype=np.float64)
+    body, tb = int(m.geom_bodyid[g]), m.body(torso).id
+    fixed: list[str] = []
+    if body != tb:  # the head on joints of its own: the geom in the torso frame at the zero pose
+        b = body
+        while b != tb:
+            if b == 0:
+                raise ValueError(f"{robot}: the head mesh {head_mesh!r} is not on {torso}")
+            fixed += [m.joint(int(j)).name for j in range(m.body_jntadr[b], m.body_jntadr[b] + m.body_jntnum[b])]
+            b = int(m.body_parentid[b])
+        d = mujoco.MjData(m)
+        d.qpos[:] = m.qpos0
+        mujoco.mj_kinematics(m, d)
+        Rt = d.xmat[tb].reshape(3, 3)
+        R = Rt.T @ d.geom_xmat[g].reshape(3, 3)
+        pos = Rt.T @ (d.geom_xpos[g] - d.xpos[tb])
+    pts = v @ R.T + pos
+    hull = ConvexHull(pts)
+    faces = np.asarray(m.mesh_face[m.mesh_faceadr[mid]: m.mesh_faceadr[mid] + m.mesh_facenum[mid]])
+    # the standard skeleton's head points on this robot's head, labelled in its config (tasks/hoi/head_fit.py);
+    # the eye point is the eyes' midpoint
+    from extreme_motion_retargeting.tasks.hoi.head_fit import fit_head_points, robot_head_landmarks
+
+    fit = fit_head_points(pts)
+    labels = robot_head_landmarks(robot)  # the robot config's labelled head points win
+    if labels:
+        fit.update({k: v for k, v in labels.items() if k in fit})
+    eye = 0.5 * (fit["left_eye"] + fit["right_eye"])
+    return {"link": torso, "mesh": head_mesh, "center": pos, "planes": hull.equations, "points": pts[hull.vertices],
+            "eye": eye, "fit": fit, "landmarks": fit, "pieces": head_slabs(pts, faces, int(slabs)),
+            "fixed_joints": tuple(reversed(fixed))}, mj
+
+
+def head_slabs(pts: np.ndarray, faces: np.ndarray, n: int) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The head mesh (``pts`` in the torso frame, triangles ``faces``) cut into ``n`` slabs of equal height
+    across the torso's z axis, each slab's convex hull as ``(vertices, planes)``. A slab of the solid
+    lies in the hull of its surface between the two cuts (cut lines included), so the hulls together
+    cover the head; each is narrower than the one hull where the head is."""
+    import trimesh
+    from scipy.spatial import ConvexHull
+
+    if n <= 1:
+        h = ConvexHull(pts)
+        return [(pts[h.vertices], h.equations)]
+    mesh = trimesh.Trimesh(pts, faces, process=False)
+    z = np.linspace(pts[:, 2].min(), pts[:, 2].max(), n + 1)
+    out = []
+    for z0, z1 in zip(z[:-1], z[1:], strict=True):
+        sl = trimesh.intersections.slice_mesh_plane(mesh, (0.0, 0.0, 1.0), (0.0, 0.0, z0))
+        sl = trimesh.intersections.slice_mesh_plane(sl, (0.0, 0.0, -1.0), (0.0, 0.0, z1))
+        v = np.asarray(sl.vertices, dtype=np.float64)
+        if len(v) < 4 or np.ptp(v, axis=0).min() < 1e-6:
+            continue
+        h = ConvexHull(v)
+        out.append((v[h.vertices], h.equations))
+    return out
+
+
+def reduce_head_pieces(head: dict[str, Any], n: int) -> dict[str, Any]:
+    """``head`` with each of its ``pieces`` on a farthest-point subset of ``n`` of its vertices, as the
+    object parts' hulls."""
+    from scipy.spatial import ConvexHull
+
+    from extreme_motion_retargeting.tasks.locomotion.engine import farthest_points
+
+    pieces = []
+    for pts, planes in head["pieces"]:
+        if len(pts) > int(n):
+            pts = np.asarray(pts, dtype=np.float64)
+            pts = pts[farthest_points(pts, int(n))]
+            hull = ConvexHull(pts)
+            pts, planes = pts[hull.vertices], hull.equations
+        pieces.append((pts, planes))
+    return {**head, "pieces": pieces}
+
+
+def object_pieces(clip: HOIInput, part: Any, parts_dir: Any) -> list[np.ndarray]:
+    """Vertex sets (the part's frame) whose convex hulls stand for an object part in the head barrier:
+    its convex decomposition (``parts_dir``, the floating hands' parts) when the object has no open
+    cavity, else the part's own vertices (one hull). One hull of the eyeglasses spans the gap between the
+    temples, so a head between them is inside it; an open cup keeps its one hull, because the evaluator
+    fills the cavity and counts head points in it."""
+    v = np.asarray(part.vertices, dtype=np.float64)
+    meta = getattr(clip, "meta", None) or {}
+    if meta.get("object_open_cavity", False):
+        return [v]
+    from extreme_motion_retargeting.tasks.dexterous.object_parts import load_object_parts
+
+    obj = meta.get("object")
+    if parts_dir is None or obj is None:
+        return [v]
+    name = f"{obj}/{part.name}" if len(clip.parts) > 1 else obj
+    try:
+        pieces = [np.asarray(x, dtype=np.float64) for x in load_object_parts(parts_dir, name)]
+    except FileNotFoundError:
+        return [v]
+    pieces = [x for x in pieces if len(x) >= 4 and np.ptp(x, axis=0).min() > 1e-6]
+    return pieces or [v]
+
+
+__all__ = ["TOPO_LINKS", "HeadAvoidanceMixin", "head_slabs", "object_pieces", "reduce_head_pieces", "robot_head"]

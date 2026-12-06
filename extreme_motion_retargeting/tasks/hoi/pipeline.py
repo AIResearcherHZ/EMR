@@ -15,7 +15,8 @@ humanoid body then follows the solved palms:
 4. **Feedback** (:meth:`HOIPipeline.feedback` and :func:`rest_hold`): rigid lifted objects optionally
    follow achieved palm residuals while resting frames stay still.
 
-Registered as ``"hand_first"`` (:data:`extreme_motion_retargeting.tasks.hoi.METHODS`).
+Registered as ``"hand_first"`` (:data:`extreme_motion_retargeting.tasks.hoi.METHODS`); :class:`HOIFastPipeline`,
+registered as ``"hand_first_fast"``, is the same cascade with the settings of :meth:`HOIConfig.fast`.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from typing import Any
 import numpy as np
 
 from extreme_motion_retargeting.robots.hoi_robot import follower_value, hand_followers
-from extreme_motion_retargeting.solvers.block_programs import RowProgram, map_count
+from extreme_motion_retargeting.solvers.block_programs import RowProgram, map_count, map_limit
 from extreme_motion_retargeting.tasks.hoi import head_still
 from extreme_motion_retargeting.tasks.hoi.body_stage import BodyStage
 from extreme_motion_retargeting.tasks.hoi.config import (
@@ -39,7 +40,7 @@ from extreme_motion_retargeting.tasks.hoi.config import (
 )
 from extreme_motion_retargeting.tasks.hoi.elbow_rows import smooth_frames as elbow_smooth_frames
 from extreme_motion_retargeting.tasks.hoi.floating import PARTS_SETTINGS, parts_setting
-from extreme_motion_retargeting.tasks.hoi.head_avoidance import HeadAvoidanceMixin
+from extreme_motion_retargeting.tasks.hoi.head_avoidance import HeadAvoidanceMixin, _interp_frames
 from extreme_motion_retargeting.tasks.hoi.leg_rows import smooth_frames as leg_smooth_frames
 from extreme_motion_retargeting.tasks.hoi.object_stage import (
     blend_rotations,
@@ -317,10 +318,12 @@ class HOIPipeline(HeadAvoidanceMixin):
         frames["obj_planes"] = self.world_planes(pads["eq"], pads["owner"], part_poses)
 
     def _stage4(self, clip: HOIInput, clip_in: HOIInput, q: np.ndarray, near_all: np.ndarray, blend: np.ndarray,
-                cblend: np.ndarray, delta: np.ndarray, scene: SceneMap) -> dict[str, Any]:
+                cblend: np.ndarray, delta: np.ndarray, scene: SceneMap,
+                achieved: np.ndarray | None = None) -> dict[str, Any]:
         """Stage 4 on the trajectory ``q``: feedback transform ``E``, rest hold and final object poses."""
         cfg = self.config
-        achieved = self.body.palm_poses(q)
+        if achieved is None:
+            achieved = self.body.palm_poses(q)
         t4 = time.perf_counter()
         E, d4 = self.feedback(clip, q, achieved, near_all, blend, delta, scene, other=cblend)
         feedback_s = time.perf_counter() - t4
@@ -363,11 +366,13 @@ class HOIPipeline(HeadAvoidanceMixin):
             # coupled joints (RP Hand): each source within the hand's coupled range (the floating solve can step
             # past it by a few mrad, where the law leaves the follower's URDF range), the follower on its law of
             # that source, so the joint-limit clip below moves neither
-            lo_h, hi_h = self._hand.q_lower.numpy(), self._hand.q_upper.numpy()
-            for n, j, coef in hand_followers(self._hand):
-                src = np.clip(floating[side][:, 6 + j], lo_h[j], hi_h[j])
-                fingers[:, order.index(names.index(self.hoi_cfg.hand_name(hand_names[j], side)))] = src
-                fingers[:, order.index(names.index(self.hoi_cfg.hand_name(n, side)))] = follower_value(coef, src)
+            followers = hand_followers(self._hand)
+            if followers:
+                lo_h, hi_h = self._hand.q_lower.numpy(), self._hand.q_upper.numpy()
+                for n, j, coef in followers:
+                    src = np.clip(floating[side][:, 6 + j], lo_h[j], hi_h[j])
+                    fingers[:, order.index(names.index(self.hoi_cfg.hand_name(hand_names[j], side)))] = src
+                    fingers[:, order.index(names.index(self.hoi_cfg.hand_name(n, side)))] = follower_value(coef, src)
             P = self.palm_world(floating[side], side)
             P = smooth_off_contact(P, clip.contact_frames[side], int(cfg["contact_ramp"]),
                                    float(cfg["near_pos_sigma_frames"]), float(cfg["near_rot_sigma_frames"]))
@@ -454,10 +459,25 @@ class HOIPipeline(HeadAvoidanceMixin):
         fb["palm_w"] = np.zeros_like(frames["palm_w"])
         if "pad_w" in fb:
             fb["pad_w"] = np.zeros_like(fb["pad_w"])
-        q_b, tb_topo = self.body.solve(fb, clip.fps, second=False)
+        T = clip.num_frames
+        stride = max(int(cfg.get("topo_stride", 1)), 1)
+        if cfg.get("topo_mode", "full") == "decimated" and stride > 1 and T > 2:
+            sub = np.arange(0, T, stride, dtype=np.int64)
+            if sub[-1] != T - 1:
+                sub = np.append(sub, T - 1)
+            q_sub, tb_topo = self.body.solve({k: v[sub] for k, v in fb.items()}, clip.fps, second=False, select=False)
+            q_b = _interp_frames(sub, q_sub, T)
+            q_b[:, 3:7] /= np.linalg.norm(q_b[:, 3:7], axis=1, keepdims=True)
+        else:
+            q_b, tb_topo = self.body.solve(fb, clip.fps, second=False, select=False)
         if "trunk_rmat" in smooth_frames:
-            tfs_b, _ = self.body._transforms(q_b)
-            smooth_frames["trunk_rmat"] = np.ascontiguousarray(np.asarray(tfs_b)[:, self.body.trunk_joints, :3, :3])
+            tkey = ("trunk_fk",)
+            if tkey not in self.body._compiled:
+                tj = self.body.trunk_joints
+                rb = self.body.robot
+                self.body._compiled[tkey] = RowProgram(lambda x: rb.joint_to_world_transforms(x)[tj, :3, :3],
+                                                       (np.zeros(rb.nq),))
+            smooth_frames["trunk_rmat"] = np.ascontiguousarray(np.asarray(self.body._compiled[tkey](q_b)))
         th2 = time.perf_counter()
 
         def retarget_palms(rot: bool) -> None:
@@ -524,13 +544,18 @@ class HOIPipeline(HeadAvoidanceMixin):
             frames["palm_pos"] = np.ascontiguousarray(palm[:, :, :3, 3])
             frames["palm_rmat"] = np.ascontiguousarray(palm[:, :, :3, :3])
         st["prep_s"] += time.perf_counter() - th
-        q = again(q, dh is not None, delta)
+        # head_preplace: the head offset rides on pass 2 (second_pass) instead of a full re-solve, unless pass 2
+        # would return pass 1 as is (no selected pair and pass 1 already ran every step)
+        pass2_noop = self.body._last_mask is None and self.body._pass1_steps() == int(cfg["steps_per_frame"])
+        preplaced = bool(cfg["head_preplace"]) and not pass2_noop
+        q = again(q, (dh is not None) and not preplaced, delta)
         if dh is not None:
             for r in range(int(cfg["head_rounds"])):
                 th = time.perf_counter()
                 extra = self.head_repush(clip, delta, q, hw > 0)
-                diag[f"head_repush_mm_max_{r}"] = float(1e3 * np.linalg.norm(extra, axis=1).max())
-                if np.linalg.norm(extra, axis=1).max() < 1e-3:
+                extra_mm = 1e3 * np.linalg.norm(extra, axis=1)
+                diag[f"head_repush_mm_max_{r}"] = float(extra_mm.max())
+                if extra_mm.max() < 1.0:
                     st["prep_s"] += time.perf_counter() - th
                     break
                 delta = delta + extra
@@ -541,9 +566,16 @@ class HOIPipeline(HeadAvoidanceMixin):
                     palm[:, k, :3, 3] = a[:, None] * near[:, :3, 3] + (1 - a[:, None]) * palm_free[k][:, :3, 3]
                 frames["palm_pos"] = np.ascontiguousarray(palm[:, :, :3, 3])
                 st["prep_s"] += time.perf_counter() - th
-                if 1e3 * np.linalg.norm(extra, axis=1).max() < float(cfg["head_repush_resolve_mm"]):
+                thresh_mm = float(cfg["head_repush_resolve_mm"])
+                if extra_mm.max() < thresh_mm:
                     break
-                q = again(q, True, delta)
+                if cfg["head_preplace"]:
+                    act = np.flatnonzero(extra_mm >= min(1.0, thresh_mm))
+                    win = np.zeros(len(q), dtype=bool)
+                    win[max(0, int(act[0]) - 8):min(len(q), int(act[-1]) + 1 + 8)] = True
+                    q = again(q, True, delta, window=win)
+                else:
+                    q = again(q, True, delta)
         return delta, q
 
     def _collect_palm_diagnostics(self, clip: HOIInput, achieved: np.ndarray, palm: np.ndarray,
@@ -601,11 +633,8 @@ class HOIPipeline(HeadAvoidanceMixin):
             timing.update(t2)
             diag.update(d2)
             maps = map_count()
-            if maps is None or maps > self.body._compiled.map_budget:
+            if maps is not None and maps > max((map_limit() or 65_530) - 8_000, 8_000):
                 self._floating.release_programs()
-                import jax
-
-                jax.clear_caches()
                 gc.collect()
         else:
             timing.update({f"{s}_hand_solve_s": 0.0 for s in SIDES})
@@ -631,10 +660,11 @@ class HOIPipeline(HeadAvoidanceMixin):
             tb["solve_s"] += tb_topo["solve_s"]
             tb["compile_s"] += tb_topo["compile_s"]
 
-        def again(q_cur: np.ndarray, moved_targets: bool, cur_delta: np.ndarray) -> np.ndarray:
+        def again(q_cur: np.ndarray, moved_targets: bool, cur_delta: np.ndarray,
+                  window: np.ndarray | None = None) -> np.ndarray:
             update_pads(cur_delta, weight=False)
             if moved_targets:
-                q_next, tb2 = self.body.resolve(frames, clip.fps, q_cur)
+                q_next, tb2 = self.body.resolve(frames, clip.fps, q_cur, window=window)
             else:
                 q_next, tb2 = self.body.second_pass(frames, clip.fps, q_cur)
             tb["solve_s"] += tb2["solve_s"]
@@ -685,7 +715,7 @@ class HOIPipeline(HeadAvoidanceMixin):
         # stage 4 & diagnostics
         achieved = self.body.palm_poses(q)
         if pre is None:
-            pre = self._stage4(clip, clip_in, q, near_all, blend, cblend, delta, scene)
+            pre = self._stage4(clip, clip_in, q, near_all, blend, cblend, delta, scene, achieved=achieved)
         timing["feedback_solve_s"] = pre["feedback_s"]
         diag.update(pre["diag"])
         obj_poses, part_poses, stage1_parts = pre["obj_poses"], pre["part_poses"], pre["stage1_parts"]
@@ -720,10 +750,26 @@ class HOIPipeline(HeadAvoidanceMixin):
                    "palm_target": palm, "palm_blend": blend})
 
 
+class HOIFastPipeline(HOIPipeline):
+    """Tier-2 fast whole-body HOI retargeting cascade (:meth:`HOIConfig.fast`)."""
+
+    name = "hand_first_fast"
+
+    def __init__(self, robot: str = "unitree_g1_sharpa_wave", config: dict[str, Any] | HOIConfig | None = None) -> None:
+        self.robot = robot
+        if isinstance(config, HOIConfig):
+            self.settings = HOIConfig.from_dict(config.to_dict(), robot=robot)
+        else:
+            self.settings = HOIConfig.fast(config, robot=robot)
+        self.config: dict[str, Any] = self.settings.to_dict()
+        self._ready = False
+
+
 __all__ = [
     "DEFAULTS",
     "BodyStage",
     "HOIConfig",
+    "HOIFastPipeline",
     "HOIPipeline",
     "contact_blend",
     "place_object",

@@ -213,6 +213,33 @@ class HOIRobotConfig:
 
         return self.mount.parent_link if side == "right" else mirror_link(self.mount.parent_link)
 
+    def wrist_limits(self, side: str) -> np.ndarray:
+        """``[3, 2]`` lower / upper limits (rad) of the body URDF's three revolute joints above the hand's
+        mount parent, elbow side first. ValueError unless they turn about x, y, z in that order with
+        unrotated origins (roll, pitch, yaw: the wrist-range rows of the HOI hand stage assume it)."""
+        root = ET.parse(self.body_config().urdf_path).getroot()
+        by_child = {j.find("child").get("link"): j for j in root.iter("joint")}
+        link, chain = self.mount_parent(side), []
+        while len(chain) < 3:
+            j = by_child.get(link)
+            if j is None:
+                raise ValueError(f"{self.name}: fewer than 3 joints above {self.mount_parent(side)}")
+            if j.get("type") in ("revolute", "continuous"):
+                chain.append(j)
+            link = j.find("parent").get("link")
+        out = np.zeros((3, 2))
+        for k, j in enumerate(reversed(chain)):
+            axis = np.asarray((j.find("axis").get("xyz") if j.find("axis") is not None else "1 0 0").split(), float)
+            org = j.find("origin")
+            rpy = np.asarray((org.get("rpy", "0 0 0") if org is not None else "0 0 0").split(), float)
+            if not np.allclose(axis, np.eye(3)[k]) or not np.allclose(rpy, 0.0):
+                raise ValueError(f"{self.name}: wrist joint {j.get('name')} is not about axis {'xyz'[k]} "
+                                 "with an unrotated origin")
+            lim = j.find("limit")
+            out[k] = (-np.inf, np.inf) if lim is None or j.get("type") == "continuous" else (
+                float(lim.get("lower")), float(lim.get("upper")))
+        return out
+
     # ------------------------------------------------------------------ sources
     def hand_config(self) -> Any:
         from extreme_motion_retargeting.robots.config import RobotConfig

@@ -29,7 +29,7 @@ def _leg_body(flex_deg: float, valgus_deg: float = 0.0, T: int = 5) -> SimpleNam
     names = ("pelvis", "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle")
     P = np.zeros((T, len(names), 3))
     th = 0.4
-    for k, sd in enumerate(("left", "right")):
+    for sd in ("left", "right"):
         x = 0.1 if sd == "left" else -0.1
         hip = np.array([x, 0.0, 0.9])
         knee = hip - [0.0, 0.0, th]

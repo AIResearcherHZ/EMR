@@ -29,6 +29,7 @@
     },
     "note": "MuJoCo (and the evaluator's surface samples) treat each collision mesh as its convex hull; the Dex5 palm's collision mesh is the union of 5 mm slab hulls along its finger axis (scripts/setup/derive_dex5.py), so in the MuJoCo model it is one geom per slab instead of one hull that would fill the upper palm by 8 to 13 mm"
   },
+  "arch_b_body": {"forearm_weight": 0.0, "refine_w_forearm_deg": 0.0},
   "collision_spheres": {
     "fitted": {
       "source": "config:robots/collision/unitree_g1_dex5.yml",

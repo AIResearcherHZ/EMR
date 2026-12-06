@@ -178,7 +178,7 @@ def test_slotted_self_collision_matches_dense():
     import jax.numpy as jnp
 
     from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
-    from extreme_motion_retargeting.tasks.hoi.body_stage import SC_FAR, SC_SLOT_SIZES, BodyStage
+    from extreme_motion_retargeting.tasks.hoi.body_stage import SC_BIG_SLOTS, SC_FAR, SC_SLOT_SIZES, SC_SMALL_SLOTS, BodyStage
 
     b = BodyStage("unitree_g1_sharpa_wave", dict(DEFAULTS))
     robot = b.robot
@@ -189,9 +189,11 @@ def test_slotted_self_collision_matches_dense():
         mask[rng.choice(pairs, count, replace=False)] = True
         slotted, key, tables = b._sc_slots(mask)
         slots = sum(n for _, _, n in key)
-        assert all(n in SC_SLOT_SIZES for _, _, n in key) and count <= slots <= 64
+        # at most the smallest slot count of each group (pairs of small and of big links)
+        assert all(n in SC_SLOT_SIZES for _, _, n in key) and count <= slots <= SC_SMALL_SLOTS[0] + SC_BIG_SLOTS[0]
         assert int(tables["valid"].sum()) == count and sorted(tables["inverse"]) == list(range(slots))
-        assert b._sc_slots(mask)[0] is slotted and slotted.num_rows == slots
+        rows = slots if b.sc_max_rows is None else min(slots, int(b.sc_max_rows))  # the nearest pairs' rows
+        assert b._sc_slots(mask)[0] is slotted and slotted.num_rows == rows
         dense = copy.copy(b.sc)
         dense.blocks = {k: np.asarray(v)[mask] for k, v in b.sc.blocks.items()}
         tb = jax.tree.map(jnp.asarray, tables)
@@ -204,7 +206,7 @@ def test_slotted_self_collision_matches_dense():
         np.testing.assert_array_equal(np.asarray(i2)[:count], np.asarray(i1))
         assert np.all(np.isinf(np.asarray(h2)[count:]))
         G2, hr = (np.asarray(x) for x in slotted.rows(jnp.asarray(q), {"sc": tb}))
-        assert G2.shape == (slots, robot.nv)
+        assert G2.shape == (rows, robot.nv)
         assert not G2[count:].any() and np.all(hr[count:] == slotted.gain * SC_FAR)
 
 

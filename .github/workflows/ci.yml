@@ -68,6 +68,7 @@ jobs:
           tests/test_hoi_humoto.py
           tests/test_hoi_parts_dataset.py
           tests/test_hoi_hand_first_speed.py
+          tests/test_hoi_arch_b_pipeline.py
           tests/test_solvers_block_programs.py
           tests/test_locomotion_arms.py
           tests/test_locomotion_calibration.py

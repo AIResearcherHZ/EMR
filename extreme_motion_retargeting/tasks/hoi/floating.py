@@ -39,8 +39,10 @@ from typing import Any
 
 import numpy as np
 
-PRESETS = ("surface", "fast", "keypoints")
 KEYPOINTS_PRESET = "keypoints"  # the dexterous task's Keypoints + Object mesh method (pipeline.KEYPOINTS)
+KEYPOINTS_FAST_PRESET = "keypoints_fast"
+KEYPOINTS_PRESETS = (KEYPOINTS_PRESET, KEYPOINTS_FAST_PRESET)
+PRESETS = ("surface", "fast", KEYPOINTS_PRESET, KEYPOINTS_FAST_PRESET)
 PARTS_SETTINGS = ("object_parts", "object_parts_arctic", "object_parts_humoto")
 
 
@@ -189,14 +191,42 @@ class FloatingHandSolver:
         d = self.parts_dir(clip, side)
         return None if d is None else clip_object(clip.dexterous[side], d, self.max_planes)
 
+    @staticmethod
+    def _is_idle_hand(clip: Any, side: str, clearance_m: float = 0.06) -> bool:
+        cf = (getattr(clip, "contact_frames", None) or {}).get(side)
+        if cf is None or np.asarray(cf, dtype=bool).any():
+            return False
+        if not hasattr(clip, "hands") or not hasattr(clip, "parts"):
+            return False
+        from extreme_motion_retargeting.tasks.hoi.object_stage import hand_object_distance
+
+        return float(hand_object_distance(clip, side, None, clearance_m).min()) >= clearance_m
+
     # ------------------------------------------------------------------ solve
-    def solve(self, clip: Any, side: str, preset: str = "surface", obj: Any = None) -> FloatingHand:
+    def solve(self, clip: Any, side: str, preset: str = "surface", obj: Any = None, *,
+              idle_checked: bool | None = None) -> FloatingHand:
         """One hand of an :class:`~extreme_motion_retargeting.tasks.hoi.types.HOIInput` clip.
         ``preset``: a frax variant or ``"keypoints"`` (the Keypoints + Object mesh method).
         ``obj``: the hand's :meth:`object` when already built (else built here)."""
         self._setup()
         dex = clip.dexterous[side]
         name = self._pipeline_name(preset)
+        if preset == KEYPOINTS_FAST_PRESET and (obj is not None or self.parts_dir(clip, side) is not None):
+            is_idle = self._is_idle_hand(clip, side) if idle_checked is None else idle_checked
+            if is_idle:
+                from extreme_motion_retargeting.eval.bench import MethodRun
+                from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
+
+                st = InteractionMeshSettings.fast()
+                res = self._pipe.keypoints.retarget(
+                    dex.hand.keypoints, None, None, None, fps=dex.hand.fps, settings=st,
+                    hand=dex.hand, force_idle=True, thumb_map_path=self.objective.init_thumb_map,
+                )
+                run = MethodRun(
+                    name, res.q, None, float(res.timing["total_s"]), float(res.timing["fps"]),
+                    {"timing": dict(res.timing), "diagnostics": dict(res.diagnostics), "q_raw": res.q_raw, "q_init": res.q},
+                )
+                return self._floating_hand(clip, side, preset, run)
         if obj is None:
             obj = self.object(clip, side)  # preprocessing (not solve time)
         if obj is None and self._pipe.needs_keypoints([name]):
@@ -215,9 +245,13 @@ class FloatingHandSolver:
     @staticmethod
     def _pipeline_name(preset: str) -> str:
         """The dexterous pipeline's name of a preset (``"keypoints"`` -> ``KEYPOINTS``)."""
-        from extreme_motion_retargeting.tasks.dexterous.pipeline import KEYPOINTS
+        from extreme_motion_retargeting.tasks.dexterous.pipeline import KEYPOINTS, KEYPOINTS_FAST
 
-        return KEYPOINTS if preset == KEYPOINTS_PRESET else preset
+        if preset == KEYPOINTS_PRESET:
+            return KEYPOINTS
+        if preset == KEYPOINTS_FAST_PRESET:
+            return KEYPOINTS_FAST
+        return preset
 
     def _floating_hand(self, clip: Any, side: str, preset: str, run: Any, extra: dict | None = None) -> FloatingHand:
         from extreme_motion_retargeting.tasks.hoi.scene import mirror_pose, palm_from_floating
@@ -247,16 +281,44 @@ class FloatingHandSolver:
         keypoint prior and re-runs that preset; running the surface pass instead would change the
         method): with ``couple`` set the overlap is reported and the independent pair returned, with
         ``diagnostics["coupled"] = "not available for keypoints"``."""
-        hands = {s: self.solve(clip, s, preset) for s in ("right", "left")}
+        has_dex = isinstance(getattr(clip, "dexterous", None), dict) and "right" in clip.dexterous and "left" in clip.dexterous
+        if has_dex:
+            idle_r = preset == KEYPOINTS_FAST_PRESET and self._is_idle_hand(clip, "right")
+            idle_l = preset == KEYPOINTS_FAST_PRESET and self._is_idle_hand(clip, "left")
+            obj_r = None if idle_r else self.object(clip, "right")
+            if idle_l:
+                obj_l = None
+            elif (
+                obj_r is not None
+                and clip.dexterous["left"].episode.meta.get("mirrored")
+                and not clip.dexterous["right"].episode.meta.get("mirrored")
+            ):
+                from extreme_motion_retargeting.tasks.dexterous.pipeline import mirror_clip_object
+
+                obj_l = mirror_clip_object(obj_r, clip.dexterous["left"])
+            else:
+                obj_l = self.object(clip, "left")
+            if idle_r and not idle_l:
+                fh_l = self.solve(clip, "left", preset, obj=obj_l, idle_checked=idle_l)
+                fh_r = self.solve(clip, "right", preset, obj=obj_r, idle_checked=idle_r)
+                hands = {"right": fh_r, "left": fh_l}
+            else:
+                hands = {
+                    "right": self.solve(clip, "right", preset, obj=obj_r, idle_checked=idle_r),
+                    "left": self.solve(clip, "left", preset, obj=obj_l, idle_checked=idle_l),
+                }
+        else:
+            hands = {s: self.solve(clip, s, preset) for s in ("right", "left")}
         if not couple:
+            return hands
+        if preset in KEYPOINTS_PRESETS:
+            for h in hands.values():
+                h.diagnostics["hand_hand_max_mm"] = None
+                h.diagnostics["coupled"] = f"not available for {preset}"
             return hands
         before = self.overlap_mm(hands)
         for h in hands.values():
             h.diagnostics["hand_hand_max_mm"] = before
-        if preset == KEYPOINTS_PRESET:
-            for h in hands.values():
-                h.diagnostics["coupled"] = "not available for keypoints"
-            return hands
         if couple == "auto" and before <= self.couple_above_mm:
             return hands
         out = self.couple(clip, {s: h.q for s, h in hands.items()}, preset)
@@ -268,12 +330,20 @@ class FloatingHandSolver:
 
     def overlap_mm(self, hands: dict[str, FloatingHand]) -> float:
         """The deepest overlap (mm) of two floating hands (:func:`~extreme_motion_retargeting.eval.hoi.floating_hand_overlap`)."""
+        pr = hands["right"].palm_world[:, :3, 3]
+        pl = hands["left"].palm_world[:, :3, 3]
+        if len(pr) == 0:
+            return 0.0
+        d_palm = np.linalg.norm(pr - pl, axis=1)
+        if float(d_palm.min()) >= 0.44:
+            return 0.0
         from extreme_motion_retargeting.eval.hoi import build_context, floating_hand_overlap
 
         if self._ctx is None:
             self._ctx = build_context(self.robot, mj=self.mj_model)
-        return 1e3 * float(floating_hand_overlap(self._ctx, {s: h.palm_world for s, h in hands.items()},
-                                                 {s: h.fingers for s, h in hands.items()}).max())
+        idx = np.flatnonzero(d_palm < 0.44)
+        return 1e3 * float(floating_hand_overlap(self._ctx, {s: h.palm_world[idx] for s, h in hands.items()},
+                                                 {s: h.fingers[idx] for s, h in hands.items()}).max())
 
     def couple(self, clip: Any, q: dict[str, np.ndarray], preset: str = "surface",
                order: tuple[str, ...] = ("right", "left")) -> dict[str, FloatingHand]:
@@ -288,8 +358,8 @@ class FloatingHandSolver:
         from extreme_motion_retargeting.eval.bench import MethodRun
 
         self._setup()
-        if preset == KEYPOINTS_PRESET:
-            raise ValueError("the coupled pass re-runs a frax preset on its keypoint prior: not available for 'keypoints'")
+        if preset in KEYPOINTS_PRESETS:
+            raise ValueError(f"the coupled pass re-runs a frax preset on its keypoint prior: not available for {preset!r}")
         q = {s: np.asarray(v, dtype=np.float64) for s, v in q.items()}
         out: dict[str, FloatingHand] = {}
         for side in order:
@@ -369,25 +439,41 @@ def contacted_part(clip: Any, side: str, palm_pos: np.ndarray) -> np.ndarray:
     anchors are nearest to (``clip.contacts[side]``, world frame); frames without anchors: the part
     nearest to ``palm_pos`` (``[T, 3]``). A rigid object: all 0."""
     T, parts = len(palm_pos), clip.parts
-    if len(parts) == 1:
+    n_parts = len(parts)
+    if n_parts == 1:
         return np.zeros(T, dtype=np.int64)
-    from scipy.spatial import cKDTree
+    from extreme_motion_retargeting.tasks.hoi.object_stage import vertex_tree
 
-    trees = [cKDTree(np.asarray(p.vertices, np.float64)) for p in parts]
-
-    def nearest(pts: np.ndarray, t: int) -> np.ndarray:
-        d = [tr.query((pts - p.poses[t][:3, 3]) @ p.poses[t][:3, :3])[0] for tr, p in zip(trees, parts)]
-        return np.argmin(np.stack(d), axis=0)
-
+    trees = [vertex_tree(p) for p in parts]
+    poses = [np.asarray(p.poses, np.float64) for p in parts]
     ca = (clip.contacts or {}).get(side)
     c = None if ca is None else np.asarray(ca.c, np.float64)
     act = None if ca is None else np.asarray(ca.active, bool)
+    has_act = np.zeros(T, dtype=bool)
+    if act is not None and len(act):
+        n_act = min(T, len(act))
+        has_act[:n_act] = act[:n_act].any(axis=1)
     out = np.zeros(T, dtype=np.int64)
-    for t in range(T):
-        if act is not None and t < len(act) and act[t].any():
-            out[t] = np.bincount(nearest(c[t][act[t]], t), minlength=len(parts)).argmax()
-        else:
-            out[t] = nearest(palm_pos[t:t + 1], t)[0]
+    no_act = np.flatnonzero(~has_act)
+    if len(no_act):
+        pts_p = palm_pos[no_act]
+        d_no = np.stack([
+            tr.query(np.einsum("ni,nij->nj", pts_p - P[no_act, :3, 3], P[no_act, :3, :3]))[0]
+            for tr, P in zip(trees, poses, strict=True)
+        ])
+        out[no_act] = np.argmin(d_no, axis=0)
+    if has_act.any() and c is not None and act is not None:
+        t_idx, a_idx = np.nonzero(act[: min(T, len(act))])
+        pts_c = c[t_idx, a_idx]
+        d_act = np.stack([
+            tr.query(np.einsum("ni,nij->nj", pts_c - P[t_idx, :3, 3], P[t_idx, :3, :3]))[0]
+            for tr, P in zip(trees, poses, strict=True)
+        ])
+        win = np.argmin(d_act, axis=0)
+        counts = np.zeros((T, n_parts), dtype=np.int64)
+        np.add.at(counts, (t_idx, win), 1)
+        act_frames = np.flatnonzero(has_act)
+        out[act_frames] = np.argmax(counts[act_frames], axis=1)
     return out
 
 

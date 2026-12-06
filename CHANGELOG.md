@@ -2,6 +2,48 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.1.7] - 2026-12-06
+
+### Added & Improved
+
+- **Faster single-core whole-body HOI retargeting**:
+  - Eliminated steady-state XLA recompilation (`compile_s: 55.5 s → 0.0 s`) and accelerated both the floating-hand and whole-body optimization stages (cached open-cavity/convex-part geometry, fused whole-trajectory smoothing, warm-started active sets, and gated tracking).
+  - **Default HOI pipeline (`--method hand_first`)**: **141 FPS** solve-only (**1.9× faster solve**, **7.0× faster warm wall time** on a single CPU core) with **0 metric or gate regressions** on Unitree G1 `hoi_smoke6`.
+  - **New Fast HOI preset (`--method hand_first_fast`)**: **280 FPS** solve-only (**3.7× faster solve**, **13.4× faster warm wall time** on a single CPU core) while passing **all 49 core metrics** within 5% and **0 gate regressions** (`Contact@5/P2 34.5%`, `hand-hand max 1.29 mm`).
+- **New two-stage whole-body HOI solver (`--method two_stage`)**:
+  - A lean two-stage pipeline: a wrist-feasible floating-hand planner (`HandStage`) → a finger-free whole-body solver (`BodySolver`) that treats held objects as rigid links attached to the grasping hand → a Gaussian-smoothed fingers-only refit at the achieved palms.
+  - **Major quality & speed gains on Unitree H2**: raises all-gate clip pass rate on `hoi_h2_batch8` from **1/8 → 5/8** at **358 FPS** (**4.2× faster solve**), cutting wrist out-of-range frames from **14.0% → 1.0%** and worst hand-object penetration from **15.1 mm → 3.8 mm**. On Unitree G1 `hoi_smoke6`, runs at **252 FPS** (**2.3× faster solve**, **8.6× faster wall time**, 0 gate regressions).
+- **Single-core HOI profiling harness (`scripts/tools/profile_hoi.py`)**: pinned single-core timing, automatic `--enforce-budget` regression checks, and wrist-reachability diagnostics.
+
+### Quick Usage
+
+```bash
+# Faster default HOI retargeting (141 FPS on 1 CPU core)
+uv run python scripts/retarget/hoi.py --robot unitree_g1_sharpa_wave --clips hoi_smoke6 --object-parts $GRAB_PARTS
+
+# Fast preset (280 FPS on 1 CPU core, 49/49 core metrics passing)
+uv run python scripts/retarget/hoi.py --method hand_first_fast --robot unitree_g1_sharpa_wave --clips hoi_smoke6 --object-parts $GRAB_PARTS
+
+# New two-stage HOI solver (recommended for Unitree H2 wrist reachability, 358 FPS)
+uv run python scripts/retarget/hoi.py --method two_stage --robot unitree_h2_sharpa_wave --clips hoi_h2_batch8 --object-parts $GRAB_PARTS
+```
+
+### Demos (v0.1.6 vs v0.1.7 Two-Stage HOI)
+
+#### Unitree H2 + SHARPA Wave — Mug Pass (worst hand-object penetration: 15.1 mm → 2.3 mm)
+
+![Unitree H2 HOI comparison on mug pass: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_arch_b_h2_mug.gif)
+
+#### Unitree H2 + SHARPA Wave — Bimanual Toothpaste Squeeze (worst penetration: 12.1 mm → 3.0 mm)
+
+![Unitree H2 HOI comparison on bimanual toothpaste squeeze: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_arch_b_h2_toothpaste.gif)
+
+#### Unitree G1 + SHARPA Wave — Articulated Bimanual Scissors (252 FPS on 1 CPU core)
+
+![Unitree G1 HOI comparison on articulated bimanual scissors: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_arch_b_g1_scissors.gif)
+
+---
+
 ## [0.1.6] - 2026-12-05
 
 ### Added

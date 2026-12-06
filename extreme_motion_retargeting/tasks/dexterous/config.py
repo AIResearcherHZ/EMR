@@ -553,6 +553,47 @@ class InteractionMeshSettings:
     # Hand collision samples: "surface" (link STL surface samples) or "convex_hull" (per-geom convex
     # hulls of non-excluded URDF collision elements, matching MuJoCo's mesh collision).
     collision_geometry: str = "surface"
+    # Speed settings (:meth:`fast`; the defaults keep the method above). The Delaunay topology is rebuilt
+    # every ``topo_stride`` frames (twice that far from the object, at most 2 on an articulated object) and
+    # reused in between unless a point moves more than ``topo_disp_tol`` (m) from the frame it was built on.
+    topo_stride: int = 1
+    topo_disp_tol: float = 0.0
+    # > 1: frames more than 3 frames from contact are solved every ``noncontact_stride``-th frame, the others
+    # interpolated (PCHIP)
+    noncontact_stride: int = 1
+    # a hand without contact frames whose keypoints never come within ``idle_query`` (m) of the object's
+    # parts skips the solve: palm frame from the keypoints, fingers from the geometric initializer
+    idle_bypass: bool = False
+    idle_query: float = 0.05
+    # Ruiz equilibration of the QPs; False also moves the per-frame broad phase out of the iterations
+    qp_ruiz: bool = True
+    # The settings below act only through InteractionMeshRetargeter.frame_data's frame subsets and
+    # solve_frames (the HOI Arch B hand stage); retarget, the dexterous method, does not read them.
+    # Delaunay on every topology_stride-th frame of a solve; the frames in between keep its edges, with
+    # their exp(-k d) weights taken at their own points.
+    topology_stride: int = 1
+    # The longest run of clip frames one Delaunay's edges cover (0: topology_stride consecutive frames).
+    topology_span: int = 0
+    # Wrist-range rows (solve_frames with a forearm): a row enters the QP within wrist_band of its bound
+    # and holds the wrist wrist_margin inside it (both in units of the forearm direction's components).
+    wrist_band: float = 0.05
+    wrist_margin: float = 0.0
+    topology_disp_tol: float = 0.0
+    # iterations of frames away from the object (0: ``iters``) and of frames where the keypoints and the
+    # nearby object points move less than ``smooth_disp_tol`` (m) from the previous frame
+    # (``iters_smooth_clean`` after a frame with less than 0.5 mm of penetration; 0: ``iters``)
+    iters_far: int = 0
+    iters_smooth: int = 0
+    iters_smooth_clean: int = 0
+    smooth_disp_tol: float = 0.008
+
+    @classmethod
+    def fast(cls, **overrides: Any) -> "InteractionMeshSettings":
+        """The ``keypoints_fast`` preset (HOI ``hand_first_fast``): fewer iterations, a looser convergence
+        test, strided topology, idle hands without a solve and no Ruiz scaling."""
+        return replace(cls(iters_first=14, iters=6, iters_far=2, iters_smooth=3, iters_smooth_clean=2,
+                           smooth_disp_tol=0.005, warmup_iters_first=12, convergence=2.5e-3, pen_query=0.040,
+                           topo_stride=4, topo_disp_tol=0.008, idle_bypass=True, qp_ruiz=False), **overrides)
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)

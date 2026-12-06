@@ -1,0 +1,28 @@
+{
+ "name": "hoi_h2_batch8",
+ "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence, tags and window",
+ "source": "HOI Arch B, Stage 1: the GRAB clips where H2+SHARPA is hard for hand_first",
+ "fps": 30.0,
+ "window_note": "window = [start, stop) in source frames (GRAB 120 fps), the hoi_small17 rule: the span from the first to the last contact of either hand +- 0.5 s",
+ "tags_note": "rigid; one_hand / bimanual (any frame with both hands in contact); head (head-phase frames); h2_batch8",
+ "description": "Eight GRAB clips for the H2 wrist-bound check (scripts/tools/profile_hoi.py --robot unitree_h2_sharpa_wave --clips hoi_h2_batch8): hand_first on H2+SHARPA passes 1 of 8 at 9274b90, failing hand_object_pen (palm misses at the wrist limits) or the acceleration gates.",
+ "num_clips": 8,
+ "clips": [
+  {"dataset": "grab", "sequence": "s1/bowl_pass_1", "tags": ["rigid", "one_hand", "h2_batch8"], "window": [50, 531],
+   "why": "acceleration gates"},
+  {"dataset": "grab", "sequence": "s1/cylindersmall_pass_1", "tags": ["rigid", "one_hand", "h2_batch8"], "window": [61, 530],
+   "why": "acceleration gates"},
+  {"dataset": "grab", "sequence": "s1/spheremedium_pass_1", "tags": ["rigid", "bimanual", "h2_batch8"], "window": [120, 825],
+   "why": "hand_object_pen and acceleration gates"},
+  {"dataset": "grab", "sequence": "s1/mug_pass_1", "tags": ["rigid", "one_hand", "h2_batch8"], "window": [132, 794],
+   "why": "hand_object_pen"},
+  {"dataset": "grab", "sequence": "s1/cubesmall_pass_1", "tags": ["rigid", "one_hand", "h2_batch8"], "window": [157, 670],
+   "why": "hand_object_pen"},
+  {"dataset": "grab", "sequence": "s1/bowl_drink_2", "tags": ["rigid", "one_hand", "head", "h2_batch8"], "window": [94, 731],
+   "why": "acc_p99, head phase"},
+  {"dataset": "grab", "sequence": "s1/toothpaste_squeeze_1", "tags": ["rigid", "bimanual", "h2_batch8"], "window": [144, 1218],
+   "why": "hand_object_pen"},
+  {"dataset": "grab", "sequence": "s1/cup_drink_1", "tags": ["rigid", "one_hand", "head", "h2_batch8"], "window": [132, 1018],
+   "why": "the one passing clip, head phase"}
+ ]
+}

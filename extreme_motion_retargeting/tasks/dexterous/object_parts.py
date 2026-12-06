@@ -45,7 +45,7 @@ def _merged_equations(hull: ConvexHull, tol: float = 1e-9) -> np.ndarray:
     if len(pairs):
         pairs = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
         starts = np.r_[0, np.flatnonzero(np.diff(pairs[:, 0])) + 1, len(pairs)]
-        for s, e in zip(starts[:-1], starts[1:]):  # earlier facets first, as the greedy pass
+        for s, e in zip(starts[:-1], starts[1:], strict=True):  # earlier facets first, as the greedy pass
             if keep[pairs[s, 0]]:
                 keep[pairs[s:e, 1]] = False
     return eq[keep]
@@ -99,6 +99,9 @@ def reduced_part_planes(vertices: np.ndarray, max_planes: int) -> tuple[np.ndarr
     return full[sel], hv, err
 
 
+_REDUCED_MEMO = None
+
+
 def reduced_parts(parts: Sequence[np.ndarray], max_planes: int) -> tuple[list[tuple[np.ndarray, np.ndarray, float]], list[int]]:
     """:func:`reduced_part_planes` of every part with at least 4 distinct vertices: ``(planes, hull
     vertices, error)`` per kept part, and the kept parts' indices.
@@ -107,9 +110,11 @@ def reduced_parts(parts: Sequence[np.ndarray], max_planes: int) -> tuple[list[tu
     object, keyed by the parts' vertices, ``max_planes`` and this code): the reduction depends on the
     object only, takes 0.1-9 s (an object given as one hull with thousands of facets) and is asked for
     by both hands of every clip of the object. A stored result is the computed one, bit for bit."""
+    global _REDUCED_MEMO
     import scipy
 
-    from extreme_motion_retargeting.array_cache import array_key, cached_arrays
+    from extreme_motion_retargeting.array_cache import array_cache_dir, array_key, cached_arrays
+    from extreme_motion_retargeting.prep import Memo
 
     parts = [np.asarray(v, np.float64).reshape(-1, 3) for v in parts]
 
@@ -126,7 +131,20 @@ def reduced_parts(parts: Sequence[np.ndarray], max_planes: int) -> tuple[list[tu
         return out
 
     code = (build, reduced_part_planes, _merged_equations, _farthest_normals)
-    data = cached_arrays("part_planes", array_key(code, parts, int(max_planes), np.__version__, scipy.__version__), build)
+    key = array_key(code, parts, int(max_planes), np.__version__, scipy.__version__)
+    cache_dir = array_cache_dir()
+    if cache_dir is not None:
+        if _REDUCED_MEMO is None:
+            _REDUCED_MEMO = Memo(limit=32)
+
+        def load_cached() -> tuple[list[tuple[np.ndarray, np.ndarray, float]], list[int]]:
+            data = cached_arrays("part_planes", key, build)
+            kept_ids = [int(i) for i in data["ids"]]
+            return [(data[f"planes_{i}"], data[f"hull_{i}"], float(data[f"err_{i}"])) for i in kept_ids], kept_ids
+
+        res, ids = _REDUCED_MEMO.get((str(cache_dir), key), load_cached)
+        return [(p.copy(), h.copy(), err) for p, h, err in res], list(ids)
+    data = cached_arrays("part_planes", key, build)
     ids = [int(i) for i in data["ids"]]
     return [(data[f"planes_{i}"], data[f"hull_{i}"], float(data[f"err_{i}"])) for i in ids], ids
 
@@ -180,7 +198,7 @@ class ConvexPartsObject:
         # width of each part along each plane's normal: its farthest hull point behind the plane
         # (m; inf for the padding planes)
         self.plane_widths = np.full((self.num_parts, self.max_planes), np.inf)
-        for k, (e, v) in enumerate(zip(eqs, kept)):
+        for k, (e, v) in enumerate(zip(eqs, kept, strict=True)):
             self.plane_widths[k, : len(e)] = np.max(-(v @ e[:, :3].T + e[:, 3]), axis=0)
         self.points_local = np.concatenate(kept)
         lo, hi = self.points_local.min(0), self.points_local.max(0)
@@ -188,7 +206,9 @@ class ConvexPartsObject:
         self.radius = float(np.linalg.norm(self.points_local - self.center, axis=1).max())
         # per-part bounding spheres (part frame), for the per-frame sphere of a per-part object
         self.part_centers = np.stack([0.5 * (k.min(0) + k.max(0)) for k in kept])
-        self.part_radii = np.array([np.linalg.norm(k - c, axis=1).max() for k, c in zip(kept, self.part_centers)])
+        self.part_radii = np.array(
+            [np.linalg.norm(k - c, axis=1).max() for k, c in zip(kept, self.part_centers, strict=True)]
+        )
 
     @classmethod
     def from_bodies(cls, body_parts: Sequence[tuple[Sequence[np.ndarray], np.ndarray]],
@@ -269,26 +289,11 @@ PLUG_OVERLAP_M = 6e-3  # the two halves of a cut piece share a slab of twice thi
 PLUG_MIN_VOXELS = 64  # pieces smaller than this (0.5 cm^3 at 2 mm) are dropped
 
 
-def cavity_plug_parts(solid: Any, min_depth_m: float = 0.0, *, max_planes: int = 32, max_parts: int = 8,
-                      step: int = 2) -> tuple[list[np.ndarray], dict[str, Any]]:
-    """Convex parts that fill the inside of an open, thin-walled object (object frame, meters).
+_PLUG_PARTS_MEMO = None
 
-    The convex decomposition of a cup, a pot or a scanned vessel covers its wall only. A wall a
-    few mm thick is no obstacle to the solvers: a finger whose samples lie beyond it is in free
-    space again, so a hand can straddle the wall (thumb inside, fingers outside) where the human
-    held the vessel from the outside. The plug makes the inside solid. ``solid`` is the object's
-    cavity-filled solid without the pocket the human hand itself occupies
-    (:func:`extreme_motion_retargeting.geometry.cavity.hand_free_solid`); the plug's core is the
-    set of its points deeper than ``min_depth_m + PLUG_TOL_M`` below its surface.
 
-    The core is split into connected pieces and each piece is replaced by its hull as the solver
-    sees it (at most ``max_planes`` of its facet planes, an outer approximation). A hull is kept
-    when it stays inside the solid; otherwise the piece is cut in two (overlapping) halves across
-    its principal axis, up to ``max_parts`` parts in all (pieces that still fail are dropped: the
-    plug only adds obstacle inside the solid).
-
-    Returns the parts' hull vertices and a report (parts, share of the core covered).
-    """
+def _cavity_plug_parts_uncached(solid: Any, min_depth_m: float = 0.0, *, max_planes: int = 32, max_parts: int = 8,
+                                step: int = 2) -> tuple[list[np.ndarray], dict[str, Any]]:
     from scipy import ndimage
     from scipy.spatial import QhullError
 
@@ -314,11 +319,9 @@ def cavity_plug_parts(solid: Any, min_depth_m: float = 0.0, *, max_planes: int =
         try:
             hv = pts[ConvexHull(pts).vertices]
             planes, hv, _ = reduced_part_planes(hv, max_planes)
-        except QhullError:  # a flat piece
+        except QhullError:
             report["dropped_pieces"] += 1
             continue
-        # grid nodes inside the planes' intersection, in a box around the piece (a node beyond the
-        # grid is outside the solid)
         lo, hi = idx.min(0) - pad, idx.max(0) + pad + 1
         axes = [np.arange(lo[i], hi[i]) for i in range(3)]
         box = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
@@ -337,12 +340,73 @@ def cavity_plug_parts(solid: Any, min_depth_m: float = 0.0, *, max_planes: int =
         if not (proj > cut).any() or (proj > cut).all():
             report["dropped_pieces"] += 1
             continue
-        # The halves overlap: along a seam between two parts the depth in either is zero, so a seam
-        # would be a crack in the plug.
         lap = PLUG_OVERLAP_M / pitch if proj.max() - proj.min() > 6.0 * PLUG_OVERLAP_M / pitch else 0.0
         queue += [idx[proj > cut - lap], idx[proj <= cut + lap]]
     report.update(parts=len(parts), covered=float(covered.sum() / core.sum()))
     return parts, report
+
+
+def cavity_plug_parts(solid: Any, min_depth_m: float = 0.0, *, max_planes: int = 32, max_parts: int = 8,
+                      step: int = 2) -> tuple[list[np.ndarray], dict[str, Any]]:
+    """Convex parts that fill the inside of an open, thin-walled object (object frame, meters).
+
+    Returns the parts' hull vertices and a report (parts, share of the core covered). Pocket-free
+    solids (``kind == "cavity_fill"``) are cached in memory and :mod:`extreme_motion_retargeting.array_cache`.
+    """
+    global _PLUG_PARTS_MEMO
+    import scipy
+
+    from extreme_motion_retargeting.array_cache import array_cache_dir, array_key, cached_arrays
+    from extreme_motion_retargeting.prep import Memo
+
+    cache_dir = array_cache_dir()
+    if cache_dir is None or not isinstance(getattr(solid, "filled", None), np.ndarray):
+        return _cavity_plug_parts_uncached(solid, min_depth_m, max_planes=max_planes, max_parts=max_parts, step=step)
+    if _PLUG_PARTS_MEMO is None:
+        _PLUG_PARTS_MEMO = Memo(limit=16)
+    code = (_cavity_plug_parts_uncached, reduced_part_planes, _merged_equations, _farthest_normals)
+    key = array_key(
+        code,
+        np.asarray(solid.origin, np.float64),
+        float(solid.pitch),
+        np.asarray(solid.filled.shape, np.int64),
+        np.packbits(solid.filled.reshape(-1)),
+        float(min_depth_m),
+        int(max_planes),
+        int(max_parts),
+        int(step),
+        PLUG_TOL_M,
+        PLUG_OVERLAP_M,
+        PLUG_MIN_VOXELS,
+        np.__version__,
+        scipy.__version__,
+    )
+
+    def load_or_build() -> tuple[list[np.ndarray], dict[str, Any]]:
+        def arrays() -> dict[str, np.ndarray]:
+            ps, rep = _cavity_plug_parts_uncached(
+                solid, min_depth_m, max_planes=max_planes, max_parts=max_parts, step=step
+            )
+            return {
+                "n_parts": np.int64(len(ps)),
+                "covered": np.float64(rep["covered"]),
+                "dropped_pieces": np.int64(rep["dropped_pieces"]),
+                **{f"part_{i}": np.asarray(p, np.float64) for i, p in enumerate(ps)},
+            }
+
+        a = cached_arrays("cavity_plug", key, arrays)
+        n_p = int(a["n_parts"])
+        ps = [np.asarray(a[f"part_{i}"], np.float64) for i in range(n_p)]
+        rep = {
+            "min_depth_mm": 1e3 * float(min_depth_m),
+            "parts": n_p,
+            "covered": float(a["covered"]),
+            "dropped_pieces": int(a["dropped_pieces"]),
+        }
+        return ps, rep
+
+    ps, rep = _PLUG_PARTS_MEMO.get((str(cache_dir), key), load_or_build)
+    return [p.copy() for p in ps], dict(rep)
 
 
 def points_in_object_frame(points_world: np.ndarray, object_poses: np.ndarray) -> np.ndarray:
@@ -369,15 +433,21 @@ def plug_signed_distance(solid: Any, min_depth_m: float, points: np.ndarray) -> 
     return ndimage.map_coordinates(sd.astype(np.float32), idx.T, order=1, mode="nearest").astype(np.float64) + beyond
 
 
+_LOAD_PARTS_MEMO = None
+
+
 def load_object_parts(directory: Any, name: str) -> list[np.ndarray]:
     """Convex parts of object ``name`` from ``directory/<name>/``: the meshes listed in its
     ``collision.json`` (``{"geoms": [{"file": ...}, ...]}``, paths relative to that folder, the
     layout TopoRetarget's importer writes), else its single ``mesh.stl`` / ``mesh.obj`` (a
     convex object)."""
+    global _LOAD_PARTS_MEMO
     import json
     from pathlib import Path
 
     import trimesh
+
+    from extreme_motion_retargeting.prep import Memo
 
     folder = Path(directory) / name
     sidecar = folder / "collision.json"
@@ -387,8 +457,53 @@ def load_object_parts(directory: Any, name: str) -> list[np.ndarray]:
         files = [f for f in (folder / "mesh.stl", folder / "mesh.obj") if f.is_file()][:1]
     if not files:
         raise FileNotFoundError(f"no convex parts for object {name!r} under {folder.name}")
-    return [np.asarray(trimesh.load(f, force="mesh").vertices) for f in files]
+    if _LOAD_PARTS_MEMO is None:
+        _LOAD_PARTS_MEMO = Memo(limit=64)
+    key = (
+        str(folder.resolve()),
+        tuple((str(f), st.st_mtime_ns, st.st_size) for f, st in ((f, f.stat()) for f in files)),
+    )
+    loaded = _LOAD_PARTS_MEMO.get(key, lambda: [np.asarray(trimesh.load(f, force="mesh").vertices) for f in files])
+    return [v.copy() for v in loaded]
 
 
-__all__ = ["ConvexPartsObject", "cavity_plug_parts", "load_object_parts", "plug_signed_distance",
-           "points_in_object_frame", "reduced_part_planes"]
+def mirror_convex_parts_object(obj: ConvexPartsObject, poses: np.ndarray) -> ConvexPartsObject:
+    """Mirror ``obj`` across the world YZ plane (``MIRROR_X``) onto ``poses`` without rebuilding hulls."""
+    from extreme_motion_retargeting.datasets.grab import MIRROR_X
+
+    out = ConvexPartsObject.__new__(ConvexPartsObject)
+    out.near_hand_m = obj.near_hand_m
+    out.parts = [p @ MIRROR_X for p in obj.parts]
+    poses_arr = np.asarray(poses, np.float64)
+    out.per_part = poses_arr.ndim == 4
+    if out.per_part:
+        if poses_arr.shape[1] != len(obj.parts):
+            raise ValueError(f"per-part poses {poses_arr.shape} for {len(obj.parts)} parts")
+        poses_arr = poses_arr[:, obj.part_ids]
+    else:
+        poses_arr = poses_arr.reshape(-1, 4, 4)
+    out.part_ids = list(obj.part_ids)
+    out.rotations = poses_arr[..., :3, :3].copy()
+    out.origins = poses_arr[..., :3, 3].copy()
+    out.num_parts = obj.num_parts
+    out.max_planes = obj.max_planes
+    eq = obj.equations.copy()
+    valid = eq[..., 3] > -1e3 + 1e-9
+    eq[..., 0] = np.where(valid, -eq[..., 0], 0.0)
+    out.equations = eq
+    out.part_valid = obj.part_valid.copy()
+    out.planes_per_part = list(obj.planes_per_part)
+    out.reduction_error = list(obj.reduction_error)
+    out.plane_widths = obj.plane_widths.copy()
+    out.points_local = obj.points_local @ MIRROR_X
+    out.center = obj.center @ MIRROR_X
+    out.radius = obj.radius
+    out.part_centers = obj.part_centers @ MIRROR_X
+    out.part_radii = obj.part_radii.copy()
+    if hasattr(obj, "body_parts_local"):
+        out.body_parts_local = [[p @ MIRROR_X for p in ps] for ps in obj.body_parts_local]
+    return out
+
+
+__all__ = ["ConvexPartsObject", "cavity_plug_parts", "load_object_parts", "mirror_convex_parts_object",
+           "plug_signed_distance", "points_in_object_frame", "reduced_part_planes"]

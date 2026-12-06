@@ -93,11 +93,34 @@ def target_dirs(frames: dict[str, np.ndarray], R_torso: np.ndarray | None) -> np
 
 
 def null_vectors(Jp_arm: np.ndarray) -> np.ndarray:
-    """``[..., 7]`` unit right null vector of each ``[..., 6, 7]`` palm Jacobian block (last right singular
-    vector; the sign is arbitrary, the rows use ``n n^T``). Position rows (m) and rotation rows (rad) are
-    scaled alike: the null vector of a rank-6 block does not depend on the row scaling."""
-    _, _, vt = np.linalg.svd(Jp_arm)
-    return vt[..., -1, :]
+    """``[..., 7]`` unit right null vector of each ``[..., 6, 7]`` palm Jacobian block via 6 Householder
+    reflections on ``Jp_arm^T``."""
+    M = np.array(Jp_arm, dtype=np.float64, copy=True).swapaxes(-1, -2)
+    vs = []
+    betas = []
+    for k in range(6):
+        x = M[..., k:, k]
+        nrm = np.sqrt(np.sum(x * x, axis=-1))
+        x0 = x[..., 0]
+        alpha = np.where(x0 >= 0.0, -nrm, nrm)
+        v = x.copy()
+        v[..., 0] -= alpha
+        v2 = np.sum(v * v, axis=-1)
+        safe = v2 > 1e-300
+        beta = np.where(safe, 2.0 / np.where(safe, v2, 1.0), 0.0)
+        vs.append(v)
+        betas.append(beta)
+        if k < 5:
+            rem = M[..., k:, k + 1:]
+            vt_rem = np.sum(v[..., :, None] * rem, axis=-2)
+            rem -= (beta[..., None, None] * v[..., :, None]) * vt_rem[..., None, :]
+    q = np.zeros(M.shape[:-1], dtype=np.float64)
+    q[..., 6] = 1.0
+    for k in range(5, -1, -1):
+        v = vs[k]
+        qk = q[..., k:]
+        qk -= (betas[k] * np.sum(v * qk, axis=-1))[..., None] * v
+    return q
 
 
 def residuals(S: np.ndarray, E: np.ndarray, u: np.ndarray) -> np.ndarray:
@@ -117,24 +140,30 @@ def add_elbow_rows(Hb: np.ndarray, g0: np.ndarray, Pa: np.ndarray, Ja: np.ndarra
     ``J_r[:, arm] n n^T`` (the arm's palm null space)."""
     T = len(Pa)
     stats = {}
+    blocks = np.stack([Jp[:, PALM_SIDES.index(ARM_SIDES[k])][:, :, cols[k]] for k in range(2)], axis=0)
+    nvs = null_vectors(blocks)
     for k in range(2):
         c = cols[k]
-        pk = PALM_SIDES.index(ARM_SIDES[k])
-        nv = null_vectors(Jp[:, pk][:, :, c])  # [T, 7]
+        nv = nvs[k]
         S, E = Pa[:, k, 0], Pa[:, k, 1]
-        r = residuals(S, E, u[:, k])  # [T, 3]
-        # d r = (I - u v^T / |v|) (J_E - J_S) d: the segment length changes a little (the shoulder yaw axis
-        # does not pass through the shoulder roll origin)
+        r = residuals(S, E, u[:, k])
         vh = _unit(E - S)
-        Pr = np.eye(3)[None] - np.einsum("ti,tj->tij", u[:, k], vh)
-        Jr = np.einsum("tab,tbi->tai", Pr, Ja[:, k, 1] - Ja[:, k, 0])  # [T, 3, n]
+        dJ_c = (Ja[:, k, 1] - Ja[:, k, 0])[:, :, c]
+        Jnv = np.sum(dJ_c * nv[:, None, :], axis=-1)
+        a = Jnv - u[:, k] * np.sum(vh * Jnv, axis=-1, keepdims=True)
         w2 = np.asarray(weight[:, k], dtype=np.float64) ** 2
-        a = np.einsum("tri,ti->tr", Jr[:, :, c], nv)  # [T, 3]: the elbow's velocity along the swivel
-        aa = np.einsum("tr,tr->t", a, a)
-        ar = np.einsum("tr,tr->t", a, r)
-        idx = np.ix_(np.arange(T), c, c)
-        Hb[idx] += (w2 * aa)[:, None, None] * np.einsum("ti,tj->tij", nv, nv)
-        g0[:, c] -= (w2 * ar)[:, None] * nv
+        aa = np.sum(a * a, axis=-1)
+        ar = np.sum(a * r, axis=-1)
+        H_arm = (w2 * aa)[:, None, None] * (nv[:, :, None] * nv[:, None, :])
+        g_arm = (w2 * ar)[:, None] * nv
+        c0 = int(c[0])
+        if int(c[-1]) - c0 == 6 and np.array_equal(c, np.arange(c0, c0 + 7)):
+            sl = slice(c0, c0 + 7)
+            Hb[:, sl, sl] += H_arm
+            g0[:, sl] -= g_arm
+        else:
+            Hb[np.ix_(np.arange(T), c, c)] += H_arm
+            g0[:, c] -= g_arm
         stats[f"{ARM_SIDES[k]}_01"] = float(np.median(np.linalg.norm(r, axis=-1)))
     return stats
 
@@ -151,9 +180,9 @@ class SmoothElbowRows:
     """The elbow rows of one ``BodyStage.smooth`` call (:meth:`build` returns None when off)."""
 
     def __init__(self, stage: Any, T: int, frames: dict[str, Any]) -> None:
-        import time
-
         cfg = stage.cfg
+        self._stage = stage
+        self._T = T
         self.w = 100.0 * float(cfg.get("smooth_w_elbow_cm", 0.0))
         self.frames = frames
         self.cols = arm_columns(stage.joint_names, stage.active, stage.robot.nv_floating)
@@ -164,13 +193,6 @@ class SmoothElbowRows:
         self.bind_scale = float(cfg.get("smooth_elbow_bind_scale", 1.0))
         self.compile_s = 0.0
         self.prog = None
-        if "elbow_torso_h" in frames:
-            key = ("elbow_torso",)
-            if key not in stage._compiled:
-                t0 = time.perf_counter()
-                stage._compiled[key] = torso_program(stage.robot, stage.torso_joint, T)
-                self.compile_s = time.perf_counter() - t0
-            self.prog = stage._compiled[key]
         self.last: dict[str, float] = {}
 
     @classmethod
@@ -191,23 +213,29 @@ class SmoothElbowRows:
         return int(base) + self.extra_iters
 
     def add_at(self, it: int, n_iters: int, Hb: np.ndarray, g0: np.ndarray, qc: Any, Pa: np.ndarray, Ja: np.ndarray,
-               Jp: np.ndarray) -> None:
-        """The rows of Gauss-Newton iteration ``it`` of ``n_iters``: none before ``smooth_elbow_start_iter`` (the
-        per-frame solution's palms are first brought onto their targets), a hold in the last
-        ``smooth_elbow_hold_iters``, else the pull."""
+               Jp: np.ndarray, R_torso: np.ndarray | None = None) -> None:
         if it < self.start_iter:
             return
-        self.add(Hb, g0, qc, Pa, Ja, Jp, hold=it >= n_iters - self.hold_iters)
+        hold = it >= n_iters - self.hold_iters
+        if R_torso is None:
+            self.add(Hb, g0, qc, Pa, Ja, Jp, hold=hold)
+        else:
+            self.add(Hb, g0, qc, Pa, Ja, Jp, R_torso, hold=hold)
 
     def add(self, Hb: np.ndarray, g0: np.ndarray, qc: Any, Pa: np.ndarray, Ja: np.ndarray, Jp: np.ndarray,
-            hold: bool = False) -> None:
-        """Add the rows at the current trajectory ``qc`` (``Pa``, ``Ja``, ``Jp`` from the smoothing's linearisation).
-        ``hold``: the target is the current segment direction (zero residual, the rows' stiffness only), so the
-        last iterations let the palm rows take out the second-order palm drift of the swivel steps."""
-        R = None if self.prog is None else np.asarray(self.prog(qc))
-        u = target_dirs(self.frames, R)
+            R_torso: np.ndarray | None = None, hold: bool = False) -> None:
         if hold:
             u = _unit(Pa[:, :, 1] - Pa[:, :, 0])
+        else:
+            R = R_torso
+            if R is None and "elbow_torso_h" in self.frames:
+                if self.prog is None:
+                    key = ("elbow_torso",)
+                    if key not in self._stage._compiled:
+                        self._stage._compiled[key] = torso_program(self._stage.robot, self._stage.torso_joint, self._T)
+                    self.prog = self._stage._compiled[key]
+                R = np.asarray(self.prog(qc))
+            u = target_dirs(self.frames, R)
         self.last = add_elbow_rows(Hb, g0, Pa, Ja, Jp, self.cols, u, self.weight)
 
 

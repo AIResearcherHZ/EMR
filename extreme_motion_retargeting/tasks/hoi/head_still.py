@@ -84,15 +84,18 @@ def _head_vel_terms(Pt: np.ndarray, Jt: np.ndarray, frames: dict[str, np.ndarray
     T, _, n = Jt.shape
     c = np.asarray(frames[KEY_W], dtype=np.float64)
     wv = float(cfg["smooth_w_head_vel"]) * float(fps) * np.minimum(c[1:], c[:-1])
-    r = (Pt[1:] - Pt[:-1]) - np.diff(np.asarray(frames[KEY_H], dtype=np.float64), axis=0)  # [T-1, 3]
+    r = (Pt[1:] - Pt[:-1]) - np.diff(np.asarray(frames[KEY_H], dtype=np.float64), axis=0)
     w2 = wv ** 2
-    A, B = Jt[:-1], Jt[1:]  # row Jacobian: -A on d_t, +B on d_{t+1}
-    Haa = np.einsum("t,tri,trj->tij", w2, A, A)
-    Hbb = np.einsum("t,tri,trj->tij", w2, B, B)
-    Hab = -np.einsum("t,tri,trj->tij", w2, A, B)  # block (t, t+1)
+    JtT = Jt.transpose(0, 2, 1)
+    G = np.matmul(JtT, Jt)
+    w2_3 = w2[:, None, None]
+    Haa = w2_3 * G[:-1]
+    Hbb = w2_3 * G[1:]
+    Hab = -w2_3 * np.matmul(JtT[:-1], Jt[1:])
+    wr = (w2[:, None] * r)[:, :, None]
     g = np.zeros((T, n))
-    g[:-1] += np.einsum("t,tri,tr->ti", w2, A, r)
-    g[1:] -= np.einsum("t,tri,tr->ti", w2, B, r)
+    g[:-1] += np.matmul(JtT[:-1], wr)[:, :, 0]
+    g[1:] -= np.matmul(JtT[1:], wr)[:, :, 0]
     return Haa, Hbb, Hab, g
 
 
@@ -118,6 +121,14 @@ def arm_columns(joint_names: Any, active_joints: np.ndarray) -> np.ndarray:
     return np.array([any(k in nm for k in ("_shoulder_", "_elbow_", "_wrist_")) for nm in names], dtype=bool)
 
 
+def arm_acc_weights(c: np.ndarray, w_col: np.ndarray, factor: float) -> np.ndarray:
+    """``[T - 2, n]`` extra squared acceleration weights ``max(f_k^2 - 1, 0) * w_col_j^2``."""
+    f = 1.0 + (float(factor) - 1.0) * np.asarray(c, dtype=np.float64)[1:-1]
+    m = np.maximum(f ** 2 - 1.0, 0.0)
+    w2 = np.asarray(w_col, dtype=np.float64) ** 2
+    return m[:, None] * w2[None]
+
+
 def arm_acc_system(D: Any, y: np.ndarray, c: np.ndarray, w_col: np.ndarray, factor: float) -> tuple[Any, np.ndarray]:
     """Extra acceleration rows: normal-equation matrix ``[T n, T n]`` and right-hand side ``[T n]`` of
     ``sum_k (f_k^2 - 1) sum_j w_col_j^2 (D y)_kj^2`` with ``f_k = 1 + (factor - 1) c_{k+1}`` (row ``k`` of
@@ -133,5 +144,5 @@ def arm_acc_system(D: Any, y: np.ndarray, c: np.ndarray, w_col: np.ndarray, fact
     return H, g
 
 
-__all__ = ["KEY_H", "KEY_W", "arm_acc_on", "arm_acc_system", "arm_columns", "head_still_weights", "head_vel_blocks",
-           "head_vel_on", "head_vel_system", "smooth_frames"]
+__all__ = ["KEY_H", "KEY_W", "arm_acc_on", "arm_acc_system", "arm_acc_weights", "arm_columns", "head_still_weights",
+           "head_vel_blocks", "head_vel_on", "head_vel_system", "smooth_frames"]

@@ -31,6 +31,8 @@ from extreme_motion_retargeting.eval.bench import BenchClip, MethodRun, evaluate
 from extreme_motion_retargeting.eval.metrics import evaluate_trajectory
 
 KEYPOINTS = "interaction_mesh"  # the keypoints + object mesh method (no anchors, no hand mesh)
+KEYPOINTS_FAST = "interaction_mesh_fast"
+KEYPOINT_METHODS = (KEYPOINTS, KEYPOINTS_FAST)
 
 
 def clip_object(clip: BenchClip, parts_dir: Any, max_planes: int = 32) -> Any:
@@ -51,6 +53,28 @@ def clip_object(clip: BenchClip, parts_dir: Any, max_planes: int = 32) -> Any:
     out = ConvexPartsObject.from_bodies(body_parts, max_planes=max_planes)
     out.body_parts_local = [ps for ps, _ in body_parts]
     return out
+
+
+def mirror_clip_object(obj_right: Any, clip_left: BenchClip) -> Any:
+    """Derive ``clip_left``'s mirrored :class:`ConvexPartsObject` from ``obj_right`` in O(P*H)."""
+    from extreme_motion_retargeting.tasks.dexterous.object_parts import mirror_convex_parts_object
+
+    ep = clip_left.episode
+    if ep.object_bodies:
+        body_parts = getattr(obj_right, "body_parts_local", None)
+        if len(ep.object_bodies) == 1:
+            poses = np.asarray(ep.object_bodies[0].poses, np.float64)
+        elif body_parts is not None and len(body_parts) == len(ep.object_bodies):
+            poses = np.concatenate(
+                [np.repeat(np.asarray(b.poses, np.float64)[:, None], len(ps), 1)
+                 for ps, b in zip(body_parts, ep.object_bodies, strict=True)],
+                axis=1,
+            )
+        else:
+            raise ValueError("obj_right lacks body_parts_local matching clip_left.episode.object_bodies")
+    else:
+        poses = np.asarray(ep.object_poses, np.float64)
+    return mirror_convex_parts_object(obj_right, poses)
 
 
 def object_grid(mesh: Any, cache_dir: Any) -> Any:
@@ -132,16 +156,15 @@ def cavity_plug(clip: BenchClip, obj: Any, plug_mm: float) -> tuple[Any, tuple[A
     object has no cavity-filled solid or is articulated. The solid is the filled solid without the
     pocket the human hand occupies in the cavity. ``obj``: the clip's :func:`clip_object`."""
     from extreme_motion_retargeting.geometry.cavity import hand_free_solid
-    from extreme_motion_retargeting.tasks.dexterous.object_parts import (
-        ConvexPartsObject, cavity_plug_parts, points_in_object_frame)
+    from extreme_motion_retargeting.tasks.dexterous.object_parts import ConvexPartsObject, cavity_plug_parts
 
     ep = clip.episode
     if clip.penetration_solid is None or ep.object_bodies:
         return None
-    solid, pocket = hand_free_solid(clip.penetration_solid, ep.object_mesh,
-                                    points_in_object_frame(clip.hand.vertices, ep.object_poses))
+    solid, pocket = hand_free_solid(clip.penetration_solid, ep.object_mesh, clip.hand.vertices,
+                                    object_poses=ep.object_poses)
     depth = 1e-3 * plug_mm
-    if solid is clip.penetration_solid and _fast_prep():  # no pocket: the plug depends on the object alone
+    if solid is clip.penetration_solid and _fast_prep():
         plug, report = _plug_memo().get_by_identity(
             [solid, depth, obj.max_planes], lambda: cavity_plug_parts(solid, depth, max_planes=obj.max_planes))
     else:
@@ -187,7 +210,9 @@ class DexterousPipeline:
         self._frax: dict[str, Any] = {}
         self._keypoints: Any = None
         self._keypoints_variants: dict[Any, Any] = {}
-        self._body_surface: tuple[Any, ...] | None = None  # (clip, plug mm, geom, value) of the last body_surface
+        from collections import OrderedDict
+
+        self._body_surface: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
         self.score_seconds = 0.0  # time spent grading (App. G metrics) so far: not part of the retargeting
 
     # ------------------------------------------------------------------ solvers
@@ -240,7 +265,7 @@ class DexterousPipeline:
 
     def needs_keypoints(self, names: Sequence[str]) -> bool:
         """Whether running ``names`` solves the keypoints + object mesh method (itself or as a prior)."""
-        return any(n == KEYPOINTS or self.settings(n).init_source == "keypoints" for n in names)
+        return any(n in KEYPOINT_METHODS or self.settings(n).init_source == "keypoints" for n in names)
 
     def release(self) -> None:
         """Drop every compiled program (they are rebuilt on the next clip): frees their memory."""
@@ -252,7 +277,8 @@ class DexterousPipeline:
             kp.release()
 
     # ------------------------------------------------------------------ one method on one clip
-    def run_keypoints(self, clip: BenchClip, obj: Any, *, score: bool = True, solver: Any = None) -> MethodRun:
+    def run_keypoints(self, clip: BenchClip, obj: Any, *, score: bool = True, solver: Any = None,
+                      settings: Any = None, method_name: str = KEYPOINTS) -> MethodRun:
         """The keypoints + object mesh method on one clip: the 21 keypoints, the object mesh (its
         bodies for an articulated object), its convex parts and poses only (no anchors, no hand
         mesh), graded like the frax methods. ``score=False``: no metrics (``metrics`` None), for a
@@ -261,11 +287,15 @@ class DexterousPipeline:
         t0 = time.perf_counter()
         mesh = list(ep.object_bodies) if ep.object_bodies else ep.object_mesh
         kp_solver = self.keypoints if solver is None else solver
-        res = kp_solver.retarget(clip.hand.keypoints, mesh, ep.object_poses, obj, fps=clip.hand.fps)
+        kw: dict[str, Any] = {} if settings is None else {"settings": settings}
+        if getattr(clip, "anchors", None) is not None:
+            kw["contact_mask"] = np.asarray(clip.anchors.active, dtype=bool).any(axis=1)
+        kw["hand"] = clip.hand
+        res = kp_solver.retarget(clip.hand.keypoints, mesh, ep.object_poses, obj, fps=clip.hand.fps, **kw)
         wall = time.perf_counter() - t0
         info = {"timing": dict(res.timing), "object_info": {"kind": "mesh", "parts": obj.info()},
                 "diagnostics": dict(res.diagnostics), "q_raw": res.q_raw, "q_init": res.q}
-        return MethodRun(KEYPOINTS, res.q, self._metrics(res.q, clip) if score else None, wall,
+        return MethodRun(method_name, res.q, self._metrics(res.q, clip) if score else None, wall,
                          float(res.timing["fps"]), info)
 
     def run_frax(self, clip: BenchClip, variant: str, obj: Any = None, *, solver_anchors: Any = None,
@@ -391,15 +421,16 @@ class DexterousPipeline:
         :func:`cavity_plug` gives the polish of a rigid open object. The last clip's result is kept,
         so the variants of one clip share it (the cavity steps take ~15-30 s per body)."""
         from extreme_motion_retargeting.geometry.cavity import hand_free_solid
-        from extreme_motion_retargeting.tasks.dexterous.object_parts import points_in_object_frame
 
         plug = float(st.cavity_plug_mm) if st.cavity_plug_mm >= 0 else None
         body_parts = getattr(obj, "body_parts_local", None)
         use_parts = getattr(st, "surface_geometry", "mesh") == "parts" and body_parts is not None
         geom_key = "parts" if use_parts else "mesh"
-        last = self._body_surface
-        if last is not None and last[0] is clip and last[1] == plug and last[2] == geom_key:
-            return last[3]
+        bs_key = (id(clip), plug, geom_key)
+        cached = self._body_surface.get(bs_key)
+        if cached is not None and cached[0] is clip:
+            self._body_surface.move_to_end(bs_key)
+            return cached[1]
         bodies = list(clip.episode.object_bodies)
         if _fast_prep():  # room for every body's grid / shell / union, both hands of a two-hand clip
             from extreme_motion_retargeting.prep import reserve
@@ -419,14 +450,16 @@ class DexterousPipeline:
                 grid = object_grid(body.mesh, cache)
             rep = {"body": body.name, "cavity": False, "geometry": geom_key}
             if solid is not None and st.cavity_plug_mm >= 0:
-                free, pocket = hand_free_solid(solid, body.mesh, points_in_object_frame(clip.hand.vertices, body.poses))
+                free, pocket = hand_free_solid(solid, body.mesh, clip.hand.vertices, object_poses=body.poses)
                 depth = 1e-3 * st.cavity_plug_mm
                 grid = united(grid, free, depth, free is solid)
                 rep = {**rep, "cavity": True, **pocket}
             grids.append(grid)
             report.append(rep)
         out = (grids, [np.asarray(b.poses, np.float64) for b in bodies]), report
-        self._body_surface = (clip, plug, geom_key, out)
+        self._body_surface[bs_key] = (clip, out)
+        if len(self._body_surface) > 16:
+            self._body_surface.popitem(last=False)
         return out
 
     def _metrics(self, q: np.ndarray, clip: BenchClip) -> Any:
@@ -462,36 +495,43 @@ class DexterousPipeline:
         ``keep_state`` / ``resume`` (by variant) / ``window`` / ``window_opts``: see :meth:`run_frax`."""
         names = list(names)
         for n in names:
-            if n != KEYPOINTS:
-                self.settings(n)  # KeyError for an unknown variant, before anything is solved
+            if n not in KEYPOINT_METHODS:
+                self.settings(n)
         if obj is None and self.needs_keypoints(names):
-            raise ValueError(f"{[n for n in names if n == KEYPOINTS or self.settings(n).init_source == 'keypoints']} "
+            raise ValueError(f"{[n for n in names if n in KEYPOINT_METHODS or self.settings(n).init_source == 'keypoints']} "
                              "need the object's convex parts (clip_object): the keypoints + object mesh solve is the "
                              "method or its reference")
         plugs: dict[float, Any] = {}
 
         def plugged(name: str):
-            mm = float(self.settings(name).cavity_plug_mm if name != KEYPOINTS
-                       else self.keypoints.settings.cavity_plug_mm)
+            if name == KEYPOINTS:
+                mm = float(self.keypoints.settings.cavity_plug_mm)
+            elif name == KEYPOINTS_FAST:
+                from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
+
+                mm = float(InteractionMeshSettings.fast().cavity_plug_mm)
+            else:
+                mm = float(self.settings(name).cavity_plug_mm)
             if obj is None or mm < 0:
                 return None
             if mm not in plugs:
                 plugs[mm] = cavity_plug(clip, obj, mm)
             return plugs[mm]
 
-        def seen(pl: Any) -> Any:  # the object a run collides with: plugged when there is a plug
+        def seen(pl: Any) -> Any:
             return obj if pl is None or pl[0] is None else pl[0]
 
         prior_obj = kp_plug = kp_obj = prior_solver = None
         if KEYPOINTS in names:
             kp_plug = plugged(KEYPOINTS)
             kp_obj = seen(kp_plug)
-        if self.needs_keypoints(names):
-            first = next((n for n in names if n != KEYPOINTS and self.settings(n).init_source == "keypoints"), None)
+        need_prior = any(n == KEYPOINTS or (n not in KEYPOINT_METHODS and self.settings(n).init_source == "keypoints")
+                         for n in names)
+        if need_prior:
+            first = next((n for n in names if n not in KEYPOINT_METHODS and self.settings(n).init_source == "keypoints"), None)
             prior_obj = kp_obj if first is None else seen(plugged(first))
             prior_solver = self._keypoints_for(first)
             same_kp = KEYPOINTS in names and prior_obj is kp_obj and prior_solver is self.keypoints
-            # graded only when it is also the keypoints method's own run (below); a prior alone is not
             if prior is None:
                 if prior_solver is self.keypoints:
                     prior = self.run_keypoints(clip, prior_obj, score=same_kp)
@@ -500,12 +540,23 @@ class DexterousPipeline:
         self.last_prior = prior
         runs: dict[str, MethodRun] = {}
         for n in names:
-            if n == KEYPOINTS:  # the keypoints + object mesh method itself
+            if n == KEYPOINTS:
                 runs[n] = (
                     prior if (prior_obj is kp_obj and prior_solver is self.keypoints) else self.run_keypoints(clip, kp_obj)
                 )
                 if kp_plug is not None:
                     runs[n].info["diagnostics"]["cavity_plug"] = kp_plug[1][2]
+                continue
+            if n == KEYPOINTS_FAST:
+                from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
+
+                fast_plug = plugged(KEYPOINTS_FAST)
+                runs[n] = self.run_keypoints(
+                    clip, seen(fast_plug), score=self.score, settings=InteractionMeshSettings.fast(),
+                    method_name=KEYPOINTS_FAST,
+                )
+                if fast_plug is not None:
+                    runs[n].info["diagnostics"]["cavity_plug"] = fast_plug[1][2]
                 continue
             pl = plugged(n)
             seen_obj = obj if pl is None or pl[0] is None else pl[0]
@@ -546,7 +597,7 @@ class DexterousPipeline:
         method with the polish pass (``FraxSettings.polish``, e.g. ``fast``) cannot resume a window, so its
         rounds always solve the whole clip again."""
         names = list(names)
-        frax = [n for n in names if n != KEYPOINTS and (pair is None or n in pair)]
+        frax = [n for n in names if n not in KEYPOINT_METHODS and (pair is None or n in pair)]
         # the methods whose rounds re-solve a window (a polish pass has no resumable state)
         windowed = {n for n in frax if window and not self.settings(n).polish}
         oh0 = {}
@@ -639,4 +690,5 @@ def retarget_clip(robot: Any, clip: BenchClip, name: str = "surface", obj: Any =
     return DexterousPipeline(robot, task, objective=objective, **kw).retarget_clip(clip, name, obj)
 
 
-__all__ = ["KEYPOINTS", "DexterousPipeline", "cavity_plug", "clip_object", "retarget_clip"]
+__all__ = ["KEYPOINTS", "KEYPOINTS_FAST", "DexterousPipeline", "cavity_plug", "clip_object",
+           "mirror_clip_object", "retarget_clip"]

@@ -3,8 +3,10 @@
 For every clip of a clip list (``--clips hoi_small17`` (default), ``hoi_grab22``, ``hoi_arctic4``,
 any clip list path, or clip ids ``grab:s1/cup_drink_1`` / ``arctic:s01/box_use_01``) the clip is loaded
 (:func:`extreme_motion_retargeting.datasets.hoi_clips.load_hoi_clip`: SMPL-X body, both MANO hands,
-contact anchors, the object's parts, the table if any; preprocessing, not timed), retargeted by ``--method`` (default ``hand_first``; ``decoupled``: body and hands solved
-independently)
+contact anchors, the object's parts, the table if any; preprocessing, not timed), retargeted by ``--method`` (default ``hand_first``;
+``hand_first_fast``: the same cascade with fewer iterations, :meth:`~extreme_motion_retargeting.tasks.hoi.config.HOIConfig.fast`;
+``two_stage`` (alias ``arch_b``): lean two-stage HOI with wrist-feasible hand stage, held-object-as-link body solver, and fingers-only refit;
+``decoupled``: body and hands solved independently)
 (:data:`extreme_motion_retargeting.tasks.hoi.METHODS`) and stored as
 ``<outputs>/<out-dir>/<method><tag>/<clip>.npz/.json`` (:class:`extreme_motion_retargeting.tasks.hoi.HOIResult`).
 A clip whose result exists is skipped unless ``--overwrite``.
@@ -63,7 +65,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--clips", nargs="+", default=["hoi_small17"],
                     help="clip lists (hoi_small17, a path) and / or clip ids (grab:s1/cup_drink_1, arctic:s01/box_use_01)")
-    ap.add_argument("--method", default="hand_first", help="registered HOI method (hand_first, decoupled)")
+    ap.add_argument("--method", default="hand_first", help="registered HOI method (hand_first, hand_first_fast, two_stage, decoupled)")
     ap.add_argument("--robot", default="unitree_g1_sharpa_wave")
     ap.add_argument("--out-dir", default="hoi", help="relative to the outputs root (default: hoi)")
     ap.add_argument("--tag", default="", help="suffix of the run folder <method><tag>")
