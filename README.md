@@ -32,17 +32,15 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
-- **2026-12-06**: v0.1.7: faster single-core whole-body HOI retargeting (up to 280 FPS) and a new two-stage HOI solver with improved wrist feasibility and grasp quality on Unitree H2 ([CHANGELOG.md](CHANGELOG.md), [docs/benchmarks/hoi.md](docs/benchmarks/hoi.md)).
-- **2026-12-05**: v0.1.6: real-time online teleoperation for humanoids and dexterous hands ([CHANGELOG.md](CHANGELOG.md), [docs/TELEOP.md](docs/TELEOP.md)).
-- **2026-12-05**: v0.1.5: full-stack support for **RoboParty RP1** (locomotion 28 DoF), **RP Hand** (DH116S, 6 actuated + 5 vendor quadratic coupled joints), and **RP1 + RP Hand** whole-body HOI.
-- **2026-12-05**: v0.1.4: dexterous manipulation for Wuji Hand 2.2 (20 DoF) and simulator-aligned convex-parts collision projection.
-- **2026-12-05**: v0.1.3: cross-platform support for Linux, macOS (Apple Silicon) and Windows (x86_64), with `scripts/setup/check_env.py` and 3-OS CI.
-- **2026-12-04**: v0.1.2: locomotion for AgiBot Expedition A3 (31 DoF) and opt-in monocular input corrector for [CalTennis](https://huggingface.co/datasets/nosuke113/caltennis-human-stroke-joints).
-- **2026-12-04**: v0.1.1: locomotion for X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2 Ultra and Booster K1.
-- **2026-12-03**: Video on [YouTube](https://youtu.be/x8dq0EiZ_So).
-- **2026-12-03**: Paper on [arXiv](https://arxiv.org/abs/2612.03948).
-- **2026-12-02**: Code release: locomotion, dexterous and HOI retargeting, evaluation and benchmark
-  splits.
+- **2026-12-06**: v0.1.7: faster HOI retargeting (up to 280 FPS, 1 core) & two-stage HOI solver for G1/H2 ([CHANGELOG](CHANGELOG.md)).
+- **2026-12-05**: v0.1.6: real-time humanoid & dexterous hand teleoperation ([CHANGELOG](CHANGELOG.md), [docs/TELEOP.md](docs/TELEOP.md)).
+- **2026-12-05**: v0.1.5: RoboParty RP1 (locomotion), RP Hand (dexterous), and RP1 + RP Hand HOI.
+- **2026-12-05**: v0.1.4: Wuji Hand 2.2 dexterous manipulation & convex-parts collision projection.
+- **2026-12-05**: v0.1.3: cross-platform support for Linux, macOS (Apple Silicon), and Windows.
+- **2026-12-04**: v0.1.2: AgiBot Expedition A3 locomotion & [CalTennis](https://huggingface.co/datasets/nosuke113/caltennis-human-stroke-joints) input corrector.
+- **2026-12-04**: v0.1.1: X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2 Ultra, and Booster K1 locomotion.
+- **2026-12-03**: [Video](https://youtu.be/x8dq0EiZ_So) and [Paper](https://arxiv.org/abs/2612.03948).
+- **2026-12-02**: Initial code release (locomotion, dexterous, and HOI retargeting + benchmarks).
 
 ## Supported models
 
