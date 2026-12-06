@@ -188,8 +188,10 @@ def main(argv: list[str] | None = None) -> int:
             extra += ["--clips", *args.clips]
         return ph.main([*rest, *extra])
     core = ph.resolve_core(args.core)
-    if core is not None and hasattr(os, "sched_setaffinity"):
-        os.sched_setaffinity(0, {core})
+    if core is not None:
+        from extreme_motion_retargeting._platform import pin_process_to_cores
+
+        pin_process_to_cores([core])
     run_time(args)
     return 0
 

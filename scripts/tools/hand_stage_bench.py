@@ -180,8 +180,10 @@ def main(argv: list[str] | None = None) -> int:
         if core is not None:
             argv += ["--core", str(core)]
         return subprocess.call([sys.executable, __file__, *argv], env={**os.environ, **env, ph.WORKER_SENTINEL: "1"})
-    if core is not None and hasattr(os, "sched_setaffinity"):
-        os.sched_setaffinity(0, {core})
+    if core is not None:
+        from extreme_motion_retargeting._platform import pin_process_to_cores
+
+        pin_process_to_cores([core])
     run_time(args)
     return 0
 

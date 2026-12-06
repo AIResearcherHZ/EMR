@@ -293,8 +293,10 @@ def ensure_pinned_single_thread(args: argparse.Namespace) -> int | None:
 
     for k, v in target_env.items():
         os.environ.setdefault(k, v)
-    if core is not None and hasattr(os, "sched_setaffinity"):
-        os.sched_setaffinity(0, {core})
+    if core is not None:
+        from extreme_motion_retargeting._platform import pin_process_to_cores
+
+        pin_process_to_cores([core])
     return core
 
 
