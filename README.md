@@ -32,8 +32,8 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
-- **2026-12-06**: v0.1.7: faster HOI retargeting (up to 280 FPS, 1 core) & two-stage HOI solver for G1/H2 ([CHANGELOG](CHANGELOG.md)).
-- **2026-12-05**: v0.1.6: real-time humanoid & dexterous hand teleoperation ([CHANGELOG](CHANGELOG.md), [docs/TELEOP.md](docs/TELEOP.md)).
+- **2026-12-06**: v0.1.7: faster HOI retargeting (up to 280 FPS, 1 core) & two-stage HOI solver for G1/H2.
+- **2026-12-05**: v0.1.6: real-time humanoid & dexterous hand teleoperation ([docs/TELEOP.md](docs/TELEOP.md)).
 - **2026-12-05**: v0.1.5: RoboParty RP1 (locomotion), RP Hand (dexterous), and RP1 + RP Hand HOI.
 - **2026-12-05**: v0.1.4: Wuji Hand 2.2 dexterous manipulation & convex-parts collision projection.
 - **2026-12-05**: v0.1.3: cross-platform support for Linux, macOS (Apple Silicon), and Windows.
