@@ -1,7 +1,7 @@
 [project]
 # The distribution / import name lives here and in the package directory only.
 name = "extreme_motion_retargeting"
-version = "0.1.6"
+version = "0.1.7"
 description = "EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands"
 readme = "README.md"
 license = "Apache-2.0"
