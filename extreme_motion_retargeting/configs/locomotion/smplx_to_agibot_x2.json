@@ -1,6 +1,6 @@
 {
   "name": "smplx_to_agibot_x2",
-  "description": "SMPL-X (with hands) -> AgiBot Lingxi X2 Ultra (31 DoF, about 1.3 m) on frax differential IK. Frame table, weights, gains, damping, floor CBF, self-collision capsules and rotation smoothing follow unitree_g1 / unitree_h2: ankle_pitch precedes ankle_roll at nearly the same origin, so left/right_ankle_roll_link tracks both ankle position (weight 100) and toe (left_foot / right_foot) orientation (weight 10); the hand is the wrist roll link (the last of wrist yaw, pitch, roll). Rotation offsets come from the matching pose 'match_pose' (X2's zero pose stands with straight legs and straight arms that hang 12 deg out from the body: the shoulder pitch joint is mounted rolled by 0.2094 rad, which G1 / H2 undo at the shoulder roll joint and X2 does not; upper arm, forearm and hand therefore match the human arm turned down by 78 deg, Rz(-78 deg) on the left and Rz(+78 deg) on the right, instead of 90 deg; see tasks/locomotion/offsets.py). Head joints stay locked at zero.",
+  "description": "SMPL-X (with hands) -> AgiBot Lingxi X2 Ultra (31 DoF, about 1.3 m) on frax differential IK. Frame table, weights, gains, damping, floor CBF, self-collision capsules and rotation smoothing follow unitree_g1 / unitree_h2 / agibot_a3: ankle_pitch precedes ankle_roll at nearly the same origin, so left/right_ankle_roll_link tracks both ankle position (weight 100) and toe (left_foot / right_foot) orientation (weight 10); the hand is the wrist roll link (the last of wrist yaw, pitch, roll). Rotation offsets come from the matching pose 'match_pose' (X2's zero pose stands with straight legs and straight arms that hang 12 deg out from the body: the shoulder pitch joint is mounted rolled by 0.2094 rad, which G1 / H2 / A3 undo at the shoulder roll joint and X2 does not; upper arm, forearm and hand therefore match the human arm turned down by 78 deg, Rz(-78 deg) on the left and Rz(+78 deg) on the right, instead of 90 deg; see tasks/locomotion/offsets.py). Head joints stay locked at zero.",
   "human_model": "smplx",
   "robot": "agibot_x2",
   "frames": [
@@ -192,7 +192,7 @@
   },
   "gain": 30.0,
   "joint_limits": {
-    "note": "arm limits narrowed against the flipped shoulder branch, matching G1/H2: X2's shoulder pitch spans 293 deg, so the backward swing is capped at 1.149 rad and the shoulder yaw at G1's narrowed [-1.4, 2.0] / [-2.0, 1.4] (within X2 URDF [-2.557, 2.557]); the elbow cannot extend past straight (URDF [-2.356, 0], flexion negative) and keeps its URDF range; head joints locked at zero. Joint speed limits are the URDF's (11.9-15.7 rad/s)",
+    "note": "arm limits narrowed against the flipped shoulder branch, matching G1/H2/A3: X2's shoulder pitch spans 293 deg, so the backward swing is capped at 1.149 rad and the shoulder yaw at G1's narrowed [-1.4, 2.0] / [-2.0, 1.4] (within X2 URDF [-2.557, 2.557]); the elbow cannot extend past straight (URDF [-2.356, 0], flexion negative) and keeps its URDF range; head joints locked at zero. Joint speed limits are the URDF's (11.9-15.7 rad/s)",
     "gain": 10.0,
     "overrides": {
       "left_shoulder_pitch_joint": [-3.080506, 1.149],

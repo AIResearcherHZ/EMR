@@ -9,7 +9,7 @@ its full options.
 uv run python scripts/setup/check_env.py                                           # platform, Python, torch, solver packages, extras
 uv run python -c "import extreme_motion_retargeting, jax; print(jax.devices())"   # env works, CPU devices
 uv run python scripts/setup/fetch_assets.py --check                                # robot models present
-ls assets/robots/                                                                  # sharpa_wave, unitree_g1, unitree_h2, unitree_dex5(_emr)
+ls assets/robots/                                                                  # one folder per robot; unitree_dex5_emr, rp_hand_emr, linker_hand_{l20,o6}_emr are derived
 uv run python -c "from extreme_motion_retargeting import paths as p; print(p.DATA_DIR, p.default_grab_dir(), p.default_body_models_dir())"
 ```
 
@@ -20,7 +20,7 @@ Missing pieces and their fix:
 | `.venv` / imports fail | `uv sync --python 3.11 --extra vis --extra eval`, then `scripts/setup/check_env.py` says what is still wrong |
 | unsupported platform (Intel Mac, Windows on ARM) | no JAX / torch wheels: use Linux, an Apple Silicon Mac or Windows x86_64 |
 | Windows, NVIDIA GPU unused | optional: `uv pip install --reinstall --torch-backend cu128 "torch==2.11.0"`, then `uv run --no-sync ...` or `UV_NO_SYNC=1` (a plain `uv run` puts the CPU build back) |
-| `assets/robots/...` | `uv run python scripts/setup/fetch_assets.py` (then `scripts/setup/derive_dex5.py` for the Dex5-1) |
+| `assets/robots/...` | `uv run python scripts/setup/fetch_assets.py` (then `scripts/setup/derive_dex5.py` for the Dex5-1, `scripts/setup/derive_rp_hand.py` for the RP Hand, `scripts/setup/derive_linker_hand.py` for the Linker Hand L20 / O6) |
 | `No module named 'mujoco'` | the `eval` extra (evaluation, HOI `hand_first`, fitting collision spheres, capsules and floor points) |
 | MP4 writing fails | the `vis` extra (`imageio-ffmpeg`) |
 | SMPL-X / MANO models | download from the publishers into `<data>/body_models/` (`smplx/SMPLX_*.npz`, `MANO_RIGHT.pkl`) or set `EMR_BODY_MODELS_DIR` / `EMR_MANO_DIR` |
@@ -65,6 +65,9 @@ done; wait
 # ARCTIC / OakInk2, both hands, the Dex5-1, another method
 uv run python scripts/retarget/dexterous.py --dataset arctic --sides right left --robot unitree_dex5 \
     --object-parts <ARCTIC parts> --methods contact_surface_strict
+# another hand: wuji_hand2, rp_hand, linker_hand_l20, linker_hand_o6 (derive the RP / Linker models first)
+uv run python scripts/retarget/dexterous.py --robot linker_hand_o6 --clips s1/mug_pass_1 --max-frames 60 \
+    --hand-template subject --object-parts <GRAB parts> --tag _quick
 # an ablation: change solver fields of the chosen method
 uv run python scripts/retarget/dexterous.py ... --methods contact_surface --frax-set surface_iters=0
 # many clips of the same objects in one process: reuse the per-object preparation (identical results)
@@ -100,10 +103,13 @@ uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode
 uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --compare-offline
 # a LAFAN1 clip from data/datasets/locomotion/lafan1_soma
 uv run python scripts/teleop/locomotion.py --lafan1 walk1_subject1 --robot unitree_g1 --mode five_point --omit-root-pos
+# any of the twelve humanoids, e.g. four trackers (hands + feet) on the EngineAI T800
+uv run python scripts/teleop/locomotion.py --synthetic --robot engineai_t800 --mode four_point --max-frames 60
 
 # dexterous teleop, object-mesh-free synthetic 21-keypoint pinch stream (single-hand or bimanual)
 uv run python scripts/teleop/dexterous.py --synthetic --robot sharpa_wave --max-frames 40
 uv run python scripts/teleop/dexterous.py --synthetic --bimanual --robot unitree_dex5 --max-frames 40
+uv run python scripts/teleop/dexterous.py --synthetic --robot linker_hand_l20 --max-frames 40
 # a GRAB hand stream (keypoints only, no object mesh)
 uv run python scripts/teleop/dexterous.py --dataset grab --clip s1/mug_pass_1 --robot sharpa_wave
 ```
@@ -158,7 +164,12 @@ when the change touches shared code (`geometry/`, `robots/`, `human/`, `solvers/
 - **Robot hand**: URDF under `assets/robots/`; `configs/robots/<hand>.json` (finger chains, semantic
   map, pad links; copy `sharpa_wave.json`); `configs/dexterous/mano_to_<hand>.json`; a thumb map
   (`scripts/setup/fit_thumb_map.py --robot <hand> --hand-template subject --out ...`); register in
-  `params.py` (`ROBOTS`, `TASKS["dexterous"]`, `THUMB_MAPS`).
+  `params.py` (`ROBOTS`, `TASKS["dexterous"]`, `THUMB_MAPS`). A vendor URDF without fingertip frames or with
+  non-convex collision meshes gets a derive script first (follow `scripts/setup/derive_linker_hand.py`, which
+  keeps the URDF's linear `<mimic>` laws as the couplings).
+- **Streaming teleoperation**: add a shipped humanoid to `SHIPPED_LOCOMOTION_ROBOTS` in `tasks/teleop/config.py`
+  (its modes derive from the offline locomotion config), a hand to `SHIPPED_DEXTEROUS_ROBOTS` with its
+  21-keypoint map in `HAND_KEYPOINT_SPECS`. Tests: `tests/test_teleop_locomotion.py`, `tests/test_teleop_dexterous.py`.
 - **Humanoid with hands (HOI)**: `configs/robots/<body>_<hand>.json` (copy `unitree_g1_sharpa_wave.json`:
   body, hand, mount), then `scripts/setup/build_hoi_robot.py --robot <body>_<hand> --write-config`;
   register in `params.py` and `tasks/hoi/__init__.py` (`HOI_ROBOTS`).

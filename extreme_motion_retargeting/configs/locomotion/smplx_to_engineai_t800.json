@@ -1,0 +1,278 @@
+{
+  "name": "smplx_to_engineai_t800",
+  "description": "SMPL-X (with hands) -> EngineAI T800 (25 DoF: 12 leg, 1 waist, 10 arm, 2 head) on frax differential IK. Weights, gains, damping, floor CBF, self-collision capsules and rotation smoothing follow unitree_g1 / booster_k1. LINK_BASE (the pelvis) is the root link and the single waist yaw joint turns LINK_WAIST_YAW (the chest) above it, so the pelvis carries the pitch and roll of the whole upper body: the root frame takes its position from the hips but its rotation from spine1, the lowest spine joint (on the 6-clip SOMA LAFAN1 small batch the pelvis rotation left the hip-to-shoulder line 14.7 deg off the human's, spine1 7.6 deg, limb error 3.84 -> 3.06 deg, at about 9.5 deg of pelvis rotation error; spine2 brings the spine line to 2.8 deg but at 18.9 deg of pelvis rotation error, which leaves no frame within the PHUMA fidelity bounds), and LINK_WAIST_YAW tracks spine3 (only its yaw can follow). The thigh is LINK_HIP_YAW (after hip pitch, roll and yaw), the shank LINK_KNEE_PITCH; the ankle pitches before it rolls 38 mm below, so LINK_ANKLE_ROLL_L/R tracks both ankle position (weight 100) and toe (left_foot / right_foot) orientation (weight 10). The upper arm is LINK_SHOULDER_YAW (after shoulder pitch, roll and the upper-arm twist), the forearm LINK_ELBOW_YAW (after the elbow hinge and the forearm twist; the fist is rigid on it). T800 has no wrist, so there is no hand frame (the hand follows the forearm; streaming teleoperation adds a position-only hand target at the hand end effector). Rotation offsets come from the matching pose 'match_pose' (see tasks/locomotion/offsets.py): T800's zero pose has every link frame aligned with the pelvis, the upper arms hanging 4.1 deg out from the body (z-85.9 / z85.9), the forearm lines (elbow to wrist keypoint) 4.7 deg out (z-85.3 / z85.3) and 5.9 deg forward (y-5.9 / y5.9), and the thigh keypoint lines leaning 4.4 deg back (x4.4; the knee sits behind the hip-to-ankle line, so the zero-pose leg is 4.2 deg hyperextended) over nearly vertical shanks (x0.2), so that a straight human limb asks for a straight robot limb. The scale comes from the legs alone and the hips are narrowed against a flipped leg branch (scaling and joint_limits notes). The head joints stay locked at zero.",
+  "human_model": "smplx",
+  "robot": "engineai_t800",
+  "frames": [
+    {
+      "robot": "LINK_BASE",
+      "human": "pelvis",
+      "human_rot": "spine1",
+      "pos_weight": 50,
+      "rot_weight": 200,
+      "position": "root",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "LINK_HIP_YAW_L",
+      "human": "left_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.480437553662, -0.518825362749, -0.518825362749, -0.480437553662],
+      "match_pose": "x4.4"
+    },
+    {
+      "robot": "LINK_KNEE_PITCH_L",
+      "human": "left_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.499126574274, -0.50087190264, -0.50087190264, -0.499126574274],
+      "match_pose": "x0.2"
+    },
+    {
+      "robot": "LINK_ANKLE_ROLL_L",
+      "human": "left_ankle",
+      "human_rot": "left_foot",
+      "pos_weight": 100,
+      "rot_weight": 10,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "LINK_HIP_YAW_R",
+      "human": "right_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.480437553662, -0.518825362749, -0.518825362749, -0.480437553662],
+      "match_pose": "x4.4"
+    },
+    {
+      "robot": "LINK_KNEE_PITCH_R",
+      "human": "right_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.499126574274, -0.50087190264, -0.50087190264, -0.499126574274],
+      "match_pose": "x0.2"
+    },
+    {
+      "robot": "LINK_ANKLE_ROLL_R",
+      "human": "right_ankle",
+      "human_rot": "right_foot",
+      "pos_weight": 100,
+      "rot_weight": 10,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "LINK_WAIST_YAW",
+      "human": "spine3",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "LINK_SHOULDER_YAW_L",
+      "human": "left_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.706654226431, -0.025294352478, -0.706654226431, -0.025294352478],
+      "match_pose": "z-85.9"
+    },
+    {
+      "robot": "LINK_ELBOW_YAW_L",
+      "human": "left_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.74193611734, -0.030447761499, -0.669215579014, -0.027463437707],
+      "match_pose": "z-85.3,y-5.9"
+    },
+    {
+      "robot": "LINK_SHOULDER_YAW_R",
+      "human": "right_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.025294352478, -0.706654226431, -0.025294352478, -0.706654226431],
+      "match_pose": "z85.9"
+    },
+    {
+      "robot": "LINK_ELBOW_YAW_R",
+      "human": "right_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.027463437707, -0.669215579014, -0.030447761499, -0.74193611734],
+      "match_pose": "z85.3,y5.9"
+    }
+  ],
+  "scaling": {
+    "note": "one uniform scale from the legs alone: the upper chains repeat the leg chains, so the scale is the robot's leg length over the human's (T800's leg / (leg + trunk + upper arm) is 0.53 on the evaluation keypoints, the human's about 0.45). On the 6-clip SOMA LAFAN1 small batch, with the leg matching poses: limb error 3.18 -> 2.91 deg, shank direction error 3.9 -> 3.0 deg, foot skating 0.27 -> 0.22 m/s, feet floating > 3 cm in 0.8 % (0.4 %) of the human contact frames, against the leg plus upper-body scale. robot_hip_center is LINK_HIP_ROLL, the hip keypoints",
+    "hip_center": ["left_hip", "right_hip"],
+    "robot_hip_center": ["LINK_HIP_ROLL_L", "LINK_HIP_ROLL_R"],
+    "leg": {
+      "robot": [
+        ["LINK_HIP_ROLL_L", "LINK_KNEE_PITCH_L", "LINK_ANKLE_ROLL_L"],
+        ["LINK_HIP_ROLL_R", "LINK_KNEE_PITCH_R", "LINK_ANKLE_ROLL_R"]
+      ],
+      "human": [
+        ["left_hip", "left_knee", "left_ankle"],
+        ["right_hip", "right_knee", "right_ankle"]
+      ]
+    },
+    "upper": {
+      "robot": [
+        ["LINK_HIP_ROLL_L", "LINK_KNEE_PITCH_L", "LINK_ANKLE_ROLL_L"],
+        ["LINK_HIP_ROLL_R", "LINK_KNEE_PITCH_R", "LINK_ANKLE_ROLL_R"]
+      ],
+      "human": [
+        ["left_hip", "left_knee", "left_ankle"],
+        ["right_hip", "right_knee", "right_ankle"]
+      ]
+    }
+  },
+  "floor": {
+    "human_ankles": ["left_ankle", "right_ankle"],
+    "note": "targets drop so that the subject's rest-pose ankle height above the sole maps onto the robot's ankle height; stance-foot targets below z = 0 are held up by the floor CBF",
+    "constraint": {
+      "enabled": true,
+      "gain": 30.0,
+      "margin": 0.001,
+      "max_rows": null,
+      "link_points": true,
+      "body_points": {"source": "config:robots/collision/engineai_t800_floor_points.yml", "rows_per_link": 4}
+    }
+  },
+  "gain": 30.0,
+  "joint_limits": {
+    "note": "arm limits narrowed against the flipped shoulder branch as for G1 / RP1: shoulder pitch backward swing capped at 1.149 rad on both sides (both pitch axes point to +y, they are not mirrored), shoulder yaw (upper-arm twist, axes +z) external / internal rotation [-1.4, 2.0] rad on the left and [-2.0, 1.4] on the right; the elbow hinge (positive = extension) may open at most 0.05 rad past the straight forearm line (the zero pose is 5.5 deg bent: 0.095 + 0.05 = 0.145 rad; URDF 0.262); the knees keep the URDF range [0, 2.355] (a straight leg line is 0.073 rad of flexion). Hips narrowed against the flipped leg branch as for engineai_pm01: hip pitch flexion capped at 2.53 rad (G1's bound; URDF 3.316), hip roll abduction at 1.6 rad (URDF 2.059), hip yaw and waist yaw symmetric at +-1.422 / +-1.239 rad (URDF -1.422 .. 3.602 and -4.381 .. 1.239 rad). The head pitch and yaw joints are locked at zero.",
+    "velocity_note": "every joint capped at min(URDF, 14.9) rad/s so at 30 fps no joint jumps > 0.5 rad/frame",
+    "velocity_overrides": {
+      "J00_HIP_PITCH_L": 14.9,
+      "J01_HIP_ROLL_L": 14.9,
+      "J02_HIP_YAW_L": 14.9,
+      "J03_KNEE_PITCH_L": 14.9,
+      "J04_ANKLE_PITCH_L": 14.9,
+      "J05_ANKLE_ROLL_L": 14.9,
+      "J06_HIP_PITCH_R": 14.9,
+      "J07_HIP_ROLL_R": 14.9,
+      "J08_HIP_YAW_R": 14.9,
+      "J09_KNEE_PITCH_R": 14.9,
+      "J10_ANKLE_PITCH_R": 14.9,
+      "J11_ANKLE_ROLL_R": 14.9,
+      "J12_TORSO_YAW": 14.9,
+      "J13_SHOULDER_PITCH_L": 14.9,
+      "J14_SHOULDER_ROLL_L": 14.9,
+      "J15_SHOULDER_YAW_L": 14.9,
+      "J16_ELBOW_PITCH_L": 14.9,
+      "J17_ELBOW_YAW_L": 14.9,
+      "J18_SHOULDER_PITCH_R": 14.9,
+      "J19_SHOULDER_ROLL_R": 14.9,
+      "J20_SHOULDER_YAW_R": 14.9,
+      "J21_ELBOW_PITCH_R": 14.9,
+      "J22_ELBOW_YAW_R": 14.9,
+      "J23_HEAD_PITCH": 14.9,
+      "J24_HEAD_YAW": 14.9
+    },
+    "gain": 10.0,
+    "overrides": {
+      "J13_SHOULDER_PITCH_L": [-2.967, 1.149],
+      "J18_SHOULDER_PITCH_R": [-2.967, 1.149],
+      "J15_SHOULDER_YAW_L": [-1.4, 2.0],
+      "J20_SHOULDER_YAW_R": [-2.0, 1.4],
+      "J16_ELBOW_PITCH_L": [-2.286, 0.145],
+      "J21_ELBOW_PITCH_R": [-2.286, 0.145],
+      "J00_HIP_PITCH_L": [-2.53, 2.269],
+      "J01_HIP_ROLL_L": [-1.082, 1.6],
+      "J02_HIP_YAW_L": [-1.42244667, 1.42244667],
+      "J06_HIP_PITCH_R": [-2.53, 2.269],
+      "J07_HIP_ROLL_R": [-1.6, 1.082],
+      "J08_HIP_YAW_R": [-1.42244667, 1.42244667],
+      "J12_TORSO_YAW": [-1.2392, 1.2392],
+      "J23_HEAD_PITCH": [0.0, 0.0],
+      "J24_HEAD_YAW": [0.0, 0.0]
+    }
+  },
+  "damping": {
+    "default": 10.0,
+    "groups": {
+      "shoulder": {
+        "joints": [
+          "J13_SHOULDER_PITCH_L",
+          "J14_SHOULDER_ROLL_L",
+          "J15_SHOULDER_YAW_L",
+          "J18_SHOULDER_PITCH_R",
+          "J19_SHOULDER_ROLL_R",
+          "J20_SHOULDER_YAW_R"
+        ],
+        "value": 1000.0
+      },
+      "ankle": {
+        "joints": ["J04_ANKLE_PITCH_L", "J05_ANKLE_ROLL_L", "J10_ANKLE_PITCH_R", "J11_ANKLE_ROLL_R"],
+        "value": 300.0
+      },
+      "hip": {
+        "joints": ["J00_HIP_PITCH_L", "J01_HIP_ROLL_L", "J02_HIP_YAW_L", "J06_HIP_PITCH_R", "J07_HIP_ROLL_R", "J08_HIP_YAW_R"],
+        "value": 300.0
+      }
+    }
+  },
+  "self_collision": {
+    "note": "capsule CBF as for G1 (scripts/setup/fit_collision_capsules.py --two-links ELBOW_YAW,ANKLE: two capsules on the forearm-and-fist links and on both ankle links, one elsewhere, every radius 5 mm under the geometry's bounding capsule), the 32 closest capsule pairs per step. Margin 6 mm as for roboparty_rp1 (G1 / A3: 2 mm): the capsules leave up to 5 mm of the geometry outside, and the fists swing close past the thighs; on SOMA LAFAN1 walk1_subject1, dance1_subject1 and fight1_subject2 (19,132 frames) 2 mm left the evaluation meshes interpenetrating in 1.9 % of the frames (deepest 6.7 mm, a fist against a thigh), 6 mm in 0.1 % (deepest 3.1 mm), limb error +0.04 deg",
+    "max_rows": 32,
+    "gain": 30.0,
+    "margin": 0.006,
+    "selection": "capsules",
+    "capsules": "config:robots/collision/engineai_t800_capsules.yml",
+    "zero_pose_clearance": true
+  },
+  "rest_calibration": {
+    "enabled": true,
+    "bones": {
+      "left_shoulder": [
+        "left_elbow",
+        [1, 0, 0]
+      ],
+      "right_shoulder": [
+        "right_elbow",
+        [-1, 0, 0]
+      ]
+    }
+  },
+  "arm_frames": {"enabled": true, "blend_deg": 35.0},
+  "contact_lock": {
+    "enabled": true,
+    "target_lock_frames": 8,
+    "target_lock_settle": 5,
+    "no_slip_weight": 200,
+    "no_slip_points": 32,
+    "speed_thresh": 0.45,
+    "ramp_in_frames": 4,
+    "blend_frames": 4,
+    "height_margin": 0.05,
+    "plant_weight": 100,
+    "plant_gain": 10,
+    "plant_sigma": 0.03
+  },
+  "smoothing": {"sigma_rot": 0.05, "sigma_pos": 0.0},
+  "solver": {
+    "solver_tol": 1e-05,
+    "converge_max_iters": 300,
+    "converge_tol": 0.001,
+    "bucket": 1024,
+    "steps_per_frame": 2,
+    "root_smooth_weight": 30000,
+    "sca_smooth_weight": 1000,
+    "sca_smooth_decay": 0.85
+  }
+}

@@ -42,8 +42,10 @@ def test_registry_points_to_existing_configs():
         for rel in table.values():
             assert not Path(rel).is_absolute() and (paths.CONFIG_DIR / rel).is_file(), rel
     assert params.implemented(params.ROBOTS) == ["sharpa_wave", "unitree_dex5", "wuji_hand2", "rp_hand",
+                                                 "linker_hand_l20", "linker_hand_o6",
                                                  "unitree_g1", "unitree_h2", "agibot_a3", "agibot_x2", "booster_k1",
-                                                 "tienkung", "roboparty_rp1",
+                                                 "booster_t1", "tienkung", "limx_oli", "roboparty_rp1", "fourier_n1",
+                                                 "engineai_pm01", "engineai_t800",
                                                  "unitree_g1_sharpa_wave", "unitree_g1_dex5", "unitree_h2_sharpa_wave",
                                                  "unitree_h2_dex5", "roboparty_rp1_rp_hand"]
     assert params.implemented(params.TASKS) == ["dexterous", "locomotion", "hoi"]

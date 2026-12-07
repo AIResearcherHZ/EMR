@@ -104,6 +104,16 @@ ROBOTS: dict[str, RobotEntry] = {
         "hand", "implemented", "robots/rp_hand_emr/DH116S-R000-A1/rp_hand_right_emr.urdf", "robots/rp_hand.json",
         "rp_hand", "RoboParty RP Hand (DH116S) right hand, 6 actuated DoF + 5 quadratic coupled joints (vendor URDF "
         "plus fingertip / DIP frames and convex collision shells, scripts/setup/derive_rp_hand.py)"),
+    "linker_hand_l20": RobotEntry(
+        "hand", "implemented", "robots/linker_hand_l20_emr/right/linkerhand_l20_right_emr.urdf",
+        "robots/linker_hand_l20.json", "linker_hand_l20",
+        "LinkerBot Linker Hand L20 right hand, 16 actuated DoF + 5 linear mimic joints (vendor URDF plus fingertip "
+        "frames and convex collision shells, scripts/setup/derive_linker_hand.py)"),
+    "linker_hand_o6": RobotEntry(
+        "hand", "implemented", "robots/linker_hand_o6_emr/right/linkerhand_o6_right_emr.urdf",
+        "robots/linker_hand_o6.json", "linker_hand_o6",
+        "LinkerBot Linker Hand O6 right hand, 6 actuated DoF + 5 linear mimic joints (vendor URDF plus fingertip / "
+        "DIP / thumb IP frames and convex collision shells, scripts/setup/derive_linker_hand.py)"),
     # ---- humanoids
     "unitree_g1": RobotEntry(
         "humanoid", "implemented", "robots/unitree_g1/g1_29dof_rev_1_0.urdf", "robots/unitree_g1.json",
@@ -120,12 +130,27 @@ ROBOTS: dict[str, RobotEntry] = {
     "booster_k1": RobotEntry(
         "humanoid", "implemented", "robots/booster_k1/K1_22dof.urdf", "robots/booster_k1.json", "booster_k1",
         "Booster Robotics K1 (kid size, about 0.95 m), 22 DoF (12 leg, 2 head, 8 arm; no waist, no wrist)"),
+    "booster_t1": RobotEntry(
+        "humanoid", "implemented", "robots/booster_t1/T1_29dof.urdf", "robots/booster_t1.json", "booster_t1",
+        "Booster Robotics T1 (about 1.2 m), 29 DoF (12 leg, 1 waist, 2 head, 14 arm)"),
     "tienkung": RobotEntry(
         "humanoid", "implemented", "robots/tienkung/urdf/tiangong3_emr.urdf", "robots/tienkung.json", "tienkung",
         "X-Humanoid Tien Kung 3.0 (tiangong3 V3, about 1.7 m), 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
+    "limx_oli": RobotEntry(
+        "humanoid", "implemented", "robots/limx_oli/urdf/HU_D04_01_emr.urdf", "robots/limx_oli.json", "limx_oli",
+        "LimX Dynamics Oli (HU_D04_01, about 1.6 m), 31 DoF (12 leg, 3 waist, 2 head, 14 arm)"),
     "roboparty_rp1": RobotEntry(
         "humanoid", "implemented", "robots/roboparty_rp1/urdf/rp1.urdf", "robots/roboparty_rp1.json", "roboparty_rp1",
         "RoboParty RP1 (about 1.35 m), 28 DoF (12 leg, 2 waist, 14 arm)"),
+    "fourier_n1": RobotEntry(
+        "humanoid", "implemented", "robots/fourier_n1/urdf/N1_raw.urdf", "robots/fourier_n1.json", "fourier_n1",
+        "Fourier N1 (about 1.24 m), 23 DoF (12 leg, 1 waist, 10 arm; one wrist yaw per arm, ball hands)"),
+    "engineai_pm01": RobotEntry(
+        "humanoid", "implemented", "robots/engineai_pm01/urdf/serial_pm01_edu_emr.urdf", "robots/engineai_pm01.json",
+        "engineai_pm01", "EngineAI PM01 Edu (v2, about 1.40 m), 24 DoF (12 leg, 1 waist, 10 arm, 1 head; no wrist)"),
+    "engineai_t800": RobotEntry(
+        "humanoid", "implemented", "robots/engineai_t800/urdf/serial_t800_emr.urdf", "robots/engineai_t800.json",
+        "engineai_t800", "EngineAI T800 (v1.1, about 1.74 m), 25 DoF (12 leg, 1 waist, 10 arm, 2 head; no wrist)"),
     # ---- humanoids with dexterous hands (HOI; the model is derived: robots/hoi_robot.py)
     "unitree_g1_sharpa_wave": RobotEntry(
         "humanoid", "implemented", None, "robots/unitree_g1_sharpa_wave.json", "unitree_ros",
@@ -147,8 +172,8 @@ ROBOTS: dict[str, RobotEntry] = {
 
 # Robots not supported yet; no files, no code.
 TODO_ROBOTS: dict[str, str] = {
-    "unitree_h1": "humanoid", "unitree_h1_2": "humanoid", "booster_t1": "humanoid",
-    "fourier_n1": "humanoid", "fourier_gr3": "humanoid", "engineai_pm01": "humanoid", "kuavo_s45": "humanoid",
+    "unitree_h1": "humanoid", "unitree_h1_2": "humanoid",
+    "fourier_gr3": "humanoid", "kuavo_s45": "humanoid",
     "pnd_adam_lite": "humanoid", "agibot_a2": "humanoid", "galaxea_r1_pro": "humanoid",
     "unitree_dex3": "hand", "inspire_rh56": "hand", "allegro": "hand", "leap": "hand", "shadow": "hand",
     "robotiq_2f85": "gripper", "robotiq_3f": "gripper",
@@ -171,24 +196,36 @@ TASKS: dict[str, TaskEntry] = {
         {("mano", "sharpa_wave"): "dexterous/mano_to_sharpa_wave.json",
          ("mano", "unitree_dex5"): "dexterous/mano_to_unitree_dex5.json",
          ("mano", "wuji_hand2"): "dexterous/mano_to_wuji_hand2.json",
-         ("mano", "rp_hand"): "dexterous/mano_to_rp_hand.json"},
+         ("mano", "rp_hand"): "dexterous/mano_to_rp_hand.json",
+         ("mano", "linker_hand_l20"): "dexterous/mano_to_linker_hand_l20.json",
+         ("mano", "linker_hand_o6"): "dexterous/mano_to_linker_hand_o6.json"},
         "CARD-style contact-anchored hand retargeting on frax"),
     "locomotion": TaskEntry(
         "implemented", "extreme_motion_retargeting.tasks.locomotion",
         {("smplx", "unitree_g1"): "locomotion/smplx_to_unitree_g1.json",
          ("smplx", "unitree_h2"): "locomotion/smplx_to_unitree_h2.json",
+         ("smplx", "agibot_a3"): "locomotion/smplx_to_agibot_a3.json",
          ("soma", "unitree_g1"): "locomotion/soma_to_unitree_g1.json",
          ("soma", "unitree_h2"): "locomotion/soma_to_unitree_h2.json",
-         ("smplx", "agibot_a3"): "locomotion/smplx_to_agibot_a3.json",
          ("soma", "agibot_a3"): "locomotion/soma_to_agibot_a3.json",
          ("smplx", "agibot_x2"): "locomotion/smplx_to_agibot_x2.json",
          ("soma", "agibot_x2"): "locomotion/soma_to_agibot_x2.json",
          ("smplx", "booster_k1"): "locomotion/smplx_to_booster_k1.json",
          ("soma", "booster_k1"): "locomotion/soma_to_booster_k1.json",
+         ("smplx", "booster_t1"): "locomotion/smplx_to_booster_t1.json",
+         ("soma", "booster_t1"): "locomotion/soma_to_booster_t1.json",
          ("smplx", "tienkung"): "locomotion/smplx_to_tienkung.json",
          ("soma", "tienkung"): "locomotion/soma_to_tienkung.json",
          ("smplx", "roboparty_rp1"): "locomotion/smplx_to_roboparty_rp1.json",
-         ("soma", "roboparty_rp1"): "locomotion/soma_to_roboparty_rp1.json"},
+         ("soma", "roboparty_rp1"): "locomotion/soma_to_roboparty_rp1.json",
+         ("smplx", "limx_oli"): "locomotion/smplx_to_limx_oli.json",
+         ("soma", "limx_oli"): "locomotion/soma_to_limx_oli.json",
+         ("smplx", "fourier_n1"): "locomotion/smplx_to_fourier_n1.json",
+         ("soma", "fourier_n1"): "locomotion/soma_to_fourier_n1.json",
+         ("smplx", "engineai_pm01"): "locomotion/smplx_to_engineai_pm01.json",
+         ("soma", "engineai_pm01"): "locomotion/soma_to_engineai_pm01.json",
+         ("smplx", "engineai_t800"): "locomotion/smplx_to_engineai_t800.json",
+         ("soma", "engineai_t800"): "locomotion/soma_to_engineai_t800.json"},
         "whole-body humanoid retargeting by config-driven frax differential IK"),
     "hoi": TaskEntry(
         "implemented", "extreme_motion_retargeting.tasks.hoi", {},
@@ -206,6 +243,8 @@ THUMB_MAPS: dict[tuple[str, str], str] = {
     ("mano", "unitree_dex5"): "dexterous/thumb_maps/unitree_dex5_grab_s1.json",
     ("mano", "wuji_hand2"): "dexterous/thumb_maps/wuji_hand2_grab_s1.json",
     ("mano", "rp_hand"): "dexterous/thumb_maps/rp_hand_grab_s1.json",
+    ("mano", "linker_hand_l20"): "dexterous/thumb_maps/linker_hand_l20_grab_s1.json",
+    ("mano", "linker_hand_o6"): "dexterous/thumb_maps/linker_hand_o6_grab_s1.json",
 }
 
 

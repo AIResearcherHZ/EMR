@@ -177,6 +177,35 @@ def test_visual_supplement_covers_links_without_collision_geometry(robot, links)
     assert depth and max(depth) == pytest.approx(0.005, abs=1e-6)
 
 
+@needs_mujoco
+def test_supplement_links_add_visual_meshes_next_to_collision_geometry():
+    """``evaluation.supplement_links`` adds a link's visual meshes even when it has collision geometry
+    (LimX Oli's feet: a thin sole box); other links keep the default rule (spheres only or nothing)."""
+    import mujoco
+
+    from extreme_motion_retargeting.eval.robot_model import supplement_geoms
+
+    m = mujoco.MjModel.from_xml_string("""
+    <mujoco><asset><mesh name="m" vertex="0 0 0  .1 0 0  0 .1 0  0 0 .1"/></asset><worldbody>
+      <body name="foot"><geom name="box" type="box" size=".1 .05 .01"/>
+        <geom name="foot_vis" type="mesh" mesh="m" contype="0" conaffinity="0"/></body>
+      <body name="hand"><geom name="cap" type="capsule" size=".02 .05"/>
+        <geom name="hand_vis" type="mesh" mesh="m" contype="0" conaffinity="0"/></body>
+      <body name="toe"><geom name="ball" type="sphere" size=".01"/>
+        <geom name="toe_vis" type="mesh" mesh="m" contype="0" conaffinity="0"/></body>
+    </worldbody></mujoco>""")
+    visual = [m.geom(n).id for n in ("foot_vis", "hand_vis", "toe_vis")]
+
+    def names(geoms: list[int]) -> list[str]:
+        return [m.geom(g).name for g in geoms]
+
+    assert names(supplement_geoms(m, visual, "visual_supplement")) == ["toe_vis"]
+    assert names(supplement_geoms(m, visual, "visual_supplement", ("foot",))) == ["foot_vis", "toe_vis"]
+    assert supplement_geoms(m, visual, "collision", ("foot",)) == []
+    with pytest.raises(ValueError, match="not bodies"):
+        supplement_geoms(m, visual, "visual_supplement", ("left_foot",))
+
+
 def test_bench_metrics_equal_the_collision_geometry(model):
     """bench_* fields equal the main fields of a model built on the collision geoms with the
     collision geoms' own sole points, so the collision-geometry numbers stay available."""

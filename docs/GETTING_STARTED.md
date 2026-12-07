@@ -19,6 +19,12 @@ uv run python scripts/visualize/locomotion.py --result <run folder>/<clip>.npz -
 uv run python scripts/eval/locomotion.py --run g1=<run folder> --out <eval folder>
 ```
 
+`--robot` is one of the twelve shipped humanoids: `unitree_g1`, `unitree_h2`, `tienkung` (X-Humanoid Tien Kung 3.0),
+`agibot_x2` (AgiBot Lingxi X2 Ultra), `agibot_a3` (AgiBot Expedition A3), `booster_k1`, `booster_t1`,
+`roboparty_rp1`, `limx_oli` (LimX Dynamics Oli), `fourier_n1`, `engineai_pm01` (EngineAI PM01 Edu) and
+`engineai_t800`. Each has SOMA and SMPL-X configs, and each runs in streaming teleoperation as well
+([TELEOP.md](TELEOP.md)).
+
 The paper's main locomotion tables (accuracy and frames per second) run EMR with
 `--no-self-collision`; the runs with self-collision avoidance (the default) are its ablation
 ([benchmarks/locomotion.md](benchmarks/locomotion.md#running-emr) lists the commands).
@@ -45,14 +51,20 @@ result = LocomotionRetargeter("unitree_g1").retarget(motion)   # result.q: [T, 7
 uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder>
 # Keypoints + Object mesh
 uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder> --methods interaction_mesh
-# Unitree Dex5-1 or Wuji Hand 2.2; both hands of ARCTIC clips
+# Unitree Dex5-1, Wuji Hand 2.2 or Linker Hand L20 / O6; both hands of ARCTIC clips
 uv run python scripts/retarget/dexterous.py --robot unitree_dex5 --hand-template subject --object-parts <parts folder>
 uv run python scripts/retarget/dexterous.py --robot wuji_hand2 --hand-template subject --object-parts <parts folder>
+uv run python scripts/retarget/dexterous.py --robot linker_hand_l20 --hand-template subject --object-parts <parts folder>
 uv run python scripts/retarget/dexterous.py --dataset arctic --sides right left --object-parts <ARCTIC parts folder>
 # compare runs; render human hand vs robot hand
 uv run python scripts/eval/compare_dexterous_runs.py --run "emr=<run folder>:contact_surface" --out <folder>
 uv run python scripts/visualize/dexterous.py --run-dir <run folder> --methods contact_surface
 ```
+
+`--robot` is one of `sharpa_wave` (default), `unitree_dex5`, `wuji_hand2`, `rp_hand` (RoboParty RP Hand),
+`linker_hand_l20` and `linker_hand_o6` (LinkerBot Linker Hand L20 / O6). The RP Hand and Linker Hand models are
+derived once after fetching the assets (`scripts/setup/derive_rp_hand.py`, `scripts/setup/derive_linker_hand.py`,
+see [INSTALL.md](INSTALL.md#robot-models)).
 
 `--fast-prep` (off by default) reuses the per-object preparation across the clips of one process:
 the object's rasterized shell and distance transform, its distance grid and the device copy of it,

@@ -532,7 +532,7 @@ def test_five_point_without_root_pos_standing_squat_and_bow() -> None:
 
 
 @pytest.mark.parametrize("robot", SHIPPED_LOCOMOTION_ROBOTS)
-def test_all_six_humanoids_smoke_limits_and_zero_recompilation(robot: str) -> None:
+def test_all_shipped_humanoids_smoke_limits_and_zero_recompilation(robot: str) -> None:
     if not _has_robot_urdf(robot):
         pytest.skip(f"{robot} URDF assets not fetched")
 
@@ -569,9 +569,12 @@ def test_all_six_humanoids_smoke_limits_and_zero_recompilation(robot: str) -> No
     assert stream_res.robot == robot
     assert stream_res.num_frames == len(frames_with_root)
 
-    if robot == "booster_k1":
+    # Robots without a hand frame offline (K1: no wrist link; N1: its wrist yaw sits mid-forearm) track the hand at
+    # the end-effector offset of the end effector's parent link.
+    hand_offset = {"booster_k1": 0.17, "fourier_n1": 0.0845}.get(robot)
+    if hand_offset is not None:
         hand_specs = [*retargeter.config.frames_by_role("left_hand"), *retargeter.config.frames_by_role("right_hand")]
-        assert all(np.linalg.norm(s.local_offset) == pytest.approx(0.17) for s in hand_specs)
+        assert all(np.linalg.norm(s.local_offset) == pytest.approx(hand_offset) for s in hand_specs)
         final_step = step_outputs[-1]
         assert final_step.ee_pos_error_m["left_hand"] < 0.025
         assert final_step.ee_pos_error_m["right_hand"] < 0.025

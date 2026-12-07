@@ -351,6 +351,55 @@ def test_download_copies_the_self_link_and_removes_the_clone(monkeypatch, capsys
     assert capsys.readouterr().out == "  fetched robots/agibot_x2\n"
 
 
+def limx_oli_checkout(checkout: Path) -> None:
+    """The LimX Oli checkout: ``HU_D04_description`` with ``package://`` mesh URIs, the repository's LICENSE."""
+    desc = checkout / "HU_D04_description"
+    for part in ("urdf", "meshes", "xml"):
+        (desc / part).mkdir(parents=True)
+    (desc / "meshes" / "base_link.STL").write_bytes(b"solid")
+    (desc / "xml" / "HU_D04_01.xml").write_text("<mujoco/>", encoding="utf-8")
+    (desc / "urdf" / "HU_D04_01.urdf").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<robot name="HU_D04_01">\n  <link name="base_link"><visual><geometry>'
+        '<mesh filename="package://HU_D04_description/meshes/base_link.STL"/></geometry></visual></link>\n</robot>\n',
+        encoding="utf-8")
+    (checkout / "LICENSE").write_text("Apache-2.0", encoding="utf-8")
+
+
+def test_download_limx_oli_checks_out_three_folders_and_derives_a_relative_urdf(monkeypatch, capsys, fetch):
+    commands = []
+
+    def run(cmd, cwd=None):
+        commands.append(cmd)
+        if cmd[1] == "clone":
+            limx_oli_checkout(Path(cmd[-1]))
+        return ""
+
+    monkeypatch.setattr(fetch, "run", run)
+    fetch.download_sparse("limx_oli", fetch.ASSETS_DIR, force=False)
+    # the URDF, mesh and MJCF folders only (the upstream folder also holds about 100 MB of USD files)
+    assert ["git", "sparse-checkout", "set", "HU_D04_description/urdf", "HU_D04_description/meshes",
+            "HU_D04_description/xml", "/LICENSE"] in commands
+    dst = fetch.ASSETS_DIR / "robots" / "limx_oli"
+    upstream = (dst / "urdf" / "HU_D04_01.urdf").read_text(encoding="utf-8")
+    derived = (dst / "urdf" / "HU_D04_01_emr.urdf").read_text(encoding="utf-8")
+    assert 'filename="../meshes/base_link.STL"' in derived and 'filename="package://' not in derived
+    assert derived.startswith('<?xml version="1.0" encoding="utf-8"?>\n<!-- Derived by EMR')
+    assert derived.split("-->\n", 1)[1] == upstream.split("?>\n", 1)[1].replace("package://HU_D04_description/", "../")
+    assert (dst / "urdf" / derived.split('filename="')[1].split('"')[0]).resolve() == (
+        dst / "meshes" / "base_link.STL").resolve()
+    source = (dst / "SOURCE.txt").read_text(encoding="utf-8")
+    assert source.startswith("Source: github.com/limxdynamics/humanoid-description (HU_D04_description/urdf, "
+                             "HU_D04_description/meshes, HU_D04_description/xml)\n"
+                             "Commit: cfbacf6a8bf0e52f7fac98dcd34eedac0b9e9d30\nLicense: Apache-2.0 (see LICENSE)\n")
+    assert "EMR uses urdf/HU_D04_01_emr.urdf, derived from urdf/HU_D04_01.urdf (1 mesh URIs" in source
+    assert (dst / "LICENSE").read_text(encoding="utf-8") == "Apache-2.0"
+    assert capsys.readouterr().out == "  fetched robots/limx_oli\n"
+    # without package:// mesh URIs the upstream URDF is not what the derivation expects
+    (dst / "urdf" / "HU_D04_01.urdf").write_text('<robot name="HU_D04_01"/>', encoding="utf-8")
+    with pytest.raises(RuntimeError, match="package://HU_D04_description/"):
+        fetch.derive_limx_oli_urdf(dst)
+
+
 def test_force_download_removes_a_junction_not_its_target(monkeypatch, tmp_path, fetch):
     """A junction is not a symlink to ``Path.is_symlink`` and ``shutil.rmtree`` refuses it; ``--force``
     removes the link and leaves the folder it points at."""

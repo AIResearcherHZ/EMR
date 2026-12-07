@@ -24,16 +24,22 @@ from extreme_motion_retargeting.datasets.grab import MIRROR_X
 # The left hand's URDF is the right one reflected by this matrix in every link frame.
 # RP Hand: across the base y axis like SHARPA, same joint angles; the vendor's left DH116S differs
 # from the reflected right by its own CAD (link origins up to 1.5 mm, fingertip frames up to 2.8 mm
-# in the tests).
+# in the tests). Linker Hand O6: across the base y axis, exactly the vendor's left O6 with the same
+# joint angles. Linker Hand L20: across the base y axis; the vendor's left L20 is its own CAD (fingers
+# within 0.6 mm, the thumb chain up to 8 mm off at the tip in the tests).
 ROBOT_LOCAL_MIRROR: dict[str, np.ndarray] = {"sharpa_wave": np.diag([1.0, -1.0, 1.0]),
                                              "unitree_dex5": np.diag([1.0, 1.0, -1.0]),
                                              "wuji_hand2": np.diag([1.0, -1.0, 1.0]),
-                                             "rp_hand": np.diag([1.0, -1.0, 1.0])}
+                                             "rp_hand": np.diag([1.0, -1.0, 1.0]),
+                                             "linker_hand_l20": np.diag([1.0, -1.0, 1.0]),
+                                             "linker_hand_o6": np.diag([1.0, -1.0, 1.0])}
 # Joints whose angle changes sign on the left hand (right URDF joint names; others keep theirs).
 # Dex5-1: the left URDF is the right one reflected across the base z axis, with the thumb's CMC
 # roll and every abduction roll reversed (checked against the vendor's left URDF in the tests).
+# Linker Hand L20: every MCP roll (abduction about the palm normal) reversed, the thumb unchanged.
 LEFT_NEGATED_JOINTS: dict[str, tuple[str, ...]] = {
-    "unitree_dex5": ("Roll_12R", "Roll_21R", "Roll_31R", "Roll_41R", "Roll_51R")}
+    "unitree_dex5": ("Roll_12R", "Roll_21R", "Roll_31R", "Roll_41R", "Roll_51R"),
+    "linker_hand_l20": ("index_mcp_roll", "middle_mcp_roll", "ring_mcp_roll", "pinky_mcp_roll")}
 
 
 def left_from_mirrored(q: np.ndarray, robot: str = "sharpa_wave", joint_names: list[str] | None = None) -> np.ndarray:

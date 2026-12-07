@@ -24,14 +24,16 @@
 EMR retargets human motion to robots, kinematically, for three tasks:
 
 - **Locomotion**: human body motion to humanoids (Unitree G1, H2, X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2,
-  AgiBot Expedition A3, Booster K1, RoboParty RP1).
+  AgiBot Expedition A3, Booster K1, Booster T1, RoboParty RP1, LimX Dynamics Oli, Fourier N1, EngineAI PM01,
+  EngineAI T800).
 - **Dexterous manipulation**: a human hand holding an object to a robot hand (SHARPA Wave, Unitree Dex5-1,
-  Wuji Hand 2.2, RoboParty RP Hand).
+  Wuji Hand 2.2, RoboParty RP Hand, LinkerBot Linker Hand L20, Linker Hand O6).
 - **Whole-body human-object interaction (HOI)**: whole-body motion with an object to a humanoid with a
   robot hand on each wrist.
 
 ## News
 
+- **2026-12-07**: v0.1.8: EngineAI PM01/T800, LimX Oli, Fourier N1 & Booster T1 (locomotion + teleop), RP1 teleop, and Linker Hand L20/O6 (dexterous + teleop).
 - **2026-12-06**: v0.1.7: faster HOI retargeting (up to 280 FPS, 1 core) & two-stage HOI solver for G1/H2.
 - **2026-12-05**: v0.1.6: real-time humanoid & dexterous hand teleoperation ([docs/TELEOP.md](docs/TELEOP.md)).
 - **2026-12-05**: v0.1.5: RoboParty RP1 (locomotion), RP Hand (dexterous), and RP1 + RP Hand HOI.
@@ -47,8 +49,8 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 | | Supported |
 |---|---|
 | Human models | SOMA (default for locomotion), SMPL-X with hands, MANO |
-| Humanoids | Unitree G1 (29 DoF), Unitree H2 (31 DoF), X-Humanoid Tien Kung 3.0 (31 DoF), AgiBot Lingxi X2 Ultra (31 DoF), AgiBot Expedition A3 (31 DoF), Booster K1 (22 DoF), RoboParty RP1 (28 DoF) |
-| Robot hands | SHARPA Wave (22 DoF), Unitree Dex5-1 (20 DoF), Wuji Hand 2.2 (20 DoF), RoboParty RP Hand (DH116S, 6 actuated + 5 coupled) |
+| Humanoids | Unitree G1 (29 DoF), Unitree H2 (31 DoF), X-Humanoid Tien Kung 3.0 (31 DoF), AgiBot Lingxi X2 Ultra (31 DoF), AgiBot Expedition A3 (31 DoF), Booster K1 (22 DoF), Booster T1 (29 DoF), RoboParty RP1 (28 DoF), LimX Dynamics Oli (31 DoF), Fourier N1 (23 DoF), EngineAI PM01 Edu (24 DoF), EngineAI T800 (25 DoF) |
+| Robot hands | SHARPA Wave (22 DoF), Unitree Dex5-1 (20 DoF), Wuji Hand 2.2 (20 DoF), RoboParty RP Hand (DH116S, 6 actuated + 5 coupled), LinkerBot Linker Hand L20 (16 actuated + 5 coupled), Linker Hand O6 (6 actuated + 5 coupled) |
 | Humanoids with hands (HOI) | G1 or H2 with SHARPA Wave or Dex5-1 hands, RoboParty RP1 with RP Hand |
 
 We plan to support more robots. Pull requests that add a robot are welcome.
@@ -61,6 +63,7 @@ uv run python scripts/setup/check_env.py              # checks the set-up, print
 uv run python scripts/setup/fetch_assets.py --check   # robot models into assets/
 uv run python scripts/setup/derive_dex5.py            # Dex5-1 hand model with fingertip frames
 uv run python scripts/setup/derive_rp_hand.py         # RP Hand model with fingertip frames & hulls
+uv run python scripts/setup/derive_linker_hand.py     # Linker Hand L20 / O6 models with fingertip frames & hulls
 ```
 
 EMR runs on Linux (x86_64, arm64), macOS on Apple Silicon and Windows x86_64. torch is the CUDA 12.8
@@ -91,10 +94,11 @@ Every task's commands (retargeting, evaluation, videos), its methods and the Pyt
 
 ## Streaming teleoperation
 
-Causal, frame-by-frame retargeters for six humanoids (`full` body poses, `five_point` with or without a pelvis
-position, or pure `four_point` hands + feet only) and for the SHARPA Wave and Dex5-1 hands (object-mesh-free 21
-keypoints or MANO hand input, one or two hands with self and hand-to-hand collision avoidance). On one CPU core a
-Unitree G1 step on LAFAN1 takes 1.6-2.1 ms (p50); a hand step takes 1.7-1.8 ms single-hand and 3.5-3.7 ms bimanual.
+Causal, frame-by-frame retargeters for all twelve humanoids (`full` body poses, `five_point` with or without a
+pelvis position, or pure `four_point` hands + feet only) and for the SHARPA Wave, Unitree Dex5-1, Linker Hand L20,
+and Linker Hand O6 hands (object-mesh-free 21 keypoints or MANO hand input, one or two hands with self and
+hand-to-hand collision avoidance). On one CPU core a Unitree G1 step on LAFAN1 takes 1.6-2.1 ms (p50); a hand
+step takes 1.7-1.8 ms single-hand and 3.5-3.7 ms bimanual.
 
 ```bash
 # humanoid: five trackers without a pelvis position, Unitree G1

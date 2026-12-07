@@ -27,6 +27,12 @@ from extreme_motion_retargeting.tasks.teleop import (
 )
 
 
+# Pinches a robot cannot close: (robot, finger) -> the closest its thumb pad gets to that finger's pad
+# over the joint ranges, meters. The Linker Hand O6's thumb (a rotation and one flexion) reaches the
+# index pad but passes 9.4 mm from the middle one (400k random poses).
+PINCH_REACH_FLOOR_M = {("linker_hand_o6", 2): 0.0094}
+
+
 @pytest.fixture(scope="module")
 def synthetic_hand() -> SyntheticHand:
     return build_hand()
@@ -194,7 +200,7 @@ def test_pinch_precision_and_ablation_both_robots(
     final_init = init_results[-1]
     assert np.all(np.isfinite(final_full.q))
     assert np.all(final_full.joint_pos >= lo - 1e-6) and np.all(final_full.joint_pos <= hi + 1e-6)
-    assert final_full.pinch_error_m < 0.003
+    assert final_full.pinch_error_m < 0.003 + PINCH_REACH_FLOOR_M.get((robot, finger_idx), 0.0)
     assert final_full.pinch_error_m * 3.0 <= final_init.pinch_error_m
 
     ep = make_episode("tripod_sphere", seed=0)

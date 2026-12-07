@@ -51,7 +51,8 @@ Scripts: `retarget/locomotion.py`, `eval/locomotion.py`, `visualize/locomotion.p
 | `filter.py`, `bimanual.py`, `result.py` | output smoothing; mirroring the left hand; per-clip metrics |
 
 Scripts: `retarget/dexterous.py`, `eval/compare_dexterous_runs.py`, `visualize/dexterous*.py`,
-`setup/fit_thumb_map.py`, `setup/derive_dex5.py`, `tools/check_certified_geometry.py`.
+`setup/fit_thumb_map.py`, `setup/derive_dex5.py`, `setup/derive_rp_hand.py`, `setup/derive_linker_hand.py`,
+`tools/check_certified_geometry.py`.
 
 ## HOI (`emr/tasks/hoi/`)
 

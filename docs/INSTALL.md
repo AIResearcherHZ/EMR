@@ -86,8 +86,10 @@ Robot models are not stored in the repository. Fetch them into the assets root (
 default `assets/`):
 
 ```bash
-uv run python scripts/setup/fetch_assets.py --check   # SHARPA Wave, Unitree G1 / H2 / Dex5-1 (pinned commits)
+uv run python scripts/setup/fetch_assets.py --check   # every robot model (pinned commits)
 uv run python scripts/setup/derive_dex5.py            # Dex5-1 model with fingertip frames and convex collision meshes
+uv run python scripts/setup/derive_rp_hand.py         # RP Hand model with fingertip frames and convex collision meshes
+uv run python scripts/setup/derive_linker_hand.py     # Linker Hand L20 / O6 models with fingertip frames and convex collision meshes
 ```
 
 `--link-from DIR` links an existing local copy instead of downloading (on Windows without the symlink
@@ -95,8 +97,8 @@ privilege: junctions or copies, see [Platform differences](#platform-differences
 [ASSETS.md](ASSETS.md) lists every asset with its source, pinned commit and licence, and the configs
 shipped with the package.
 
-Run the tests with `uv run pytest -q` once both commands above have run: the tests need the fetched
-robot models and the derived Dex5-1 hand, and the environment with the `eval` extra. Tests that need a
+Run the tests with `uv run pytest -q` once the commands above have run: the tests need the fetched
+robot models and the derived hands, and the environment with the `eval` extra. Tests that need a
 licensed dataset or body model skip themselves when it is missing. The CI workflow
 (`.github/workflows/ci.yml`) runs `check_env.py` and the tests that need no robot models or data on
 Linux, macOS and Windows.

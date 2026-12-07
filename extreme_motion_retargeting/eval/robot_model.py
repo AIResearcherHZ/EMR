@@ -19,7 +19,9 @@ Evaluation geometry (``evaluation.geometry`` of the robot config, :data:`GEOMETR
 * ``"collision"``: the collision geoms only (the collision-geometry protocol, "the benchmark" below);
 * ``"visual_supplement"``: the collision geoms plus the visual meshes of the links whose collision
   geometry is missing (H2: hip pitch, ankle roll, waist, head pitch and wrist roll / pitch links;
-  G1: the waist links) or only spheres (G1's feet, 4 sole spheres of 5 mm; H2's hip roll links).
+  G1: the waist links) or only spheres (G1's feet, 4 sole spheres of 5 mm; H2's hip roll links),
+  plus the visual meshes of the links listed in ``evaluation.supplement_links`` whatever their
+  collision geometry (LimX Oli's feet, whose only collision geom is a 2 cm sole box under the foot).
   The selected visual meshes collide as their convex hulls like every MuJoCo mesh.
 
 The sole points (``evaluation.foot_geometry``, :data:`FOOT_GEOMETRY_MODES`): ``"auto"`` takes the
@@ -97,13 +99,18 @@ def _is_collision(m: Any, g: int) -> bool:
     return bool(m.geom_contype[g] or m.geom_conaffinity[g]) and m.geom_type[g] != mujoco.mjtGeom.mjGEOM_PLANE
 
 
-def supplement_geoms(m: Any, visual: Sequence[int], geometry: str) -> list[int]:
+def supplement_geoms(m: Any, visual: Sequence[int], geometry: str, links: Sequence[str] = ()) -> list[int]:
     """Visual meshes of a compiled model that ``geometry`` adds to the collision geoms (see the
-    module docstring). A visual mesh that is also a collision geom of its body is never added."""
+    module docstring): those of the links without collision geometry or with only spheres, and those
+    of ``links`` (``evaluation.supplement_links``) in any case. A visual mesh that is also a collision
+    geom of its body is never added."""
     import mujoco
 
     if geometry not in GEOMETRY_MODES:
         raise ValueError(f"evaluation geometry must be one of {GEOMETRY_MODES}, got {geometry!r}")
+    unknown = set(links) - {m.body(b).name for b in range(m.nbody)}
+    if unknown:
+        raise ValueError(f"supplement links {sorted(unknown)} are not bodies of the model")
     if geometry == "collision":
         return []
     out = []
@@ -112,7 +119,8 @@ def supplement_geoms(m: Any, visual: Sequence[int], geometry: str) -> list[int]:
         col_meshes = {int(m.geom_dataid[g]) for g in col if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH}
         vis = [g for g in visual if m.geom_bodyid[g] == b and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
                and int(m.geom_dataid[g]) not in col_meshes]
-        if all(m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE for g in col):  # also true if none
+        only_spheres = all(m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE for g in col)  # also true if none
+        if only_spheres or m.body(b).name in links:
             out += vis
     return sorted(out)
 
@@ -189,7 +197,7 @@ def compile_eval_model(config: HumanoidConfig, geometry: str | None = None) -> t
     def ids(names: set[str]) -> list[int]:
         return [g for g in range(m.ngeom) if m.geom(g).name in names]
 
-    supplement = supplement_geoms(m, ids(visual_names), geometry)
+    supplement = supplement_geoms(m, ids(visual_names), geometry, config.evaluation.get("supplement_links", ()))
     if supplement:
         chosen = {m.geom(g).name for g in supplement}
         for g in spec.geoms:

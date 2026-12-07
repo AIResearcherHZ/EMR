@@ -9,7 +9,9 @@ TopoRetarget's (wuji-technology/toporetarget, its solver defaults in
 * **Wrist.** A palm frame per frame from keypoints 0 / 5 / 9 (:func:`palm_frame`, the MANO
   convention), composed with the robot's alignment (:func:`palm_align`, from the robot at rest).
   The problem is posed in that frame. The robot root sits at a bounded 6-DoF offset (translation,
-  XYZ Euler angles) that is pulled toward zero.
+  XYZ Euler angles) that is pulled toward zero. When keypoint 0 is a frame fixed on the root rather
+  than the root itself (a wrist frame above a forearm stub), the frame's origin is the root origin
+  less that frame's offset (:meth:`InteractionMeshRetargeter.root_origins`).
 * **Interaction mesh, per frame.** The 21 keypoints and ``object_samples`` object surface points
   are tetrahedralized with Delaunay. The object points are sampled once per clip, weighted by
   dihedral curvature and fingertip proximity. The graph Laplacian uses ``exp(-k d)`` edge weights,
@@ -74,7 +76,8 @@ OPERATOR2MANO_RIGHT = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0
 class KeypointMap:
     """Robot side of the 21 keypoints.
 
-    * ``links``: one link per keypoint, the keypoint is its origin.
+    * ``links``: one link per keypoint, the keypoint is its origin. Keypoint 0 (the wrist) is the
+      root link or a frame fixed to it without rotation.
     * ``palm_links``: the links at the index and middle MCPs; they set the palm alignment.
     * ``collision_excluded``: links left out of the hand-object rows.
     """
@@ -142,11 +145,44 @@ def _rp_hand_right() -> KeypointMap:
     return KeypointMap(tuple(links), ("finger21_link", "finger31_link"))
 
 
+def _linker_hand_l20_right() -> KeypointMap:
+    # The same rule on the Linker Hand L20: the wrist on wrist_site, the top of the palm body's forearm
+    # stub (the root's origin, the wrist mount, is 34 mm lower); the thumb's CMC / MCP / IP on the origins
+    # of thumb_metacarpals / thumb_proximal / thumb_distal (the CMC pitch, MCP and DIP frames); each
+    # finger's MCP / PIP / DIP on <finger>_proximal / _middle / _distal (the flexion frames); the tips on
+    # the fingertip frames (both frames by scripts/setup/derive_linker_hand.py). The thumb's CMC yaw and roll carriers
+    # (thumb_metacarpals_base1 / _base2) and the MCP roll yokes (<finger>_metacarpals) sit inside the palm
+    # and knuckles and stay out of the hand-object rows, like Dex5's Link_11R / Link_k1R.
+    links = ["wrist_site", "thumb_metacarpals", "thumb_proximal", "thumb_distal", "thumb_tip"]
+    for f in ("index", "middle", "ring", "pinky"):
+        links += [f"{f}_proximal", f"{f}_middle", f"{f}_distal", f"{f}_tip"]
+    excluded = ("thumb_metacarpals_base1", "thumb_metacarpals_base2") + tuple(
+        f"{f}_metacarpals" for f in ("index", "middle", "ring", "pinky"))
+    return KeypointMap(tuple(links), ("index_proximal", "middle_proximal"), excluded)
+
+
+def _linker_hand_o6_right() -> KeypointMap:
+    # The Linker Hand O6: the wrist on the palm body; each finger's MCP / PIP on rh_<finger>_proximal /
+    # rh_<finger>_distal and its DIP on the DIP frame rh_<finger>_dip_site of
+    # scripts/setup/derive_linker_hand.py (the PIP drives one rigid link to the fingertip, as on the RP
+    # Hand). The thumb by its anatomy rather than its segment links: its metacarpal link runs from the CMC
+    # pitch to the vendor's rh_thumb_ip joint (45.5 mm, the human MCP) and its distal link spans both
+    # phalanges, so the CMC / MCP / IP keypoints sit on rh_thumb_metacarpals / rh_thumb_distal and the IP
+    # frame rh_thumb_ip_site (the rotation housing rh_thumb_metacarpals_base2 is 13 mm long). The tips on
+    # the fingertip frames. Every link is a real body surface, so none is left out of the rows.
+    links = ["rh_hand_base_link", "rh_thumb_metacarpals", "rh_thumb_distal", "rh_thumb_ip_site", "rh_thumb_tip"]
+    for f in ("index", "middle", "ring", "pinky"):
+        links += [f"rh_{f}_proximal", f"rh_{f}_distal", f"rh_{f}_dip_site", f"rh_{f}_tip"]
+    return KeypointMap(tuple(links), ("rh_index_proximal", "rh_middle_proximal"))
+
+
 KEYPOINT_MAPS: dict[str, KeypointMap] = {
     "sharpa_wave": _sharpa_wave_right(),
     "unitree_dex5": _unitree_dex5_right(),
     "wuji_hand2": _wuji_hand2_right(),
     "rp_hand": _rp_hand_right(),
+    "linker_hand_l20": _linker_hand_l20_right(),
+    "linker_hand_o6": _linker_hand_o6_right(),
 }
 
 
@@ -609,8 +645,16 @@ class InteractionMeshRetargeter:
         for k, n in ((5, self.kmap.palm_links[0]), (9, self.kmap.palm_links[1])):
             pts[k] = (P0[idx[n]][:3, 3] - root[:3, 3]) @ root[:3, :3]
         self.align = OPERATOR2MANO_RIGHT.T @ palm_frame(pts).T
-        if idx[self.kmap.links[0]] != 0:
-            raise ValueError("keypoint 0 must map to the robot's root link")
+        # Keypoint 0 (the wrist) is the root link or a frame fixed to it without rotation (Linker Hand L20:
+        # the root is the bottom of a forearm stub, keypoint 0 a wrist frame at its top). The root origin
+        # sits that frame's offset ``root_kp0`` (root frame) behind the wrist keypoint.
+        k0, self.root_kp0 = idx[self.kmap.links[0]], np.zeros(3)
+        while k0 != 0:
+            src = m.link_src[k0]
+            if src is None or src[0] != "fixed" or not np.allclose(src[2][:3, :3], np.eye(3), atol=1e-12):
+                raise ValueError("keypoint 0 must map to the robot's root link or a frame fixed to it without rotation")
+            self.root_kp0 = self.root_kp0 + np.asarray(src[2][:3, 3], np.float64)
+            k0 = src[1]
         # Collision samples: up to samples_per_link farthest-point samples per link, padded.
         st = self.settings
         if st.collision_geometry == "convex_hull":
@@ -727,7 +771,7 @@ class InteractionMeshRetargeter:
         L = np.asarray(keypoints, np.float64)
         T = len(L)
         R_in = palm_frame(L) @ (OPERATOR2MANO_RIGHT @ self.align)
-        o_in = L[:, 0].copy()
+        o_in = self.root_origins(L, R_in)
         rotvec = _unwrap_rotvec(_matrix_to_rotvec(R_in))
         lo_j, hi_j = np.asarray(self.model.q_lower, np.float64), np.asarray(self.model.q_upper, np.float64)
         gi = self._free_kin_helper(thumb_map_path)
@@ -836,7 +880,7 @@ class InteractionMeshRetargeter:
             return {"idle": True, "topology_s": 0.0, "delaunay_frames": 0,
                     "obj_local": np.zeros((0, 3), dtype=np.float64)}
         R_in_full = _palm_frame(L) @ (OPERATOR2MANO_RIGHT @ self.align)
-        o_in_full = L[:, 0].copy()
+        o_in_full = self.root_origins(L, R_in_full)
         nc_stride = int(getattr(st, "noncontact_stride", 1))
         if nc_stride > 1 and T >= 6:
             base_c = (
@@ -1053,10 +1097,19 @@ class InteractionMeshRetargeter:
         widths[:, :P_real] = parts.plane_widths[None]
         return {"planes": planes, "part_ok": part_ok, "widths": widths}
 
+    def root_origins(self, keypoints: np.ndarray, R_in: np.ndarray) -> np.ndarray:
+        """``o_in [T, 3]``: the robot root's origin for the frames ``R_in``: the wrist keypoint, less the
+        offset of the keypoint-0 frame on the root (zero when keypoint 0 is the root link)."""
+        o_in = np.asarray(keypoints, np.float64)[:, 0].copy()
+        if self.root_kp0.any():
+            o_in -= np.asarray(R_in, np.float64) @ self.root_kp0
+        return o_in
+
     def keypoint_palm_frames(self, keypoints: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """``(R_in [T, 3, 3], o_in [T, 3])``: the keypoints' palm frames composed with the robot's alignment."""
         L = np.asarray(keypoints, np.float64)
-        return palm_frames(L - L[:, :1]) @ OPERATOR2MANO_RIGHT @ self.align, L[:, 0].copy()
+        R_in = palm_frames(L - L[:, :1]) @ OPERATOR2MANO_RIGHT @ self.align
+        return R_in, self.root_origins(L, R_in)
 
     def _frame_subset(self, keypoints: np.ndarray, object_mesh: Any, object_poses: np.ndarray, parts: Any,
                       fps: float, palm_frame: tuple[np.ndarray, np.ndarray] | None,
@@ -2358,7 +2411,7 @@ class InteractionMeshRetargeter:
                 P_w, H_w, eng_w = warm_ph
                 L = np.asarray(keypoints, np.float64)
                 R_in_full = palm_frame(L) @ (OPERATOR2MANO_RIGHT @ self.align)
-                o_in_full = L[:, 0].copy()
+                o_in_full = self.root_origins(L, R_in_full)
                 lm_i = np.einsum("tnj,tjk->tnk", L - o_in_full[:, None], R_in_full)
                 e_i = lm_i[:, CHAIN_EDGES[:, 1]] - lm_i[:, CHAIN_EDGES[:, 0]]
                 d_src_i = e_i / np.maximum(np.linalg.norm(e_i, axis=-1, keepdims=True), 1e-12)

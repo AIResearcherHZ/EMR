@@ -111,6 +111,42 @@ HAND_KEYPOINT_SPECS: dict[str, HandKeypointSpec] = {
         palm_links=("finger21_link", "finger31_link"),
         collision_excluded=(),
     ),
+    "linker_hand_l20": HandKeypointSpec(
+        links=(
+            "wrist_site",
+            "thumb_metacarpals",
+            "thumb_proximal",
+            "thumb_distal",
+            "thumb_tip",
+            *(
+                link
+                for f in ("index", "middle", "ring", "pinky")
+                for link in (f"{f}_proximal", f"{f}_middle", f"{f}_distal", f"{f}_tip")
+            ),
+        ),
+        palm_links=("index_proximal", "middle_proximal"),
+        collision_excluded=(
+            "thumb_metacarpals_base1",
+            "thumb_metacarpals_base2",
+            *(f"{f}_metacarpals" for f in ("index", "middle", "ring", "pinky")),
+        ),
+    ),
+    "linker_hand_o6": HandKeypointSpec(
+        links=(
+            "rh_hand_base_link",
+            "rh_thumb_metacarpals",
+            "rh_thumb_distal",
+            "rh_thumb_ip_site",
+            "rh_thumb_tip",
+            *(
+                link
+                for f in ("index", "middle", "ring", "pinky")
+                for link in (f"rh_{f}_proximal", f"rh_{f}_distal", f"rh_{f}_dip_site", f"rh_{f}_tip")
+            ),
+        ),
+        palm_links=("rh_index_proximal", "rh_middle_proximal"),
+        collision_excluded=(),
+    ),
 }
 
 SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
@@ -120,11 +156,25 @@ SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
     "agibot_x2",
     "agibot_a3",
     "booster_k1",
+    "booster_t1",
+    "roboparty_rp1",
+    "limx_oli",
+    "fourier_n1",
+    "engineai_pm01",
+    "engineai_t800",
 )
+
+LOCOMOTION_SUBSTEPS: dict[str, int] = {"booster_t1": 6}
+"""QP substeps per frame of the humanoids that need more than the default 3. T1's trunk is its root, so its hips also
+take the human lower spine's turn against the pelvis and reach their speed limit in fast turns; each substep's floor
+rows are linear in the joint step, and with 3 substeps a turning foot corner went up to 4.2 mm below the floor on
+4 of 7347 frames of LAFAN1 ``fight1_subject2`` (6 substeps: -0.1 mm at most, p50 step latency 2.1 -> 2.8 ms)."""
 
 SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
     "sharpa_wave",
     "unitree_dex5",
+    "linker_hand_l20",
+    "linker_hand_o6",
 )
 
 _CHEST_JOINTS = frozenset({"spine1", "spine2", "spine3", "Spine1", "Spine2", "Chest"})
@@ -422,7 +472,7 @@ class LocomotionTeleopConfig:
         locomotion_config: LocomotionConfig | str | Path | None = None,
         fps: float = 60.0,
         gain: float | None = None,
-        substeps: int = 3,
+        substeps: int | None = None,
         ee_pos_weight: float = 200.0,
         ee_rot_weight: float = 80.0,
         foot_pos_weight: float | None = None,
@@ -432,9 +482,12 @@ class LocomotionTeleopConfig:
         limb_rot_weight_scale: float = 0.25,
         **kwargs: Any,
     ) -> LocomotionTeleopConfig:
+        """``substeps`` None: the robot's entry in :data:`LOCOMOTION_SUBSTEPS`, else 3."""
         from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
 
         robot_cfg = HumanoidConfig.load(robot)
+        if substeps is None:
+            substeps = LOCOMOTION_SUBSTEPS.get(robot_cfg.name, 3)
         if locomotion_config is None:
             base = load_locomotion_config(human_model, robot_cfg.name)
         elif isinstance(locomotion_config, LocomotionConfig):

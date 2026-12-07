@@ -138,7 +138,8 @@ ROWS = [("Contact rate (%) â†‘", "contact_rate", "rate"), ("Correct region (%) â
         ("Anchor-frames", "n_anchor_frames", "count"), ("Clips", "n_clips", "count")]
 ROBOT = "sharpa_wave"  # default robot
 ROBOT_TITLES = {"sharpa_wave": "SHARPA Wave", "unitree_dex5": "Unitree Dex5-1",
-                "wuji_hand2": "Wuji Hand 2.2", "rp_hand": "RoboParty RP Hand"}
+                "wuji_hand2": "Wuji Hand 2.2", "rp_hand": "RoboParty RP Hand",
+                "linker_hand_l20": "Linker Hand L20", "linker_hand_o6": "Linker Hand O6"}
 HUMAN = "mano"
 ARCTIC_MANIFEST = DEFAULT_MANIFEST.with_name("arctic_s01_use.json")
 OAKINK2_MANIFEST = DEFAULT_MANIFEST.with_name("oakink2_sub48.json")
@@ -278,7 +279,7 @@ def bimanual_summary(robot, run_dir: Path, rows: list[dict], metrics: dict, meth
 
     out = ["", "Per hand:", "", "| Metric | " + " | ".join(f"{LABELS[m]} {s}" for m in methods for s in ("right", "left"))
            + " |", "|---|" + "---:|" * (2 * len(methods))]
-    per = {(m, s): aggregate([mc for mc, r in zip(metrics[m], rows) if r.get("side", "right") == s])
+    per = {(m, s): aggregate([mc for mc, r in zip(metrics[m], rows, strict=False) if r.get("side", "right") == s])
            for m in methods for s in ("right", "left")}
     for lab, k, kind in ROWS:
         out.append(f"| {lab} | " + " | ".join(fmt(per[(m, s)].get(k), kind) for m in methods for s in ("right", "left"))
@@ -288,7 +289,7 @@ def bimanual_summary(robot, run_dir: Path, rows: list[dict], metrics: dict, meth
         by_seq.setdefault(r["sequence"], {})[r.get("side", "right")] = r["clip"]
     for m in methods:
         gaps = []
-        for seq, sides in by_seq.items():
+        for _seq, sides in by_seq.items():
             if {"right", "left"} <= set(sides):
                 with np.load(run_dir / f"{sides['right']}.npz") as a, np.load(run_dir / f"{sides['left']}.npz") as b:
                     gaps.append(hand_gap_mm(robot, a[f"q_{m}"], b[f"q_{m}"]))
@@ -338,8 +339,6 @@ def job_object(seq: str, entries: dict | None) -> str:
 
 def claim(folder: Path, label: str) -> bool:
     """Atomically claim clip ``label`` in ``folder`` (worker mode); False when another process has."""
-    import os
-
     try:
         fd = os.open(folder / f"{label}.claim", os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
@@ -599,7 +598,7 @@ def main(argv: list[str] | None = None) -> None:
                 pending[left] = (clip_l, obj_l, by_name_l, load_l)
             else:
                 by_name = pipe.run_clip(clip, names, obj, solver_anchors=solver_anchors, solver_hand=solver_hand)
-            runs = {m: by_name[n] for m, n in zip(args.methods, names)}
+            runs = {m: by_name[n] for m, n in zip(args.methods, names, strict=False)}
             meta = clip.episode.meta
             row = {
                 "clip": clip.name, "sequence": seq, "side": side, "subject": meta["subject"], "object": meta["object"],
@@ -673,7 +672,7 @@ def main(argv: list[str] | None = None) -> None:
                  if two_hand else "FPS (frames / solve s)")
     md.append(f"| {fps_label} | " + " | ".join(fmt(fps[m], "fps") for m in args.methods) + " |")
     if len(set(args.sides)) > 1:
-        paired_methods = [m for m, n in zip(args.methods, names)
+        paired_methods = [m for m, n in zip(args.methods, names, strict=False)
                           if args.pair_rounds > 0 and n != KEYPOINTS and (pair_names is None or n in pair_names)]
         md += bimanual_summary(robot, run_dir, rows, metrics, args.methods, args.pair_rounds, paired_methods)
     stem = f"{args.dataset}_results{args.tag}" + ("" if claims is None else f"_w{os.getpid()}")

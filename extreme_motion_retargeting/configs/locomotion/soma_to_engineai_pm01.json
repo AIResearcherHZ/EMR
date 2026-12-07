@@ -1,0 +1,31 @@
+{
+  "name": "soma_to_engineai_pm01",
+  "description": "SOMA (NVIDIA SOMA-X, 77 public joints) -> engineai_pm01: the SMPL-X config with the human joints renamed. SOMA's zero pose is a T-pose with joint frames along the same canonical axes as SMPL-X's (x left, y up, z forward), so the rotation offsets, weights and every other setting carry over unchanged (the SMPL-X rest calibration is turned off); scales and the floor drop are computed per subject from the SOMA rest pose. Joint correspondence: pelvis -> Hips, spine1/2/3 -> Spine1/Spine2/Chest, neck -> Neck1, head -> Head, hip/knee/ankle/foot -> Leg/Shin/Foot/ToeBase, collar/shoulder/elbow/wrist -> Shoulder/Arm/ForeArm/Hand.",
+  "base": "locomotion/smplx_to_engineai_pm01.json",
+  "human_model": "soma",
+  "rest_calibration": {"enabled": false, "note": "SOMA's zero pose is the canonical T-pose: nothing to calibrate"},
+  "joint_map": {
+    "pelvis": "Hips",
+    "spine1": "Spine1",
+    "spine2": "Spine2",
+    "spine3": "Chest",
+    "neck": "Neck1",
+    "head": "Head",
+    "left_hip": "LeftLeg",
+    "left_knee": "LeftShin",
+    "left_ankle": "LeftFoot",
+    "left_foot": "LeftToeBase",
+    "left_collar": "LeftShoulder",
+    "left_shoulder": "LeftArm",
+    "left_elbow": "LeftForeArm",
+    "left_wrist": "LeftHand",
+    "right_hip": "RightLeg",
+    "right_knee": "RightShin",
+    "right_ankle": "RightFoot",
+    "right_foot": "RightToeBase",
+    "right_collar": "RightShoulder",
+    "right_shoulder": "RightArm",
+    "right_elbow": "RightForeArm",
+    "right_wrist": "RightHand"
+  }
+}

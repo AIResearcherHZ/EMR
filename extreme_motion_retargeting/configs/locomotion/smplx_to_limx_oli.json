@@ -1,0 +1,350 @@
+{
+  "name": "smplx_to_limx_oli",
+  "description": "SMPL-X (with hands) -> LimX Dynamics Oli (HU_D04_01, 31 DoF) on frax differential IK. Frame table, weights, gains, damping, floor CBF, self-collision capsules and rotation smoothing follow unitree_g1 / tienkung / agibot_a3: ankle_pitch precedes ankle_roll at the same origin, so left/right_ankle_roll_link tracks both the ankle position (weight 100) and the toe (left_foot / right_foot) orientation (weight 10); the thigh is hip_yaw_link (after the tilted hip pitch, the hip roll and the hip yaw). The arm has a forearm yaw joint (wrist_yaw) between the elbow hinge and the wrist, and the wrist roll joint sits 6.5 cm past the wrist pitch joint, so the hand is two frames as on Tien Kung: wrist_pitch_link tracks the human wrist position (weight 10) and wrist_roll_link the wrist rotation (weight 10); the forearm frame is elbow_link (before the forearm twist), as the arm frames assume. Rotation offsets come from the matching pose 'match_pose': Oli's zero pose has every link frame aligned with the base, straight legs and straight arms hanging down, so the legs, pelvis, torso and feet match the T-pose (offset = the canonical-to-world rotation) and the arm links the upper arm turned down (z-90 / z90, see tasks/locomotion/offsets.py). Head joints stay locked at zero.",
+  "human_model": "smplx",
+  "robot": "limx_oli",
+  "frames": [
+    {
+      "robot": "base_link",
+      "human": "pelvis",
+      "pos_weight": 50,
+      "rot_weight": 200,
+      "position": "root",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_hip_yaw_link",
+      "human": "left_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_knee_link",
+      "human": "left_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_ankle_roll_link",
+      "human": "left_ankle",
+      "human_rot": "left_foot",
+      "pos_weight": 100,
+      "rot_weight": 10,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_hip_yaw_link",
+      "human": "right_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_knee_link",
+      "human": "right_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_ankle_roll_link",
+      "human": "right_ankle",
+      "human_rot": "right_foot",
+      "pos_weight": 100,
+      "rot_weight": 10,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "waist_pitch_link",
+      "human": "spine3",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_shoulder_yaw_link",
+      "human": "left_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.707106781187, 0.0, -0.707106781187, 0.0],
+      "match_pose": "z-90"
+    },
+    {
+      "robot": "left_elbow_link",
+      "human": "left_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.707106781187, 0.0, -0.707106781187, 0.0],
+      "match_pose": "z-90"
+    },
+    {
+      "robot": "left_wrist_pitch_link",
+      "human": "left_wrist",
+      "pos_weight": 10,
+      "rot_weight": 0,
+      "position": "upper",
+      "rot_offset_wxyz": [0.707106781187, 0.0, -0.707106781187, 0.0],
+      "match_pose": "z-90"
+    },
+    {
+      "robot": "left_wrist_roll_link",
+      "human": "left_wrist",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.707106781187, 0.0, -0.707106781187, 0.0],
+      "match_pose": "z-90"
+    },
+    {
+      "robot": "right_shoulder_yaw_link",
+      "human": "right_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, -0.707106781187, 0.0, -0.707106781187],
+      "match_pose": "z90"
+    },
+    {
+      "robot": "right_elbow_link",
+      "human": "right_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, -0.707106781187, 0.0, -0.707106781187],
+      "match_pose": "z90"
+    },
+    {
+      "robot": "right_wrist_pitch_link",
+      "human": "right_wrist",
+      "pos_weight": 10,
+      "rot_weight": 0,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, -0.707106781187, 0.0, -0.707106781187],
+      "match_pose": "z90"
+    },
+    {
+      "robot": "right_wrist_roll_link",
+      "human": "right_wrist",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, -0.707106781187, 0.0, -0.707106781187],
+      "match_pose": "z90"
+    }
+  ],
+  "scaling": {
+    "note": "one uniform scale for legs and upper body: the robot's leg plus upper-body chain length over the human's",
+    "hip_center": ["left_hip", "right_hip"],
+    "robot_hip_center": ["left_hip_roll_link", "right_hip_roll_link"],
+    "leg": {
+      "robot": [
+        ["left_hip_roll_link", "left_knee_link", "left_ankle_roll_link"],
+        ["right_hip_roll_link", "right_knee_link", "right_ankle_roll_link"]
+      ],
+      "human": [
+        ["left_hip", "left_knee", "left_ankle"],
+        ["right_hip", "right_knee", "right_ankle"]
+      ]
+    },
+    "upper": {
+      "robot": [
+        [
+          ["left_hip_roll_link", "right_hip_roll_link"],
+          "left_shoulder_roll_link",
+          "left_elbow_link",
+          "left_wrist_pitch_link"
+        ],
+        [
+          ["left_hip_roll_link", "right_hip_roll_link"],
+          "right_shoulder_roll_link",
+          "right_elbow_link",
+          "right_wrist_pitch_link"
+        ]
+      ],
+      "human": [
+        [
+          ["left_hip", "right_hip"],
+          "left_shoulder",
+          "left_elbow",
+          "left_wrist"
+        ],
+        [
+          ["left_hip", "right_hip"],
+          "right_shoulder",
+          "right_elbow",
+          "right_wrist"
+        ]
+      ]
+    }
+  },
+  "floor": {
+    "human_ankles": ["left_ankle", "right_ankle"],
+    "note": "targets drop so that the subject's rest-pose ankle height above the sole maps onto the robot's ankle height; stance-foot targets below z = 0 are held up by the floor CBF",
+    "constraint": {
+      "enabled": true,
+      "gain": 30.0,
+      "margin": 0.001,
+      "max_rows": null,
+      "link_points": true,
+      "body_points": {"source": "config:robots/collision/limx_oli_floor_points.yml", "rows_per_link": 4}
+    }
+  },
+  "gain": 30.0,
+  "joint_limits": {
+    "note": "arm limits narrowed against the flipped shoulder / elbow branch, matching G1 / H2 / A3: shoulder pitch backward swing capped at 1.149 rad (URDF 2.792), shoulder yaw internal rotation at 1.4 rad ([-1.4, 1.571] / [-1.571, 1.4]; URDF [-3.403, 1.571] / [-1.571, 3.403], the external side keeps its URDF 1.571); the elbow flexes with negative angles and the URDF lets it bend 90 deg backwards ([-2.443, 1.571]), so it is limited to flexion [-2.443, 0]; head joints locked at zero. The other joints keep their URDF limits.",
+    "velocity_note": "every joint capped at min(URDF, 14.9) rad/s, so at 30 fps no joint jumps > 0.5 rad/frame: shoulder and elbow 19.6 -> 14.9; the hip and knee joints keep the URDF's 5 rad/s, ankle and waist 13.6, wrist and head 13",
+    "velocity_overrides": {
+      "left_hip_pitch_joint": 5.0,
+      "left_hip_roll_joint": 5.0,
+      "left_hip_yaw_joint": 5.0,
+      "left_knee_joint": 5.0,
+      "left_ankle_pitch_joint": 13.6,
+      "left_ankle_roll_joint": 13.6,
+      "right_hip_pitch_joint": 5.0,
+      "right_hip_roll_joint": 5.0,
+      "right_hip_yaw_joint": 5.0,
+      "right_knee_joint": 5.0,
+      "right_ankle_pitch_joint": 13.6,
+      "right_ankle_roll_joint": 13.6,
+      "waist_yaw_joint": 13.6,
+      "waist_roll_joint": 13.6,
+      "waist_pitch_joint": 13.6,
+      "left_shoulder_pitch_joint": 14.9,
+      "left_shoulder_roll_joint": 14.9,
+      "left_shoulder_yaw_joint": 14.9,
+      "left_elbow_joint": 14.9,
+      "left_wrist_yaw_joint": 13.0,
+      "left_wrist_pitch_joint": 13.0,
+      "left_wrist_roll_joint": 13.0,
+      "right_shoulder_pitch_joint": 14.9,
+      "right_shoulder_roll_joint": 14.9,
+      "right_shoulder_yaw_joint": 14.9,
+      "right_elbow_joint": 14.9,
+      "right_wrist_yaw_joint": 13.0,
+      "right_wrist_pitch_joint": 13.0,
+      "right_wrist_roll_joint": 13.0,
+      "head_yaw_joint": 13.0,
+      "head_pitch_joint": 13.0
+    },
+    "gain": 10.0,
+    "overrides": {
+      "left_shoulder_pitch_joint": [-2.792, 1.149],
+      "left_shoulder_yaw_joint": [-1.4, 1.571],
+      "left_elbow_joint": [-2.443, 0.0],
+      "right_shoulder_pitch_joint": [-2.792, 1.149],
+      "right_shoulder_yaw_joint": [-1.571, 1.4],
+      "right_elbow_joint": [-2.443, 0.0],
+      "head_yaw_joint": [0.0, 0.0],
+      "head_pitch_joint": [0.0, 0.0]
+    }
+  },
+  "damping": {
+    "default": 10.0,
+    "groups": {
+      "shoulder": {
+        "joints": [
+          "left_shoulder_pitch_joint",
+          "left_shoulder_roll_joint",
+          "left_shoulder_yaw_joint",
+          "right_shoulder_pitch_joint",
+          "right_shoulder_roll_joint",
+          "right_shoulder_yaw_joint"
+        ],
+        "value": 1000.0
+      },
+      "wrist": {
+        "joints": [
+          "left_wrist_yaw_joint",
+          "left_wrist_pitch_joint",
+          "left_wrist_roll_joint",
+          "right_wrist_yaw_joint",
+          "right_wrist_pitch_joint",
+          "right_wrist_roll_joint"
+        ],
+        "value": 100.0
+      },
+      "ankle": {
+        "joints": ["left_ankle_pitch_joint", "left_ankle_roll_joint", "right_ankle_pitch_joint", "right_ankle_roll_joint"],
+        "value": 300.0
+      },
+      "hip": {
+        "joints": [
+          "left_hip_pitch_joint",
+          "left_hip_roll_joint",
+          "left_hip_yaw_joint",
+          "right_hip_pitch_joint",
+          "right_hip_roll_joint",
+          "right_hip_yaw_joint"
+        ],
+        "value": 300.0
+      }
+    }
+  },
+  "self_collision": {
+    "max_rows": 32,
+    "gain": 30.0,
+    "margin": 0.002,
+    "selection": "capsules",
+    "capsules": "config:robots/collision/limx_oli_capsules.yml",
+    "zero_pose_clearance": true,
+    "note": "capsules fitted with --two-links wrist_roll,ankle and every radius 5 mm smaller than the geometry's bounding capsule except on the feet (--shrink-links without ankle_roll): Oli's feet are 10.5 cm wide, and shrunk foot capsules let the two feet press up to 6 mm into each other (small-batch LAFAN1 self-collision with SMPL-X input 0.75 % -> 0.03 % of frames, with SOMA input 0.09 % -> 0.03 %; MPJPE and limb errors unchanged, skating up to 0.3 cm/s and joint jerk 1 % higher)"
+  },
+  "rest_calibration": {
+    "enabled": true,
+    "bones": {
+      "left_shoulder": [
+        "left_elbow",
+        [1, 0, 0]
+      ],
+      "right_shoulder": [
+        "right_elbow",
+        [-1, 0, 0]
+      ]
+    }
+  },
+  "arm_frames": {"enabled": true, "blend_deg": 35.0},
+  "contact_lock": {
+    "enabled": true,
+    "target_lock_frames": 8,
+    "target_lock_settle": 5,
+    "no_slip_weight": 200,
+    "no_slip_points": 32,
+    "speed_thresh": 0.45,
+    "ramp_in_frames": 4,
+    "blend_frames": 4,
+    "height_margin": 0.05,
+    "plant_weight": 100,
+    "plant_gain": 10,
+    "plant_sigma": 0.03
+  },
+  "smoothing": {"sigma_rot": 0.05, "sigma_pos": 0.0},
+  "solver": {
+    "solver_tol": 1e-05,
+    "converge_max_iters": 300,
+    "converge_tol": 0.001,
+    "bucket": 1024,
+    "steps_per_frame": 2,
+    "root_smooth_weight": 30000,
+    "sca_smooth_weight": 1000,
+    "sca_smooth_decay": 0.85
+  }
+}

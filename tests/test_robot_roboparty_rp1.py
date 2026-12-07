@@ -45,6 +45,9 @@ def test_config_parses_and_is_registered():
         assert params.task_config_path("locomotion", body_model, ROBOT).is_file()
     soma = json.loads(params.task_config_path("locomotion", "soma", ROBOT).read_text())
     assert soma["base"] == "locomotion/smplx_to_roboparty_rp1.json" and soma["human_model"] == "soma"
+    from extreme_motion_retargeting.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
+
+    assert ROBOT in SHIPPED_LOCOMOTION_ROBOTS
 
 
 def test_config_files_hold_no_absolute_paths():
@@ -185,3 +188,77 @@ def test_evaluation_keypoints_lie_on_the_limb_planes():
     # the zero pose stands on the floor: the lowest point of the evaluation geometry is the sole, 0.95 mm up
     q0 = np.r_[0.0, 0.0, cfg.default_base_height, 1.0, 0.0, 0.0, 0.0, np.zeros(len(cfg.joint_names))]
     assert robot.lowest_point(q0) == pytest.approx(0.00095, abs=3e-4)
+
+
+@needs_assets
+@pytest.mark.parametrize("mode", ["full", "five_point", "four_point"])
+def test_streaming_teleop_is_causal_fast_and_safe(mode):
+    src = paths.resolve_data_path("lafan1_soma/walk1_subject1.npz")
+    if not src.is_file():
+        pytest.skip("LAFAN1 SOMA clips not found (data/datasets/locomotion/lafan1_soma)")
+    pytest.importorskip("mujoco")
+    import dataclasses
+
+    from extreme_motion_retargeting.eval.locomotion import foot_lowest
+    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from extreme_motion_retargeting.human.soma import load_soma_npz
+    from extreme_motion_retargeting.tasks.teleop import (
+        FivePointFrame,
+        FourPointFrame,
+        FullBodyFrame,
+        LocomotionTeleopRetargeter,
+        Pose,
+    )
+
+    n_frames = 90
+    motion = load_soma_npz(src).slice(0, n_frames)
+    tele = LocomotionTeleopRetargeter(ROBOT, mode=mode, human_model="soma")
+    cal = tele.calibrate_from_motion(motion)
+    assert cal.leg_scale > 0.0 and tele.warmup() >= 0.0
+    if mode == "full":
+        frames = [FullBodyFrame.from_motion(motion, t) for t in range(n_frames)]
+    elif mode == "five_point":
+        frames = [FivePointFrame.from_motion(motion, t) for t in range(n_frames)]
+    else:
+        frames = [FourPointFrame.from_motion(motion, t) for t in range(n_frames)]
+
+    tele.reset()
+    steps = [tele.step(f) for f in frames]
+    stats = tele.latency_stats()
+    assert stats.count == n_frames and stats.p50_ms < 25.0, stats
+    q = np.stack([s.q for s in steps])
+    assert np.all(np.isfinite(q))
+    q_min, q_max = tele.joint_limits
+    assert float(np.max(q_min - q[:, 7:])) < 1e-5 and float(np.max(q[:, 7:] - q_max)) < 1e-5
+    hand = np.array([[s.ee_pos_error_m["left_hand"], s.ee_pos_error_m["right_hand"]] for s in steps[10:]])
+    assert np.median(hand) < 0.05, np.median(hand)
+
+    mj = MjRobotModel(ROBOT)
+    names = list(tele._model.joint_names)
+    order = [names.index(n) for n in mj.joint_names]
+    tr = mj.run(q[:, :3], q[:, 3:7], q[:, 7:][:, order])
+    sole = foot_lowest(tr.foot_points, tr.foot_radius)[0]
+    assert float(sole.min()) > -2e-3 and float(np.max(tr.floor_pen_body)) < 2e-3
+
+    # strictly causal: changing trackers from frame 45 leaves frames 0..44 bit-identical
+    split = 45
+    moved = []
+    for t, f in enumerate(frames):
+        if t < split:
+            moved.append(f)
+        elif mode == "full":
+            joints = dict(f.joints)
+            w = joints["RightHand"]
+            joints["RightHand"] = Pose(w.pos + np.array([0.0, 0.05, 0.05]), w.quat_wxyz)
+            moved.append(FullBodyFrame(joints, timestamp=f.timestamp))
+        else:
+            moved.append(
+                dataclasses.replace(
+                    f, right_hand=Pose(f.right_hand.pos + np.array([0.0, 0.05, 0.05]), f.right_hand.quat_wxyz)
+                )
+            )
+    tele.reset()
+    steps_b = [tele.step(f) for f in moved]
+    for t in range(split):
+        np.testing.assert_array_equal(steps[t].q, steps_b[t].q)
+    assert not np.allclose(steps[-1].q, steps_b[-1].q)

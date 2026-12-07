@@ -30,9 +30,10 @@ from extreme_motion_retargeting.human.regions import (
     WRIST,
 )
 from extreme_motion_retargeting.paths import REPO_ROOT
+from extreme_motion_retargeting.robots.config import FUSED_SEGMENTS
 from extreme_motion_retargeting.solvers.jax_setup import configure_jax_env
 from extreme_motion_retargeting.tasks.dexterous.bimanual import LEFT_NEGATED_JOINTS, ROBOT_LOCAL_MIRROR, _segment_distance
-from extreme_motion_retargeting.tasks.dexterous.init import LONG_FINGERS
+from extreme_motion_retargeting.tasks.dexterous.init import FUSED_HINGE, LONG_FINGERS, fused_rest_bends
 from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbAffineMap, default_thumb_map, thumb_joint_indices
 from extreme_motion_retargeting.tasks.teleop.config import DexterousTeleopConfig
 from extreme_motion_retargeting.tasks.teleop.filters import (
@@ -276,6 +277,9 @@ class DexterousTeleopRetargeter:
         self._robot_hand = RobotHand.from_config(cfg.robot, dtype=torch.float64, device="cpu")
         rh = self._robot_hand
         kin = rh.kinematics
+        nonlinear = sorted(j for j, (_, law) in rh.joint_coupling.items() if len(law) > 2 and any(law[2:]))
+        if nonlinear:  # the streaming FK copies linear URDF mimic laws only
+            raise ValueError(f"{cfg.robot}: polynomial joint couplings are not supported by teleop: {nonlinear}")
 
         self._nj = int(rh.n_joints)
         self._nv = 6 + self._nj
@@ -307,17 +311,12 @@ class DexterousTeleopRetargeter:
         finger_len_r = np.zeros(5, dtype=np.float64)
         for f_i, fname in enumerate(FINGERS):
             fspec = rh.config.fingers[fname]
-            l_prox = li[fspec.segment_links["proximal"]]
-            l_mid = li[fspec.segment_links["middle"]]
+            # Segment origins (proximal, middle, distal; a fused finger has no middle) and the pad point.
+            pts = [p_rest[li[fspec.segment_links[seg]], :3, 3] for seg in fspec.segments]
             l_dist = li[fspec.segment_links["distal"]]
-            p0 = p_rest[l_prox, :3, 3]
-            p1 = p_rest[l_mid, :3, 3]
-            p2 = p_rest[l_dist, :3, 3]
-            p3 = p_rest[l_dist, :3, :3] @ tactile_local[f_i] + p2
-            knuckle_rest_r[f_i] = p0 - p_rest[0, :3, 3]
-            finger_len_r[f_i] = (
-                float(np.linalg.norm(p1 - p0)) + float(np.linalg.norm(p2 - p1)) + float(np.linalg.norm(p3 - p2))
-            )
+            pts.append(p_rest[l_dist, :3, :3] @ tactile_local[f_i] + pts[-1])
+            knuckle_rest_r[f_i] = pts[0] - p_rest[0, :3, 3]
+            finger_len_r[f_i] = sum(float(np.linalg.norm(b - a)) for a, b in zip(pts[:-1], pts[1:], strict=True))
         self._knuckle_rest_r = knuckle_rest_r
         self._finger_len_r = finger_len_r
 
@@ -1126,8 +1125,37 @@ class DexterousTeleopRetargeter:
         q_hi_np = self._q_upper.copy()
         flex_sign = float(rh.config.flexion_sign)
         flex_idx_np = np.asarray([rh.flexion_joint_index[f] for f in LONG_FINGERS], dtype=np.int64)
-        abd_idx_np = np.asarray([rh.abduction_joint_index[f][0] for f in LONG_FINGERS], dtype=np.int64)
-        abd_sign_np = np.asarray([rh.abduction_sign[f] for f in LONG_FINGERS], dtype=np.float64)
+        # Eq. 5 hinges (MCP, PIP, DIP; FUSED_HINGE: a fused finger's PIP, the chord PIP -> tip) by
+        # the theta column they drive, as GeometricInitializer groups them. With every flexion joint
+        # actuated, three hinges per finger and distinct columns (SHARPA Wave, Dex5-1) each column
+        # copies its hinge; otherwise (URDF mimic followers, fused fingers: Linker Hand) it takes the
+        # least-squares fit of its hinges under their linear laws, theta = flex_w @ phi + flex_b.
+        fused_np = np.asarray([rh.config.fingers[f].segments == FUSED_SEGMENTS for f in LONG_FINGERS])
+        flex_groups: dict[int, list[tuple[int, float, float]]] = {}
+        for i, fname in enumerate(LONG_FINGERS):
+            for h, jname in enumerate(rh.config.fingers[fname].flexion_joints):
+                col, law = rh.joint_coupling[jname]
+                hinge = FUSED_HINGE if fused_np[i] and h == 1 else h
+                flex_groups.setdefault(int(col), []).append((4 * i + hinge, float(law[0]), float(law[1])))
+        flex_plain = (
+            not fused_np.any()
+            and flex_idx_np.shape == (len(LONG_FINGERS), 3)
+            and len(set(flex_idx_np.ravel().tolist())) == flex_idx_np.size
+            and all(len(g) == 1 and g[0][1:] == (0.0, 1.0) for g in flex_groups.values())
+        )
+        flex_cols_np = np.asarray(sorted(flex_groups), dtype=np.int64)
+        flex_w_np = np.zeros((len(flex_cols_np), 4 * len(LONG_FINGERS)), dtype=np.float64)
+        flex_b_np = np.zeros(len(flex_cols_np), dtype=np.float64)
+        for c_i, col in enumerate(flex_cols_np):
+            hinges = flex_groups[int(col)]
+            den = sum(c1 * c1 for _, _, c1 in hinges)
+            for idx, c0, c1 in hinges:
+                flex_w_np[c_i, idx] += c1 / den
+                flex_b_np[c_i] -= c1 * c0 / den
+        fused_bend_np = fused_rest_bends(rh, "decomposed") if fused_np.any() else np.zeros((len(LONG_FINGERS), 2))
+        abd_fingers = [f for f in LONG_FINGERS if rh.abduction_joint_index[f]]  # no Eq. 6 term without one
+        abd_idx_np = np.asarray([rh.abduction_joint_index[f][0] for f in abd_fingers], dtype=np.int64)
+        abd_sign_np = np.asarray([rh.abduction_sign[f] for f in abd_fingers], dtype=np.float64)
         thumb_idx_np = thumb_joint_indices(rh)
         thumb_a_np = self._thumb_map.A.copy()
         thumb_b_np = self._thumb_map.b.copy()
@@ -1476,7 +1504,7 @@ class DexterousTeleopRetargeter:
             theta_init = jnp.zeros(nj, dtype=kp.dtype)
 
             flex_rows = []
-            for fname in LONG_FINGERS:
+            for f_i, fname in enumerate(LONG_FINGERS):
                 base_b = 4 * FINGERS.index(fname)
                 e0_b = bones_h[base_b]
                 e1_b = bones_h[base_b + 1]
@@ -1487,20 +1515,36 @@ class DexterousTeleopRetargeter:
                 mcp_fe = phi1 - phi0
                 pip_fe = jnp.arccos(jnp.clip(jnp.dot(e1_b, e2_b), -1.0, 1.0))
                 dip_fe = jnp.arccos(jnp.clip(jnp.dot(e2_b, e3_b), -1.0, 1.0))
-                flex_rows.append(jnp.stack([mcp_fe, pip_fe, dip_fe]))
-            flex_mat = jnp.stack(flex_rows, axis=0)
-            theta_init = theta_init.at[jnp.asarray(flex_idx_np)].set(flex_sign * flex_mat)
-
-            mid_lat = jnp.arcsin(jnp.clip(jnp.dot(bones_h[4 * FINGERS.index("middle") + 1], a_ulnar), -1.0, 1.0))
-            abd_vals = []
-            for fname in LONG_FINGERS:
-                if fname == "middle":
-                    abd_vals.append(jnp.zeros((), dtype=kp.dtype))
+                if flex_plain:
+                    flex_rows.append(jnp.stack([mcp_fe, pip_fe, dip_fe]))
+                    continue
+                if fused_np[f_i]:  # relative to the robot's rest bends (GeometricInitializer)
+                    _, pip_k, _, tip_k = FINGER_KEYPOINTS[fname]
+                    chord = unit_vec(kp[tip_k] - kp[pip_k])
+                    chord_fe = jnp.arccos(jnp.clip(jnp.dot(e1_b, chord), -1.0, 1.0)) - fused_bend_np[f_i, 1]
+                    mcp_fe = mcp_fe - fused_bend_np[f_i, 0]
                 else:
-                    lat_i = jnp.arcsin(jnp.clip(jnp.dot(bones_h[4 * FINGERS.index(fname) + 1], a_ulnar), -1.0, 1.0))
-                    abd_vals.append(mid_lat - lat_i)
-            abd_vec = jnp.stack(abd_vals)
-            theta_init = theta_init.at[jnp.asarray(abd_idx_np)].set(jnp.asarray(abd_sign_np) * abd_vec)
+                    chord_fe = jnp.zeros((), dtype=kp.dtype)
+                flex_rows.append(jnp.stack([mcp_fe, pip_fe, dip_fe, chord_fe]))
+            flex_mat = jnp.stack(flex_rows, axis=0)
+            if flex_plain:
+                theta_init = theta_init.at[jnp.asarray(flex_idx_np)].set(flex_sign * flex_mat)
+            else:
+                th_flex = jnp.asarray(flex_w_np) @ (flex_sign * flex_mat.reshape(-1)) + jnp.asarray(flex_b_np)
+                theta_init = theta_init.at[jnp.asarray(flex_cols_np)].set(th_flex)
+
+            if len(abd_fingers):
+                mid_lat = jnp.arcsin(jnp.clip(jnp.dot(bones_h[4 * FINGERS.index("middle") + 1], a_ulnar), -1.0, 1.0))
+                abd_vals = []
+                for fname in abd_fingers:
+                    if fname == "middle":
+                        abd_vals.append(jnp.zeros((), dtype=kp.dtype))
+                    else:
+                        b_i = 4 * FINGERS.index(fname) + 1
+                        lat_i = jnp.arcsin(jnp.clip(jnp.dot(bones_h[b_i], a_ulnar), -1.0, 1.0))
+                        abd_vals.append(mid_lat - lat_i)
+                abd_vec = jnp.stack(abd_vals)
+                theta_init = theta_init.at[jnp.asarray(abd_idx_np)].set(jnp.asarray(abd_sign_np) * abd_vec)
 
             thumb_vecs = jnp.concatenate([bones_h[jnp.asarray(_THUMB_BONE_INDICES)], n_h[0:1]], axis=0)
             x_thumb = (thumb_vecs @ r_init).reshape(12)

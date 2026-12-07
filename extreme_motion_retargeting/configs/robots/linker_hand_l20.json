@@ -1,0 +1,170 @@
+{
+ "name": "linker_hand_l20",
+ "description": "LinkerBot Linker Hand L20 right hand, 16 actuated DoF + 5 linear mimic joints: each finger an MCP roll (abduction), an MCP pitch and a PIP (its DIP follows the PIP by 0.8917); the thumb a CMC yaw (in-plane abduction), a CMC roll (opposition about the palm's long axis), a CMC pitch and an MCP (its DIP follows the MCP by 1.1619). Semantic map of App. D / Fig. 10: one-to-one region-to-link for the 15 finger regions; palm, upper palm and pinky base on the palm body base_link.",
+ "urdf": "robots/linker_hand_l20_emr/right/linkerhand_l20_right_emr.urdf",
+ "side": "right",
+ "palm_link": "base_link",
+ "flexion_sign": 1.0,
+ "fingers": {
+  "thumb": {
+   "segment_links": {
+    "proximal": "thumb_metacarpals",
+    "middle": "thumb_proximal",
+    "distal": "thumb_distal"
+   },
+   "tip_frame": "thumb_tip",
+   "joints": [
+    "thumb_cmc_yaw",
+    "thumb_cmc_roll",
+    "thumb_cmc_pitch",
+    "thumb_mcp",
+    "thumb_dip"
+   ],
+   "flexion_joints": [
+    "thumb_cmc_pitch",
+    "thumb_mcp",
+    "thumb_dip"
+   ],
+   "abduction_joints": [
+    "thumb_cmc_yaw",
+    "thumb_cmc_roll"
+   ]
+  },
+  "index": {
+   "segment_links": {
+    "proximal": "index_proximal",
+    "middle": "index_middle",
+    "distal": "index_distal"
+   },
+   "tip_frame": "index_tip",
+   "joints": [
+    "index_mcp_roll",
+    "index_mcp_pitch",
+    "index_pip",
+    "index_dip"
+   ],
+   "flexion_joints": [
+    "index_mcp_pitch",
+    "index_pip",
+    "index_dip"
+   ],
+   "abduction_joints": [
+    "index_mcp_roll"
+   ]
+  },
+  "middle": {
+   "segment_links": {
+    "proximal": "middle_proximal",
+    "middle": "middle_middle",
+    "distal": "middle_distal"
+   },
+   "tip_frame": "middle_tip",
+   "joints": [
+    "middle_mcp_roll",
+    "middle_mcp_pitch",
+    "middle_pip",
+    "middle_dip"
+   ],
+   "flexion_joints": [
+    "middle_mcp_pitch",
+    "middle_pip",
+    "middle_dip"
+   ],
+   "abduction_joints": [
+    "middle_mcp_roll"
+   ]
+  },
+  "ring": {
+   "segment_links": {
+    "proximal": "ring_proximal",
+    "middle": "ring_middle",
+    "distal": "ring_distal"
+   },
+   "tip_frame": "ring_tip",
+   "joints": [
+    "ring_mcp_roll",
+    "ring_mcp_pitch",
+    "ring_pip",
+    "ring_dip"
+   ],
+   "flexion_joints": [
+    "ring_mcp_pitch",
+    "ring_pip",
+    "ring_dip"
+   ],
+   "abduction_joints": [
+    "ring_mcp_roll"
+   ]
+  },
+  "pinky": {
+   "segment_links": {
+    "proximal": "pinky_proximal",
+    "middle": "pinky_middle",
+    "distal": "pinky_distal"
+   },
+   "tip_frame": "pinky_tip",
+   "joints": [
+    "pinky_mcp_roll",
+    "pinky_mcp_pitch",
+    "pinky_pip",
+    "pinky_dip"
+   ],
+   "flexion_joints": [
+    "pinky_mcp_pitch",
+    "pinky_pip",
+    "pinky_dip"
+   ],
+   "abduction_joints": [
+    "pinky_mcp_roll"
+   ]
+  }
+ },
+ "semantic_map": {
+  "thumb_proximal": "thumb_metacarpals",
+  "thumb_middle": "thumb_proximal",
+  "thumb_distal": "thumb_distal",
+  "index_proximal": "index_proximal",
+  "index_middle": "index_middle",
+  "index_distal": "index_distal",
+  "middle_proximal": "middle_proximal",
+  "middle_middle": "middle_middle",
+  "middle_distal": "middle_distal",
+  "ring_proximal": "ring_proximal",
+  "ring_middle": "ring_middle",
+  "ring_distal": "ring_distal",
+  "pinky_proximal": "pinky_proximal",
+  "pinky_middle": "pinky_middle",
+  "pinky_distal": "pinky_distal",
+  "palm": "base_link",
+  "upper_palm": "base_link",
+  "pinky_base": "base_link"
+ },
+ "palm_group_links": [
+  "base_link"
+ ],
+ "palm_keypoint_links": {
+  "hand_centre": "wrist_site",
+  "index_knuckle": "index_proximal",
+  "middle_knuckle": "middle_proximal",
+  "pinky_knuckle": "pinky_proximal"
+ },
+ "capsule_segments": [
+  "proximal",
+  "middle",
+  "distal"
+ ],
+ "palm_test_segments": [
+  "middle",
+  "distal"
+ ],
+ "notes": [
+  "URDF: linker-bot/linkerhand-urdf L20/right/linkerhand_l20_right.urdf with fixed fingertip links <finger>_tip, a wrist link wrist_site and convex-hull collision meshes (the palm as a union of 5 mm z-slab hulls), written by scripts/setup/derive_linker_hand.py; kinematics, limits and mimic laws unchanged.",
+  "Couplings: the URDF's linear <mimic> joints (every finger's DIP = 0.8917 x its PIP, the thumb's DIP = 1.1619 x its MCP; offsets 0, follower ranges consistent with their sources' ranges) are the vendor's laws, so theta holds the 16 actuated joints and no joint_coupling is needed.",
+  "Segments: each finger's MCP yoke <finger>_metacarpals (between the MCP roll and the MCP pitch, 16.7 mm) is in no semantic region, like Wuji Hand 2.2's r_*_proximal; proximal / middle / distal are <finger>_proximal / _middle / _distal. The thumb's two CMC carriers thumb_metacarpals_base1 (yaw) and _base2 (roll) are in no region either; its proximal / middle / distal are thumb_metacarpals (CMC pitch -> MCP, 56 mm), thumb_proximal (MCP -> DIP, 35 mm) and thumb_distal.",
+  "flexion_sign = +1: the palm faces the base frame's +x, the fingers point along +z and every MCP pitch, PIP and DIP turns about +y, so positive angles flex toward the palm. The thumb rests abducted in the palm plane (along +y); its CMC pitch, MCP and DIP turn it toward its pad, its CMC yaw adducts it in the palm plane and its CMC roll swings it in front of the palm (opposition).",
+  "abduction_joints: the finger MCP rolls turn about the palm normal (+x), limits +-0.17 rad; Eq. 6's sign comes from the derivation. The thumb lists its CMC yaw and roll for completeness (Eq. 6 does not apply to the thumb; the Eq. 8 map drives all four thumb joints).",
+  "ASSUMPTION: palm_keypoint_links: the hand centre (the wrist keypoint) is wrist_site, the top of the 33 mm forearm stub of base_link where the palm housing starts (base_link's origin, the wrist mount at the bottom of the stub, is 162 mm from the middle MCP; a human wrist 95 mm); the knuckles are the origins of the MCP pitch frames <finger>_proximal.",
+  "pad_geometry: no tactile pad links; the distal pads are the distal links' convex shells.",
+  "Left hand: the vendor's left L20 (L20/left) is a separate CAD: its fingers match the right hand mirrored across the base y axis within 0.1 mm with each MCP roll negated (LEFT_NEGATED_JOINTS), its thumb differs from the mirrored right thumb: the tip by 8 mm at rest and up to 14 mm over the joint range (a 6 deg flatter CMC roll axis and 2-5 mm shorter joint offsets; the two CMC link frames sit 20-25 mm apart). EMR's left hand is the mirrored right hand (bimanual.py), so on the real left L20 the thumb tip lands up to 14 mm from the solved one (tests/test_robot_linker_hand.py)."
+ ]
+}

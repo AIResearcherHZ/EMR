@@ -1,0 +1,145 @@
+{
+ "name": "linker_hand_o6",
+ "description": "LinkerBot Linker Hand O6 right hand, 6 actuated DoF + 5 linear mimic joints: thumb rotation rh_thumb_cmc_yaw (opposition about the palm's long axis) and flexion rh_thumb_cmc_pitch (the thumb's distal link follows it by 1.86); each finger an MCP flexion rh_<finger>_mcp_pitch driving its distal link (rh_<finger>_dip, 0.89 x; one rigid link from the PIP to the fingertip, no abduction). Semantic map of App. D / Fig. 10: thumb regions one-to-one; each finger's middle and distal regions on its fused distal link; palm, upper palm and pinky base on the palm body.",
+ "urdf": "robots/linker_hand_o6_emr/right/linkerhand_o6_right_emr.urdf",
+ "side": "right",
+ "palm_link": "rh_hand_base_link",
+ "flexion_sign": 1.0,
+ "fingers": {
+  "thumb": {
+   "segment_links": {
+    "proximal": "rh_thumb_metacarpals_base2",
+    "middle": "rh_thumb_metacarpals",
+    "distal": "rh_thumb_distal"
+   },
+   "tip_frame": "rh_thumb_tip",
+   "joints": [
+    "rh_thumb_cmc_yaw",
+    "rh_thumb_cmc_pitch",
+    "rh_thumb_ip"
+   ],
+   "flexion_joints": [
+    "rh_thumb_cmc_yaw",
+    "rh_thumb_cmc_pitch",
+    "rh_thumb_ip"
+   ],
+   "abduction_joints": []
+  },
+  "index": {
+   "segment_links": {
+    "proximal": "rh_index_proximal",
+    "distal": "rh_index_distal"
+   },
+   "tip_frame": "rh_index_tip",
+   "joints": [
+    "rh_index_mcp_pitch",
+    "rh_index_dip"
+   ],
+   "flexion_joints": [
+    "rh_index_mcp_pitch",
+    "rh_index_dip"
+   ],
+   "abduction_joints": []
+  },
+  "middle": {
+   "segment_links": {
+    "proximal": "rh_middle_proximal",
+    "distal": "rh_middle_distal"
+   },
+   "tip_frame": "rh_middle_tip",
+   "joints": [
+    "rh_middle_mcp_pitch",
+    "rh_middle_dip"
+   ],
+   "flexion_joints": [
+    "rh_middle_mcp_pitch",
+    "rh_middle_dip"
+   ],
+   "abduction_joints": []
+  },
+  "ring": {
+   "segment_links": {
+    "proximal": "rh_ring_proximal",
+    "distal": "rh_ring_distal"
+   },
+   "tip_frame": "rh_ring_tip",
+   "joints": [
+    "rh_ring_mcp_pitch",
+    "rh_ring_dip"
+   ],
+   "flexion_joints": [
+    "rh_ring_mcp_pitch",
+    "rh_ring_dip"
+   ],
+   "abduction_joints": []
+  },
+  "pinky": {
+   "segment_links": {
+    "proximal": "rh_pinky_proximal",
+    "distal": "rh_pinky_distal"
+   },
+   "tip_frame": "rh_pinky_tip",
+   "joints": [
+    "rh_pinky_mcp_pitch",
+    "rh_pinky_dip"
+   ],
+   "flexion_joints": [
+    "rh_pinky_mcp_pitch",
+    "rh_pinky_dip"
+   ],
+   "abduction_joints": []
+  }
+ },
+ "semantic_map": {
+  "thumb_proximal": "rh_thumb_metacarpals_base2",
+  "thumb_middle": "rh_thumb_metacarpals",
+  "thumb_distal": "rh_thumb_distal",
+  "index_proximal": "rh_index_proximal",
+  "index_middle": "rh_index_distal",
+  "index_distal": "rh_index_distal",
+  "middle_proximal": "rh_middle_proximal",
+  "middle_middle": "rh_middle_distal",
+  "middle_distal": "rh_middle_distal",
+  "ring_proximal": "rh_ring_proximal",
+  "ring_middle": "rh_ring_distal",
+  "ring_distal": "rh_ring_distal",
+  "pinky_proximal": "rh_pinky_proximal",
+  "pinky_middle": "rh_pinky_distal",
+  "pinky_distal": "rh_pinky_distal",
+  "palm": "rh_hand_base_link",
+  "upper_palm": "rh_hand_base_link",
+  "pinky_base": "rh_hand_base_link"
+ },
+ "palm_group_links": [
+  "rh_hand_base_link"
+ ],
+ "palm_keypoint_links": {
+  "hand_centre": "rh_hand_base_link",
+  "index_knuckle": "rh_index_proximal",
+  "middle_knuckle": "rh_middle_proximal",
+  "pinky_knuckle": "rh_pinky_proximal"
+ },
+ "capsule_segments": [
+  "proximal",
+  "middle",
+  "distal"
+ ],
+ "palm_test_segments": [
+  "middle",
+  "distal"
+ ],
+ "palm_test_exclude": [
+  "rh_thumb_metacarpals"
+ ],
+ "notes": [
+  "URDF: linker-bot/linkerhand-urdf O6/right/linkerhand_o6_right.urdf with fixed fingertip links rh_<finger>_tip, DIP links rh_<finger>_dip_site (index..pinky) and the thumb IP link rh_thumb_ip_site, and convex-hull collision meshes of the visual meshes (the palm as a union of 5 mm z-slab hulls), written by scripts/setup/derive_linker_hand.py; kinematics, limits and mimic laws unchanged.",
+  "Couplings: the URDF's linear <mimic> joints (rh_thumb_ip = 1.86 x rh_thumb_cmc_pitch, rh_<finger>_dip = 0.89 x rh_<finger>_mcp_pitch, offsets 0) equal the equality constraints of the vendor MJCF (linker-bot/linker-sim-assets hands/o6/o6_{right,left}.xml, polycoef 0 1.86 / 0 0.89, identical on both hands), so theta holds the 6 actuated joints and no joint_coupling is needed; every follower's range covers its source's range times the multiplier.",
+  "Segments: each finger lists two segments (FUSED_SEGMENTS): proximal rh_<finger>_proximal (MCP -> PIP, 36.6 mm) and distal rh_<finger>_distal (PIP -> fingertip, the human middle and distal phalanges as one rigid link); its flexion joints are the MCP pitch and the vendor's rh_<finger>_dip (the PIP, a mimic follower mapped to the MCP pitch). The thumb's proximal / middle / distal are rh_thumb_metacarpals_base2 (the rotation housing on the palm, in the thenar), rh_thumb_metacarpals (CMC pitch -> the vendor's rh_thumb_ip joint, 45.5 mm) and rh_thumb_distal, as on the RP Hand.",
+  "flexion_sign = +1: the palm faces the base frame's +x, the fingers point along +z and every finger joint turns about +y (tilted by the finger's splay), so positive angles flex toward the palm. rh_thumb_cmc_yaw turns the thumb about the palm's long axis into opposition (its first flexion joint, like the RP Hand's finger11). No finger has an abduction joint, so Eq. 6 has no term.",
+  "ASSUMPTION: palm_keypoint_links: the palm body's origin (the wrist mount) is the hand centre; the knuckles are the origins of the MCP flexion frames rh_<finger>_proximal.",
+  "Many-to-one maps: <finger>_middle and <finger>_distal both map to the fused distal link, and palm, upper_palm and pinky_base to the palm body; their anchors merge per frame (RobotHand.merge_region_anchors).",
+  "palm_test_exclude: the thumb's middle link rh_thumb_metacarpals (its metacarpal) runs along the palm housing from its CMC (palm-hull gap 2.6 mm at rest, below 6 mm in every sampled pose, down to -5 mm), so the palm-finger hard test (m = 6 mm) would reject every pose; it is left out of that test like Dex5's Link_13R and the RP Hand's finger12_link (the thumb's distal link stays in). Its contact with the palm is still a collision term (Eq. 12).",
+  "pad_geometry: no tactile pad links; the distal pads are the distal links' convex shells.",
+  "Left hand: the vendor's left O6 (O6/left, lh_ links) is the right one reflected across the base y axis with the same joint angles (equal to 1e-6 m, tests/test_robot_linker_hand.py)."
+ ]
+}

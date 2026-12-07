@@ -14,8 +14,16 @@ Each compiles its fixed-shape `jax.jit` kernels in `warmup()` and does not recom
 | Locomotion | `agibot_x2` | 31 | AgiBot Lingxi X2 Ultra |
 | Locomotion | `agibot_a3` | 31 | AgiBot Expedition A3 |
 | Locomotion | `booster_k1` | 22 | 4-DoF arms, hand targets on offset forearm frames |
+| Locomotion | `booster_t1` | 29 | 7-DoF arms; trunk root turned with the human lower spine (single waist yaw); 6 QP substeps |
+| Locomotion | `roboparty_rp1` | 28 | RoboParty RP1, 7-DoF arms, 2-DoF waist (roll, yaw) |
+| Locomotion | `limx_oli` | 31 | LimX Dynamics Oli (HU_D04_01), 7-DoF arms |
+| Locomotion | `fourier_n1` | 23 | 5-DoF arms (one wrist yaw mid-forearm, ball hands), hand targets at the ball hands |
+| Locomotion | `engineai_pm01` | 24 | EngineAI PM01 Edu, 5-DoF arms without wrists, hand targets on offset forearm frames |
+| Locomotion | `engineai_t800` | 25 | EngineAI T800, 5-DoF arms without wrists, hand targets on offset forearm frames |
 | Dexterous | `sharpa_wave` | 22 | One hand or two hands |
 | Dexterous | `unitree_dex5` | 20 | One hand or two hands, `LEFT_NEGATED_JOINTS` handled automatically |
+| Dexterous | `linker_hand_l20` | 16 (+5 mimic) | LinkerBot Linker Hand L20, one hand or two hands |
+| Dexterous | `linker_hand_o6` | 6 (+5 mimic) | LinkerBot Linker Hand O6, one hand or two hands |
 
 ## Causality
 
@@ -39,7 +47,8 @@ The retargeter takes a `FullBodyFrame` (`mode="full"`, SOMA or SMPL-X joint pose
 configuration from the robot's offline `LocomotionConfig`.
 
 Each frame passes a rotation gate and One-Euro filters, is scaled by the calibration and then solved by
-`substeps=3` QP substeps. Each substep integrates the whole frame interval with a third of the joint speed bound.
+`substeps=3` QP substeps (`booster_t1`: 6, `LOCOMOTION_SUBSTEPS`). Each substep integrates the whole frame interval
+with that share of the joint speed bound.
 
 ### Differences from the offline `LocomotionRetargeter`
 
@@ -50,8 +59,10 @@ Each frame passes a rotation gate and One-Euro filters, is scaled by the calibra
    `root_pos_weight` is set.
 2. **Task gain.** `gain=None` (the default) closes 95 % of the task error per frame, `0.95 / dt`, at any frame rate.
    A number caps the gain.
-3. **Offset hand frames.** A humanoid without wrist links (`booster_k1`) gets `TeleopFrameSpec` hand targets on its
-   forearm links at the robot config's end-effector `local_offset`.
+3. **Offset hand frames.** A humanoid whose offline config tracks no hand frame (`booster_k1`, `engineai_pm01`,
+   `engineai_t800`, which have no wrist links, and `fourier_n1`, whose one wrist joint sits mid-forearm) gets
+   position-only `TeleopFrameSpec` hand targets on the end effector's parent link at the robot config's end-effector
+   `local_offset`.
 4. **Null-space posture.** `NullspacePostureTask` pulls the actuated joints toward a posture
    (`posture_weight=8.0`, `posture_gain=20.0`) through each arm's null-space projector
    $P_{\text{null}}(q) = I - J_{\text{ee}}^T (J_{\text{ee}} J_{\text{ee}}^T + \mu I)^{-1} J_{\text{ee}}$, so the

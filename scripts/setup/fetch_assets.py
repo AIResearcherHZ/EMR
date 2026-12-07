@@ -15,6 +15,8 @@ Assets are not tracked by git. Every asset group is pinned to an upstream commit
   (sparse checkout of ``a3_p1d0`` and ``LICENSE.txt``) -> ``robots/agibot_a3``.
 * ``booster_k1``: Booster Robotics K1 (22 DoF) from BoosterRobotics/booster_assets
   (sparse checkout of ``robots/K1``) -> ``robots/booster_k1``.
+* ``booster_t1``: Booster Robotics T1 (29 DoF variant ``T1_29dof.urdf``, 7-DoF arms) from
+  BoosterRobotics/booster_assets (sparse checkout of ``robots/T1``) -> ``robots/booster_t1``.
 * ``agibot_x2``: AgiBot Lingxi X2 Ultra (new version, 31 DoF) from AgibotTech/agibot_x2_urdf
   (sparse checkout of ``X2_URDF-v1.4.0`` and ``LICENSE``) -> ``robots/agibot_x2``.
 * ``tienkung``: X-Humanoid Tien Kung 3.0 (``tiangong3`` V3, 31 DoF) from Open-X-Humanoid/TienKung_URDF
@@ -22,12 +24,34 @@ Assets are not tracked by git. Every asset group is pinned to an upstream commit
   ``urdf/tiangong3_emr.urdf``: the vendor URDF with its ``package://`` mesh URIs made relative and
   the meshes MuJoCo cannot load (over 200k triangles) or that are slow to render vertex-clustered
   into ``meshes_emr/``.
+* ``limx_oli``: LimX Dynamics Oli (``HU_D04_01``, 31 DoF) from limxdynamics/humanoid-description
+  (sparse checkout of ``HU_D04_description/{urdf,meshes,xml}`` and ``LICENSE``; the USD files are
+  skipped) -> ``robots/limx_oli``, plus ``urdf/HU_D04_01_emr.urdf``: the vendor URDF with its
+  ``package://HU_D04_description/`` mesh URIs made relative (``../``); kinematics unchanged.
 * ``roboparty_rp1``: RoboParty RP1 humanoid (28 DoF body ``urdf/rp1.urdf``, plus ``rp1_hand.urdf``,
   MJCF and meshes) from Roboparty/rp1_description -> ``robots/roboparty_rp1``.
+* ``fourier_n1``: Fourier N1 (23 DoF: 12 leg, 1 waist, 10 arm) from FFTAI/Wiki-GRx-MJCF (branch
+  ``FourierN1``; sparse checkout of ``models/N1``: ``urdf/N1_raw.urdf``, its STL meshes and MJCF, plus
+  ``LICENSE``) -> ``robots/fourier_n1``.
 * ``rp_hand``: RoboParty RP Hand (DH116S, 6 active DoF + 5 mimic joints per hand) from
   Roboparty/rp_dexhand (pinned repository metadata plus the SHA-256-verified
   ``DH116S_URDF_MJCF_Files_2026_4_9.7z`` release archive) -> ``robots/rp_hand``
   (derive ``robots/rp_hand_emr`` with ``scripts/setup/derive_rp_hand.py``).
+* ``engineai_pm01``: EngineAI PM01 Edu (v2, ``serial_pm01_edu.urdf``, 24 DoF) from
+  engineai-robotics/engineai_robotics_description (sparse checkout of ``pm01_edu`` and the README;
+  the repository has no licence file) -> ``robots/engineai_pm01``, plus ``urdf/serial_pm01_edu_emr.urdf``.
+* ``engineai_t800``: EngineAI T800 (v1.1, ``serial_t800.urdf``, 25 DoF, serial ankles) from the same
+  repository (``t800``) -> ``robots/engineai_t800``, plus ``urdf/serial_t800_emr.urdf``. Both derived
+  URDFs point the vendor's ``package://resource/robot/<model>/meshes/*.dae`` URIs (MuJoCo reads no
+  COLLADA) at the same-named Wavefront ``../meshes/*.obj`` the vendor ships next to them (the other
+  mesh files at ``../meshes/``), give every link its visual mesh as collision geometry instead of the
+  vendor's coarse spheres, cylinders and boxes, and drop the 2 cm marker spheres drawn at the foot frames;
+  kinematics, inertias and limits are unchanged.
+* ``linker_hand_l20``, ``linker_hand_o6``: LinkerBot Linker Hand L20 (16 active DoF + 5 linear mimic
+  joints per hand) and O6 (6 active DoF + 5 linear mimic joints) right and left hands from
+  linker-bot/linkerhand-urdf (sparse checkout of ``L20`` / ``O6`` and ``LICENSE``) ->
+  ``robots/linker_hand_l20``, ``robots/linker_hand_o6`` (derive ``robots/linker_hand_{l20,o6}_emr``
+  with ``scripts/setup/derive_linker_hand.py``).
 
 Instead of downloading, ``--link-from DIR`` reuses a local copy through relative symlinks (on Windows
 without the symlink privilege: directory junctions, else copies): ``DIR`` is either an assets root laid
@@ -89,30 +113,67 @@ GROUPS: dict[str, Group] = {
     "booster_k1": Group(
         "https://github.com/BoosterRobotics/booster_assets", "12a97516f57469078707afb587a5f84c1cb110d1",
         "BSD-3-Clause", {"robots/booster_k1": "robots/K1"}),
+    "booster_t1": Group(
+        "https://github.com/BoosterRobotics/booster_assets", "12a97516f57469078707afb587a5f84c1cb110d1",
+        "BSD-3-Clause", {"robots/booster_t1": "robots/T1"}),
     "agibot_x2": Group(
         "https://github.com/AgibotTech/agibot_x2_urdf", "575cc6b988f976c23550e0db85aa1e5475d3652d",
         "MulanPSL-2.0", {"robots/agibot_x2": "X2_URDF-v1.4.0"}),
     "tienkung": Group(
         "https://github.com/Open-X-Humanoid/TienKung_URDF", "d9f04ec2b950ba1c4858923f2f5621e4727a5ac2",
         "OpenAtom Open Hardware License 1.0", {"robots/tienkung": "tiangong3_urdf"}),
+    "limx_oli": Group(
+        "https://github.com/limxdynamics/humanoid-description", "cfbacf6a8bf0e52f7fac98dcd34eedac0b9e9d30",
+        "Apache-2.0", {"robots/limx_oli": "HU_D04_description"}),
     "roboparty_rp1": Group(
         "https://github.com/Roboparty/rp1_description", "7b7d807e52cbec23f22f36444ed3129f082d76ca",
         "Unspecified (no LICENSE file upstream)", {"robots/roboparty_rp1": "."}),
+    "fourier_n1": Group(
+        "https://github.com/FFTAI/Wiki-GRx-MJCF", "3079af890e8db4d243e5729abfa9860ecf7487f6",
+        "Apache-2.0", {"robots/fourier_n1": "models/N1"}),
     "rp_hand": Group(
         "https://github.com/Roboparty/rp_dexhand", "338b53f0aeecff21e72ac2a6a76d45c74dfab9bb",
         "BSD (URDF package.xml; see LICENSES.md)", {"robots/rp_hand": "DH116S_URDF_MJCF_Files_2026_4_9"}),
+    "engineai_pm01": Group(
+        "https://github.com/engineai-robotics/engineai_robotics_description",
+        "c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e", "Unspecified (no LICENSE file upstream)",
+        {"robots/engineai_pm01": "pm01_edu"}),
+    "engineai_t800": Group(
+        "https://github.com/engineai-robotics/engineai_robotics_description",
+        "c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e", "Unspecified (no LICENSE file upstream)",
+        {"robots/engineai_t800": "t800"}),
+    "linker_hand_l20": Group(
+        "https://github.com/linker-bot/linkerhand-urdf", "49f26021b0a91ff5c33150df22970c07bb548672",
+        "Apache-2.0", {"robots/linker_hand_l20": "L20"}),
+    "linker_hand_o6": Group(
+        "https://github.com/linker-bot/linkerhand-urdf", "49f26021b0a91ff5c33150df22970c07bb548672",
+        "Apache-2.0", {"robots/linker_hand_o6": "O6"}),
 }
 
-# SHA-256 of the SHARPA Wave, Wuji Hand 2.2 and RoboParty URDF / archive files (docs/ASSETS.md).
+# SHA-256 of the SHARPA Wave, Wuji Hand 2.2, RoboParty and Booster T1 URDF / archive files (docs/ASSETS.md).
 SHARPA_URDF_SHA256 = "7a9ab7f824482d23765b2da40b7e96fc605e7e70eda4615a5ca51fea88afb845"
 WUJI_HAND2_URDF_SHA256 = "9ad34330b2fd30b4d4d192ecd4d8a52e80fa266c938d0d51e9fe454267c42d86"
 RP1_URDF_SHA256 = "a3e366ab03e1a0262dca1a239ca57daada00bc7dd009a9a65361769480ff2b6b"
+LIMX_OLI_URDF_SHA256 = "22c63e28c172bb0ceefc5ca24686dc34b8ae902b334ec5ffbe8ee69203675cd6"
+FOURIER_N1_URDF_SHA256 = "840ba94283ca7791035930a73802371791e5f327704d8a5f115dc19b388dbb82"
+ENGINEAI_PM01_URDF_SHA256 = "2ed567fcad7c312266df4599fa7c945c553d69da35033ef91fd4222c25745164"
+ENGINEAI_T800_URDF_SHA256 = "9be27e1d774559cbfcfe15ea96f9be885092aed82d4c61e829e84c2868a57505"
 RP_HAND_ARCHIVE_URL = (
     "https://github.com/Roboparty/rp_dexhand/releases/download/resources-2026.10.05/"
     "DH116S_URDF_MJCF_Files_2026_4_9.7z"
 )
 RP_HAND_ARCHIVE_SHA256 = "8143715828fe7196ff2906aee25f929c1b5b15127d6b6c45c66fd93e60560617"
 RP_HAND_URDF_SHA256 = "48e52920e836e771518846aed2619719885ba8c428358991cd405473413c7fdb"
+# T1_29dof.urdf at the pinned booster_assets commit: the model the T1 collision sets were fitted to (their
+# source_model_sha256).
+BOOSTER_T1_URDF_SHA256 = "e2bb70467a5b7685a47fe79d406a396cb06a4551623e5e24f97e031206e938ea"
+# Linker Hand right URDFs (linker-bot/linkerhand-urdf at the pinned commit).
+LINKER_HAND_URDF_SHA256 = {
+    "linker_hand_l20": ("right/linkerhand_l20_right.urdf",
+                        "171c28116fe6f1e7b885fd5cf046044c4367c7d0b8036ab4743946cc8e619b9a"),
+    "linker_hand_o6": ("right/linkerhand_o6_right.urdf",
+                       "6ad8cca6ff8a385086eb3b805cd9c8df3b05ee96edfcc8b6ab92fc6ce0ce1838"),
+}
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> str:
@@ -264,20 +325,136 @@ def _derive_tienkung(dst: Path) -> str:
             + "".join(f"  {n}\n" for n in notes))
 
 
+# The LimX Oli URDF (HU_D04_01.urdf) names its meshes package://HU_D04_description/meshes/HU_D04_01/<name>.STL.
+# The derived copy points them at ../meshes/HU_D04_01/ (relative to urdf/) so frax, MuJoCo and the fitting
+# scripts resolve them without a ROS package path. Every mesh is under 70k triangles (MuJoCo reads 200k), so
+# none is simplified; kinematics, inertias, limits and the foot collision boxes are unchanged.
+LIMX_OLI_URDF = "urdf/HU_D04_01.urdf"
+LIMX_OLI_EMR_URDF = "urdf/HU_D04_01_emr.urdf"
+LIMX_OLI_PACKAGE_PREFIX = "package://HU_D04_description/"
+
+
+def derive_limx_oli_urdf(dst: Path) -> int:
+    """Write ``urdf/HU_D04_01_emr.urdf`` under ``dst``; returns the number of mesh URIs rewritten."""
+    text = (dst / LIMX_OLI_URDF).read_text(encoding="utf-8")
+    n = text.count(LIMX_OLI_PACKAGE_PREFIX)
+    if n == 0:
+        raise RuntimeError(f"{LIMX_OLI_URDF}: expected mesh URIs under {LIMX_OLI_PACKAGE_PREFIX}")
+    header = ("<!-- Derived by EMR scripts/setup/fetch_assets.py from HU_D04_01.urdf: mesh URIs "
+              f"{LIMX_OLI_PACKAGE_PREFIX}* -> ../*; otherwise unmodified. -->\n")
+    out = text.replace(LIMX_OLI_PACKAGE_PREFIX, "../")
+    decl_end = out.find("?>") + 2 if out.lstrip().startswith("<?xml") else 0
+    derived = out[:decl_end] + ("\n" if decl_end else "") + header + out[decl_end:].lstrip("\n")
+    (dst / LIMX_OLI_EMR_URDF).write_text(derived, encoding="utf-8")
+    return n
+
+
+def _derive_limx_oli(dst: Path) -> str:
+    n = derive_limx_oli_urdf(dst)
+    return (f"EMR uses {LIMX_OLI_EMR_URDF}, derived from {LIMX_OLI_URDF} ({n} mesh URIs {LIMX_OLI_PACKAGE_PREFIX}* "
+            "-> ../*): 31 DoF (12 leg, 3 waist, 2 head, 14 arm; serial ankle and waist, the MJCF's parallel "
+            "linkages are not used).\n")
+
+
+# EngineAI's URDFs name their meshes package://resource/robot/<model>/meshes/<name>.dae (COLLADA, which MuJoCo
+# cannot read) plus a few STL files, and give most links coarse collision primitives (spheres, cylinders and
+# boxes that leave gaps along the thighs, shins and forearms; PM01's forearm and hand are one 3 cm cylinder and
+# a 5 cm sphere). The derived copy, written by derive_engineai_urdf:
+# * points each COLLADA mesh at the vendor's Wavefront copy next to it (../meshes/<name>.obj: same name, same
+#   geometry in metres, z up) and every other mesh at ../meshes/<name> (relative to urdf/), so frax, MuJoCo and
+#   the fitting scripts resolve them without a ROS package path;
+# * replaces each link's collision geometry with its visual mesh (MuJoCo collides it as its convex hull, as the
+#   Unitree, AgiBot and Tien Kung models' mesh collision geoms), so that the evaluation, the fitted collision
+#   spheres and capsules and the floor points follow the robot's real shape;
+# * drops the 2 cm marker spheres the vendor draws at the LINK_FOOT_L / LINK_FOOT_R frames (they would stick
+#   out below the soles).
+# Kinematics, inertias and limits are unchanged; the file is written with LF line endings (the T800 URDF
+# upstream has CRLF) so that it is byte-identical on every platform.
+ENGINEAI_URDF: dict[str, tuple[str, str, str, str]] = {  # group -> (vendor URDF, derived URDF, model folder, DoF note)
+    "engineai_pm01": ("urdf/serial_pm01_edu.urdf", "urdf/serial_pm01_edu_emr.urdf", "pm01_edu",
+                      "24 DoF: 12 leg, 1 waist, 10 arm, 1 head; serial ankles"),
+    "engineai_t800": ("urdf/serial_t800.urdf", "urdf/serial_t800_emr.urdf", "t800",
+                      "25 DoF: 12 leg, 1 waist, 10 arm, 2 head; serial ankles"),
+}
+
+
+def derive_engineai_urdf(dst: Path, group: str) -> dict[str, int]:
+    """Write the derived URDF of an EngineAI group (see above); returns counts for SOURCE.txt."""
+    import copy
+    import xml.etree.ElementTree as ET
+
+    src_rel, out_rel, model, _ = ENGINEAI_URDF[group]
+    prefix = f"package://resource/robot/{model}/meshes/"
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    root = ET.fromstring((dst / src_rel).read_text(encoding="utf-8"), parser=parser)
+    counts = {"obj": 0, "collision_primitives": 0, "collision_meshes": 0, "markers": 0}
+    for link in root.iter("link"):
+        for col in link.findall("collision"):
+            link.remove(col)
+            counts["collision_primitives"] += 1
+        for vis in link.findall("visual"):
+            mesh = vis.find("geometry/mesh")
+            if mesh is None:  # the foot-frame marker spheres
+                link.remove(vis)
+                counts["markers"] += 1
+                continue
+            uri = mesh.get("filename", "")
+            if not uri.startswith(prefix):
+                raise RuntimeError(f"{src_rel}: mesh URI {uri!r} is not under {prefix}")
+            stem, ext = uri[len(prefix):].rsplit(".", 1)
+            local = f"{stem}.obj" if ext.lower() == "dae" else f"{stem}.{ext}"
+            if not (dst / "meshes" / local).is_file():
+                raise RuntimeError(f"{src_rel}: {uri} has no meshes/{local}")
+            mesh.set("filename", f"../meshes/{local}")
+            counts["obj"] += local != f"{stem}.{ext}"
+            col = ET.Element("collision")
+            col.extend(copy.deepcopy(e) for e in vis if e.tag in ("origin", "geometry"))
+            link.insert(list(link).index(vis) + 1, col)
+            counts["collision_meshes"] += 1
+    ET.indent(root, space="  ")
+    header = (f"<!-- Derived by EMR scripts/setup/fetch_assets.py from {Path(src_rel).name}: mesh URIs {prefix}*.dae "
+              "-> ../meshes/*.obj (the vendor's OBJ copies), other mesh URIs -> ../meshes/*; every link's collision "
+              "geometry replaced by its visual mesh; the LINK_FOOT marker spheres dropped. Kinematics, inertias and "
+              "limits unchanged. -->\n")
+    text = '<?xml version="1.0" encoding="utf-8"?>\n' + header + ET.tostring(root, encoding="unicode") + "\n"
+    (dst / out_rel).write_text(text, encoding="utf-8", newline="\n")
+    return counts
+
+
+def _derive_engineai(group: str) -> Callable[[Path], str]:
+    def derive(dst: Path) -> str:
+        src_rel, out_rel, _, dof = ENGINEAI_URDF[group]
+        n = derive_engineai_urdf(dst, group)
+        return (f"EMR uses {out_rel} ({dof}), derived from {src_rel}: {n['obj']} COLLADA mesh URIs pointed at the "
+                f"vendor's same-named OBJ meshes, the other mesh URIs made relative; {n['collision_primitives']} "
+                f"collision primitives replaced by the {n['collision_meshes']} visual meshes; {n['markers']} foot-frame "
+                "marker spheres dropped; kinematics, inertias and limits unchanged.\n")
+    return derive
+
+
 @dataclass(frozen=True)
 class Sparse:
     """A robot group fetched as one upstream folder plus the repository's licence file."""
-    licence: str  # sparse-checkout pattern of the licence file at the repository root
+    licence: str | None  # sparse-checkout pattern of the licence file at the repository root (None: it has none)
     licence_as: str = ""  # its name in the asset folder (default: the upstream name)
     symlinks: bool = False  # keep upstream symlinks (agibot_x2 ships meshes/meshes -> ., a self-link)
     derive: Callable[[Path], str] | None = None  # post-processing of the copy; returns extra SOURCE.txt lines
+    parts: tuple[str, ...] = ()  # sub-folders of the upstream folder to check out (default: all of it)
+    notices: tuple[str, ...] = ()  # other files at the repository root copied as they are (e.g. its README)
 
 
 SPARSE: dict[str, Sparse] = {
     "agibot_a3": Sparse("/LICENSE.txt"),
     "booster_k1": Sparse("LICENSE"),
+    "booster_t1": Sparse("LICENSE", derive=lambda _: (
+        "EMR uses T1_29dof.urdf (29 DoF: 12 leg, 1 waist, 2 head, 14 arm; serial ankles).\n")),
     "agibot_x2": Sparse("/LICENSE", symlinks=True),
     "tienkung": Sparse("/licence", licence_as="LICENSE", derive=_derive_tienkung),
+    "limx_oli": Sparse("/LICENSE", derive=_derive_limx_oli, parts=("urdf", "meshes", "xml")),
+    "fourier_n1": Sparse("/LICENSE", derive=lambda _: (
+        "EMR uses urdf/N1_raw.urdf (23 DoF: 12 leg, 1 waist yaw, 10 arm; the ankle rolls before it pitches).\n")),
+    "engineai_pm01": Sparse(None, derive=_derive_engineai("engineai_pm01"), notices=("/README_EN.md",)),
+    "engineai_t800": Sparse(None, derive=_derive_engineai("engineai_t800"), notices=("/README_EN.md",)),
 }
 
 
@@ -288,21 +465,28 @@ def download_sparse(group: str, dst_root: Path, force: bool) -> None:
     if dst.exists() and not force:
         print(f"  keep {rel} (exists; --force replaces it)")
         return
-    upstream = s.licence.lstrip("/")
+    upstream = s.licence.lstrip("/") if s.licence else ""
     local = s.licence_as or upstream
+    notices = [n.lstrip("/") for n in s.notices]
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "src"
         run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", "--sparse", g.repo, str(src)])
-        run(["git", "sparse-checkout", "set", sub, s.licence], cwd=src)
+        folders = [f"{sub}/{part}" for part in s.parts] or [sub]
+        run(["git", "sparse-checkout", "set", *folders, *([s.licence] if s.licence else []), *s.notices], cwd=src)
         run(["git", "checkout", "--quiet", g.commit], cwd=src)
         remove_entry(dst)
         shutil.copytree(src / sub, dst, symlinks=s.symlinks)
-        shutil.copy2(src / upstream, dst / local)
+        if upstream:
+            shutil.copy2(src / upstream, dst / local)
+        for name in notices:
+            shutil.copy2(src / name, dst / Path(name).name)
     extra = s.derive(dst) if s.derive is not None else ""
-    seen = f"see {local}" + (f", the upstream file '{upstream}'" if local != upstream else "")
+    seen = f" (see {local}" + (f", the upstream file '{upstream}'" if local != upstream else "") + ")" if upstream else ""
+    copied = "".join(f"Notice: {Path(n).name} (copied from the repository root as is)\n" for n in notices)
+    folders = ", ".join(f"{sub}/{part}" for part in s.parts) or sub
     (dst / "SOURCE.txt").write_text(
-        f"Source: {g.repo.removeprefix('https://')} ({sub})\nCommit: {g.commit}\nLicense: {g.license} ({seen})\n"
-        + extra, encoding="utf-8")
+        f"Source: {g.repo.removeprefix('https://')} ({folders})\nCommit: {g.commit}\nLicense: {g.license}{seen}\n"
+        + copied + extra, encoding="utf-8")
     print(f"  fetched {rel}")
 
 
@@ -443,6 +627,28 @@ def download_rp_hand(dst_root: Path, force: bool) -> None:
     print("  fetched robots/rp_hand")
 
 
+def download_linker_hand(group: str, dst_root: Path, force: bool) -> None:
+    """One Linker Hand model folder (``right/``, ``left/``: URDF and meshes) plus the repository LICENSE."""
+    g = GROUPS[group]
+    ((rel, sub),) = g.items.items()
+    dst = dst_root / rel
+    if dst.exists() and not force:
+        print(f"  keep {rel} (exists; --force replaces it)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "src"
+        run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", "--sparse", g.repo, str(src)])
+        run(["git", "sparse-checkout", "set", sub, "/LICENSE"], cwd=src)
+        run(["git", "checkout", "--quiet", g.commit], cwd=src)
+        remove_entry(dst)
+        shutil.copytree(src / sub, dst)
+        shutil.copy2(src / "LICENSE", dst / "LICENSE")
+    (dst / "SOURCE.txt").write_text(
+        f"Source: {g.repo.removeprefix('https://')} ({sub})\nCommit: {g.commit}\nLicense: {g.license} (see LICENSE)\n"
+        f"Derive robots/{Path(rel).name}_emr with scripts/setup/derive_linker_hand.py.\n", encoding="utf-8")
+    print(f"  fetched {rel}")
+
+
 def check(dst_root: Path, groups: list[str] | None = None) -> bool:
     targets = set(GROUPS if groups is None else groups)
     checks = []
@@ -452,8 +658,21 @@ def check(dst_root: Path, groups: list[str] | None = None) -> bool:
         checks.append(("robots/wuji_hand2/urdf/right.urdf", WUJI_HAND2_URDF_SHA256))
     if "roboparty_rp1" in targets:
         checks.append(("robots/roboparty_rp1/urdf/rp1.urdf", RP1_URDF_SHA256))
+    if "limx_oli" in targets:
+        checks.append(("robots/limx_oli/urdf/HU_D04_01.urdf", LIMX_OLI_URDF_SHA256))
+    if "fourier_n1" in targets:
+        checks.append(("robots/fourier_n1/urdf/N1_raw.urdf", FOURIER_N1_URDF_SHA256))
     if "rp_hand" in targets:
         checks.append(("robots/rp_hand/DH116S-R000-A1/urdf/DH116S-R000-A1.urdf", RP_HAND_URDF_SHA256))
+    if "booster_t1" in targets:
+        checks.append(("robots/booster_t1/T1_29dof.urdf", BOOSTER_T1_URDF_SHA256))
+    if "engineai_pm01" in targets:
+        checks.append(("robots/engineai_pm01/urdf/serial_pm01_edu.urdf", ENGINEAI_PM01_URDF_SHA256))
+    if "engineai_t800" in targets:
+        checks.append(("robots/engineai_t800/urdf/serial_t800.urdf", ENGINEAI_T800_URDF_SHA256))
+    for group, (urdf, digest) in LINKER_HAND_URDF_SHA256.items():
+        if group in targets:
+            checks.append((f"{next(iter(GROUPS[group].items))}/{urdf}", digest))
     all_ok = True
     for rel, expected in checks:
         urdf = dst_root / rel
@@ -475,7 +694,7 @@ def main(argv: list[str] | None = None) -> int:
                         "relative paths resolve against the current directory)")
     p.add_argument("--no-download", action="store_true", help="only link; skip groups without a local copy")
     p.add_argument("--force", action="store_true", help="replace existing entries")
-    p.add_argument("--check", action="store_true", help="verify the SHARPA Wave and Wuji Hand 2.2 URDF checksums afterwards")
+    p.add_argument("--check", action="store_true", help="verify the pinned hand / robot URDF checksums afterwards")
     args = p.parse_args(argv)
 
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
@@ -496,11 +715,15 @@ def main(argv: list[str] | None = None) -> int:
             download_rp1(ASSETS_DIR, args.force)
         elif group == "rp_hand":
             download_rp_hand(ASSETS_DIR, args.force)
+        elif group in LINKER_HAND_URDF_SHA256:
+            download_linker_hand(group, ASSETS_DIR, args.force)
         elif group in SPARSE:
             download_sparse(group, ASSETS_DIR, args.force)
         else:
             download_unitree(ASSETS_DIR, args.force)
-    if args.check and ({"sharpa_wave", "wuji_hand2", "roboparty_rp1", "rp_hand"} & set(args.groups)):
+    if args.check and ({"sharpa_wave", "wuji_hand2", "roboparty_rp1", "rp_hand", "booster_t1",
+                        "limx_oli", "fourier_n1", "engineai_pm01", "engineai_t800", *LINKER_HAND_URDF_SHA256}
+                       & set(args.groups)):
         return 0 if check(ASSETS_DIR, args.groups) else 1
     return 0
 

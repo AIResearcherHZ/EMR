@@ -295,6 +295,12 @@ def test_causal_joint_limiter_bounds() -> None:
     np.testing.assert_allclose(q_prev, np.array([1.0, -2.0, 0.8]), atol=1e-6)
 
 
+# Humanoids whose offline config tracks no hand frame (Booster K1, EngineAI PM01/T800: no wrist link;
+# Fourier N1: its one wrist joint sits mid-forearm): teleop puts a position-only hand target on the
+# end effector's parent link at the end-effector offset.
+_NO_WRIST_ROBOTS = ("booster_k1", "fourier_n1", "engineai_pm01", "engineai_t800")
+
+
 @pytest.mark.parametrize("robot", SHIPPED_LOCOMOTION_ROBOTS)
 @pytest.mark.parametrize("human_model", ["smplx", "soma"])
 @pytest.mark.parametrize("mode", ["full", "five_point", "four_point"])
@@ -311,7 +317,12 @@ def test_locomotion_teleop_config_derivation_all_humanoids(robot: str, human_mod
         assert "chest" not in roles
         assert "limb" not in roles
     else:
-        if robot != "booster_k1":
+        # Booster K1 and T1 have no waist pitch / roll: the trunk is the root frame and follows the human spine
+        # (``human_rot``), so they have no separate chest frame.
+        root = cfg.frames_by_role("root")[0]
+        if robot in ("booster_k1", "booster_t1"):
+            assert "chest" not in roles and root.robot == "trunk" and root.rot_joint != root.human
+        else:
             assert "chest" in roles
         if mode == "five_point":
             assert "limb" not in roles
@@ -321,10 +332,14 @@ def test_locomotion_teleop_config_derivation_all_humanoids(robot: str, human_mod
     for hand_role in ("left_hand", "right_hand"):
         hand_frames = cfg.frames_by_role(hand_role)
         assert any(f.pos_weight == pytest.approx(cfg.ee_pos_weight) for f in hand_frames)
-        if robot == "booster_k1":
+        if robot in _NO_WRIST_ROBOTS:  # no wrist / mid-forearm wrist: one position-only hand frame at the hand EE
+            ee = cfg.robot_config.end_effectors[hand_role]
             assert len(hand_frames) == 1
-            assert np.linalg.norm(hand_frames[0].local_offset) == pytest.approx(0.17)
+            assert hand_frames[0].robot == cfg.robot_config.joint_to_child[ee.parent_joint]
+            np.testing.assert_allclose(hand_frames[0].local_offset, ee.offset)
             assert hand_frames[0].rot_weight == 0.0
+            if robot == "booster_k1":
+                assert np.linalg.norm(hand_frames[0].local_offset) == pytest.approx(0.17)
         else:
             assert any(f.rot_weight == pytest.approx(cfg.ee_rot_weight) for f in hand_frames)
 

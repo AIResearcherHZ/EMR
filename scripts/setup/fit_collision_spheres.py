@@ -77,7 +77,17 @@ FLOOR_POINT_TOL = 0.0009
 
 
 def git_commit(path: Path) -> str | None:
-    """Commit of the git checkout that holds ``path`` (assets are symlinks into pinned checkouts)."""
+    """Upstream commit of the model at ``path``: the ``Commit:`` line of the ``SOURCE.txt`` that
+    ``scripts/setup/fetch_assets.py`` writes into a downloaded asset folder, else the commit of the git
+    checkout that holds ``path`` (assets linked from a pinned upstream checkout)."""
+    for folder in path.parents:
+        if folder == paths.ASSETS_DIR or not folder.is_relative_to(paths.ASSETS_DIR):
+            break
+        source = folder / "SOURCE.txt"
+        if source.is_file():
+            for line in source.read_text(encoding="utf-8").splitlines():
+                if line.startswith("Commit:"):
+                    return line.removeprefix("Commit:").strip() or None
     try:
         out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=path.resolve().parent, capture_output=True,
                              encoding="utf-8", check=True)
@@ -218,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         "meta": meta,
         "collision_spheres": {
             link: [{"center": [round(float(x), 6) for x in c], "radius": round(float(r), 6)}
-                   for c, r in zip(*fitted[link])]
+                   for c, r in zip(*fitted[link], strict=False)]
             for link in cfg.link_names if link in fitted},
     }
     if floor_points:
