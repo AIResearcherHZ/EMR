@@ -33,8 +33,8 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
-- **2026-12-07**: v0.1.9: final 0.1.x stable release — major locomotion/dexterous/teleop jerk reductions, symmetric capsules for all 12 humanoids, full RP1+RP Hand HOI support, strict 31-file SHA-256 asset checks & 0.1.x contract freeze.
-- **2026-12-07**: v0.1.8: EngineAI PM01/T800, LimX Oli, Fourier N1 & Booster T1 (locomotion + teleop), RP1 teleop, and Linker Hand L20/O6 (dexterous + teleop).
+- **2026-12-07**: v0.1.9: 0.1.x stable release — smoother motion/teleop, symmetric capsules & RP1 HOI.
+- **2026-12-07**: v0.1.8: EngineAI PM01/T800, LimX Oli, Fourier N1, Booster T1 & Linker Hand L20/O6.
 - **2026-12-06**: v0.1.7: faster HOI retargeting (up to 280 FPS, 1 core) & two-stage HOI solver for G1/H2.
 - **2026-12-05**: v0.1.6: real-time humanoid & dexterous hand teleoperation ([docs/TELEOP.md](docs/TELEOP.md)).
 - **2026-12-05**: v0.1.5: RoboParty RP1 (locomotion), RP Hand (dexterous), and RP1 + RP Hand HOI.
