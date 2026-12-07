@@ -50,6 +50,7 @@ jobs:
           tests/test_geometry_sphere_fit.py
           tests/test_eval_formats.py
           tests/test_eval_locomotion_scoring.py
+          tests/test_locomotion_postfilter.py
           tests/test_human_soma.py
           tests/test_human_hand.py
           tests/test_human_regions.py

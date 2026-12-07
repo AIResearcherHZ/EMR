@@ -33,6 +33,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
+- **2026-12-08**: v0.1.9.1: opt-in smoothed locomotion output (`--smooth-output`) for playback & demo videos.
 - **2026-12-07**: v0.1.9: 0.1.x stable release — smoother motion/teleop, symmetric capsules & RP1 HOI.
 - **2026-12-07**: v0.1.8: EngineAI PM01/T800, LimX Oli, Fourier N1, Booster T1 & Linker Hand L20/O6.
 - **2026-12-06**: v0.1.7: faster HOI retargeting (up to 280 FPS, 1 core) & two-stage HOI solver for G1/H2.

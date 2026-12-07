@@ -13,6 +13,8 @@ by default), batched over CPU devices.
   floor points, no-slip, several IK steps per frame);
 * :mod:`.arms`: arm rotation targets from the bones and the elbow plane;
 * :mod:`.offsets`: rotation offsets between human joint frames and robot links;
+* :mod:`.postfilter`: the optional output smoothing (:func:`smooth_trajectory`,
+  :meth:`LocomotionRetargeter.smooth`; off by default);
 * :mod:`.result`: :class:`LocomotionResult` and its ``.npz`` files.
 
 Example::
@@ -35,6 +37,7 @@ from extreme_motion_retargeting.tasks.locomotion.config import (
     LocomotionConfig,
     load_locomotion_config,
 )
+from extreme_motion_retargeting.tasks.locomotion.postfilter import smooth_trajectory
 from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
 
 _LAZY = {
@@ -57,5 +60,6 @@ __all__ = [
     "LocomotionConfig",
     "LocomotionResult",
     "load_locomotion_config",
+    "smooth_trajectory",
     *_LAZY,
 ]

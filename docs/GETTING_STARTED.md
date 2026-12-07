@@ -13,6 +13,8 @@ only ([INSTALL.md](INSTALL.md#platform-differences)).
 uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder or .npz> --devices 4
 # self-collision avoidance is on by default; turn it off (about 25-40 % more frames per second, most on one thread)
 uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <clip.npz> --no-self-collision
+# smooth the output for playback and demo videos (off by default; see below)
+uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder or .npz> --smooth-output
 # render a result next to the human skeleton
 uv run python scripts/visualize/locomotion.py --result <run folder>/<clip>.npz --human --out <video.mp4>
 # evaluate runs against their human motions
@@ -33,6 +35,17 @@ SOMA files are recognised by content; SMPL-X files are AMASS-style `.npz`. Each 
 robot's base pose and joint positions per frame (`q`: base position, base wxyz quaternion, the joints
 in `joint_names` order).
 
+`--smooth-output` (off by default) filters each solved trajectory before it is written, for playback and
+demo videos, where one-frame jerks at foot contact changes show at close range. It is a Savitzky-Golay
+filter of `--smooth-window` frames (default 9: 0.3 s at 30 fps; choose the window for your frame rate) on
+the joints and the root, after the solve. The joints stay within their limits, the robot's lowest floor
+point is no lower than in the solved motion, and frames where the filter would bring two links closer
+than allowed or move a joint faster than its speed limit keep the solved pose. Without the flag the output
+is the solved trajectory, unchanged. The filter trades a little accuracy for smoothness
+(on LAFAN1 across the twelve humanoids: joint jerk 12-43 % lower, limb direction error at most 0.07° higher,
+foot slide 0.3-1.3 cm/s higher), takes about as long as the solve, and is not counted in the solve time; the result
+records it in `meta["post_filter"]`.
+
 In Python:
 
 ```python
@@ -40,7 +53,9 @@ from extreme_motion_retargeting.human.soma import load_soma_npz
 from extreme_motion_retargeting.tasks.locomotion import LocomotionRetargeter
 
 motion = load_soma_npz("path/to/clip.npz")
-result = LocomotionRetargeter("unitree_g1").retarget(motion)   # result.q: [T, 7 + 29]
+engine = LocomotionRetargeter("unitree_g1")
+result = engine.retarget(motion)      # result.q: [T, 7 + 29]
+smoothed = engine.smooth(result)      # optional: the output filter of --smooth-output
 ```
 
 ## Dexterous manipulation: a MANO hand and an object to a robot hand

@@ -40,6 +40,8 @@ uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <clip.n
 uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <folder> --devices 4
 # without self-collision avoidance (about 25-40 % more frames per second, most on one thread)
 uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <folder> --devices 4 --no-self-collision
+# smoothed output for playback / demo videos (off by default; limits, floor and self-collision are kept)
+uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder> --devices 4 --smooth-output
 # a custom IK config: copy configs/locomotion/soma_to_unitree_g1.json, edit, pass it
 uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder> --config <my_config.json>
 uv run python scripts/visualize/locomotion.py --result <out-dir>/<clip>.npz --human --out <video.mp4>

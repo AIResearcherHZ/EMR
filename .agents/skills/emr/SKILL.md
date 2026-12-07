@@ -62,7 +62,8 @@ flag.
   `hoi.py --set key=value` (keys: the fields of `HOIConfig` in `tasks/hoi/config.py`), `dexterous.py --frax-set
   KEY=VALUE` (fields of `FraxSettings` in `tasks/dexterous/config.py`) and `--methods`,
   `locomotion.py --config <json>` (a copy of `configs/locomotion/<human>_to_<robot>.json`) and
-  `--no-self-collision` (self-collision avoidance is on by default).
+  `--no-self-collision` (self-collision avoidance is on by default); `--smooth-output` filters the solved
+  motion for playback (off by default, the solve is unchanged).
 - **Dexterous methods**: `contact_surface` (Hand mesh + Object mesh, the main mode),
   `contact_surface_strict` (no penetration band), `interaction_mesh` (Keypoints + Object mesh),
   `contact_frax` (Hand mesh only, no object geometry). **HOI methods**: `hand_first` (the default),

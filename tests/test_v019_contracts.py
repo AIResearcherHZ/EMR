@@ -109,7 +109,8 @@ VIDEO_FLAGS = {f: None for f in ("--run-dir", "--out-dir", "--methods", "--clips
 FROZEN_CLIS: dict[str, dict[str, set[str] | None]] = {
     "retarget/locomotion.py": dict.fromkeys(
         ("--robot", "--motion", "--grab", "--grab-root", "--grab-fps", "--config", "--out-dir", "--self-collision",
-         "--no-self-collision", "--no-floor", "--spheres", "--devices", "--bucket", "--max-frames", "--body-models")),
+         "--no-self-collision", "--no-floor", "--spheres", "--devices", "--bucket", "--max-frames", "--body-models",
+         "--smooth-output", "--smooth-window")),  # the last two since 0.1.9.1
     "retarget/dexterous.py": {
         **dict.fromkeys(("--grab-root", "--arctic-root", "--oakink2-root", "--mano-dir", "--manifest",
                          "--rebuild-manifest", "--clips", "--num-clips", "--subjects", "--min-contact-s", "--fps",

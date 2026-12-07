@@ -19,6 +19,13 @@ one device the clips are solved one after the other. Self-collision avoidance is
 ``--spheres`` picks another collision sphere set of the robot config (e.g.
 ``fitted_collision_geoms``: the 4 MJCF sole spheres per G1 foot instead of the foot support points).
 
+``--smooth-output`` (off by default) filters each solved trajectory before it is written, for playback and
+demo videos: a Savitzky-Golay filter of ``--smooth-window`` frames (default 9: 0.3 s at 30 fps) on the joints
+and the root, joints clipped to their limits, and a smooth root lift that keeps the robot's lowest floor point
+no lower than in the solved trajectory (:mod:`extreme_motion_retargeting.tasks.locomotion.postfilter`). It
+removes one-frame jerks at foot contact changes at the price of a little tracking accuracy; without the flag
+the output is the solved trajectory, unchanged. The filter is not part of the solve time.
+
 Writes ``<out-dir>/<clip>.npz`` (:class:`~extreme_motion_retargeting.tasks.locomotion.LocomotionResult`:
 ``q`` = base position, base wxyz quaternion, joints in ``joint_names`` order) and
 ``<out-dir>/summary.json`` (timing and quick sanity checks per clip). ``--out-dir`` is relative to the
@@ -31,6 +38,8 @@ Examples::
         --no-self-collision --out-dir locomotion/g1_no_sca
     uv run python scripts/retarget/locomotion.py --robot unitree_g1 --grab s1/apple_lift s1/airplane_fly_1
     uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion 100style_soma_bench800
+    uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion lafan1_soma --smooth-output \\
+        --out-dir locomotion/g1_smoothed
 """
 
 from __future__ import annotations
@@ -60,6 +69,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--bucket", type=int, default=None, help="pad clip lengths to multiples of this")
     ap.add_argument("--max-frames", type=int, default=None, help="keep the first N frames of each clip")
     ap.add_argument("--body-models", default=None, help="folder with smplx/ (default $EMR_BODY_MODELS_DIR)")
+    ap.add_argument("--smooth-output", action="store_true",
+                    help="filter each solved trajectory before writing it (Savitzky-Golay on joints and root, joint "
+                         "limits and floor kept); off by default: the solved trajectory is written unchanged")
+    ap.add_argument("--smooth-window", type=int, default=9,
+                    help="filter length in frames for --smooth-output (odd; default 9: 0.3 s at 30 fps)")
     return ap.parse_args(argv)
 
 
@@ -70,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.devices < 1:
         raise SystemExit("--devices must be >= 1")
+    if args.smooth_output and (args.smooth_window % 2 != 1 or args.smooth_window < 3):
+        raise SystemExit("--smooth-window must be odd and >= 3")
     # JAX: CPU, float64, single-threaded XLA, N CPU devices; before JAX initialises.
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     from extreme_motion_retargeting.solvers import configure_jax_env, set_cpu_device_count
@@ -124,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     results = eng.retarget_many(motions, devices=devices, bucket=args.bucket)
     total_s = time.perf_counter() - t0
+    smooth_s = 0.0
+    if args.smooth_output:  # after the solve; not in the solve time
+        t0 = time.perf_counter()
+        results = [eng.smooth(r, window=args.smooth_window) for r in results]
+        smooth_s = time.perf_counter() - t0
 
     out_dir = Path(args.out_dir) if args.out_dir else Path("smplx_to_robot") / args.robot
     out_dir = out_dir if out_dir.is_absolute() else paths.OUTPUTS_DIR / out_dir
@@ -137,11 +158,15 @@ def main(argv: list[str] | None = None) -> int:
         from extreme_motion_retargeting.tasks.locomotion.config import resolve_locomotion_config
 
         shutil.copyfile(resolve_locomotion_config(args.config), out_dir / "config.json")
+    if args.smooth_output:
+        summary["post_filter"] = {"type": "savgol", "window": args.smooth_window, "wall_s": smooth_s}
     for name, res in zip(names, results, strict=True):
         res.save(out_dir / f"{name}.npz")
         checks = eng.sanity(res.q)
         summary["clips"][name] = {"frames": res.num_frames, "fps": res.fps, "clip_params": res.meta["clip_params"],
                                   "timing": res.timing, "sanity": checks}
+        if args.smooth_output:
+            summary["clips"][name]["post_filter"] = res.meta["post_filter"]
         print(f"{name:32s} T={res.num_frames:6d} leg={res.meta['clip_params']['leg_scale']:.3f} "
               f"root_z={checks['root_z_median']:.3f} sphere_min={checks.get('sphere_bottom_min', float('nan'))*1e3:6.1f}mm "
               f"limit_viol={checks['limit_violation_config']:.1e} nonfinite={int(checks['nonfinite'])}", flush=True)

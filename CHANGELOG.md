@@ -2,6 +2,38 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.1.9.1] - 2026-12-08
+
+Patch release on the `0.1.x` line. One opt-in addition; without the new flag every output is bit-identical to
+`0.1.9` (checked on RoboParty RP1, 40 LAFAN1 clips, 264,705 frames: trajectories, metadata and sanity numbers).
+
+### Added
+
+- **Opt-in output smoothing for offline locomotion (`--smooth-output`, off by default)**: `scripts/retarget/locomotion.py
+  --smooth-output [--smooth-window 9]` filters each solved trajectory before it is written, for playback and demo
+  videos, where one-frame jerks at foot contact changes show at close range. In Python: `LocomotionRetargeter.smooth(result)`
+  and `tasks.locomotion.smooth_trajectory`.
+  - **What it does**: a Savitzky-Golay filter (9 frames = 0.3 s at 30 fps, order 2) on the joints, the root position and
+    the root orientation, after the solve. The joints are clipped to their limits; a smooth root lift keeps the robot's
+    lowest floor point no lower than in the solved motion; frames where the filter would bring two links closer than
+    allowed, or move a joint faster than its speed limit, keep the solved pose (blended in smoothly around them).
+  - **Effect on all 12 humanoids** (SOMA LAFAN1, 53 clips, 339,452 frames; without → with the flag): joint jerk RMS
+    **12-43 % lower** (median 35 %; Unitree G1 **367 → 218**, RoboParty RP1 **417 → 246**, Fourier N1 **417 → 236**,
+    Booster T1 **459 → 402**), end-effector jerk relative to the human lower on every robot (G1 **0.90 → 0.56**).
+  - **Cost**: limb direction error **+0.02° to +0.07°**, MPJPE within **0.1 mm**, foot slide **+0.3 to +1.3 cm/s**,
+    foot float **+0.02 to +0.09 cm**. Joint-limit, speed-limit and foot-penetration frames stay at **0 %** on all 12
+    robots; self-collision on the evaluation geometry changes by **-0.003 to +0.027** percentage points (the guard uses
+    the solver's own collision geometry). The filter moves the joints by **0.26-0.48° RMS** and keeps the solved pose
+    on **0.3-10 %** of the frames (most on LimX Oli and Booster T1, whose motions run closest to their speed limits,
+    so they gain the least).
+  - **Time**: the filter takes about as long as the solve and is reported separately (`post_filter.wall_s` in
+    `summary.json`); the solve time and frames per second do not include it. Each filtered result records the filter
+    and its statistics in `meta["post_filter"]`.
+  - **Limits**: tuned and checked at 30 fps only (choose `--smooth-window` for other frame rates); offline locomotion
+    only (HOI, dexterous and streaming teleoperation are unchanged).
+- Tests: `tests/test_locomotion_postfilter.py` (no robot model or data; in the 3-OS CI) and an engine / CLI test in
+  `tests/test_locomotion.py`.
+
 ## [0.1.9] - 2026-12-07
 
 Final stabilization release of the `0.1.x` series (branched as `release/0.1` for long-term maintenance before `0.2.0` work). Every public CLI, Python API, robot/hand registry key, and `.npz` output schema remains 100% backward-compatible.

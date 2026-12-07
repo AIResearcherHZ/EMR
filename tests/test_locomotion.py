@@ -264,6 +264,40 @@ def test_self_collision_is_the_default(g1):
     assert script.parse_args(["--no-self-collision"]).self_collision is False
 
 
+@needs_g1
+def test_output_smoothing_is_opt_in_and_keeps_limits_and_floor(engine, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("emr_retarget_locomotion_smooth",
+                                                  paths.REPO_ROOT / "scripts" / "retarget" / "locomotion.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert script.parse_args([]).smooth_output is False and script.parse_args([]).smooth_window == 9
+    assert script.parse_args(["--smooth-output", "--smooth-window", "7"]).smooth_window == 7
+
+    res = engine.retarget(synthetic_motion(60, speed=0.02), bucket=64)
+    assert "post_filter" not in res.meta and "post_filter_s" not in res.timing  # the solve does not filter
+    raw, jerky = res.q, res.q.copy()
+    jerky[np.arange(10, 50, 9), 7:] += 0.02  # one-frame jerks on every joint
+    res = LocomotionResult(res.robot, res.fps, jerky.copy(), res.joint_names, res.root_link, res.timing, res.meta)
+    out = engine.smooth(res)
+    np.testing.assert_array_equal(res.q, jerky)  # the input is left alone
+    assert out.q.shape == raw.shape and np.isfinite(out.q).all() and out.joint_names == res.joint_names
+    pf = out.meta["post_filter"]
+    assert pf["type"] == "savgol" and pf["window"] == 9 and pf["order"] == 2 and not pf["skipped"]
+    assert pf["floor_lift"] is True and pf["below_solved_max_mm"] < 1e-6 and out.timing["post_filter_s"] > 0
+    assert {k: v for k, v in out.meta.items() if k != "post_filter"} == res.meta
+    third = lambda q: np.abs(np.diff(q[:, 7:], n=3, axis=0)).max()  # noqa: E731
+    assert third(out.q) < 0.3 * third(jerky) and np.abs(out.q[:, 7:] - raw[:, 7:]).max() < 0.02
+    before, after = engine.sanity(jerky), engine.sanity(out.q)
+    assert after["limit_violation_config"] == 0.0 and after["nonfinite"] == 0
+    assert after["sphere_bottom_min"] >= min(before["sphere_bottom_min"], 0.0) - 1e-9
+    back = LocomotionResult.load(out.save(tmp_path / "smoothed.npz"))
+    assert back.meta["post_filter"] == pf and back.timing == out.timing
+    wide = engine.smooth(res, window=15)
+    assert wide.meta["post_filter"]["window"] == 15 and third(wide.q) < third(out.q)
+
+
 def test_result_roundtrip_and_relative_meta(tmp_path):
     q = np.random.default_rng(0).normal(size=(5, 36))
     res = LocomotionResult("unitree_g1", 30.0, q, [f"j{i}" for i in range(29)], timing={"batch_fps": 1.0},

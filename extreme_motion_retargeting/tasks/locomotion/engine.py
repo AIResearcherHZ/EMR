@@ -677,6 +677,36 @@ class LocomotionRetargeter:
                 results[i] = self._result(motions[i], q, p, timing)
         return results  # type: ignore[return-value]
 
+    def smooth(self, result: LocomotionResult, window: int | None = None, order: int | None = None,
+               envelope_sigma: float | None = None) -> LocomotionResult:
+        """A smoothed copy of a solved result (optional output filter, off by default; see
+        :mod:`extreme_motion_retargeting.tasks.locomotion.postfilter`): a Savitzky-Golay filter of ``window``
+        frames on the joints and the root, joints clipped to the config's limits, the solved frames kept where
+        the filter would bring two links closer than they are allowed to be (the self-collision geometry of
+        :meth:`sanity`) or move a joint faster than the solve's speed limit, and a smooth root lift that keeps
+        the robot's lowest floor point (the geometry of the floor constraint) no lower than in ``result``. The
+        lift is left out without the floor constraint.
+        ``result`` is not changed; the copy records the filter and its statistics in ``meta["post_filter"]``
+        and its time in ``timing["post_filter_s"]``."""
+        from extreme_motion_retargeting.tasks.locomotion import postfilter
+
+        t0 = time.perf_counter()
+        robot = self.model.robot
+        with_lift = self.floor and robot.has_collision_data
+        lowest = (lambda q: self._sanity_per_frame(q, only="lowest")["lowest"]) if with_lift else None
+        with_self = self.sc_caps is not None or robot.has_sc_data
+        self_distance = (lambda q: self._sanity_per_frame(q, only="self_dist")["self_dist"]) if with_self else None
+        q, stats = postfilter.smooth_trajectory(
+            result.q, self.q_min, self.q_max, lowest, self_distance,
+            max_step=self.v_max * self.config.solver.steps_per_frame / result.fps,  # v_max is per solver step
+            window=postfilter.DEFAULT_WINDOW if window is None else window,
+            order=postfilter.DEFAULT_ORDER if order is None else order,
+            envelope_sigma=postfilter.DEFAULT_ENVELOPE_SIGMA if envelope_sigma is None else envelope_sigma)
+        return LocomotionResult(
+            robot=result.robot, fps=result.fps, q=q, joint_names=list(result.joint_names), root_link=result.root_link,
+            timing={**result.timing, "post_filter_s": time.perf_counter() - t0},
+            meta={**result.meta, "post_filter": {"type": "savgol", **stats}})
+
     def sanity(self, q: np.ndarray, floor_tol: float = 1e-3) -> dict[str, float]:
         """Quick checks of a trajectory with the robot's own model (not the evaluation metrics):
         non-finite values, joint-limit violation (rad, robot limits and the config's limits), root
@@ -709,18 +739,23 @@ class LocomotionRetargeter:
 
     SANITY_CHUNK = 1024
 
-    def _sanity_per_frame(self, q: np.ndarray) -> dict[str, np.ndarray]:
+    def _sanity_per_frame(self, q: np.ndarray, only: str | None = None) -> dict[str, np.ndarray]:
         """Per-frame quantities of :meth:`sanity`: the two foot end-effector heights ``[T, 2]``, the
         lowest sphere bottom / floor point ``[T]`` and the closest self-collision distance ``[T]``.
+        ``only`` computes one quantity alone, with its own kernel: ``"self_dist"``, or ``"lowest"``
+        (the lowest sphere bottom / floor point again, :meth:`_lowest_frame`).
 
         One compiled kernel over fixed blocks of :attr:`SANITY_CHUNK` frames per CPU device (the last
         block padded by repeating its final frame), so clips of any length share a single compilation;
         with several JAX devices the blocks are split across them (``jax.pmap``). The exact
         self-collision distance (every sphere pair) dominates the cost."""
         nd = jax.local_device_count()
-        if getattr(self, "_sanity_kernel", None) is None:
-            frame_fn = jax.vmap(self._sanity_frame)
-            self._sanity_kernel = jax.pmap(frame_fn) if nd > 1 else jax.jit(frame_fn)
+        kernels = self.__dict__.setdefault("_sanity_kernels", {})
+        if only not in kernels:
+            frame_fn = jax.vmap({None: self._sanity_frame, "lowest": self._lowest_frame,
+                                 "self_dist": lambda x: {"self_dist": self._sanity_frame(x)["self_dist"]}}[only])
+            kernels[only] = jax.pmap(frame_fn) if nd > 1 else jax.jit(frame_fn)
+        kernel = kernels[only]
         t, c = len(q), self.SANITY_CHUNK
         block = c * nd
         parts: list[dict[str, np.ndarray]] = []
@@ -731,7 +766,7 @@ class LocomotionRetargeter:
                 chunk = np.concatenate([chunk, np.repeat(chunk[-1:], block - n, axis=0)])
             if nd > 1:
                 chunk = chunk.reshape(nd, c, -1)
-            res = self._sanity_kernel(jnp.asarray(chunk))
+            res = kernel(jnp.asarray(chunk))
             parts.append({k: np.asarray(v).reshape(block, *np.shape(v)[2 if nd > 1 else 1:])[:n]
                           for k, v in res.items()})
         return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
@@ -755,6 +790,17 @@ class LocomotionRetargeter:
             d = robot.self_collision_distances(q)
             out["self_dist"] = (d if self.sc_offset is None else d - jnp.asarray(self.sc_offset)).min()
         return out
+
+    def _lowest_frame(self, q: jax.Array) -> dict[str, jax.Array]:
+        """The ``bottom`` of :meth:`_sanity_frame` alone, about twice as fast on robots with many floor points:
+        each point takes the height row of its link's transform instead of the whole transform."""
+        robot = self.model.robot
+        bottom = robot.link_collision_positions(q)[..., 2] - jnp.asarray(robot.flat_collision_radii)
+        if self.floor_sphere_idxs is None:
+            return {"lowest": bottom.min()}
+        rows = robot.joint_to_world_transforms(q)[:, 2, :][self.sanity_point_joints]  # [K, 4]
+        pts_z = jnp.einsum("kb,kb->k", rows[:, :3], jnp.asarray(self.sanity_points)) + rows[:, 3]
+        return {"lowest": jnp.concatenate([bottom[self.floor_sphere_idxs], pts_z]).min()}
 
     def _result(self, motion: HumanMotion, q: np.ndarray, params: ClipParams,
                 timing: dict[str, float]) -> LocomotionResult:
