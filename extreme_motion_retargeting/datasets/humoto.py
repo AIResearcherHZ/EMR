@@ -177,11 +177,13 @@ def converted_dir(out_dir: str | os.PathLike[str] | None = None) -> Path:
 
 
 def list_sequences(root: str | os.PathLike[str] | None = None) -> list[str]:
+    """Names of the HUMOTO sequences (folders with their ``.glb``) under the HUMOTO root."""
     base = resolve_humoto_root(root) / "humoto"
     return sorted(p.name for p in base.iterdir() if (p / f"{p.name}.glb").is_file())
 
 
 def glb_path(name: str, root: str | os.PathLike[str] | None = None) -> Path:
+    """Path of a HUMOTO sequence's ``.glb`` file; FileNotFoundError when it is missing."""
     path = resolve_humoto_root(root) / "humoto" / name / f"{name}.glb"
     if not path.is_file():
         raise FileNotFoundError(f"HUMOTO sequence not found: {name}")
@@ -345,7 +347,8 @@ def fit_smplx_betas(bind: dict[str, np.ndarray], stature: float, body_models: An
     with torch.no_grad():
         after, before = lengths(betas), lengths(torch.zeros(1, 16, dtype=torch.float64))
     report = {f"{a}-{c}": {"mixamo_m": round(float(t), 4), "smplx_m": round(float(x), 4), "beta0_m": round(float(y), 4)}
-              for (a, c), t, x, y in zip([l[:2] for l in LIMBS] + [("stature", "")], target, after, before)}
+              for (a, c), t, x, y in zip([l[:2] for l in LIMBS] + [("stature", "")], target, after, before,
+                                         strict=True)}
     return betas.detach().numpy()[0], report
 
 
@@ -466,7 +469,9 @@ def _smplx_forward(betas: np.ndarray, poses: np.ndarray, trans: np.ndarray, body
             P[:n] = poses[s:s + n]
             tr = np.zeros((batch, 3))
             tr[:n] = trans[s:s + n]
-            t = lambda x: torch.as_tensor(np.ascontiguousarray(x))
+            def t(x: Any) -> Any:
+                return torch.as_tensor(np.ascontiguousarray(x))
+
             out = layer(global_orient=t(P[:, 0]), body_pose=t(P[:, 1:22].reshape(batch, 63)),
                         jaw_pose=t(P[:, 22]), leye_pose=t(P[:, 23]), reye_pose=t(P[:, 24]),
                         left_hand_pose=t(P[:, 25:40].reshape(batch, 45)),
@@ -713,7 +718,9 @@ def convert_humoto(name: str, root: Any = None, fps: float = HUMOTO_FPS, body_mo
     for s in ("right", "left"):
         for k in ("rot", "pose", "trans"):
             data[f"mano_{s}_{k}"] = hands[s][k]
-    r1 = lambda x: round(float(x), 1)
+    def r1(x: Any) -> float:
+        return round(float(x), 1)
+
     report = {
         "clip": name, "frames": T, "fps": fps, "duration_s": round(float(clip.times[-1] - clip.times[0]), 3),
         "objects": [o["name"] for o in objs], "ground_offset_z_m": round(dz, 4),
@@ -739,6 +746,7 @@ def converter_meta(fps: float, root: Path, character: dict[str, Any]) -> dict[st
 
 
 def save_converted(path: Path, data: dict[str, Any], meta: dict[str, Any]) -> None:
+    """Write a converted sequence (arrays + JSON ``meta``) to ``path`` atomically (temporary file, then rename)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp{os.getpid()}.npz")
     np.savez_compressed(tmp, **data, meta=np.str_(json.dumps(meta, sort_keys=True)))

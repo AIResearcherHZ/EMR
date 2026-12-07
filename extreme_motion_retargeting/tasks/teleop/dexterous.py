@@ -35,7 +35,7 @@ from extreme_motion_retargeting.solvers.jax_setup import configure_jax_env
 from extreme_motion_retargeting.tasks.dexterous.bimanual import LEFT_NEGATED_JOINTS, ROBOT_LOCAL_MIRROR, _segment_distance
 from extreme_motion_retargeting.tasks.dexterous.init import FUSED_HINGE, LONG_FINGERS, fused_rest_bends
 from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbAffineMap, default_thumb_map, thumb_joint_indices
-from extreme_motion_retargeting.tasks.teleop.config import DexterousTeleopConfig
+from extreme_motion_retargeting.tasks.teleop.config import SHIPPED_DEXTEROUS_ROBOTS, DexterousTeleopConfig
 from extreme_motion_retargeting.tasks.teleop.filters import (
     CausalCVKalmanFilter,
     CausalJointLimiter,
@@ -64,6 +64,12 @@ _PALM_CANDS = 8
 _PAIR_INDICES = tuple((i, j) for i in range(5) for j in range(i + 1, 5))
 _THUMB_BONE_INDICES = (1, 2, 3)
 _MAX_STREAM_DT = 0.1
+# Weights of the acceleration rows (per mm, per rad, per rad): each step is pulled toward the constant-velocity
+# prediction of the last two commands (wrist translation, wrist rotation, joints). Without them only the joint
+# limiter's acceleration box bounds a step's change of velocity; a solve that wants more than the box lands on
+# its far side every frame, and the command oscillates bang-bang between the box's two ends (period 2, amplitude
+# a_cap dt^2) even on a smooth input.
+_ACC_W_T, _ACC_W_R, _ACC_W_J = 8.0, 60.0, 600.0
 _JOINT_STOP_RAD = 0.085
 _DIP_KEYPOINTS = tuple(FINGER_KEYPOINTS[f][2] for f in FINGERS)
 _BASE_KEYPOINTS = tuple(FINGER_KEYPOINTS[f][0] for f in FINGERS)
@@ -196,7 +202,26 @@ def _braking_box(lim: CausalJointLimiter, dt: float, v_cap: np.ndarray) -> tuple
     return lo, np.maximum(hi, lo)
 
 
+def _predict_command(hist: Sequence[tuple[np.ndarray, float]], dt: float, nq: int) -> tuple[np.ndarray, float]:
+    """Constant-velocity extrapolation of the last two commanded solver-frame states ``(x, dt)`` by ``dt``.
+
+    ``x`` is ``[t(3), quat wxyz(4), theta]``; the rotation is extrapolated by its body-frame increment. Returns the
+    prediction and 1.0, or zeros and 0.0 with fewer than two commands since the last reset.
+    """
+    if len(hist) < 2:
+        return np.zeros(nq, dtype=np.float64), 0.0
+    (x0, _), (x1, dt1) = hist[-2], hist[-1]
+    ratio = dt / max(dt1, 1e-9)
+    x_pred = x1 + ratio * (x1 - x0)
+    r0 = Rotation.from_quat(x0[3:7], scalar_first=True)
+    r1 = Rotation.from_quat(x1[3:7], scalar_first=True)
+    r_pred = r1 * Rotation.from_rotvec(ratio * (r0.inv() * r1).as_rotvec())
+    x_pred[3:7] = r_pred.as_quat(scalar_first=True)
+    return x_pred, 1.0
+
+
 class TeleopKernelState(NamedTuple):
+    """Per-hand state carried from one step of the dexterous teleop kernel to the next."""
     x: np.ndarray
     q_init_prev: np.ndarray
     ws_x: np.ndarray
@@ -207,6 +232,7 @@ class TeleopKernelState(NamedTuple):
 
 
 class TeleopKernelInput(NamedTuple):
+    """Per-step inputs of the dexterous teleop kernel."""
     kp: np.ndarray
     pulp: np.ndarray
     normals: np.ndarray
@@ -227,6 +253,8 @@ class TeleopKernelInput(NamedTuple):
     oh_p1: np.ndarray
     oh_r: np.ndarray
     has_oh: np.ndarray
+    x_pred: np.ndarray | None = None
+    has_pred: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -235,8 +263,29 @@ class _MeshApexMap:
     normal_weights: np.ndarray
 
 
+def teleop_unsupported_reason(robot: str) -> str | None:
+    """Why ``robot`` cannot be teleoperated (None when it can): a hand whose passive joints follow polynomial
+    couplings (``RobotConfig.joint_coupling``, e.g. the RP Hand), which the streaming kinematics, built on linear
+    URDF mimic laws, cannot move. Such a hand is retargeted offline only."""
+    from extreme_motion_retargeting.robots.config import RobotConfig
+
+    rcfg = RobotConfig.load(robot)
+    poly = sorted(n for n, c in rcfg.joint_coupling.items() if any(float(v) != 0.0 for v in c.polycoef[2:]))
+    if not poly:
+        return None
+    return (f"{rcfg.name}: polynomial joint couplings are not supported by teleop ({', '.join(poly)} follow "
+            "quadratic laws; the streaming kinematics move followers by linear URDF mimic laws only). This hand "
+            "is offline-only: retarget its motions with scripts/retarget/dexterous.py, or teleoperate one of "
+            f"{', '.join(SHIPPED_DEXTEROUS_ROBOTS)}.")
+
+
 class DexterousTeleopRetargeter:
-    """Strictly causal, object-mesh-free single-frame streaming retargeter for dexterous robot hands."""
+    """Strictly causal, object-mesh-free single-frame streaming retargeter for dexterous robot hands.
+
+    ``mano_flat_hand_mean``: the convention of MANO frames (``HandTeleopFrame.mano_pose``): True when the hand
+    pose is relative to the flat hand (GRAB, ARCTIC and OakInk2 store theirs so), False (the default, the
+    MANO / smplx default) when it is relative to MANO's mean hand pose. A frame in the other convention is
+    off by MANO's mean pose (several cm at the fingertips)."""
 
     config: DexterousTeleopConfig
     calibration: CalibrationData
@@ -251,6 +300,7 @@ class DexterousTeleopRetargeter:
         input_mode: HandInputMode = "keypoints",
         calibration: CalibrationData | None = None,
         warmup: bool = False,
+        mano_flat_hand_mean: bool = False,
         **overrides: Any,
     ) -> None:
         import torch
@@ -279,7 +329,9 @@ class DexterousTeleopRetargeter:
         kin = rh.kinematics
         nonlinear = sorted(j for j, (_, law) in rh.joint_coupling.items() if len(law) > 2 and any(law[2:]))
         if nonlinear:  # the streaming FK copies linear URDF mimic laws only
-            raise ValueError(f"{cfg.robot}: polynomial joint couplings are not supported by teleop: {nonlinear}")
+            raise ValueError(teleop_unsupported_reason(cfg.robot)
+                             or f"{cfg.robot}: polynomial joint couplings are not supported by teleop: {nonlinear}")
+        self._mano_flat_hand_mean = bool(mano_flat_hand_mean)
 
         self._nj = int(rh.n_joints)
         self._nv = 6 + self._nj
@@ -362,6 +414,7 @@ class DexterousTeleopRetargeter:
         self._recovering_jump: dict[HandSide, int] = {"right": 0, "left": 0}
         self._last_world_caps: dict[HandSide, tuple[np.ndarray, np.ndarray] | None] = {"right": None, "left": None}
         self._last_timestamp: dict[HandSide, float | None] = {"right": None, "left": None}
+        self._cmd_hist: dict[HandSide, list[tuple[np.ndarray, float]]] = {"right": [], "left": []}
         self._cap_radii = rh.capsule_radius.detach().cpu().numpy().copy()
 
         self._kin_parents = kin._parent.tolist()
@@ -402,6 +455,9 @@ class DexterousTeleopRetargeter:
         dz_cm = None if dz is None else (100.0 * dz[0], 100.0 * dz[1])
         dz_mm = None if dz is None else (_MM * dz[0], _MM * dz[1])
         if kf is None:
+            # ``input_kp_beta`` is per cm/s (the wrist filter's unit). One-Euro's beta is not scale invariant, so the
+            # wrist-relative keypoints, filtered in mm, take it divided by 10: the same speed then opens both filters
+            # equally (with the raw value the finger filter opened 10x sooner and passed the keypoint noise through).
             self._wrist_pos_filters[side] = OneEuroFilter(
                 cfg.input_kp_min_cutoff_hz,
                 cfg.input_kp_beta,
@@ -410,7 +466,7 @@ class DexterousTeleopRetargeter:
             )
             self._rel_kp_filters[side] = OneEuroFilter(
                 cfg.input_kp_min_cutoff_hz,
-                cfg.input_kp_beta,
+                cfg.input_kp_beta * 100.0 / _MM,
                 isotropic=cfg.input_kp_isotropic,
                 deadzone=dz_mm,
             )
@@ -448,6 +504,7 @@ class DexterousTeleopRetargeter:
         self._recovering_jump[side] = 0
         self._last_world_caps[side] = None
         self._last_timestamp[side] = None
+        self._cmd_hist[side] = []
 
     def reset(self, side: HandSide | None = None) -> None:
         if side is None:
@@ -514,6 +571,8 @@ class DexterousTeleopRetargeter:
             oh_p1=np.zeros((self._num_caps, 3), dtype=np.float64),
             oh_r=self._cap_radii.copy(),
             has_oh=np.asarray(0.0, dtype=np.float64),
+            x_pred=np.zeros(self._nq, dtype=np.float64),
+            has_pred=np.asarray(0.0, dtype=np.float64),
         )
         t0 = time.perf_counter()
         out = self._step_jit(self._make_initial_state(), inp)
@@ -535,7 +594,7 @@ class DexterousTeleopRetargeter:
         except FileNotFoundError as exc:
             raise FileNotFoundError(f"{exc} See docs/ASSETS.md for MANO model installation instructions.") from exc
         if side == "right":
-            adapter = ManoAdapter(model_dir=right_path)
+            adapter = ManoAdapter(model_dir=right_path, flat_hand_mean=self._mano_flat_hand_mean)
             self._mano_adapters[side] = ("direct", adapter)
             return self._mano_adapters[side]
 
@@ -551,7 +610,7 @@ class DexterousTeleopRetargeter:
                 model_path=str(left_path),
                 is_rhand=False,
                 use_pca=False,
-                flat_hand_mean=False,
+                flat_hand_mean=self._mano_flat_hand_mean,
                 ext=left_path.suffix.lstrip("."),
             )
             adapter = ManoAdapter(model=model)
@@ -890,6 +949,7 @@ class DexterousTeleopRetargeter:
             has_oh = 0.0
 
         lo_t_c, hi_t_c, lo_th_c, hi_th_c = self._kinematic_step_bounds(side, dt, reset)
+        x_pred, has_pred = _predict_command(self._cmd_hist[side], dt, self._nq)
 
         inp = TeleopKernelInput(
             kp=np.ascontiguousarray(kp_filt, dtype=np.float64),
@@ -912,11 +972,14 @@ class DexterousTeleopRetargeter:
             oh_p1=np.ascontiguousarray(oh_p1, dtype=np.float64),
             oh_r=self._cap_radii.copy(),
             has_oh=np.asarray(has_oh, dtype=np.float64),
+            x_pred=x_pred,
+            has_pred=np.asarray(has_pred, dtype=np.float64),
         )
 
-        raw_state, q_ik_j, quat_out_j, tips_j, tip_err_j, pinch_err_j, cp0_j, cp1_j, p_open_j, v_pinch_j, j_best_j = (
-            self._step_jit(self._state[side], inp)
-        )
+        (
+            raw_state, q_ik_j, quat_out_j, tips_j, tip_err_j, pinch_err_j, cp0_j, cp1_j, p_open_j, v_pinch_j, j_best_j,
+            continued_j,
+        ) = self._step_jit(self._state[side], inp)
         jax.block_until_ready(q_ik_j)
 
         q_ik = np.asarray(q_ik_j, dtype=np.float64)
@@ -943,7 +1006,19 @@ class DexterousTeleopRetargeter:
 
         x_sync = np.asarray(raw_state.x, dtype=np.float64).copy()
         x_sync[:3] = t_cmd @ MIRROR_X if side == "left" else t_cmd
+        if self._prev_wrist_quat[side] is not None and np.max(np.abs(quat_cmd - quat_sol)) > 1e-12:
+            # the rotation rate cap moved the command: the next solve starts (and is smoothed) from what was sent
+            r_cmd = Rotation.from_quat(quat_cmd, scalar_first=True).as_matrix()
+            if side == "left":
+                r_cmd = MIRROR_X @ r_cmd @ self._robot_local_mirror.T
+            q_sync = Rotation.from_matrix(r_cmd).as_quat(scalar_first=True)
+            x_sync[3:7] = q_sync if float(np.dot(q_sync, x_sync[3:7])) >= 0.0 else -q_sync
         x_sync[7:] = th_cmd * self._left_joint_sign if side == "left" else th_cmd
+        hist = self._cmd_hist[side]
+        if recovering or float(continued_j) < 0.5:  # a reset or a jump: no velocity to carry over
+            hist.clear()
+        hist.append((x_sync.copy(), dt))
+        del hist[:-2]
         new_state = jax.tree_util.tree_map(np.asarray, raw_state)._replace(x=x_sync, omega_out=omega_cmd.copy())
         self._state[side] = new_state
         if not self._scale_locked and not self._calibration_explicit:
@@ -1240,10 +1315,13 @@ class DexterousTeleopRetargeter:
         w_wpos = float(cfg.wrist_pos_weight)
         w_wrot = float(cfg.wrist_rot_weight)
         w_self0 = float(cfg.self_collision_weight)
-        m_self_mm = float(cfg.self_clearance_mm)
+        # capped by the task config's finger-finger margin: a clearance wider than the hand's fingers stand apart
+        # at rest keeps the self rows active on every frame, and the solve then flips between finger pairs
+        m_self_mm = min(float(cfg.self_clearance_mm), float(cfg.task_config.objective.self_margin_mm))
         w_hh0 = float(cfg.bimanual_collision_weight)
         m_hh_mm = float(cfg.bimanual_clearance_mm)
         qp_tol = float(cfg.qp_tol)
+        w_acc_t, w_acc_r, w_acc_j = _ACC_W_T, _ACC_W_R, _ACC_W_J
 
         def skew(v: Any) -> Any:
             z = jnp.zeros_like(v[..., 0])
@@ -1687,6 +1765,23 @@ class DexterousTeleopRetargeter:
                 ]
             )
 
+            use_pred = inp.x_pred is not None and inp.has_pred is not None  # inputs built without the prediction
+            if use_pred:
+                has_acc = has_prev * inp.has_pred
+                t_pred = jnp.clip(inp.x_pred[:3], lo_t, hi_t)
+                r_pred = quat_to_rmat(inp.x_pred[3:7])
+                th_pred = jnp.clip(inp.x_pred[7:], lo_th, hi_th)
+                j_acc_rows = jnp.diag(
+                    has_acc
+                    * jnp.concatenate(
+                        [
+                            jnp.full(3, w_acc_t * _MM, dtype=kp.dtype),
+                            jnp.full(3, w_acc_r, dtype=kp.dtype),
+                            jnp.full(nj, w_acc_j, dtype=kp.dtype),
+                        ]
+                    )
+                )
+
             ws_x0 = jnp.where(is_reset, jnp.zeros_like(state.ws_x), state.ws_x)
             ws_z0 = jnp.where(is_reset, jnp.zeros_like(state.ws_z), state.ws_z)
 
@@ -1814,6 +1909,16 @@ class DexterousTeleopRetargeter:
                     ]
                 )
                 j_smooth_rows = jnp.diag(j_smooth_diag)
+                if use_pred:
+                    r_acc = has_acc * jnp.concatenate(
+                        [
+                            w_acc_t * _MM * (t_cur - t_pred),
+                            w_acc_r * quat_to_aa(rmat_to_quat(r_pred.T @ r_cur)),
+                            w_acc_j * (th_cur - th_pred),
+                        ]
+                    )
+                    r_smooth = jnp.concatenate([r_smooth, r_acc])
+                    j_smooth_rows = jnp.concatenate([j_smooth_rows, j_acc_rows], axis=0)
 
                 tc = p_all[cap_link]
                 cp0 = jnp.einsum("cij,cj->ci", tc[:, :3, :3], cap_p0) + tc[:, :3, 3]
@@ -1963,6 +2068,7 @@ class DexterousTeleopRetargeter:
                 p_target_out,
                 v_pinch_out,
                 j_best_finger,
+                has_prev,
             )
 
         return step_jit, n_ineq
@@ -1972,4 +2078,5 @@ __all__ = [
     "DexterousTeleopRetargeter",
     "TeleopKernelInput",
     "TeleopKernelState",
+    "teleop_unsupported_reason",
 ]

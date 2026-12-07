@@ -410,6 +410,16 @@ def test_smoothness_known_jerk_and_velocity_limit():
     assert vl["frac"] == 1.0 and vl["max_ratio"] == pytest.approx(1.5)
 
 
+def test_velocity_limit_tolerates_rounding_at_the_cap():
+    """A joint driven exactly at its cap reads at the cap up to floating-point rounding: not a violation; above
+    1 + VEL_LIMIT_TOL times the cap it is."""
+    lim = np.full(29, 5.0)
+    at_cap = np.tile((5.0 * (1.0 + 1e-9) * np.arange(10) / FPS)[:, None], (1, 29))
+    assert M.velocity_limit_violation(at_cap, lim, FPS)["frac"] == 0.0
+    over = np.tile((5.0 * (1.0 + 10 * M.VEL_LIMIT_TOL) * np.arange(10) / FPS)[:, None], (1, 29))
+    assert M.velocity_limit_violation(over, lim, FPS)["frac"] == 1.0
+
+
 def test_paired_headings_lying_face_down():
     base = Rotation.from_euler("ZY", [40.0, 87.0], degrees=True)
     robot = base * Rotation.from_euler("y", 6.0, degrees=True)

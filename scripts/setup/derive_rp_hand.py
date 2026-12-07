@@ -76,7 +76,7 @@ def slab_union(mesh: trimesh.Trimesh, axis: int = 2, slab: float = PALM_SLAB_M, 
     n_slabs = max(1, round((hi - lo) / slab))
     edges = np.linspace(lo, hi, n_slabs + 1)
     parts = []
-    for a, b in zip(edges[:-1], edges[1:]):
+    for a, b in zip(edges[:-1], edges[1:], strict=True):
         s = (v[:, axis] >= a - pad) & (v[:, axis] <= b + pad)
         if s.sum() >= 4 and np.ptp(v[s], axis=0).min() > 1e-5:
             h = trimesh.convex.convex_hull(v[s])

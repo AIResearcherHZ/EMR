@@ -146,3 +146,45 @@ def test_nearest_sq_distance_is_the_all_pairs_minimum_bit_for_bit():
     for name, (P, Tg) in cases.items():
         assert np.array_equal(nearest_sq_distance(P, Tg), _all_pairs_sq_distance(P, Tg)), name
 
+
+
+def test_output_filter_overshoot_is_clipped_to_the_joint_limits():
+    """The output Savitzky-Golay filter overshoots a joint resting on a stop: the joints go back inside the
+    limits, the base columns stay as they are."""
+    from types import SimpleNamespace
+
+    lo, hi = np.array([0.0, -0.5]), np.array([1.0, 0.5])
+    fake = SimpleNamespace(model=SimpleNamespace(q_lower=lo, q_upper=hi))
+    q = np.array([[0.1, 0.2, 0.3, 0.01, 0.02, 0.03, 1.017, -0.6],
+                  [0.1, 0.2, 0.3, 0.01, 0.02, 0.03, 0.5, 0.0]])
+    out = InteractionMeshRetargeter._clip_joints(fake, q)
+    np.testing.assert_array_equal(out[:, :6], q[:, :6])
+    np.testing.assert_array_equal(out[:, 6:], [[1.0, -0.5], [0.5, 0.0]])
+    assert q[0, 6] == 1.017  # the input is not changed
+
+
+def test_keypoint_prior_hands_its_unclipped_solve_to_frax():
+    """The keypoints method reports the clipped trajectory; a frax variant on it as a prior starts from the
+    filtered solve before the clip (``info["q_init"]``), as it did before the clip existed."""
+    from types import SimpleNamespace
+
+    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import InteractionMeshResult
+    from extreme_motion_retargeting.tasks.dexterous.pipeline import DexterousPipeline
+
+    filtered = np.zeros((2, 8))
+    filtered[0, 6] = 1.017
+    clipped = filtered.copy()
+    clipped[0, 6] = 1.0
+    res = InteractionMeshResult(q=clipped, q_solver=filtered, palm_rotation=np.tile(np.eye(3), (2, 1, 1)),
+                                palm_origin=np.zeros((2, 3)), object_points_local=np.zeros((0, 3)),
+                                timing={"fps": 30.0, "solve_s": 1.0}, q_raw=filtered, q_filtered=filtered)
+    solver = SimpleNamespace(retarget=lambda *a, **k: res)
+    clip = SimpleNamespace(episode=SimpleNamespace(object_bodies=None, object_mesh=None, object_poses=None),
+                           anchors=None, hand=SimpleNamespace(keypoints=np.zeros((2, 21, 3)), fps=30.0))
+    run = DexterousPipeline.run_keypoints(SimpleNamespace(keypoints=solver), clip, SimpleNamespace(info=dict),
+                                          score=False)
+    assert run.q is clipped and run.info["q_init"] is filtered
+    res.q_filtered = None  # a path that does not clip: the start is the output
+    run = DexterousPipeline.run_keypoints(SimpleNamespace(keypoints=solver), clip, SimpleNamespace(info=dict),
+                                          score=False)
+    assert run.info["q_init"] is clipped

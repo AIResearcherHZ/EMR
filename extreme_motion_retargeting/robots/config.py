@@ -222,6 +222,7 @@ class RobotConfig:
 
 
 def resolve_config_path(name_or_path: str | Path) -> Path:
+    """Path of a robot hand config: a ``.json`` path as given, else ``<name>.json`` in the robot config folder."""
     path = Path(name_or_path)
     if path.suffix == ".json":
         return path

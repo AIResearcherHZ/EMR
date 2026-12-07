@@ -13,7 +13,7 @@ Each compiles its fixed-shape `jax.jit` kernels in `warmup()` and does not recom
 | Locomotion | `tienkung` | 31 | X-Humanoid Tien Kung 3.0 |
 | Locomotion | `agibot_x2` | 31 | AgiBot Lingxi X2 Ultra |
 | Locomotion | `agibot_a3` | 31 | AgiBot Expedition A3 |
-| Locomotion | `booster_k1` | 22 | 4-DoF arms, hand targets on offset forearm frames |
+| Locomotion | `booster_k1` | 22 | 4-DoF arms, hand targets on offset forearm frames; 6 QP substeps |
 | Locomotion | `booster_t1` | 29 | 7-DoF arms; trunk root turned with the human lower spine (single waist yaw); 6 QP substeps |
 | Locomotion | `roboparty_rp1` | 28 | RoboParty RP1, 7-DoF arms, 2-DoF waist (roll, yaw) |
 | Locomotion | `limx_oli` | 31 | LimX Dynamics Oli (HU_D04_01), 7-DoF arms |
@@ -24,6 +24,11 @@ Each compiles its fixed-shape `jax.jit` kernels in `warmup()` and does not recom
 | Dexterous | `unitree_dex5` | 20 | One hand or two hands, `LEFT_NEGATED_JOINTS` handled automatically |
 | Dexterous | `linker_hand_l20` | 16 (+5 mimic) | LinkerBot Linker Hand L20, one hand or two hands |
 | Dexterous | `linker_hand_o6` | 6 (+5 mimic) | LinkerBot Linker Hand O6, one hand or two hands |
+
+Wuji Hand 2.2 (`wuji_hand2`) and RoboParty RP Hand (`rp_hand`) are offline only in 0.1.x: the offline
+dexterous retargeter (`scripts/retarget/dexterous.py`) supports them, and they have 21-keypoint specs
+(`HAND_KEYPOINT_SPECS`), but their streaming accuracy and latency have not been measured, so they are not
+in `SHIPPED_DEXTEROUS_ROBOTS` and `scripts/teleop/dexterous.py --robot` does not accept them.
 
 ## Causality
 
@@ -47,16 +52,17 @@ The retargeter takes a `FullBodyFrame` (`mode="full"`, SOMA or SMPL-X joint pose
 configuration from the robot's offline `LocomotionConfig`.
 
 Each frame passes a rotation gate and One-Euro filters, is scaled by the calibration and then solved by
-`substeps=3` QP substeps (`booster_t1`: 6, `LOCOMOTION_SUBSTEPS`). Each substep integrates the whole frame interval
+`substeps=3` QP substeps (`booster_t1`, `booster_k1`: 6, `LOCOMOTION_SUBSTEPS`). Each substep integrates the whole frame interval
 with that share of the joint speed bound.
 
 ### Differences from the offline `LocomotionRetargeter`
 
 1. **Stronger end-effector tasks.** Offline configs weight the wrists at 10 against shoulder rotation weights of 50
-   and shoulder damping of 1000. Teleop sets `ee_pos_weight=200.0` and `ee_rot_weight=80.0` for hands and feet,
-   `chest_rot_weight=60.0`, scales the other limb weights by `limb_rot_weight_scale=0.25` and the wrist and ankle
-   damping by `ee_damping_scale=0.2`. The root position weight is `max(offline weight, ee_pos_weight)` unless
-   `root_pos_weight` is set.
+   and shoulder damping of 1000. Teleop sets `ee_pos_weight=200.0` (`foot_pos_weight` defaults to `2 * ee_pos_weight`
+   in `full` mode and `ee_pos_weight` in sparse modes) and `ee_rot_weight=80.0` for hands and feet,
+   `chest_rot_weight=60.0`, scales arm/chest limb weights by `limb_rot_weight_scale=0.25` and leg limb weights by
+   `leg_limb_rot_weight_scale=1.5`, and scales wrist and ankle damping by `ee_damping_scale=0.2`. The root position
+   weight is `max(offline weight, ee_pos_weight)` unless `root_pos_weight` is set.
 2. **Task gain.** `gain=None` (the default) closes 95 % of the task error per frame, `0.95 / dt`, at any frame rate.
    A number caps the gain.
 3. **Offset hand frames.** A humanoid whose offline config tracks no hand frame (`booster_k1`, `engineai_pm01`,
@@ -88,13 +94,14 @@ with that share of the joint speed bound.
 | `max_step_dt` | `0.1` s | A timestamp gap is integrated over at most this interval, not as one long step. |
 | `joint_accel_limit` | `400.0` rad/s² | Soft band on the frame-to-frame joint acceleration. It yields to joint-limit and collision rows. `None` turns it off. |
 | `joint_accel_penalty` | `1e5` | Relaxation penalty of that band at 30 Hz. It is scaled by `1 / (30 dt)`, so the bound holds at any frame rate. |
-| `joint_accel_weight` | `0.5` | Cost on the change of joint velocity between frames. |
+| `joint_accel_weight` | `60.0` | Cost on the frame-level change of joint velocity between frames (scaled by `30 dt` below 30 Hz). |
+| `root_accel_weight` | `2.0` | Cost on the frame-level change of root velocity between frames. |
 | `self_collision_margin` | `0.01` m | Capsule self-collision clearance for teleop. `None` uses the locomotion config's 2 mm. |
 | `input_rot_gate_rad`, `input_gate_hold_s` | `1.5` rad, `0.5` s | A tracked rotation that jumps more than 1.5 rad from its last accepted value (a tracker flip) is held for up to 0.5 s, then accepted. `None` turns the gate off. |
 | `input_pos_min_cutoff_hz`, `input_pos_beta` | `1.8` Hz, `25.0` | One-Euro filter on tracked positions. |
 | `input_rot_min_cutoff_hz`, `input_rot_beta` | `1.8` Hz, `10.0` | One-Euro filter on tracked rotations. |
 | `input_d_cutoff_hz` | `10.0` Hz | Cutoff of the One-Euro speed estimate. |
-| `input_pos_isotropic`, `input_pos_gate_m`, `input_pos_deadzone_m`, `input_rot_deadzone_rad` | off / `None` | Opt-in Route A upgrades for noisy trackers (see `ROBUST_LOCOMOTION_INPUT_FILTER`). |
+| `input_pos_isotropic`, `input_pos_gate_m`, `input_pos_deadzone_m`, `input_rot_deadzone_rad` | off / `None` | Opt-in robust-filter upgrades for noisy trackers (see `ROBUST_LOCOMOTION_INPUT_FILTER`). |
 | `input_kalman` | `None` | Opt-in adaptive SE(3) Kalman filter (`SE3KalmanParams()`), replacing One-Euro and the rotation gate; combines with soft deadzones in `HYBRID_LOCOMOTION_INPUT_FILTER`. |
 
 The floor and self-collision barrier rows are scaled by `min(1, 1 / (gain dt))`, and the joint-limit gain is capped at
@@ -166,9 +173,9 @@ dexterous task config.
 All noisy-tracker filter upgrades are off by default, so default output is unchanged on clean inputs. Four tuned
 presets can be passed as keyword overrides:
 
-- `ROBUST_LOCOMOTION_INPUT_FILTER` / `ROBUST_DEXTEROUS_INPUT_FILTER` (Route A): isotropic One-Euro +
+- `ROBUST_LOCOMOTION_INPUT_FILTER` / `ROBUST_DEXTEROUS_INPUT_FILTER` (robust): isotropic One-Euro +
   `CausalPositionGate` before the derivative + locomotion soft deadzone / palm-local hand keypoint filtering.
-- `HYBRID_LOCOMOTION_INPUT_FILTER` / `HYBRID_DEXTEROUS_INPUT_FILTER` (Hybrid Route B + A, recommended for noisy
+- `HYBRID_LOCOMOTION_INPUT_FILTER` / `HYBRID_DEXTEROUS_INPUT_FILTER` (hybrid: Kalman + robust, recommended for noisy
   streams): adaptive SE(3) Kalman filter (`SE3KalmanParams()` / `HAND_KEYPOINT_KALMAN`) with near-zero tracking lag
   and Mahalanobis/flip joint gating, paired with locomotion soft deadzones (micro-tremor hold) and palm-local hand
   keypoint filtering.

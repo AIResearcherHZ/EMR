@@ -289,7 +289,8 @@ def test_interaction_mesh_keypoint_map(robot):
 
 def test_registry_and_task_config():
     """Registered for the dexterous task; the task config is the Dex5-1 one with the RP Hand thumb map,
-    fitted on GRAB s1 clips outside the evaluation manifest."""
+    fitted on GRAB s1 clips outside the evaluation manifest, and a finger-finger margin the hand can meet (it has no
+    finger abduction)."""
     from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
     from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbAffineMap
 
@@ -298,7 +299,8 @@ def test_registry_and_task_config():
     rp = load_task_config(params.task_config_path("dexterous", "mano", "rp_hand"))
     dex5 = load_task_config(params.task_config_path("dexterous", "mano", "unitree_dex5"))
     thumb = paths.CONFIG_DIR / params.THUMB_MAPS[("mano", "rp_hand")]
-    assert rp.objective == dex5.objective.replace(init_thumb_map=thumb.relative_to(paths.REPO_ROOT).as_posix())
+    assert rp.objective == dex5.objective.replace(init_thumb_map=thumb.relative_to(paths.REPO_ROOT).as_posix(),
+                                                  m_self_mm=2.5)
     assert rp.frax == dex5.frax and rp.default_variant == dex5.default_variant
     m = ThumbAffineMap.load(thumb)
     assert m.joint_names == ["finger11", "finger12"] and m.A.shape == (2, 12)

@@ -142,7 +142,7 @@ def virtual_rest(path: Path) -> dict[str, np.ndarray]:
     for k, p in enumerate(parents):
         if p >= 0:
             pos[k] = pos[p] + PRE[names[p]].T @ (np.asarray(offsets[k]) * bvh.CM_TO_M)
-    return dict(zip(names, pos))
+    return dict(zip(names, pos, strict=True))
 
 
 def global_rotations(local: np.ndarray, parents: list[int]) -> np.ndarray:

@@ -113,11 +113,11 @@ def main(argv: list[str] | None = None) -> int:
         rs = Scene(background=(1.0, 1.0, 1.0))
         fv, ff, fc = _floor(res.q[t, :3])
         rs.add_mesh(fv, ff, vertex_colors=fc, smooth=False)
-        for (_, _, f), v, c in zip(renderer.geoms, renderer.geom_vertices(), renderer.colors):
+        for (_, _, f), v, c in zip(renderer.geoms, renderer.geom_vertices(), renderer.colors, strict=True):
             rs.add_mesh(v, f, color=c, smooth=False)
         parts_t = res.part_poses[t] if len(res.part_names) == len(clip.parts) else \
             res.parts_like(res.object_poses[t:t + 1], clip, res.frames[t:t + 1])[0]
-        for part, Tp in zip(clip.parts, parts_t):
+        for part, Tp in zip(clip.parts, parts_t, strict=False):
             add_rigid(rs, part.vertices, part.faces, Tp, res.object_scale, OBJECT_COLOR)
         if tab_v is not None and res.table_poses is not None:
             add_rigid(rs, tab_v, clip.table_faces, res.table_poses[t], res.table_scale, TABLE_COLOR)

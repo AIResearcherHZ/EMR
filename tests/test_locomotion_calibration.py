@@ -123,6 +123,7 @@ def test_extra_sphere_pair_rows_of_the_closest_link_pairs():
         ref = np.sort(np.concatenate([np.sort(v)[1:3] for v in closest]))
         np.testing.assert_allclose(np.sort(np.asarray(rhs[32:])) / 30.0, ref, atol=1e-12)
         full = np.asarray(robot.self_collision_jacobian(jnp.asarray(q)))
-        for row, r in zip(np.asarray(-jac), np.asarray(rhs) / 30.0):  # each row is a sphere pair's own Jacobian
+        # each row is a sphere pair's own Jacobian
+        for row, r in zip(np.asarray(-jac), np.asarray(rhs) / 30.0, strict=True):
             assert np.min(np.abs(h - r)) < 1e-12
             np.testing.assert_allclose(row, full[np.argmin(np.abs(h - r))], atol=1e-10)

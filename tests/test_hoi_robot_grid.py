@@ -103,7 +103,7 @@ def test_hand_links_equal_the_hand_urdf_with_the_mount(robot):
         th = np.array([rng.uniform(max(urdf.joint_map[j].limit.lower, -1), min(urdf.joint_map[j].limit.upper, 1))
                        for j in right])
         Tc = _fk(hm, np.r_[qb, th, th])
-        urdf.update_cfg(dict(zip(right, th)))
+        urdf.update_cfg(dict(zip(right, th, strict=True)))
         for side in ("right", "left"):
             base = Tc[hoi.mount_parent(side)] @ hoi.mount_transform(side)
             for lk in urdf.link_map:
@@ -179,7 +179,7 @@ def test_frax_matches_mujoco(robot):
         T = np.asarray(hm.robot.joint_to_world_transforms(np.r_[pos, quat, qj]))
         d.qpos[:] = m.qpos0
         d.qpos[a:a + 3], d.qpos[a + 3:a + 7] = pos, quat
-        for n, v in zip(names, qj):
+        for n, v in zip(names, qj, strict=True):
             d.qpos[m.jnt_qposadr[m.joint(n).id]] = v
         mujoco.mj_kinematics(m, d)
         for link in hm.config.link_names:
@@ -226,7 +226,8 @@ def test_dex5_left_hand_against_the_vendor_left_urdf(name):
     rng = np.random.default_rng(4)
     th = np.array([rng.uniform(max(R.joint_map[j].limit.lower, -1.0), min(R.joint_map[j].limit.upper, 1.0)) for j in right])
     Tc = _fk(hm, np.r_[np.zeros(nb), th, th])
-    vendor = {vendor_name[n]: (-v if n in LEFT_NEGATED_JOINTS["unitree_dex5"] else v) for n, v in zip(right, th)}
+    vendor = {vendor_name[n]: (-v if n in LEFT_NEGATED_JOINTS["unitree_dex5"] else v)
+              for n, v in zip(right, th, strict=True)}
     L.update_cfg(vendor)
     base = Tc[hoi.mount_parent("left")] @ hoi.mount_transform("left")  # the left palm frame (fixed: no frax link)
     checked = 0
@@ -312,6 +313,6 @@ def test_dex5_unset_velocity_limits_are_not_limits(name):
 
     cfg = HumanoidConfig.load(name)
     v = velocity_limits_from_urdf(cfg.urdf_path, cfg.joint_names)
-    unset = {n for n, x in zip(cfg.joint_names, v) if np.isinf(x)}
+    unset = {n for n, x in zip(cfg.joint_names, v, strict=True) if np.isinf(x)}
     assert unset == {f"{p}Roll_{k}1R" for p in ("", "left_") for k in (4, 5)}
     assert (v[np.isfinite(v)] > 0).all()

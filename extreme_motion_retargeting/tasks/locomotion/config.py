@@ -180,6 +180,7 @@ def _body_points(bp: Any) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class FloorSpec:
+    """Floor settings of a locomotion config (``floor``): the human ankles and the floor constraint."""
     human_ankles: tuple[str, ...] = ("left_ankle", "right_ankle")
     constraint: bool = True
     gain: float = 30.0
@@ -196,6 +197,7 @@ SELF_COLLISION_SELECTIONS: tuple[str, ...] = ("spheres", "links", "capsules")
 
 @dataclass(frozen=True)
 class SelfCollisionSpec:
+    """Self-collision settings of a locomotion config (``self_collision``)."""
     max_rows: int | None = 64
     gain: float = 30.0
     margin: float = 0.0
@@ -210,6 +212,7 @@ class SelfCollisionSpec:
 
 @dataclass(frozen=True)
 class SolverSpec:
+    """Solver settings of a locomotion config (``solver``)."""
     solver_tol: float = 1e-5
     converge_max_iters: int = 300
     converge_tol: float = 1e-3
@@ -226,6 +229,15 @@ class SolverSpec:
     sca_smooth_weight: float = 0.0
     sca_smooth_near: float = 0.01
     sca_smooth_decay: float = 0.85
+    # near-cap acceleration smoothing (0: off): a joint whose speed in an IK step of the previous frame reached
+    # cap_smooth_near of its velocity limit is active by clip((|v| / v_max - near) / (1 - near), 0, 1); its kinematic
+    # chain (ancestors and descendants) gets cap_smooth_weight * activity * |v - v_prev|^2 and the root translation
+    # cap_smooth_root_weight * (the largest activity) * |v - v_prev|^2, held for a few frames by cap_smooth_decay per
+    # frame. A joint pinned at its cap then eases into and out of it, and the base does not jump to make up the lag.
+    cap_smooth_weight: float = 0.0
+    cap_smooth_root_weight: float = 0.0
+    cap_smooth_near: float = 0.9
+    cap_smooth_decay: float = 0.85
 
 
 @dataclass(frozen=True)
@@ -250,6 +262,7 @@ class RestCalibrationSpec:
 
 @dataclass(frozen=True)
 class ContactLockSpec:
+    """Foot contact lock settings of a locomotion config (``contact_lock``)."""
     enabled: bool = False
     ankles: tuple[str, ...] = ("left_ankle", "right_ankle")
     toes: tuple[str, ...] = ("left_foot", "right_foot")
@@ -410,7 +423,11 @@ class LocomotionConfig:
                               root_smooth_weight=float(so.get("root_smooth_weight", 0.0)),
                               sca_smooth_weight=float(so.get("sca_smooth_weight", 0.0)),
                               sca_smooth_near=float(so.get("sca_smooth_near", 0.01)),
-                              sca_smooth_decay=float(so.get("sca_smooth_decay", 0.85))),
+                              sca_smooth_decay=float(so.get("sca_smooth_decay", 0.85)),
+                              cap_smooth_weight=float(so.get("cap_smooth_weight", 0.0)),
+                              cap_smooth_root_weight=float(so.get("cap_smooth_root_weight", 0.0)),
+                              cap_smooth_near=float(so.get("cap_smooth_near", 0.9)),
+                              cap_smooth_decay=float(so.get("cap_smooth_decay", 0.85))),
             contact_lock=ContactLockSpec(
                 enabled=bool(cl.get("enabled", False)), ankles=tuple(cl.get("ankles", ("left_ankle", "right_ankle"))),
                 toes=tuple(cl.get("toes", ("left_foot", "right_foot"))),

@@ -14,6 +14,15 @@ Examples::
     uv run python scripts/teleop/dexterous.py --synthetic --robot sharpa_wave
     uv run python scripts/teleop/dexterous.py --synthetic --bimanual --robot unitree_dex5
     uv run python scripts/teleop/dexterous.py --dataset grab --clip s1/mug_pass_1 --robot sharpa_wave
+    uv run python scripts/teleop/dexterous.py --dataset grab --clip s1/mug_pass_1 --input-mode mano
+
+``--input-mode`` picks what a dataset stream sends: ``keypoints`` the 21 keypoints only, ``mano`` the MANO
+parameters only (global orient + hand pose, translation, shape when the dataset has one), from which the
+retargeter builds the hand with its own MANO model; the datasets' hand poses are relative to the flat hand
+(``flat_hand_mean=True``), and the retargeter is built in that convention for them. A left hand that the
+dataset loads mirrored has MANO parameters of the mirrored scene only, so it streams its keypoints in both
+modes. ``--npz`` streams send what the file holds; ``--mano-flat-hand-mean`` states the file's MANO convention.
+The RP Hand is offline-only (its polynomial joint couplings): ``--robot rp_hand`` stops with that reason.
 """
 
 from __future__ import annotations
@@ -46,7 +55,8 @@ StreamItem = HandTeleopFrame | dict[HandSide, HandTeleopFrame]
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--robot", choices=SHIPPED_DEXTEROUS_ROBOTS, default="sharpa_wave", help="target robot hand")
+    ap.add_argument("--robot", default="sharpa_wave", metavar="{" + ",".join(SHIPPED_DEXTEROUS_ROBOTS) + "}",
+                    help="target robot hand")
     ap.add_argument("--input-mode", choices=("keypoints", "mano"), default="keypoints", help="hand input representation")
     ap.add_argument("--side", choices=("right", "left"), default="right", help="active hand side in single-hand mode")
     ap.add_argument("--bimanual", action="store_true", help="stream both right and left hands together")
@@ -61,6 +71,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     ap.add_argument("--dataset-root", type=Path, default=None, help="optional dataset root override")
     ap.add_argument("--mano-dir", type=Path, default=None, help="directory containing MANO pickle files")
+    ap.add_argument("--mano-flat-hand-mean", action="store_true",
+                    help="the --npz file's MANO hand poses are relative to the flat hand (dataset streams always are)")
 
     ap.add_argument("--max-frames", type=int, default=None, help="limit stream to first N frames")
     ap.add_argument("--fps", type=float, default=None, help="override streaming frame rate (Hz)")
@@ -69,6 +81,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--out-dir", type=Path, default=None, help="output directory for .npz and summary.json")
 
     args = ap.parse_args(list(argv) if argv is not None else None)
+    if args.robot not in SHIPPED_DEXTEROUS_ROBOTS:
+        ap.error(_unsupported_robot(args.robot))
     has_dataset = args.dataset is not None or args.clip is not None
     if (args.dataset is None) != (args.clip is None):
         ap.error("--dataset and --clip must be provided together")
@@ -84,6 +98,19 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     if args.sqp_iters is not None and args.sqp_iters < 1:
         ap.error("--sqp-iters must be >= 1")
     return args
+
+
+def _unsupported_robot(robot: str) -> str:
+    """The message for a ``--robot`` outside :data:`SHIPPED_DEXTEROUS_ROBOTS`: why a known hand cannot be
+    teleoperated, else the list of choices."""
+    from extreme_motion_retargeting.tasks.teleop.dexterous import teleop_unsupported_reason
+
+    try:
+        reason = teleop_unsupported_reason(robot)
+    except (FileNotFoundError, KeyError, ValueError):
+        reason = None
+    return reason or (f"argument --robot: invalid choice: {robot!r} (choose from "
+                      f"{', '.join(SHIPPED_DEXTEROUS_ROBOTS)})")
 
 
 def _right_hand_keypoints_at_phase(
@@ -221,48 +248,37 @@ def _episode_to_frames(
     side: HandSide,
     input_mode: str,
 ) -> list[HandTeleopFrame]:
+    """The frames of one hand of a dataset episode: its 21 keypoints (``input_mode="keypoints"``), or its MANO
+    parameters (``"mano"``: global orient + hand pose relative to the flat hand, translation, shape when the
+    dataset has one). A left hand loaded mirrored has MANO parameters of the mirrored scene only and sends its
+    keypoints (in the world) in both modes."""
     unmirror = side == "left" and ep.meta.get("mirrored") == "x"
     kp_all = np.asarray(ep.hand.keypoints, dtype=np.float64)
-    verts_all = np.asarray(ep.hand.vertices, dtype=np.float64)
-    norms_all = np.asarray(ep.hand.vertex_normals, dtype=np.float64)
     if unmirror:
         kp_all = kp_all @ MIRROR_X
-        verts_all = verts_all @ MIRROR_X
-        norms_all = norms_all @ MIRROR_X
-
     fps = float(ep.hand.fps)
-    n_frames = len(kp_all)
-    mano_in = ep.mano_inputs if input_mode == "mano" else None
-
+    mano_in = ep.mano_inputs if input_mode == "mano" and not unmirror else None
+    if mano_in is not None and not {"global_orient", "hand_pose"} <= set(mano_in):
+        raise SystemExit(f"{ep.meta.get('dataset', 'dataset')} episode has no MANO global_orient / hand_pose: "
+                         "use --input-mode keypoints")
+    if input_mode == "mano" and unmirror:
+        print("note: the left hand is loaded mirrored; it streams its keypoints (MANO only for the right hand)",
+              file=sys.stderr)
     frames: list[HandTeleopFrame] = []
-    for t in range(n_frames):
+    for t in range(len(kp_all)):
         ts = float(t) / fps
-        if mano_in is not None and not unmirror and "global_orient" in mano_in and "hand_pose" in mano_in:
-            mp = np.concatenate([np.asarray(mano_in["global_orient"][t]).reshape(-1), np.asarray(mano_in["hand_pose"][t]).reshape(-1)])
-            mt = np.asarray(mano_in["transl"][t], dtype=np.float64) if "transl" in mano_in else None
-            mb = np.asarray(mano_in["betas"], dtype=np.float64).reshape(-1) if "betas" in mano_in and mano_in["betas"] is not None else None
-            frames.append(
-                HandTeleopFrame(
-                    side=side,
-                    keypoints=kp_all[t],
-                    vertices=verts_all[t],
-                    vertex_normals=norms_all[t],
-                    mano_pose=mp,
-                    mano_betas=mb,
-                    mano_trans=mt,
-                    timestamp=ts,
-                )
-            )
-        else:
-            frames.append(
-                HandTeleopFrame(
-                    side=side,
-                    keypoints=kp_all[t],
-                    vertices=verts_all[t],
-                    vertex_normals=norms_all[t],
-                    timestamp=ts,
-                )
-            )
+        if mano_in is None:
+            frames.append(HandTeleopFrame(side=side, keypoints=kp_all[t], timestamp=ts))
+            continue
+        mp = np.concatenate([np.asarray(mano_in["global_orient"][t]).reshape(-1),
+                             np.asarray(mano_in["hand_pose"][t]).reshape(-1)])
+        mt = np.asarray(mano_in["transl"][t], dtype=np.float64) if mano_in.get("transl") is not None else None
+        betas = mano_in.get("betas")
+        mb = None
+        if betas is not None:
+            b = np.asarray(betas, dtype=np.float64)
+            mb = (b[t] if b.ndim == 2 else b).reshape(-1)
+        frames.append(HandTeleopFrame(side=side, mano_pose=mp, mano_betas=mb, mano_trans=mt, timestamp=ts))
     return frames
 
 
@@ -301,11 +317,11 @@ def _load_dataset_stream(
                 contact_hands=contact_hands,
             )
     else:
-        from extreme_motion_retargeting.datasets.oakink2 import load_oakink2_clip
+        from extreme_motion_retargeting.datasets.oakink2 import load_oakink2_clip, read_oakink2_manifest
         from extreme_motion_retargeting.paths import CONFIG_DIR
 
         manifest_path = CONFIG_DIR / "datasets" / "oakink2_sub48.json"
-        entries = json.loads(manifest_path.read_text(encoding="utf-8"))
+        entries = read_oakink2_manifest(manifest_path)
         match = next(
             (e for e in entries if e.get("id") == args.clip or e.get("clip") == args.clip or e.get("sequence") == args.clip),
             None,
@@ -484,7 +500,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from extreme_motion_retargeting.tasks.teleop import DexterousTeleopRetargeter
 
-    retargeter = DexterousTeleopRetargeter(cfg.robot, config=cfg)
+    # the datasets' MANO hand poses are relative to the flat hand
+    flat = args.dataset is not None or bool(args.mano_flat_hand_mean)
+    retargeter = DexterousTeleopRetargeter(cfg.robot, config=cfg, mano_flat_hand_mean=flat)
 
     first_item = items[0]
     cal_frame = first_item["right"] if isinstance(first_item, Mapping) else first_item

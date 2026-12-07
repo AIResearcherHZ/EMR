@@ -307,7 +307,8 @@ def test_interaction_mesh_root_sits_behind_the_wrist_frame(name):
 
 def test_registry_and_task_config(name):
     """Registered for the dexterous task; the task config is the Dex5-1 one with the hand's thumb map, fitted
-    on GRAB s1 clips outside the evaluation manifest."""
+    on GRAB s1 clips outside the evaluation manifest; the O6, which has no finger abduction, has a finger-finger
+    margin it can meet."""
     from extreme_motion_retargeting.datasets.grab import read_manifest
     from extreme_motion_retargeting.eval.grab_bench import DEFAULT_MANIFEST
     from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
@@ -319,7 +320,8 @@ def test_registry_and_task_config(name):
     cfg = load_task_config(params.task_config_path("dexterous", "mano", name))
     dex5 = load_task_config(params.task_config_path("dexterous", "mano", "unitree_dex5"))
     thumb = paths.CONFIG_DIR / params.THUMB_MAPS[("mano", name)]
-    assert cfg.objective == dex5.objective.replace(init_thumb_map=thumb.relative_to(paths.REPO_ROOT).as_posix())
+    assert cfg.objective == dex5.objective.replace(init_thumb_map=thumb.relative_to(paths.REPO_ROOT).as_posix(),
+                                                   m_self_mm={"linker_hand_o6": 3.5}.get(name))
     assert cfg.frax == dex5.frax and cfg.default_variant == dex5.default_variant
     m = ThumbAffineMap.load(thumb)
     assert m.joint_names == HANDS[name]["thumb"] and m.A.shape == (len(HANDS[name]["thumb"]), 12)

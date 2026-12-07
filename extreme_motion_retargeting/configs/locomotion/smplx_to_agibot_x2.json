@@ -192,8 +192,10 @@
   },
   "gain": 30.0,
   "joint_limits": {
-    "note": "arm limits narrowed against the flipped shoulder branch, matching G1/H2/A3: X2's shoulder pitch spans 293 deg, so the backward swing is capped at 1.149 rad and the shoulder yaw at G1's narrowed [-1.4, 2.0] / [-2.0, 1.4] (within X2 URDF [-2.557, 2.557]); the elbow cannot extend past straight (URDF [-2.356, 0], flexion negative) and keeps its URDF range; head joints locked at zero. Joint speed limits are the URDF's (11.9-15.7 rad/s)",
+    "note": "arm limits narrowed against the flipped shoulder branch, matching G1/H2/A3: X2's shoulder pitch spans 293 deg, so the backward swing is capped at 1.149 rad and the shoulder yaw at G1's narrowed [-1.4, 2.0] / [-2.0, 1.4] (within X2 URDF [-2.557, 2.557]); the elbow cannot extend past straight (URDF [-2.356, 0], flexion negative) and keeps its URDF range; head joints locked at zero. Joint speed limits are the URDF's (11.9-14.7 rad/s) except the wrist pitch and roll",
     "gain": 10.0,
+    "velocity_note": "wrist pitch and roll capped at 14.9 rad/s (URDF 15.708), the cap of every other robot: at 30 fps no joint turns more than 0.5 rad in a frame",
+    "velocity_overrides": {"left_wrist_pitch_joint": 14.9, "left_wrist_roll_joint": 14.9, "right_wrist_pitch_joint": 14.9, "right_wrist_roll_joint": 14.9},
     "overrides": {
       "left_shoulder_pitch_joint": [-3.080506, 1.149],
       "left_shoulder_yaw_joint": [-1.4, 2.0],
@@ -251,7 +253,8 @@
     "margin": 0.002,
     "selection": "capsules",
     "capsules": "config:robots/collision/agibot_x2_capsules.yml",
-    "zero_pose_clearance": true
+    "zero_pose_clearance": true,
+    "penalty": 1e8
   },
   "rest_calibration": {
     "enabled": true,

@@ -40,7 +40,7 @@ def test_hand_mesh(hand) -> None:
     assert hand.faces.min() >= 0 and hand.faces.max() < v
     np.testing.assert_allclose(hand.skin_weights.sum(axis=1), 1.0)
     counts = np.bincount(hand.vertex_region, minlength=NUM_REGIONS)
-    assert counts.shape == (NUM_REGIONS,) and np.all(counts > 0), dict(zip(REGIONS, counts))
+    assert counts.shape == (NUM_REGIONS,) and np.all(counts > 0), dict(zip(REGIONS, counts, strict=False))
     # Finger vertices carry their own finger's regions or (inside the palm) palm regions.
     for k in range(5):
         regions = set(hand.vertex_region[hand.vertex_finger == k])

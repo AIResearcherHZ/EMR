@@ -406,7 +406,7 @@ def evaluate_costs(robot: Any, q: torch.Tensor, targets: FrameTargets, config: S
 
     # ---------------------------------------------------------------- collision, Eq. 12
     h = robot.self_collision_gaps(poses) * _MM  # [B, P] capsule gaps
-    coll_self = config.w_self**2 * torch.relu(config.m_mm - h).pow(2).sum(-1)
+    coll_self = config.w_self**2 * torch.relu(config.self_margin_mm - h).pow(2).sum(-1)
     if targets.object_fn is not None:
         depth = targets.object_fn(robot.hand_surface_world(poses)) * _MM  # [B, Ns], mm
         max_pen = depth.amax(dim=-1).clamp(min=0.0)

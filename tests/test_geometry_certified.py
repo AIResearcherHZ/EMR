@@ -91,7 +91,7 @@ def test_surface_bounds_disk_cache_roundtrip(monkeypatch, tmp_path):
     np.testing.assert_array_equal(again.samples, first.samples)
     assert (again.cover, again.slack) == (first.cover, first.slack)
     pts = _points(m, seed=2)
-    for x, y in zip(again.bounds(pts), first.bounds(pts)):
+    for x, y in zip(again.bounds(pts), first.bounds(pts), strict=True):
         np.testing.assert_array_equal(x, y)
 
 

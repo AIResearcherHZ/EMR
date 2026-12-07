@@ -27,6 +27,15 @@ H2's left hip_yaw and pelvis capsules): ``exclude_pairs`` lists the self-collisi
 ``--pair-tree-distance`` joints apart, whose capsules overlap in some of ``--pair-samples`` random poses of the joints
 between them while their evaluation geoms never do; the capsule CBF leaves them out.
 
+``--mirror`` makes the set mirror-symmetric across the sagittal plane (the root's x-z plane at the zero pose): each
+left / right link pair (by name: ``left`` / ``right``, ``_l_`` / ``_r_``, ``_L`` / ``_R``) is fitted once, to both links'
+geometry (the partner's mirrored into the link's frame), and the partner gets the mirror image; a centreline link is
+fitted to its geometry and its mirror image and its capsules are averaged with their mirror images; a pair is excluded
+when it or its mirror pair was flagged and neither ever overlaps in its geometry. Per-link fits of symmetric meshes
+otherwise differ by up to centimetres (Nelder-Mead local minima), which makes one side's CBF fire earlier.
+``--supplement-links`` fits the listed links' visual meshes too (e.g. H2's knee shells, whose evaluation geometry is a
+thin placeholder cylinder); ``--shrink-mm-links substring=mm,...`` gives links their own shrink.
+
 Writes ``configs/robots/collision/<robot>_capsules.yml`` (``capsules: {link: [{p0, p1, radius}]}`` and ``meta``:
 source model relative to the assets root, its sha256, settings, per link the capsule count, capsule volume over
 hull volume and the coverage check). Needs the optional ``eval`` extra (MuJoCo).
@@ -154,12 +163,86 @@ def split_two(verts: np.ndarray, sample: np.ndarray, axis: int) -> list[tuple[np
     return two
 
 
-def fit_link(parts, force_two: bool = False, split_axes: tuple[int, ...] = (0,),
-             shrink: float = 0.0) -> tuple[list[tuple[np.ndarray, np.ndarray, float]], dict]:
-    """One or two capsules for a link. Two are tried split along each of ``split_axes`` (principal axes of the
-    vertices, 0: the longest) and the least-volume pair is kept when it is at most ``TWO_RATIO`` of one capsule's
-    volume, or always with ``force_two``. ``shrink`` (m) then reduces every radius by that much (at most 30 % of it):
-    the geometry may poke out by up to ``shrink``, like the sphere sets' under-coverage."""
+def transform_part(part, rot: np.ndarray, pos: np.ndarray):
+    """``part`` under the affine map ``x -> rot @ x + pos`` (``rot`` may be a reflection)."""
+    if isinstance(part, HullPart):
+        return HullPart(part.vertices @ rot.T + pos)
+    if isinstance(part, SpherePart):
+        return SpherePart(tuple(rot @ np.asarray(part.center) + pos), part.radius)
+    if isinstance(part, CapsulePart):
+        return CapsulePart(tuple(rot @ np.asarray(part.p0) + pos), tuple(rot @ np.asarray(part.p1) + pos), part.radius)
+    raise TypeError(f"unsupported part {type(part).__name__}")
+
+
+def mirror_capsules(caps, rot: np.ndarray, pos: np.ndarray) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    """Capsules under the affine map ``x -> rot @ x + pos``."""
+    return [(rot @ a + pos, rot @ b + pos, r) for a, b, r in caps]
+
+
+def cover(caps, sample: np.ndarray, tied: bool = False) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    """Capsules grown so that every sample point is inside one: a point outside all of them grows the radius of the
+    capsule it is closest to (``tied``: both capsules by the larger growth, a mirror-image pair)."""
+    d = np.stack([seg_dist(sample, a, b) - r for a, b, r in caps], axis=1)
+    near = np.argmin(d, axis=1)
+    out = d[np.arange(len(d)), near]
+    grow = [float(out[(near == k) & (out > 0)].max()) if ((near == k) & (out > 0)).any() else 0.0
+            for k in range(len(caps))]
+    if tied:
+        grow = [max(grow)] * len(caps)
+    return [(a, b, r + g) for (a, b, r), g in zip(caps, grow, strict=True)]
+
+
+def _ends(c, d) -> tuple[np.ndarray, np.ndarray]:
+    """Capsule ``d``'s ends in the order that matches capsule ``c``'s."""
+    straight = np.linalg.norm(c[0] - d[0]) + np.linalg.norm(c[1] - d[1])
+    crossed = np.linalg.norm(c[0] - d[1]) + np.linalg.norm(c[1] - d[0])
+    return (d[0], d[1]) if straight <= crossed else (d[1], d[0])
+
+
+def _cost(c, d) -> float:
+    e0, e1 = _ends(c, d)
+    return float(np.linalg.norm(c[0] - e0) + np.linalg.norm(c[1] - e1))
+
+
+def _mean(c, d):
+    e0, e1 = _ends(c, d)
+    return (0.5 * (c[0] + e0), 0.5 * (c[1] + e1), max(c[2], d[2]))
+
+
+def average_matched(caps, other) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    """Two fits of the same geometry (as many capsules each) averaged capsule by capsule, matched by their ends."""
+    if len(caps) == 1:
+        return [_mean(caps[0], other[0])]
+    if _cost(caps[0], other[0]) + _cost(caps[1], other[1]) <= _cost(caps[0], other[1]) + _cost(caps[1], other[0]):
+        return [_mean(caps[0], other[0]), _mean(caps[1], other[1])]
+    return [_mean(caps[0], other[1]), _mean(caps[1], other[0])]
+
+
+def symmetrize(caps, rot: np.ndarray, pos: np.ndarray, sample: np.ndarray) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    """Capsules of a link that is its own mirror image (``x -> rot @ x + pos``, an involution) made mirror-symmetric:
+    each capsule averaged with the mirror image that matches it (itself, or the other capsule of a side-by-side
+    pair, which is then replaced by the mirror image of the average), then grown to cover the (symmetric) sample."""
+    m = mirror_capsules(caps, rot, pos)
+    if len(caps) == 1:
+        return cover([_mean(caps[0], m[0])], sample)
+    if _cost(caps[0], m[0]) + _cost(caps[1], m[1]) <= _cost(caps[0], m[1]) + _cost(caps[1], m[0]):
+        return cover([_mean(caps[0], m[0]), _mean(caps[1], m[1])], sample)
+    c0 = _mean(caps[0], m[1])
+    return cover([c0, *mirror_capsules([c0], rot, pos)], sample, tied=True)
+
+
+def coverage_report(parts, caps, sample: np.ndarray | None = None) -> dict:
+    """Capsule volume over the parts' hull volume, and how far the parts' surface sample pokes out of the capsules."""
+    sample = surface_sample(parts) if sample is None else sample
+    hull_vol = sum(ConvexHull(part_vertices(p)).volume for p in parts)
+    outside = np.min(np.stack([seg_dist(sample, a, b) - r for a, b, r in caps], axis=1), axis=1)
+    return {"volume_over_hulls": round(sum(volume(*cap) for cap in caps) / hull_vol, 3),
+            "sample_points": int(len(sample)), "max_outside_mm": round(1e3 * float(max(outside.max(), 0.0)), 4)}
+
+
+def fit_raw(parts, force_two: bool = False,
+            split_axes: tuple[int, ...] = (0,)) -> tuple[list[tuple[np.ndarray, np.ndarray, float]], float, float]:
+    """The capsules :func:`fit_link` fits to ``parts`` before any shrink, with the one- and two-capsule volumes."""
     verts = np.concatenate([part_vertices(p) for p in parts])
     verts = verts[ConvexHull(verts).vertices] if len(parts) == 1 else verts
     sample = surface_sample(parts)
@@ -167,14 +250,38 @@ def fit_link(parts, force_two: bool = False, split_axes: tuple[int, ...] = (0,),
     v1 = volume(*one[0])
     two = min((split_two(verts, sample, ax) for ax in split_axes), key=lambda c: sum(volume(*cap) for cap in c))
     v2 = sum(volume(*cap) for cap in two)
-    caps = two if force_two or v2 <= TWO_RATIO * v1 else one
+    return (two if force_two or v2 <= TWO_RATIO * v1 else one), v1, v2
+
+
+def fit_link(parts, force_two: bool = False, split_axes: tuple[int, ...] = (0,),
+             shrink: float = 0.0, fit_parts=None, symmetry: tuple[np.ndarray, np.ndarray] | None = None,
+             match=None) -> tuple[list[tuple[np.ndarray, np.ndarray, float]], dict]:
+    """One or two capsules for a link. Two are tried split along each of ``split_axes`` (principal axes of the
+    vertices, 0: the longest) and the least-volume pair is kept when it is at most ``TWO_RATIO`` of one capsule's
+    volume, or always with ``force_two``. ``shrink`` (m) then reduces every radius by that much (at most 30 % of it):
+    the geometry may poke out by up to ``shrink``, like the sphere sets' under-coverage.
+
+    ``--mirror``: the capsules are fitted to ``parts`` alone, then made symmetric and grown to cover ``fit_parts``
+    (the link's parts plus its mirror image's, mapped into its frame) before the shrink. ``match`` (a left / right
+    pair): the mirror partner's own capsules mapped into this link's frame; of this link's capsules, the partner's
+    and (as many of each) their average (:func:`average_matched`), each grown to cover ``fit_parts``, the least
+    volume is kept. ``symmetry`` ``(rot, pos)`` (a centreline link, its own mirror image under
+    ``x -> rot @ x + pos``): its capsules averaged with their mirror images (:func:`symmetrize`). The report is on
+    ``parts``. Fitting the combined geometry directly lands the Nelder-Mead fit in worse local minima (a heel
+    capsule twice the foot's length), and averaging two fits that split a link differently can double its volume."""
+    fit_parts = parts if fit_parts is None else fit_parts
+    caps, v1, v2 = fit_raw(parts, force_two, split_axes)
+    sample = surface_sample(parts)
+    if match is not None:
+        both = surface_sample(fit_parts)
+        options = [caps, match] + ([average_matched(caps, match)] if len(caps) == len(match) else [])
+        caps = min((cover(c, both) for c in options), key=lambda c: sum(volume(*cap) for cap in c))
+    if symmetry is not None:
+        caps = symmetrize(caps, *symmetry, surface_sample(fit_parts))
     if shrink > 0.0:
         caps = [(a, b, max(r - shrink, 0.7 * r)) for a, b, r in caps]
-    hull_vol = sum(ConvexHull(part_vertices(p)).volume for p in parts)
-    outside = np.min(np.stack([seg_dist(sample, a, b) - r for a, b, r in caps], axis=1), axis=1)
     report = {"capsules": len(caps), "volume_one_l": round(1e3 * v1, 4), "volume_two_l": round(1e3 * v2, 4),
-              "volume_over_hulls": round(sum(volume(*cap) for cap in caps) / hull_vol, 3),
-              "sample_points": int(len(sample)), "max_outside_mm": round(1e3 * float(max(outside.max(), 0.0)), 4)}
+              **coverage_report(parts, caps, sample)}
     if force_two:
         report["forced_two"] = True
     if shrink > 0.0:
@@ -198,7 +305,7 @@ def segment_distance(a0, a1, b0, b1, eps: float = 1e-12) -> np.ndarray:
 
 
 def false_contact_pairs(robot: MjRobotModel, caps: dict, pairs, samples: int, max_tree_distance: int,
-                        seed: int = 0) -> tuple[list[list[str]], dict]:
+                        seed: int = 0, geoms=None) -> tuple[list[list[str]], dict]:
     """Link pairs whose capsules overlap in some poses but whose geometry never does: the relative pose of two links
     depends only on the joints between them, so ``samples`` random poses of those joints (uniform in their limits)
     cover it when they are few (``max_tree_distance``). A pair whose evaluation geoms never overlap there cannot
@@ -207,7 +314,7 @@ def false_contact_pairs(robot: MjRobotModel, caps: dict, pairs, samples: int, ma
 
     m, d = robot.model, robot.data
     rng = np.random.default_rng(seed)
-    ev = set(robot.eval_geoms)
+    ev = set(robot.eval_geoms if geoms is None else geoms)
     excluded, report = [], {}
     for a, b in pairs:
         ia, ib = m.body(a).id, m.body(b).id
@@ -245,6 +352,65 @@ def false_contact_pairs(robot: MjRobotModel, caps: dict, pairs, samples: int, ma
     return excluded, report
 
 
+MIRROR_SWAPS = (("left", "right"), ("Left", "Right"), ("LEFT", "RIGHT"), ("_l_", "_r_"), ("_L_", "_R_"))
+MIRROR_SUFFIXES = (("_l", "_r"), ("_L", "_R"))
+
+
+def mirror_link(name: str, names) -> str:
+    """The link that mirrors ``name`` across the sagittal plane, by name (``left`` / ``right``, ``_l_`` / ``_r_``,
+    ``_L`` / ``_R`` suffix); ``name`` itself when no such link is in ``names`` (a centreline link)."""
+    cands = []
+    for a, b in MIRROR_SWAPS:
+        cands += [name.replace(a, b)] if a in name else []
+        cands += [name.replace(b, a)] if b in name else []
+    for a, b in MIRROR_SUFFIXES:
+        cands += [name[:-len(a)] + b] if name.endswith(a) else []
+        cands += [name[:-len(b)] + a] if name.endswith(b) else []
+    return next((c for c in cands if c != name and c in names), name)
+
+
+def mirror_map(robot: MjRobotModel, a: str, b: str) -> tuple[np.ndarray, np.ndarray]:
+    """``(rot, pos)``: a point ``x`` of link ``a``'s frame mirrored across the root's x-z plane (the sagittal plane)
+    at the zero pose is ``rot @ x + pos`` in link ``b``'s frame (``rot`` a reflection)."""
+    import mujoco
+
+    m, d = robot.model, robot.data
+    d.qpos[:] = m.qpos0
+    mujoco.mj_kinematics(m, d)
+    root = m.body(robot.config.root_link).id
+    r0, p0 = d.xmat[root].reshape(3, 3), d.xpos[root]
+
+    def frame(link: str) -> tuple[np.ndarray, np.ndarray]:
+        i = m.body(link).id
+        return r0.T @ d.xmat[i].reshape(3, 3), r0.T @ (d.xpos[i] - p0)
+
+    (ra, pa), (rb, pb) = frame(a), frame(b)
+    flip = np.diag([1.0, -1.0, 1.0])
+    return rb.T @ flip @ ra, rb.T @ (flip @ pa - pb)
+
+
+def mirror_asymmetry_mm(parts, other_mapped) -> float:
+    """Largest distance (mm) from a surface sample of either geometry to the other's sample: how far a link's
+    geometry is from its mirror partner's (mapped into its frame); about the sample spacing when they match."""
+    from scipy.spatial import cKDTree
+
+    a, b = surface_sample(parts), surface_sample(other_mapped)
+    return round(1e3 * float(max(cKDTree(b).query(a)[0].max(), cKDTree(a).query(b)[0].max())), 2)
+
+
+def symmetric_exclusions(excluded, pair_report: dict, names) -> list[list[str]]:
+    """``exclude_pairs`` made mirror-symmetric: a pair is excluded when it or its mirror pair was flagged and neither
+    pair's geometry ever overlapped in the check (a mirror pair outside the check counts as clear)."""
+    report = {tuple(sorted(k.split(" / "))): v for k, v in pair_report.items()}
+    out = set()
+    for a, b in excluded:
+        pair = tuple(sorted((a, b)))
+        mirror = tuple(sorted((mirror_link(a, names), mirror_link(b, names))))
+        if all(report.get(p, {}).get("geometry_overlap", 0.0) == 0.0 for p in (pair, mirror)):
+            out |= {pair, mirror}
+    return [list(p) for p in sorted(out)]
+
+
 def main(argv: list[str] | None = None) -> int:
     global TWO_RATIO
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -261,11 +427,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--split-axes", default=SPLIT_AXES,
                     help=f"principal axes tried for the two-capsule split, comma-separated (default {SPLIT_AXES}; 0: "
                          "the longest)")
+    ap.add_argument("--split-axes-links", default="",
+                    help="comma-separated substring=axes (e.g. trunk=2): links whose name contains the substring try "
+                         "only those principal axes (first match counts; default none)")
     ap.add_argument("--shrink-mm", type=float, default=SHRINK_MM,
                     help="reduce the radii of the --shrink-links capsules by this much (at most 30 %%; default "
                          f"{SHRINK_MM:g}; 0: the capsules contain the geometry)")
     ap.add_argument("--shrink-links", default="",
                     help="comma-separated substrings of the links to shrink (default: every link)")
+    ap.add_argument("--shrink-mm-links", default="",
+                    help="comma-separated substring=mm: links whose name contains the substring shrink by that much "
+                         "instead of --shrink-mm (the first match counts; default none)")
+    ap.add_argument("--mirror", action="store_true",
+                    help="mirror-symmetric capsules: a left / right link pair is fitted once to both links' geometry "
+                         "(the right one mirrored into the left frame) and the right link gets the mirror image, a "
+                         "centreline link's capsules are made mirror-symmetric, and exclude_pairs is made symmetric")
+    ap.add_argument("--supplement-links", default="",
+                    help="comma-separated links whose visual meshes are fitted (and checked) as well as their "
+                         "evaluation geometry, e.g. a shell the evaluation geometry leaves to a placeholder primitive")
     ap.add_argument("--out", type=Path, default=None,
                     help="YAML path (default: <config root>/robots/collision/<robot>_capsules.yml)")
     args = ap.parse_args(argv)
@@ -274,25 +453,63 @@ def main(argv: list[str] | None = None) -> int:
     cfg = HumanoidConfig.load(args.robot)
     out = paths.resolve_repo_path(args.out or paths.CONFIG_DIR / "robots" / "collision" / f"{cfg.name}_capsules.yml")
     robot = MjRobotModel(cfg)
-    parts = collision_parts(robot.model, cfg.link_names, cfg.root_link, geoms=robot.eval_geoms)
+    geoms = list(robot.eval_geoms)
+    supplement = [k for k in args.supplement_links.split(",") if k]
+    if supplement:
+        from extreme_motion_retargeting.eval.robot_model import supplement_geoms
+
+        m = robot.model
+        geoms = sorted(set(geoms) | {g for g in supplement_geoms(m, robot.visual_geoms, "visual_supplement", supplement)
+                                     if m.body(int(m.geom_bodyid[g])).name in supplement})
+    parts = collision_parts(robot.model, cfg.link_names, cfg.root_link, geoms=geoms)
+    link_shrink = {k: float(v) for k, v in (e.split("=") for e in args.shrink_mm_links.split(",") if e)}
+    link_axes = {k: tuple(int(a) for a in v.split(":"))
+                 for k, v in (e.split("=") for e in args.split_axes_links.split(",") if e)}
+    default_axes = tuple(int(a) for a in args.split_axes.split(","))
     caps: dict[str, list] = {}
     report: dict[str, dict] = {}
     for link in cfg.link_names:
-        if link not in parts:
+        if link not in parts or link in caps:
             continue
         force = any(k and k in link for k in args.two_links.split(","))
         sub = [k for k in args.shrink_links.split(",") if k]
-        shrink = 1e-3 * args.shrink_mm if not sub or any(k in link for k in sub) else 0.0
-        caps[link], report[link] = fit_link(parts[link], force_two=force,
-                                            split_axes=tuple(int(a) for a in args.split_axes.split(",")), shrink=shrink)
+        shrink = 1e-3 * next((v for k, v in link_shrink.items() if k in link), args.shrink_mm) \
+            if not sub or any(k in link for k in sub) else 0.0
+        axes = next((v for k, v in link_axes.items() if k in link), default_axes)
+        partner = mirror_link(link, parts) if args.mirror else link
+        if partner != link:  # a left / right pair: the tighter of both sides' fits, mirrored to the partner
+            rot, pos = mirror_map(robot, partner, link)
+            other = [transform_part(p, rot, pos) for p in parts[partner]]
+            other_caps = fit_raw(parts[partner], force, axes)[0]
+            caps[link], report[link] = fit_link(parts[link], force_two=force, split_axes=axes, shrink=shrink,
+                                                fit_parts=parts[link] + other,
+                                                match=mirror_capsules(other_caps, rot, pos))
+            report[link]["mirror_asymmetry_mm"] = mirror_asymmetry_mm(parts[link], other)
+            caps[partner] = mirror_capsules(caps[link], *mirror_map(robot, link, partner))
+            report[partner] = {"capsules": len(caps[partner]), "mirror_of": link,
+                               **coverage_report(parts[partner], caps[partner]),
+                               **{k: v for k, v in report[link].items() if k in ("forced_two", "shrink_mm")}}
+        elif args.mirror:  # a centreline link: its own mirror image
+            rot, pos = mirror_map(robot, link, link)
+            own = [transform_part(p, rot, pos) for p in parts[link]]
+            caps[link], report[link] = fit_link(parts[link], force_two=force, split_axes=axes, shrink=shrink,
+                                                fit_parts=parts[link] + own, symmetry=(rot, pos))
+            report[link]["mirror_asymmetry_mm"] = mirror_asymmetry_mm(parts[link], own)
+        else:
+            caps[link], report[link] = fit_link(parts[link], force_two=force, split_axes=axes, shrink=shrink)
         r = report[link]
         print(f"{link:28s} {r['capsules']} capsule(s), volume {r['volume_over_hulls']:.2f} x hulls, "
               f"one {r['volume_one_l']:.3f} l / two {r['volume_two_l']:.3f} l, outside <= {r['max_outside_mm']} mm",
               flush=True)
+    order = {k: i for i, k in enumerate(cfg.link_names)}  # the links' order (--mirror fits a pair together)
+    caps = dict(sorted(caps.items(), key=lambda kv: order[kv[0]]))
+    report = dict(sorted(report.items(), key=lambda kv: order[kv[0]]))
     pairs = cfg.pairs_for(cfg.default_spheres)
     excluded, pair_report = false_contact_pairs(
         robot, {k: [(np.asarray(a), np.asarray(b), r) for a, b, r in c] for k, c in caps.items()}, pairs,
-        args.pair_samples, args.pair_tree_distance)
+        args.pair_samples, args.pair_tree_distance, geoms=geoms)
+    if args.mirror:
+        excluded = symmetric_exclusions(excluded, pair_report, set(cfg.link_names))
     print(f"excluded link pairs (capsules overlap, geometry never does): {excluded}")
     model_path = evaluation_model_path(cfg)
     data = {
@@ -306,8 +523,12 @@ def main(argv: list[str] | None = None) -> int:
             "two_ratio": TWO_RATIO,
             "two_links": [k for k in args.two_links.split(",") if k],
             "split_axes": [int(a) for a in args.split_axes.split(",")],
+            **({"split_axes_links": {k: list(v) for k, v in link_axes.items()}} if link_axes else {}),
             "shrink_mm": args.shrink_mm,
             "shrink_links": [k for k in args.shrink_links.split(",") if k],
+            **({"shrink_mm_links": link_shrink} if link_shrink else {}),
+            **({"mirror": True} if args.mirror else {}),
+            **({"supplement_links": supplement} if supplement else {}),
             "num_capsules": int(sum(len(c) for c in caps.values())),
             "links": report,
             "pair_check": {

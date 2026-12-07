@@ -286,7 +286,8 @@
     "margin": 0.006,
     "selection": "capsules",
     "capsules": "config:robots/collision/roboparty_rp1_capsules.yml",
-    "zero_pose_clearance": true
+    "zero_pose_clearance": true,
+    "penalty": 1e8
   },
   "rest_calibration": {
     "enabled": true,

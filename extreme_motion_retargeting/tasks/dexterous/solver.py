@@ -55,8 +55,8 @@ from scipy.signal import savgol_filter  # imported here, not in the timed solve 
 
 from extreme_motion_retargeting.tasks.dexterous import model as M  # sets JAX to CPU / float64 / one thread before importing it
 
-import jax  # noqa: E402
-import jax.numpy as jnp  # noqa: E402
+import jax
+import jax.numpy as jnp
 
 MM = M.MM
 CHUNK = 64  # frames per compiled scan chunk
@@ -274,7 +274,7 @@ class FastModel:
         surf, link = np.asarray(model.surf), np.asarray(model.surf_link)
         lk = np.unique(link)
         lc = np.stack([0.5 * (surf[link == l].min(0) + surf[link == l].max(0)) for l in lk])
-        lr = np.asarray([np.linalg.norm(surf[link == l] - c, axis=1).max() for l, c in zip(lk, lc)])
+        lr = np.asarray([np.linalg.norm(surf[link == l] - c, axis=1).max() for l, c in zip(lk, lc, strict=True)])
         self.lk_link, self.lk_cen, self.lk_rad = lk, jnp.asarray(lc), jnp.asarray(lr)
         # Per pad, clusters of its valid samples (pad_nearest): members [F, C, size], centre, radius.
         pts, valid = np.asarray(model.pad_pts), np.asarray(model.solver_mask)
@@ -418,7 +418,7 @@ class FastModel:
         k = jnp.argmin(gap.reshape(m.n_finger_pairs, per), -1) + per * jnp.arange(m.n_finger_pairs)
         nrm = (pa[k] - pb[k]) / dist[k][:, None]
         cl = jnp.asarray(m.cap_link)
-        act = (cfg["m_mm"] - gap[k]) > 0
+        act = (cfg.get("m_self_mm", cfg["m_mm"]) - gap[k]) > 0
         J_self = (-cfg["w_self"] * MM * act)[:, None] * jnp.einsum("pi,pik->pk", nrm, jpt(cl[ci[k]], pa[k])
                                                                       - jpt(cl[cj[k]], pb[k]))
         if "oh_p0" in ref:  # rows to the other hand's capsules (fixed): d gap = n . d(own point)
@@ -827,7 +827,7 @@ def solve_clip(fm: FastModel, cfg: dict, st: FraxSettings, fr: dict, comp: _Comp
     for a in range(0, T, CHUNK):
         frs, mask = pad_chunk(fr, np.arange(a, min(a + CHUNK, T)))
         carry, rec = comp.chunk(carry, frs, mask)
-        recs.append(jax.tree.map(lambda v: np.asarray(v)[: mask.sum()], rec))
+        recs.append(jax.tree.map(lambda v, m=mask: np.asarray(v)[: m.sum()], rec))
     R = {k: np.concatenate([r[k] for r in recs]) for k in recs[0]}
     R["n_acc"], R["iters"] = R["iters"] // 1000, R["iters"] % 1000
     return R, {"pass1_s": time.perf_counter() - t0}
@@ -1067,6 +1067,7 @@ class FraxRetargeter:
                 obj_n[t, : len(e)], obj_b[t, : len(e)], has_obj[t] = e[:, :3], e[:, 3], float(len(e) > 0)
             obj_parts = np.ones((T, 1))
         ccfg = {k: float(getattr(cfg, k)) for k in CFG_KEYS}
+        ccfg["m_self_mm"] = cfg.self_margin_mm
         ccfg["w_obj"] = float(w_obj)
         if self.settings.w_orient > 0:
             ccfg["w_orient"] = float(self.settings.w_orient)
@@ -1284,7 +1285,7 @@ class FraxRetargeter:
             if new:
                 self._surface.make_room()
                 if self._surface_m_mm is None:
-                    self._surface_m_mm = float(cfg.m_mm)
+                    self._surface_m_mm = cfg.self_margin_mm
                 m_mm = self._surface_m_mm
                 progs = {"polish": make_polish(self.fm, st, m_mm),
                          "info": make_polish(self.fm, st, m_mm, hessian=True) if info_mode else None,
@@ -1406,7 +1407,8 @@ class FraxRetargeter:
                 self._hull_collision = robot_hull_collision(self.robot, excl)
             tp = time.perf_counter()
             q, project_info, proj_compile_s = project_parts_trajectory(
-                self._project, self.fm, self._hull_collision, st, q, fr, proj_obj, lower, upper, m_mm=float(cfg.m_mm)
+                self._project, self.fm, self._hull_collision, st, q, fr, proj_obj, lower, upper, m_mm=float(cfg.m_mm),
+                m_self_mm=cfg.m_self_mm
             )
             timing["compile_s"] += proj_compile_s
             timing["project_s"] = max(0.0, time.perf_counter() - tp - proj_compile_s)

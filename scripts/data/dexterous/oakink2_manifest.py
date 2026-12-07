@@ -96,7 +96,7 @@ def main() -> None:
     cand = candidates(root, args.min_s, args.max_s, args.max_anno_mb)
     used_seq: set[str] = set()
     picked: dict[str, list[dict]] = {}
-    for (mode, _), n in zip(GROUPS, args.counts):
+    for (mode, _), n in zip(GROUPS, args.counts, strict=False):
         by_prim: dict[str, list[dict]] = defaultdict(list)
         for c in sorted(cand[mode], key=lambda c: c["order"]):
             by_prim[c["primitive"]].append(c)

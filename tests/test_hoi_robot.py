@@ -64,7 +64,7 @@ def test_frax_matches_mujoco(models):
         T = np.asarray(hm.robot.joint_to_world_transforms(np.r_[pos, quat, qj]))
         d.qpos[:] = m.qpos0
         d.qpos[a:a + 3], d.qpos[a + 3:a + 7] = pos, quat
-        for n, v in zip(names, qj):
+        for n, v in zip(names, qj, strict=True):
             d.qpos[m.jnt_qposadr[m.joint(n).id]] = v
         mujoco.mj_kinematics(m, d)
         for link in hm.config.link_names:

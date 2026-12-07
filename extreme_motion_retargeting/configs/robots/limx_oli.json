@@ -55,7 +55,7 @@
       "offset": [0.024, 0.0, -0.063]
     }
   },
-  "end_effector_note": "hands: 12 cm along the forearm past the wrist roll joint, the palm of the fixed hand shell (the shell spans 6.2-23.3 cm past the wrist roll; the vendor's hand mount frames *_hand_contact / *_hand_manip sit at 5.8 cm); feet: the sole under the middle of the foot (the foot mesh spans x in [-0.106, 0.154] m and reaches 63.0 mm below the ankle)",
+  "end_effectors_note": "hands: 12 cm along the forearm past the wrist roll joint, the palm of the fixed hand shell (the shell spans 6.2-23.3 cm past the wrist roll; the vendor's hand mount frames *_hand_contact / *_hand_manip sit at 5.8 cm); feet: the sole under the middle of the foot (the foot mesh spans x in [-0.106, 0.154] m and reaches 63.0 mm below the ankle)",
   "default_base_height": 0.9078,
   "ankle_height": 0.063,
   "ankle_height_note": "height of the ankle roll joint (ankle_roll_link origin) above the sole when standing: the foot mesh reaches 63.0 mm below it (its flat sole), the URDF's foot collision box 63.5 mm; with base_link at 0.9078 m the sole is 0.95 mm above the floor at the zero pose (base_link to ankle 0.84385 m), the box 0.45 mm",

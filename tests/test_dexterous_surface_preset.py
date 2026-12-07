@@ -23,11 +23,11 @@ from extreme_motion_retargeting.robots import RobotHand
 from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig, frax_settings
 from extreme_motion_retargeting.tasks.dexterous.filter import savgol_trajectory, smooth_pose
 
-from extreme_motion_retargeting.tasks.dexterous import model as M  # noqa: E402  (configures JAX before it is imported)
-from extreme_motion_retargeting.tasks.dexterous import solver as FS  # noqa: E402
-from extreme_motion_retargeting.tasks.dexterous import surface_polish as SP  # noqa: E402
+from extreme_motion_retargeting.tasks.dexterous import model as M  # configures JAX before it is imported
+from extreme_motion_retargeting.tasks.dexterous import solver as FS
+from extreme_motion_retargeting.tasks.dexterous import surface_polish as SP
 
-import jax.numpy as jnp  # noqa: E402
+import jax.numpy as jnp
 
 RADIUS = 0.04
 
@@ -546,7 +546,9 @@ def test_info_smooth_keeps_the_stiff_directions_and_smooths_the_rest():
     assert np.array_equal(info_smooth(delta, H, pol, w, 0.0), delta)
     x = info_smooth(delta, H, pol, w, 1e3)
     assert np.abs(x[:, 0] - delta[:, 0]).max() < 1e-2  # the stiff coordinate keeps each frame's value
-    acc = lambda y: np.sqrt((np.diff(y, 2, 0) ** 2).mean())
+    def acc(y):
+        return np.sqrt((np.diff(y, 2, 0) ** 2).mean())
+
     assert acc(x[:, 1]) < 0.05 * acc(delta[:, 1])  # the others come out smooth
     assert np.abs(x[:, 1:] - base[:, 1:]).mean() < 0.1
     # a frame left out of the polish holds its zero change against its neighbours

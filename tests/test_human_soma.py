@@ -114,7 +114,7 @@ def test_soma_configs_rename_the_smplx_configs(robot):
     smplx = load_locomotion_config("smplx", robot)
     assert soma.human_model == "soma" and soma.path == f"locomotion/soma_to_{robot}.json"
     assert len(soma.frames) == len(smplx.frames)
-    for a, b in zip(soma.frames, smplx.frames):
+    for a, b in zip(soma.frames, smplx.frames, strict=True):
         assert a.robot == b.robot and a.human == SMPLX_TO_SOMA[b.human]
         assert a.rot_joint == SMPLX_TO_SOMA[b.rot_joint]
         assert (a.pos_weight, a.rot_weight, a.position, a.rot_offset_wxyz) == (

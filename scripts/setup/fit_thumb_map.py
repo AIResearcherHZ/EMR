@@ -29,11 +29,9 @@ Example::
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
 
-import numpy as np
 import torch
 
 from extreme_motion_retargeting.datasets.grab import (

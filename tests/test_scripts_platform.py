@@ -92,7 +92,7 @@ def test_retarget_hoi_on_one_core_under_windows(monkeypatch, tmp_path, in_proces
 
 
 def test_eval_hoi_on_one_core_under_windows(monkeypatch, in_process):
-    import extreme_motion_retargeting.datasets.hoi_clips  # noqa: F401
+    import extreme_motion_retargeting.datasets.hoi_clips
     import extreme_motion_retargeting.eval.hoi  # noqa: F401
 
     monkeypatch.setattr(sys, "path", list(sys.path))
@@ -176,6 +176,24 @@ def test_hoi_compare_on_one_core_under_windows(monkeypatch, tmp_path, hoi_compar
 # --------------------------------------------------------------------------- dexterous videos
 
 
+def test_profile_hoi_tiers_cores_over_every_online_cpu(monkeypatch):
+    """Pinned to two E-cores (``taskset -c 16-17`` on a Core Ultra 7 265K), the core is still labelled E-core:
+    the P-core tier comes from every online CPU, not from the affinity mask. ``--core auto`` stays inside the mask."""
+    profile = load(monkeypatch, "tools/profile_hoi.py", "emr_test_profile_hoi")
+    khz = {0: 6_800_000, 1: 6_900_000, 2: 6_500_000, 3: 6_500_000}
+    monkeypatch.setattr(profile, "_online_cpus", lambda: sorted(khz))
+    monkeypatch.setattr(profile, "_cpu_max_khz", khz.__getitem__)
+    monkeypatch.setattr(profile, "_sample_core_busy_pct", lambda duration_s=0.25: {2: 50.0, 3: 5.0})
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {2, 3}, raising=False)
+    assert profile._p_cores() == [0, 1]
+    assert profile.resolve_core("auto") == 3
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {1, 2, 3}, raising=False)
+    assert profile.resolve_core("auto") == 1
+    monkeypatch.setattr(profile, "_cpu_max_khz", lambda core: 0)  # no cpufreq: every core is one tier
+    assert profile._p_cores() == [0, 1, 2, 3]
+
+
 @pytest.fixture
 def clips(tmp_path):
     """Two short MP4s in a folder with a space, one named with a quote and a non-ASCII letter."""
@@ -226,13 +244,38 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 @pytest.mark.parametrize("script", ["dexterous.py", "dexterous_bimanual.py"])
 def test_render_workers_run_under_spawn(tmp_path, script):
     """macOS and Windows start pool workers with spawn: a worker imports the script afresh and unpickles
-    ``render_clip`` and its arguments; a clip without a run comes back as an error row."""
+    ``render_clip`` and its arguments; a clip without a run comes back as an error row, and the script exits 1."""
     proc = subprocess.run(
         [sys.executable, "-c", SPAWN, str(SCRIPTS / "visualize" / script), "--run-dir", str(tmp_path),
          "--out-dir", str(tmp_path / "out"), "--clips", "no_such_clip"],
         cwd=paths.REPO_ROOT, capture_output=True, text=True, encoding="utf-8", timeout=600)
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode == 1, proc.stderr
     assert "1/1 no_such_clip" in proc.stdout and "ERROR FileNotFoundError" in proc.stdout, proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize(("rel", "name"), [("visualize/dexterous.py", "emr_test_render"),
+                                           ("eval/compare_dexterous_runs.py", "emr_test_compare")])
+def test_run_dirs_resolve_against_the_repository_or_the_outputs_root(monkeypatch, tmp_path, rel, name):
+    """``scripts/retarget/dexterous.py`` prints its run dir relative to the outputs root; the render and compare
+    scripts take that, an absolute path, or (as before) a path whose first folder is in the repository."""
+    module = load(monkeypatch, rel, name)
+    repo, outputs = tmp_path / "repo", tmp_path / "elsewhere" / "outputs"
+    (repo / "outputs").mkdir(parents=True)
+    monkeypatch.setattr(module, "REPO_ROOT", repo)
+    monkeypatch.setattr(module, "OUTPUTS_DIR", outputs)
+    assert module.resolve_dir("grab_to_robot_hand/grab_runs") == outputs / "grab_to_robot_hand" / "grab_runs"
+    assert module.resolve_dir("outputs/grab_to_robot_hand/grab_runs") == repo / "outputs" / "grab_to_robot_hand" / "grab_runs"
+    assert module.resolve_dir(tmp_path / "abs") == tmp_path / "abs"
+
+
+@pytest.mark.parametrize("script", ["visualize/dexterous.py", "eval/compare_dexterous_runs.py"])
+def test_a_missing_run_dir_is_a_usage_error(tmp_path, script):
+    run = str(tmp_path / "no_such_runs")
+    args = ["--run-dir", run] if script.startswith("visualize") else ["--run", f"emr={run}:contact_surface",
+                                                                      "--out", str(tmp_path / "cmp")]
+    proc = subprocess.run([sys.executable, str(SCRIPTS / script), *args], cwd=paths.REPO_ROOT,
+                          capture_output=True, text=True, encoding="utf-8", timeout=600)
+    assert proc.returncode == 2 and "no such" in proc.stderr, proc.stdout + proc.stderr
 
 
 # --------------------------------------------------------------------------- asset setup
@@ -252,6 +295,40 @@ def local_assets(tmp_path):
     hand.mkdir(parents=True)
     (hand / "right_sharpa_wave.urdf").write_text("<robot/>", encoding="utf-8")
     return tmp_path / "other" / "assets"
+
+
+@pytest.fixture
+def pinned_hand(monkeypatch, fetch):
+    """The SHARPA Wave group with one pinned file, present and matching; the other groups keep their pins."""
+    urdf = fetch.ASSETS_DIR / "robots" / "sharpa_wave" / "right_sharpa_wave.urdf"
+    urdf.parent.mkdir(parents=True)
+    urdf.write_text("<robot/>", encoding="utf-8")
+    monkeypatch.setitem(fetch.CHECKSUMS, "sharpa_wave", {"robots/sharpa_wave/right_sharpa_wave.urdf": fetch.sha256(urdf)})
+    return urdf
+
+
+def test_check_passes_only_when_every_pinned_file_matches(monkeypatch, capsys, fetch, pinned_hand):
+    """``--check`` exits 1 on a changed or missing file and on a group without pins (the check used to pass
+    without checking anything)."""
+    check = ["--groups", "sharpa_wave", "--no-download", "--check"]
+    assert fetch.main(check) == 0
+    assert "[check] passed: 1 ok, 0 failed (1 group)" in capsys.readouterr().out
+    pinned_hand.write_text("<robot name='changed'/>", encoding="utf-8")
+    assert fetch.main(check) == 1
+    assert "right_sharpa_wave.urdf: CHECKSUM MISMATCH" in capsys.readouterr().out
+    pinned_hand.unlink()
+    assert fetch.main(check) == 1
+    assert "right_sharpa_wave.urdf: missing" in capsys.readouterr().out
+    monkeypatch.setitem(fetch.CHECKSUMS, "sharpa_wave", {})
+    assert fetch.main(check) == 1
+    assert "sharpa_wave: NO CHECKSUM PINNED" in capsys.readouterr().out
+    # every group by default: the others are not in the empty assets root
+    assert fetch.check(fetch.ASSETS_DIR) is False
+
+
+def test_check_covers_every_group(fetch):
+    assert set(fetch.CHECKSUMS) == set(fetch.GROUPS)
+    assert all(fetch.CHECKSUMS[g] for g in fetch.GROUPS)
 
 
 def link_from(fetch, capsys, root: Path, *extra: str) -> str:

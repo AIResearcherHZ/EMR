@@ -59,7 +59,7 @@ def test_pad_anchors_and_initializer_on_self_retargeting(robot):
     anchors = robot_contact_anchors(robot, q, {r: None for r in REGIONS}, force=FORCES)
     setup = DexterousSetup(robot)
     pads = setup.pad_anchors(hand, anchors)
-    for k, region in enumerate(REGIONS):
+    for region in REGIONS:
         f = robot.region_pad_index[region]
         assert pads["active"][:, f].all()
     assert pads["c"].shape == (4, len(robot.pad_links), 3) and np.isfinite(pads["u"]).all()
@@ -118,3 +118,50 @@ def test_object_weight():
     cfg = SolverConfig()
     assert cfg.object_weight("pseudo") == 3.5 and cfg.object_weight("mesh") == 14.0
     assert cfg.replace(w_obj=1.0).object_weight("mesh") == 1.0
+
+
+def test_self_margin_defaults_to_m():
+    cfg = SolverConfig()
+    assert cfg.m_self_mm is None and cfg.self_margin_mm == cfg.m_mm == 6.0
+    assert cfg.replace(m_self_mm=2.5).self_margin_mm == 2.5 and cfg.replace(m_self_mm=2.5).m_mm == 6.0
+    with pytest.raises(ValueError, match="m_self_mm"):
+        SolverConfig(m_self_mm=-1.0)
+
+
+NO_ABDUCTION_HANDS = ("rp_hand", "linker_hand_o6")
+
+
+@pytest.mark.parametrize("name", NO_ABDUCTION_HANDS)
+def test_finger_margin_is_feasible_at_rest(name):
+    """A hand without finger abduction cannot spread its fingers: its task config's finger-finger margin is below
+    the gap of every pair of adjacent long fingers at rest (a margin the fingers cannot meet keeps the self term
+    pushing them apart on every frame); the palm-finger hard-test margin stays m_mm."""
+    from extreme_motion_retargeting import params
+    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+
+    obj = load_task_config(params.task_config_path("dexterous", "mano", name)).objective
+    assert obj.m_self_mm is not None and obj.m_mm == 6.0
+    rh = RobotHand.from_config(name, dtype=torch.float64)
+    with torch.no_grad():
+        gaps = rh.self_collision_gaps(rh.link_poses(torch.zeros(1, rh.dof, dtype=torch.float64)))[0].numpy() * 1e3
+    adjacent = [k for k, fp in enumerate(rh.finger_pairs)  # gaps: one per finger pair
+                if set(fp) in ({"index", "middle"}, {"middle", "ring"}, {"ring", "pinky"})]
+    rest = min(float(gaps[k]) for k in adjacent)
+    assert obj.self_margin_mm < rest - 0.4, (name, obj.self_margin_mm, rest)
+
+
+def test_removed_frax_setting_is_accepted_and_ignored(tmp_path):
+    import json
+    from pathlib import Path
+
+    from extreme_motion_retargeting import params
+    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+
+    src = Path(params.task_config_path("dexterous", "mano", "sharpa_wave"))
+    data = json.loads(src.read_text(encoding="utf-8"))
+    data["frax"]["variants"]["surface"]["parts_project_sg_window"] = 7
+    path = tmp_path / src.name
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.warns(DeprecationWarning, match="parts_project_sg_window"):
+        old = load_task_config(path)
+    assert old.frax == load_task_config(src).frax

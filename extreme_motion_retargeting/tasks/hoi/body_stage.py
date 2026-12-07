@@ -442,6 +442,14 @@ def _frax_parts():
             G, h = super().rows(q, ref)
             return jnp.asarray(G)[self.keep], h[self.keep]
 
+        def scaled(self, factor: float) -> Any:
+            """A copy whose velocity limits are ``factor`` times these (the same rows)."""
+            out = object.__new__(type(self))
+            out.__dict__.update(self.__dict__)
+            out.v_max = np.asarray(self.v_max, dtype=np.float64) * float(factor)
+            out.v_min = np.asarray(self.v_min, dtype=np.float64) * float(factor)
+            return out
+
     @jax.tree_util.register_static
     class LowestFloorSpheres(FloorConstraint):
         """frax's :class:`FloorConstraint` on the ``max_rows`` lowest spheres of ``base`` (None: all),
@@ -893,6 +901,9 @@ class BodyStage:
             hh = (sa >= 0) & (sb >= 0) & (sa != sb)
             margin = np.broadcast_to(np.asarray(self.sc.margin, dtype=np.float64), (len(pairs),)).copy()
             margin[hh] = float(cfg["sc_hand_hand_margin_m"])
+            # one sphere pair per link pair (pairs_per_link / multi_links left out on purpose): the per-frame
+            # passes run SlottedLinkPairSelfCollision, which has no multi-pair rows, and the dense rows must
+            # match it (test_slotted_self_collision_matches_dense)
             self.sc = LinkPairSelfCollision(self.robot, max_rows=self.sc_max_rows, gain=self.sc.gain,
                                             penalty=self.sc.penalty, margin=margin)
         hard = tuple(c for c in old.constraints if not isinstance(c, LinkPairSelfCollision))
@@ -907,7 +918,9 @@ class BodyStage:
         if self.sc is not None:
             self._link_spheres()
             # pairs of a wrist yaw link (it carries the palm spheres) and a link of its own hand: with the
-            # fingers frozen nothing the body does changes them, so their rows only take QP rows
+            # fingers frozen nothing the body does changes them, so their rows only take QP rows; and pairs of
+            # a hand link and its own forearm (HOIRobotConfig.forearm_links), which the two-stage body solve
+            # leaves out too (the robots' pair lists have neither since 0.1.9)
             from extreme_motion_retargeting.robots.hoi_robot import hand_links
 
             a, b = np.asarray(self.sc.blocks["a"]), np.asarray(self.sc.blocks["b"])
@@ -925,7 +938,15 @@ class BodyStage:
                     except (KeyError, ValueError):
                         pass  # the palm (fixed to the wrist): no frame of its own
                 own = np.asarray(own)
-                fixed |= ((a == w) & np.isin(b, own)) | ((b == w) & np.isin(a, own)) | (np.isin(a, own) & np.isin(b, own))
+                arm = [w]
+                for link in self.hoi_cfg.forearm_links(side):
+                    try:
+                        arm.append(self.model.link_joint_index(link))
+                    except (KeyError, ValueError):
+                        pass
+                arm = np.asarray(sorted(set(arm)))
+                fixed |= ((np.isin(a, arm) & np.isin(b, own)) | (np.isin(b, arm) & np.isin(a, own))
+                          | (np.isin(a, own) & np.isin(b, own)))
             self.sc_controllable = ~fixed
             self.sc_hand_hand_links = (side_l[a] >= 0) & (side_l[b] >= 0) & (side_l[a] != side_l[b])
             self._pair_tables: dict[int, tuple] = {}
@@ -1020,6 +1041,17 @@ class BodyStage:
         nqf = self.robot.nq_floating
         out[:, cols] = np.clip(out[:, cols], self.loco.q_min[cols - nqf], self.loco.q_max[cols - nqf])
         return out
+
+    def _limits_for_steps(self, constraints: tuple, steps: int) -> tuple:
+        """``constraints`` with their joint-velocity rows set for ``steps`` IK steps per frame. Each step
+        integrates the whole frame time, so the locomotion solver divides its per-frame velocity limits by
+        its own ``steps_per_frame`` (G1 / H2: 2); a pass with another step count (pass 2's 3, pass 1's and
+        ``track``'s 1) gets the per-frame limits divided by its own."""
+        own = int(self.loco.config.solver.steps_per_frame)
+        if int(steps) == own:
+            return constraints
+        factor = own / int(steps)
+        return tuple(c.scaled(factor) if type(c).__name__ == "ActiveJointLimits" else c for c in constraints)
 
     def _hard_rows(self, constraints: tuple, capped: bool, active: Any = None) -> tuple:
         """The locomotion solver's joint-limit and floor constraints for the reduced QP: joint-limit rows of
@@ -1413,6 +1445,7 @@ class BodyStage:
         t0 = time.perf_counter()
         self._compiled.make_room()
         F = _frax_parts()
+        constraints = self._limits_for_steps(constraints, int(self.cfg["steps_per_frame"] if steps is None else steps))
         solver = F["ReducedDiffIKSolver"](self.robot, self.tasks_joint if fingers_free else self.tasks, constraints,
                                           self.active_joint if fingers_free else self.active,
                                           ruiz=bool(self.cfg.get("qp_ruiz", True)),
@@ -1850,13 +1883,18 @@ class BodyStage:
         a_arr = np.asarray(base_bl["a"])[pairs_idx]
         b_arr = np.asarray(base_bl["b"])[pairs_idx]
         hs_np = np.empty((T, m), dtype=np.float64)
-        pa_w = np.zeros((T, m, 3), dtype=np.float64)
-        pb_w = np.ones((T, m, 3), dtype=np.float64)
         bc, br = self._bound_centre, self._bound_radius
         tfs_a, tfs_b = tfs[:, a_arr], tfs[:, b_arr]
         ca = np.einsum("tmij,mj->tmi", tfs_a[:, :, :3, :3], bc[a_arr]) + tfs_a[:, :, :3, 3]
         cb = np.einsum("tmij,mj->tmi", tfs_b[:, :, :3, :3], bc[b_arr]) + tfs_b[:, :, :3, 3]
-        gaps_sub = np.linalg.norm(cb - ca, axis=-1) - (br[a_arr] + br[b_arr])[None]
+        d_ab = np.linalg.norm(cb - ca, axis=-1)
+        gaps_sub = d_ab - (br[a_arr] + br[b_arr])[None]
+        # witness points of the entries the narrow phase below skips (their h is the bounding spheres' gap): the
+        # bounding spheres' nearest points, whose Jacobian is that gap's (a pair the narrow phase evaluates gets
+        # its closest sphere pair's)
+        u_ab = (cb - ca) / np.maximum(d_ab, 1e-12)[..., None]
+        pa_w = ca + u_ab * br[a_arr][None, :, None]
+        pb_w = cb - u_ab * br[b_arr][None, :, None]
         buckets: dict[tuple[int, int], list[tuple[int, np.ndarray, np.ndarray, np.ndarray, float]]] = {}
         for pos_i, p_id in enumerate(pairs_idx):
             la, lb, off, extra = self._pair_table(int(p_id))
@@ -1970,8 +2008,10 @@ class BodyStage:
             body_q = body_act + nqf
             dq = np.diff(q_s[:, body_q], axis=0)
             vel = dq * float(fps)
-            vmax = np.asarray(jl.v_max, dtype=np.float64)[body_act]
-            vmin = np.asarray(jl.v_min, dtype=np.float64)[body_act]
+            # the per-frame limits: the locomotion rows are per IK step (frame limits / its steps_per_frame)
+            per_frame = float(self.loco.config.solver.steps_per_frame)
+            vmax = per_frame * np.asarray(jl.v_max, dtype=np.float64)[body_act]
+            vmin = per_frame * np.asarray(jl.v_min, dtype=np.float64)[body_act]
             edge_bad = ((vel > 0.99 * vmax) | (vel < 0.99 * vmin) | (np.abs(dq) > 0.45)).any(axis=1)
             viol[:-1] |= edge_bad
             viol[1:] |= edge_bad
@@ -2148,7 +2188,7 @@ class BodyStage:
                                    pos_key="pelvis_pos", rot_key="pelvis_rmat"),
                          head_trk, palm_trk) + ((self.track_finger_task, self.finger_vel_task, self.pad_task)
                                                 if J else ())
-                cons = self._cons(full, J) + ((sc,) if sc is not None else ())
+                cons = self._limits_for_steps(self._cons(full, J), steps) + ((sc,) if sc is not None else ())
                 ruiz_trk = bool(cfg.get("qp_ruiz", True))
                 solver = F["ReducedDiffIKSolver"](self.robot, tasks, cons, self.active_joint if J else self.active,
                                                   ruiz=ruiz_trk,

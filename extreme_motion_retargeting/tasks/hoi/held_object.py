@@ -1,4 +1,4 @@
-"""The object of an HOI clip as the body solve sees it (Arch B): resting where the scene placed it, or a link
+"""The object of an HOI clip as the two-stage body solve sees it: resting where the scene placed it, or a link
 of the hand that holds it.
 
 * **Rest**: the part keeps its placed pose (the human's, mapped by the scene map; stage 1).
@@ -68,12 +68,12 @@ def part_spheres(clip: HOIInput, part: Any, parts_dir: Any, max_spheres: int, in
     object_pieces`: the convex decomposition, or one filled hull for an open cavity), kept on the part."""
     from extreme_motion_retargeting.tasks.hoi.head_avoidance import object_pieces
 
-    key = ("arch_b_spheres", int(max_spheres), float(inflate), None if parts_dir is None else str(parts_dir))
-    cached = part.__dict__.get("_arch_b_spheres")
+    key = ("two_stage_spheres", int(max_spheres), float(inflate), None if parts_dir is None else str(parts_dir))
+    cached = part.__dict__.get("_two_stage_spheres")
     if cached is not None and cached[0] == key:
         return cached[1]
     spheres = object_spheres(object_pieces(clip, part, parts_dir), max_spheres, inflate)
-    part.__dict__["_arch_b_spheres"] = (key, spheres)
+    part.__dict__["_two_stage_spheres"] = (key, spheres)
     return spheres
 
 

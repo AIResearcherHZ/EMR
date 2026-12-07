@@ -70,7 +70,7 @@ def test_link_point_floor_rows_are_each_links_lowest_points(g1):
         jac, rhs = con.rows(jnp.asarray(q), None)
         tfs = np.asarray(robot.joint_to_world_transforms(jnp.asarray(q)))
         ref = []
-        for k, p in zip(links, pts):
+        for k, p in zip(links, pts, strict=True):
             tf = tfs[g1.link_joint_index(k)]
             z = (p @ tf[:3, :3].T + tf[:3, 3])[:, 2]
             ref.append(np.sort(z)[:4] - 0.001)
@@ -100,7 +100,7 @@ def test_capsule_rows_are_the_closest_capsule_pairs_with_their_distance_jacobian
         jac, rhs = con.rows(jnp.asarray(q), None)
         tfs = np.asarray(robot.joint_to_world_transforms(jnp.asarray(q)))
         seg = [(tfs[o, :3, :3] @ a + tfs[o, :3, 3], tfs[o, :3, :3] @ b + tfs[o, :3, 3])
-               for o, a, b in zip(owner, p0, p1)]
+               for o, a, b in zip(owner, p0, p1, strict=True)]
         ref = []
         for i, j in pairs:
             pa = seg[i][0] + s[:, None] * (seg[i][1] - seg[i][0])

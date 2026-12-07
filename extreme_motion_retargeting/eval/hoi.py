@@ -75,7 +75,8 @@ def hull_samples(points: np.ndarray, radii: np.ndarray, spacing: float, cap: int
         hull = trimesh.convex.convex_hull(points)
     else:
         ball = trimesh.creation.icosphere(subdivisions=2)
-        hull = trimesh.convex.convex_hull(np.concatenate([p + r * ball.vertices for p, r in zip(points, radii)]))
+        hull = trimesh.convex.convex_hull(
+            np.concatenate([p + r * ball.vertices for p, r in zip(points, radii, strict=False)]))
     n = int(np.clip(hull.area / spacing ** 2, 16, cap))
     pts, _ = trimesh.sample.sample_surface_even(hull, n, seed=seed)
     return np.concatenate([np.asarray(pts), np.asarray(hull.vertices)])
@@ -382,7 +383,7 @@ def _human_contact_sets(ctx: RobotContext, dex_clip: Any, tau: float) -> tuple[l
         H = set()
         if len(cand):
             _, d, tri = trimesh.proximity.closest_point(trimesh.Trimesh(hv, faces, process=False), X[cand])
-            H = {(int(flab[tr]), int(v)) for v, dd, tr in zip(cand, d, tri) if dd <= tau}
+            H = {(int(flab[tr]), int(v)) for v, dd, tr in zip(cand, d, tri, strict=True) if dd <= tau}
         sets.append(H)
     ctx.extra = {k: v for k, v in ctx.extra.items() if not (isinstance(k, tuple) and k[0] == "f1_human")}
     ctx.extra[key] = (sets, area)
@@ -1181,7 +1182,13 @@ def _eval_body_and_smoothness(out: dict[str, Any], result: Any, clip: Any, ctx: 
     out["pelvis_z"] = 1e3 * float(np.median(q[:, 2]))
     out["human_pelvis_z"] = 1e3 * float(np.median(J[:, body.index("pelvis"), 2]))
     out["pelvis_height_err"] = 1e3 * float(np.mean(np.abs(q[:, 2] - s_h * J[:, body.index("pelvis"), 2])))
-    knee = np.degrees(np.stack([dof[:, names.index(f"{sd}_knee_joint")] for sd in ("left", "right")], 1))
+    knee_cols = []
+    for sd in ("left", "right"):
+        jname = f"{sd}_knee_joint"
+        jval = dof[:, names.index(jname)]
+        lo, hi = ctx.mj.model.jnt_range[ctx.mj.model.joint(jname).id]
+        knee_cols.append(-jval if abs(float(lo)) > abs(float(hi)) else jval)
+    knee = np.degrees(np.stack(knee_cols, 1))
     hk = np.stack([_angle_deg(J[:, body.index(f"{sd}_knee")] - J[:, body.index(f"{sd}_hip")],
                               J[:, body.index(f"{sd}_ankle")] - J[:, body.index(f"{sd}_knee")])
                    for sd in ("left", "right")], 1)
@@ -1295,7 +1302,7 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     """``[start, stop)`` of every run of True in a 1-D mask."""
     m = np.concatenate([[False], np.asarray(mask, bool), [False]])
     e = np.flatnonzero(np.diff(m.astype(np.int8)))
-    return list(zip(e[::2].tolist(), e[1::2].tolist()))
+    return list(zip(e[::2].tolist(), e[1::2].tolist(), strict=True))
 
 
 def gate_round(g: dict[str, Any]) -> int:
@@ -1529,6 +1536,7 @@ def floating_hand_overlap(ctx: RobotContext, palm_world: dict[str, np.ndarray], 
 
 
 def to_jsonable(x: Any) -> Any:
+    """``x`` with NumPy scalars and arrays turned into plain Python values (dict keys as strings), for JSON."""
     if isinstance(x, dict):
         return {str(k): to_jsonable(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):

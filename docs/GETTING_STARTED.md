@@ -50,16 +50,27 @@ result = LocomotionRetargeter("unitree_g1").retarget(motion)   # result.q: [T, 7
 # object's convex parts. One process, one core; split --clips over processes to run in parallel.
 uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder>
 # Keypoints + Object mesh
-uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder> --methods interaction_mesh
+uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts <parts folder> --methods interaction_mesh --tag _im
 # Unitree Dex5-1, Wuji Hand 2.2 or Linker Hand L20 / O6; both hands of ARCTIC clips
-uv run python scripts/retarget/dexterous.py --robot unitree_dex5 --hand-template subject --object-parts <parts folder>
-uv run python scripts/retarget/dexterous.py --robot wuji_hand2 --hand-template subject --object-parts <parts folder>
-uv run python scripts/retarget/dexterous.py --robot linker_hand_l20 --hand-template subject --object-parts <parts folder>
+uv run python scripts/retarget/dexterous.py --robot unitree_dex5 --hand-template subject --object-parts <parts folder> --tag _dex5
+uv run python scripts/retarget/dexterous.py --robot wuji_hand2 --hand-template subject --object-parts <parts folder> --tag _wuji
+uv run python scripts/retarget/dexterous.py --robot linker_hand_l20 --hand-template subject --object-parts <parts folder> --tag _l20
 uv run python scripts/retarget/dexterous.py --dataset arctic --sides right left --object-parts <ARCTIC parts folder>
-# compare runs; render human hand vs robot hand
-uv run python scripts/eval/compare_dexterous_runs.py --run "emr=<run folder>:contact_surface" --out <folder>
-uv run python scripts/visualize/dexterous.py --run-dir <run folder> --methods contact_surface
+# compare runs; render human hand vs robot hand (run folders relative to the outputs root)
+uv run python scripts/eval/compare_dexterous_runs.py --run "emr=grab_to_robot_hand/grab_runs:contact_surface" \
+    --out grab_to_robot_hand/compare
+uv run python scripts/visualize/dexterous.py --run-dir grab_to_robot_hand/grab_runs --methods contact_surface
 ```
+
+A run writes its per-clip results to `<out-dir>/<dataset>_runs<tag>/` (`--out-dir` default:
+`grab_to_robot_hand` under the outputs root, `EMR_OUTPUTS_DIR`; the script prints the folder) and its
+table to `<out-dir>/<dataset>_results<tag>.md`. Give runs of different robots or settings their own
+`--tag` (e.g. `--tag _dex5`): a clip solved again with other settings replaces the stored one. The
+compare and render scripts take that run folder relative to the outputs root as above, absolute, or
+relative to the repository (`outputs/grab_to_robot_hand/grab_runs` when the outputs root is the default
+`outputs/`). The renderer draws a run made with `--max-frames` on the frames it solved and writes the
+videos to `videos/grab_to_robot_hand` under the outputs root; both scripts exit non-zero when a run folder
+is missing or a clip fails.
 
 `--robot` is one of `sharpa_wave` (default), `unitree_dex5`, `wuji_hand2`, `rp_hand` (RoboParty RP Hand),
 `linker_hand_l20` and `linker_hand_o6` (LinkerBot Linker Hand L20 / O6). The RP Hand and Linker Hand models are
@@ -106,12 +117,14 @@ uv run python scripts/eval/hoi.py --run emr=hoi/hand_first --clips hoi_small17 -
 uv run python scripts/visualize/hoi.py --result hoi/hand_first/s1_cup_drink_1.npz --out hoi/videos/cup_drink_1.mp4
 ```
 
-`--robot` is one of `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave` and
-`unitree_h2_dex5`. The method is `hand_first` (`--method hand_first_fast` runs it with cheaper
-settings, about 2x faster solve / 10x faster wall time on one core; `--method two_stage` is the lean
-two-stage HOI solver with wrist-feasible hands and held-object-as-link body solve, see
+`--robot` is one of `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave`,
+`unitree_h2_dex5` and `roboparty_rp1_rp_hand` (RoboParty RP1 with an RP Hand on each wrist). The method
+is `hand_first` (`--method hand_first_fast` runs it with cheaper settings, about 2x faster solve / 10x
+faster wall time on one core; `--method two_stage` is the lean two-stage HOI solver with wrist-feasible
+hands and held-object-as-link body solve, see
 [benchmarks/hoi.md](benchmarks/hoi.md#running-emr); `--method decoupled` solves body and hands
-independently). Method settings can be changed with `--set key=value`.
+independently and is built for `unitree_g1_sharpa_wave` and `roboparty_rp1_rp_hand` only). Method
+settings can be changed with `--set key=value`.
 
 ## Benchmarks
 

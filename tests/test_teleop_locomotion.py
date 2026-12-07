@@ -1067,8 +1067,8 @@ def test_four_point_pure_yaw_tracking_without_pelvis_sensor(g1_checker: Locomoti
 def test_robust_and_hybrid_input_filters_reject_spikes_and_flips(
     mode: TeleopMode, include_root_pos: bool, preset_name: str
 ) -> None:
-    """1-2 frame 20 cm hand jumps with a 180 deg flip barely move the robot hand under the robust (Route A) or
-    hybrid (Route B + deadzone) input filter, and much less than under the default filter."""
+    """1-2 frame 20 cm hand jumps with a 180 deg flip barely move the robot hand under the robust (One-Euro + gate) or
+    hybrid (Kalman + deadzone) input filter, and much less than under the default filter."""
     motion = _articulated_smplx_motion(110, fps=60.0)
     frames = _stream(motion, mode, include_root_pos)
     dt = 1.0 / 60.0

@@ -52,6 +52,7 @@ def clip_name(sequence: str) -> str:
 
 
 def converted_path(name: str, data_dir: str | os.PathLike[str] | None = None) -> Path:
+    """Path of a converted HUMOTO clip; FileNotFoundError (with the conversion command) when it is missing."""
     from extreme_motion_retargeting.datasets.humoto import converted_dir
 
     path = converted_dir(data_dir) / f"{name}.npz"
@@ -61,6 +62,7 @@ def converted_path(name: str, data_dir: str | os.PathLike[str] | None = None) ->
 
 
 def read_converted(name: str, data_dir: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    """The arrays of a converted HUMOTO clip, with its ``meta`` parsed from JSON."""
     with np.load(converted_path(name, data_dir), allow_pickle=False) as d:
         out = {k: d[k] for k in d.files}
     out["meta"] = json.loads(str(out["meta"]))
@@ -136,6 +138,7 @@ def _near(verts: np.ndarray, obj: dict[str, Any], frames: np.ndarray, threshold:
 
 
 def humoto_body(d: dict[str, Any], frames: np.ndarray, name: str, model_dir: Any = None) -> Any:
+    """The SMPL-X body motion of converted HUMOTO data ``d`` on ``frames``."""
     from extreme_motion_retargeting.human.smplx import SMPLXParams, smplx_motion
 
     fps = float(d["fps"])

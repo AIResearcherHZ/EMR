@@ -244,6 +244,11 @@
           "right_hip_yaw_joint"
         ],
         "value": 300.0
+      },
+      "waist": {
+        "joints": ["waist_yaw_joint"],
+        "value": 300.0,
+        "note": "the waist yaw is T1's only trunk joint: damped like the hips"
       }
     }
   },
@@ -253,7 +258,8 @@
     "margin": 0.002,
     "selection": "capsules",
     "capsules": "config:robots/collision/booster_t1_capsules.yml",
-    "zero_pose_clearance": true
+    "zero_pose_clearance": true,
+    "penalty": 1e8
   },
   "rest_calibration": {
     "enabled": true,

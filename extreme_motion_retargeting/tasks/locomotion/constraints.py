@@ -357,6 +357,7 @@ class SmoothState(NamedTuple):
     qp_warm_start: tuple[jax.Array, jax.Array, jax.Array]
     v_prev: jax.Array
     act: jax.Array  # [nv] capsule-proximity activity of each velocity coordinate (SCA-local smoothing; zeros if off)
+    vact: jax.Array | None = None  # [nv] speed-cap activity of each velocity coordinate (near-cap smoothing; zeros)
 
 
 @jax.tree_util.register_static
@@ -391,15 +392,41 @@ class AccelSmoothRetargeter(MultiStepRetargeter):
     the previous frame, and IK step ``k`` of a frame is pulled toward IK step ``k``'s velocity of the frame before
     (zero before the second frame)."""
 
-    def __init__(self, *args: Any, sca: dict | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, sca: dict | None = None, vcap: dict | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.sca = sca  # SCA-local smoothing: {"caps", "pair_mask" [P, nv], "weight", "near", "decay"} or None
+        # near-cap smoothing: {"v_max" [nv] per IK step (inf: none), "chain" [nv, nv], "weight", "root_weight", "near",
+        # "decay"} or None
+        self.vcap = vcap
 
     def init(self, frame: Any) -> tuple[Any, Any]:
         state, iters = super().init(frame)
         nv = self.solver.robot.nv
         v0 = jnp.zeros((self.steps, nv), dtype=state.q.dtype)
-        return SmoothState(state.q, state.qp_warm_start, v0, jnp.zeros(nv, dtype=state.q.dtype)), iters
+        zero = jnp.zeros(nv, dtype=state.q.dtype)
+        return SmoothState(state.q, state.qp_warm_start, v0, zero, zero), iters
+
+    def cap_activity(self, v_prev: jax.Array, vact_prev: jax.Array) -> jax.Array:
+        """Near-cap smoothing: activity ``[nv]`` of each velocity coordinate. A joint whose speed in an IK step of the
+        previous frame reached ``near`` of its cap (``v_prev [steps, nv]`` against the per-step ``v_max``) is active
+        by ``clip((|v| / v_max - near) / (1 - near), 0, 1)``; the activity spreads to the joints of its kinematic chain
+        (``chain``: its ancestors and descendants, the joints that take up its lag) and is held by ``decay`` per
+        frame. The floating base coordinates get the largest activity of any joint."""
+        vc = self.vcap
+        nf = self.solver.robot.nv_floating
+        ratio = jnp.max(jnp.abs(v_prev), axis=0) / jnp.asarray(vc["v_max"], dtype=v_prev.dtype)
+        own = jnp.clip((ratio - vc["near"]) / (1.0 - vc["near"]), 0.0, 1.0).at[:nf].set(0.0)
+        act = jnp.max(own[:, None] * jnp.asarray(vc["chain"], dtype=v_prev.dtype), axis=0)
+        act = act.at[:nf].set(jnp.max(own))
+        return jnp.maximum(act, vc["decay"] * vact_prev)
+
+    def cap_weights(self, vact: jax.Array) -> jax.Array:
+        """Per-coordinate weights ``[nv]`` of the near-cap term: ``weight`` on the joints and ``root_weight`` on the
+        root translation (``v[:3]``; none on the root rotation), times their activity."""
+        vc = self.vcap
+        nf = self.solver.robot.nv_floating
+        w = jnp.full(vact.shape, vc["weight"], dtype=vact.dtype).at[:nf].set(0.0).at[:3].set(vc["root_weight"])
+        return w * vact
 
     def local_activity(self, q: jax.Array, act_prev: jax.Array) -> jax.Array:
         """SCA-local smoothing: activity ``[nv]`` of each velocity coordinate, the largest capsule-pair proximity
@@ -415,19 +442,29 @@ class AccelSmoothRetargeter(MultiStepRetargeter):
         s = SolverState(q=state.q, qp_warm_start=state.qp_warm_start)
         info, vs = None, []
         act = self.local_activity(state.q, state.act) if self.sca is not None else state.act
+        vact = state.vact if state.vact is not None else jnp.zeros_like(state.act)
+        if self.vcap is not None:
+            vact = self.cap_activity(state.v_prev, vact)
         for k in range(self.steps):
-            if self.sca is not None:
-                # SCA-local term: near an active capsule pair (and for a few frames after) the joints of its two chains
-                # are pulled toward their previous-frame velocity
-                ref = {**ref, "lam_local": self.sca["weight"] * act, "v_ref_local": state.v_prev[k]}
             v_ref = state.v_prev[k]
             if "root_vel" in ref:
                 # root velocity reference: the root target's velocity in the first IK step (the one that moves the root
                 # to the new target), zero in the later steps of a frame (they only correct)
                 v_ref = v_ref.at[:3].set(ref["root_vel"] if k == 0 else jnp.zeros(3, v_ref.dtype))
+            if self.sca is not None or self.vcap is not None:
+                # SCA-local term: near an active capsule pair (and for a few frames after) the joints of its two chains
+                # are pulled toward their previous-frame velocity; near-cap term: likewise the joints near their speed
+                # cap and their chains (they ease into and out of the cap), and the root translation (it eases through
+                # the cap instead of popping to make up the legs' lag)
+                lam = jnp.zeros_like(act)
+                if self.sca is not None:
+                    lam = lam + self.sca["weight"] * act
+                if self.vcap is not None:
+                    lam = lam + self.cap_weights(vact)
+                ref = {**ref, "lam_local": lam, "v_ref_local": state.v_prev[k]}
             s, v, info = self.solver.step(s, {**ref, "v_ref": v_ref, "dt": jnp.asarray(dt, s.q.dtype)}, dt)
             vs.append(v)
-        return SmoothState(s.q, s.qp_warm_start, jnp.stack(vs), act), info
+        return SmoothState(s.q, s.qp_warm_start, jnp.stack(vs), act, vact), info
 
 
 @jax.tree_util.register_static

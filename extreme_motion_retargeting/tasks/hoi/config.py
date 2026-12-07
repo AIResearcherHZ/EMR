@@ -2,7 +2,8 @@
 
 Holds the typed :class:`HOIConfig` dataclass of ``hand_first``, its plain ordered-dict view :data:`DEFAULTS`
 (``HOIConfig().to_dict()``, the keys ``--set`` overrides and the stage helpers read), the lean
-:class:`ArchBConfig` of ``arch_b`` with its view :data:`ARCH_B_DEFAULTS`, and the helpers
+:class:`TwoStageConfig` of ``two_stage`` with its view :data:`TWO_STAGE_DEFAULTS` (the names up to 0.1.8,
+``ArchBConfig``, ``ARCH_B_DEFAULTS`` and ``ARCH_B_TO_HAND_FIRST`` stay as aliases), and the helpers
 that adapt a body's locomotion configuration for whole-body HOI (:func:`robot_settings`,
 :func:`load_body_config`, :func:`torso_link`, :func:`foot_links`, :func:`arm_links`).
 """
@@ -248,8 +249,8 @@ DEFAULTS: dict[str, Any] = HOIConfig().to_dict()
 
 
 @dataclass
-class ArchBConfig:
-    """Typed settings of :class:`~extreme_motion_retargeting.tasks.hoi.pipeline_b.ArchBPipeline` (``arch_b``):
+class TwoStageConfig:
+    """Typed settings of :class:`~extreme_motion_retargeting.tasks.hoi.two_stage.TwoStagePipeline` (``two_stage``):
     its hand stage (``tasks/hoi/hand_stage.py``), body solve (``tasks/hoi/body_solver.py``) and held object
     (``tasks/hoi/held_object.py``). A setting left at None takes the stage's or the robot's own default.
     """
@@ -318,17 +319,17 @@ class ArchBConfig:
     rest_speed_mps: float = 0.01
 
     def to_dict(self) -> dict[str, Any]:
-        """Ordered plain dictionary matching :data:`ARCH_B_DEFAULTS`."""
+        """Ordered plain dictionary matching :data:`TWO_STAGE_DEFAULTS`."""
         return {f.name: getattr(self, f.name) for f in dataclasses.fields(self)}
 
     @classmethod
-    def from_dict(cls, overrides: dict[str, Any] | None = None, *, robot: str | None = None) -> ArchBConfig:
+    def from_dict(cls, overrides: dict[str, Any] | None = None, *, robot: str | None = None) -> TwoStageConfig:
         """Build a validated config from ``overrides`` and resolve the robot's ``hand`` / ``body_config``."""
         valid = {f.name for f in dataclasses.fields(cls)}
         raw = dict(overrides or {})
         unknown = set(raw) - valid
         if unknown:
-            raise KeyError(f"arch_b: unknown settings {sorted(unknown)}")
+            raise KeyError(f"two_stage: unknown settings {sorted(unknown)}")
         cfg = cls(**raw)
         if robot is not None:
             for key, value in robot_settings(robot).items():
@@ -336,13 +337,13 @@ class ArchBConfig:
                 if cur is None:
                     setattr(cfg, key, value)
                 elif key == "hand" and cur != value:
-                    raise ValueError(f"arch_b: hand {cur!r} is not {robot}'s hand {value!r}")
+                    raise ValueError(f"two_stage: hand {cur!r} is not {robot}'s hand {value!r}")
         return cfg
 
 
-ARCH_B_DEFAULTS: dict[str, Any] = ArchBConfig().to_dict()
+TWO_STAGE_DEFAULTS: dict[str, Any] = TwoStageConfig().to_dict()
 
-ARCH_B_TO_HAND_FIRST: dict[str, str] = {
+TWO_STAGE_TO_HAND_FIRST: dict[str, str] = {
     "sweep_steps": "steps_per_frame",
     "refine_iters": "smooth_iters",
     "refine_w_acc": "smooth_w_acc",
@@ -360,6 +361,11 @@ ARCH_B_TO_HAND_FIRST: dict[str, str] = {
     "refine_w_self_mm": "smooth_w_self_mm",
     "refine_damping": "smooth_damping",
 }
+
+# The names of the two-stage settings up to 0.1.8 (the method's development name was ``arch_b``), kept as aliases.
+ArchBConfig = TwoStageConfig
+ARCH_B_DEFAULTS = TWO_STAGE_DEFAULTS
+ARCH_B_TO_HAND_FIRST = TWO_STAGE_TO_HAND_FIRST
 
 
 def robot_settings(robot: str) -> dict[str, str]:
@@ -379,12 +385,14 @@ HOI_BODY_SELF_COLLISION: dict[str, dict[str, Any]] = {
     "unitree_g1": {"max_rows": 64, "gain": 30.0, "margin": 0.002, "selection": "links",
                    "extra_pairs": (("torso_link", "left_shoulder_yaw_link"), ("torso_link", "right_shoulder_yaw_link")),
                    "zero_pose_clearance": True, "penalty": 1e8, "pairs_per_link": 4, "multi_links": 4},
+    # H2: the 6 mm margin of its locomotion config (thigh capsules), G1's relaxation penalty (frax's default, 1e6,
+    # lets the rows give way 100x more readily) and zero-pose clearance (as smplx_to_unitree_h2.json)
     "unitree_h2": {"max_rows": 64, "gain": 30.0, "margin": 0.006, "selection": "links", "pairs_per_link": 4,
-                   "multi_links": 4},
+                   "multi_links": 4, "zero_pose_clearance": True, "penalty": 1e8},
     # RP1: H2's settings (its locomotion config's capsule margin is 6 mm too); pairs nearer than the margin at the
     # zero pose (elbows bent 90 deg, hands by the hips) keep their zero-pose clearance
     "roboparty_rp1": {"max_rows": 64, "gain": 30.0, "margin": 0.006, "selection": "links", "pairs_per_link": 4,
-                      "multi_links": 4, "zero_pose_clearance": True},
+                      "multi_links": 4, "zero_pose_clearance": True, "penalty": 1e8},
 }
 
 
@@ -455,8 +463,11 @@ __all__ = [
     "HUMAN_MODEL",
     "TOPO_MODES",
     "TORSO_HUMAN_JOINT",
+    "TWO_STAGE_DEFAULTS",
+    "TWO_STAGE_TO_HAND_FIRST",
     "ArchBConfig",
     "HOIConfig",
+    "TwoStageConfig",
     "arm_links",
     "foot_links",
     "load_body_config",

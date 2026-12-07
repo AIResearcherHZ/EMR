@@ -305,8 +305,12 @@
     "margin": 0.002,
     "selection": "capsules",
     "capsules": "config:robots/collision/limx_oli_capsules.yml",
+    "extra_pairs": [["left_hip_pitch_link", "left_wrist_roll_link"], ["left_hip_roll_link", "left_wrist_roll_link"],
+                    ["left_hip_yaw_link", "left_wrist_roll_link"], ["right_hip_pitch_link", "right_wrist_roll_link"],
+                    ["right_hip_roll_link", "right_wrist_roll_link"], ["right_hip_yaw_link", "right_wrist_roll_link"]],
     "zero_pose_clearance": true,
-    "note": "capsules fitted with --two-links wrist_roll,ankle and every radius 5 mm smaller than the geometry's bounding capsule except on the feet (--shrink-links without ankle_roll): Oli's feet are 10.5 cm wide, and shrunk foot capsules let the two feet press up to 6 mm into each other (small-batch LAFAN1 self-collision with SMPL-X input 0.75 % -> 0.03 % of frames, with SOMA input 0.09 % -> 0.03 %; MPJPE and limb errors unchanged, skating up to 0.3 cm/s and joint jerk 1 % higher)"
+    "penalty": 1e8,
+    "note": "capsules fitted mirror-symmetric (--mirror) with --two-links wrist_roll,ankle,hip_pitch and every radius 5 mm smaller than the geometry's bounding capsule except on the feet (--shrink-links without ankle_roll) and 10 mm on the wrist pitch links (--shrink-mm-links wrist_pitch=10: at 5 mm they overlap the hip pitch / roll capsules at the zero pose, the meshes 20 mm apart): Oli's feet are 10.5 cm wide, and shrunk foot capsules let the two feet press up to 6 mm into each other (small-batch LAFAN1 self-collision with SMPL-X input 0.75 % -> 0.03 % of frames, with SOMA input 0.09 % -> 0.03 %; MPJPE and limb errors unchanged, skating up to 0.3 cm/s and joint jerk 1 % higher). extra_pairs: each hand (wrist roll link) against its own side's hip pitch / roll / yaw links, which the fitted sphere set drops because their meshes already overlap at the zero pose (up to 9 mm); zero_pose_clearance lets them overlap no more than there"
   },
   "rest_calibration": {
     "enabled": true,
@@ -345,6 +349,9 @@
     "steps_per_frame": 2,
     "root_smooth_weight": 30000,
     "sca_smooth_weight": 1000,
-    "sca_smooth_decay": 0.85
+    "sca_smooth_decay": 0.85,
+    "cap_smooth_weight": 300,
+    "cap_smooth_root_weight": 100000,
+    "note": "near-cap smoothing (cap_smooth_*): Oli's hips and knees are capped at 5 rad/s (URDF), and a leg pinned at its cap and released snapped while the pelvis jumped to make up its lag. A joint that reached 90 % of its cap in the previous frame now adds an acceleration term on its kinematic chain (weight 300) and on the root translation (1e5), held 0.85 per frame. SOMA LAFAN1: single-frame pelvis jump (2-frame residual) p99 near the cap 15.2 -> 9.6 mm, worst 35.0 -> 20.7 mm, ankle pitch jerk -13 %; 100STYLE 6.2 -> 4.9 mm, worst 13.2 -> 8.4 mm; limb error +0.2 deg"
   }
 }

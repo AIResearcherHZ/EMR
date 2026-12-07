@@ -58,6 +58,7 @@ def pose_matrix(t: np.ndarray, R: np.ndarray) -> np.ndarray:
 
 
 def invert(T: np.ndarray) -> np.ndarray:
+    """Inverse of rigid transforms ``[..., 4, 4]``."""
     R = np.swapaxes(T[..., :3, :3], -1, -2)
     return pose_matrix(-np.einsum("...ij,...j->...i", R, T[..., :3, 3]), R)
 

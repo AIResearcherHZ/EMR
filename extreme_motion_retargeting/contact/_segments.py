@@ -79,7 +79,7 @@ def fill_runs(values: np.ndarray, measured: np.ndarray, target: np.ndarray) -> n
     values = np.asarray(values, dtype=np.float64)
     measured = np.asarray(measured, dtype=bool) & np.asarray(target, dtype=bool)
     out = np.where(measured[:, None], values, 0.0)
-    for s, e in zip(*runs(target)):
+    for s, e in zip(*runs(target), strict=True):
         seg = np.arange(s, e)
         m = seg[measured[s:e]]
         if m.size == 0:

@@ -66,7 +66,10 @@ def human_knee_flexion(body: Any, sigma_frames: float = 2.0, q_min: Any = None, 
     The sagittal plane of each leg is normal to that hip joint's lateral axis (its global x axis:
     SMPL-X's canonical +x is the subject's left); if the hip rotations are degenerate the pelvis
     lateral axis (right hip -> left hip) is used. Smoothed in time by a Gaussian of ``sigma_frames``
-    and clipped to ``[q_min + min_margin, q_max]`` (the robot knee's limits; per knee or scalar)."""
+    and clipped to ``[q_min + min_margin, q_max]`` (the robot knee's limits; per knee or scalar).
+    A knee whose joint flexes toward negative angles (its range reaches further below zero than above:
+    RP1's left knee, axis -y, limits [-2.83, 0.06]) gets the negated flexion, clipped to
+    ``[q_min, q_max - min_margin]``."""
     from scipy.ndimage import gaussian_filter1d
 
     P, R = body.positions, body.rotations
@@ -80,9 +83,17 @@ def human_knee_flexion(body: Any, sigma_frames: float = 2.0, q_min: Any = None, 
         out[:, k] = sagittal_flexion(P[:, h], P[:, kn], P[:, a], lat)
     if sigma_frames and sigma_frames > 0:
         out = gaussian_filter1d(out, float(sigma_frames), axis=0, mode="nearest")
-    lo = -np.inf if q_min is None else np.asarray(q_min, dtype=np.float64) + float(min_margin)
-    hi = np.inf if q_max is None else np.asarray(q_max, dtype=np.float64)
-    return np.clip(out, lo, hi)
+    if q_min is None or q_max is None:
+        lo = -np.inf if q_min is None else np.asarray(q_min, dtype=np.float64) + float(min_margin)
+        hi = np.inf if q_max is None else np.asarray(q_max, dtype=np.float64)
+        return np.clip(out, lo, hi)
+    q_lo = np.broadcast_to(np.asarray(q_min, dtype=np.float64), (2,))
+    q_hi = np.broadcast_to(np.asarray(q_max, dtype=np.float64), (2,))
+    neg = q_hi < -q_lo  # the joint flexes toward negative angles
+    sign = np.where(neg, -1.0, 1.0)
+    lo = np.where(neg, q_lo, q_lo + float(min_margin))
+    hi = np.where(neg, q_hi - float(min_margin), q_hi)
+    return np.clip(out * sign, lo, hi)
 
 
 def knee_columns(joint_names: Any, active: np.ndarray, nv_floating: int) -> np.ndarray:

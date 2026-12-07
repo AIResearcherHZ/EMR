@@ -217,7 +217,7 @@ def test_batch_equals_single_clips(engine):
     a, b = synthetic_motion(30), synthetic_motion(45, speed=-0.005)
     single = [engine.retarget(m, bucket=64).q for m in (a, b)]
     batch = [r.q for r in engine.retarget_many([a, b], devices=1, bucket=64)]
-    for s, t in zip(single, batch):
+    for s, t in zip(single, batch, strict=True):
         np.testing.assert_allclose(s, t, atol=1e-12)
 
 
@@ -717,6 +717,50 @@ def test_stance_target_lock_holds_the_ankle_target():
     np.testing.assert_array_equal(xs[:14], x[:14])  # untouched outside the blends
     assert np.abs(xs - x).max() <= np.abs(x[20:40] - anchor).max() + 1e-12  # only the stance drift is added
     assert np.abs(np.diff(xs)).max() <= 1.25 * np.abs(np.diff(x)).max()  # no jump: steps stay near the human's
+
+
+def test_velocity_override_above_the_urdf_is_clamped():
+    """A velocity override may only lower a joint's speed limit: one above the robot's URDF limit warns and the URDF
+    limit is used."""
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
+    data["joint_limits"]["velocity_overrides"] = {**data["joint_limits"]["velocity_overrides"], "left_knee_joint": 99.0}
+    with pytest.warns(UserWarning, match="velocity override of left_knee_joint"):
+        eng = LocomotionRetargeter("unitree_g1", LocomotionConfig.from_dict(data), self_collision=False)
+    robot = eng.model.robot
+    i = eng.model.joint_index("left_knee_joint") - robot.nv_floating
+    urdf = robot.actuated_joint_max_velocities[i]
+    assert eng.v_max[i] == pytest.approx(urdf / eng.config.solver.steps_per_frame)
+
+
+def test_near_cap_smoothing_is_off_by_default_and_spans_the_chain():
+    """solver.cap_smooth_*: off (no near-cap term) unless a weight is set; on, a joint's activity spreads to its
+    kinematic chain (a knee: its leg) and the root translation takes the largest activity."""
+    import jax.numpy as jnp
+
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    eng = LocomotionRetargeter("unitree_g1", CONFIG, self_collision=False)
+    assert eng.config.solver.cap_smooth_weight == 0.0 and eng.retargeter.vcap is None
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
+    data["solver"] = {**data["solver"], "cap_smooth_weight": 300.0, "cap_smooth_root_weight": 1e5}
+    on = LocomotionRetargeter("unitree_g1", LocomotionConfig.from_dict(data), self_collision=False)
+    rt, robot = on.retargeter, on.model.robot
+    assert rt.vcap is not None and rt.vcap["near"] == 0.9
+    nf, names = robot.nv_floating, list(robot.joint_names)
+    knee = names.index("left_knee_joint")
+    v_prev = np.zeros((rt.steps, robot.nv))
+    v_prev[0, knee] = rt.vcap["v_max"][knee]  # the knee at its cap in an IK step of the previous frame
+    act = np.asarray(rt.cap_activity(jnp.asarray(v_prev), jnp.zeros(robot.nv)))
+    leg = [names.index(f"left_{j}_joint") for j in ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch",
+                                                     "ankle_roll")]
+    assert np.allclose(act[leg], 1.0) and act[:nf].max() == 1.0
+    assert act[names.index("right_knee_joint")] == 0.0 and act[names.index("left_shoulder_pitch_joint")] == 0.0
+    w = np.asarray(rt.cap_weights(jnp.asarray(act)))
+    assert np.allclose(w[:3], 1e5) and np.allclose(w[3:nf], 0.0) and w[knee] == 300.0
+    held = np.asarray(rt.cap_activity(jnp.zeros_like(jnp.asarray(v_prev)), jnp.asarray(act)))
+    assert held[knee] == pytest.approx(rt.vcap["decay"])  # held for a few frames after
 
 
 def test_registered_config_builds_without_self_collision():

@@ -77,7 +77,6 @@ def main(argv: list[str] | None = None) -> int:
     configure_jax_env()
     n_dev = set_cpu_device_count(args.devices)
 
-    import numpy as np
     import torch
 
     torch.set_num_threads(max(1, min(args.devices, 4)))
@@ -138,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         from extreme_motion_retargeting.tasks.locomotion.config import resolve_locomotion_config
 
         shutil.copyfile(resolve_locomotion_config(args.config), out_dir / "config.json")
-    for name, res in zip(names, results):
+    for name, res in zip(names, results, strict=True):
         res.save(out_dir / f"{name}.npz")
         checks = eng.sanity(res.q)
         summary["clips"][name] = {"frames": res.num_frames, "fps": res.fps, "clip_params": res.meta["clip_params"],

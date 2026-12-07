@@ -112,7 +112,7 @@ def test_amass_npz_z_up_bone_lengths_and_ground(tmp_path):
     assert np.all(lw[:, 1] - pelvis[:, 1] > 0.5)  # T-pose: the left arm points to +y (subject faces +x)
     np.testing.assert_allclose(pelvis[:, 0] - pelvis[0, 0], trans[:, 0], atol=1e-12)
     # Rest pose: bone lengths of an adult, ankle above the sole.
-    leg, arm = (sum(np.linalg.norm(m.rest_point(b) - m.rest_point(a)) for a, b in zip(c, c[1:]))
+    leg, arm = (sum(np.linalg.norm(m.rest_point(b) - m.rest_point(a)) for a, b in zip(c, c[1:], strict=False))
                 for c in (("left_hip", "left_knee", "left_ankle"), ("left_shoulder", "left_elbow", "left_wrist")))
     assert 0.7 < leg < 1.0 and 0.4 < arm < 0.65
     assert 0.05 < m.rest_height("left_ankle") < 0.12

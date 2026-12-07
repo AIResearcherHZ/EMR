@@ -1,4 +1,4 @@
-"""Arch B body solve: the finger-free body follows the hand plan's palms, the held object rides on the hands.
+"""Two-stage HOI body solve: the finger-free body follows the hand plan's palms, the held object rides on the hands.
 
 :class:`BodySolver` replaces ``hand_first``'s topology pre-pass, passes 1-3, head re-solves and smoothing
 (:mod:`~extreme_motion_retargeting.tasks.hoi.body_stage`) with three steps on the body-only model
@@ -33,10 +33,10 @@ import numpy as np
 from extreme_motion_retargeting.solvers.block_programs import MapProgram, ProgramCache, RowProgram, ScanProgram
 from extreme_motion_retargeting.tasks.hoi.body_stage import LIN_BLOCKS, SC_FAR, _Band, _active_rows, _frax_parts, _normal
 from extreme_motion_retargeting.tasks.hoi.config import (
-    ARCH_B_DEFAULTS,
-    ARCH_B_TO_HAND_FIRST,
     DEFAULTS,
     HOI_UNLOCKED_JOINTS,
+    TWO_STAGE_DEFAULTS,
+    TWO_STAGE_TO_HAND_FIRST,
     arm_links,
     foot_links,
     load_body_config,
@@ -54,7 +54,9 @@ UNCHECKED = -2.0 * SC_FAR
 
 BODY_DEFAULTS: dict[str, Any] = {
     "sc_rows": 24,
-    "hand_sphere_max": 48,
+    # 96 (was 48): fewer, larger covering spheres sat inside the hip next to a hanging idle hand (G1 / RP1
+    # s1/cup_drink_1: -18 / -36 mm after the refine, then a projection jerk spike); 96 clears G1's
+    "hand_sphere_max": 96,
     "foot_rows": 18,
     "refine_foot_points": 14,
     "hand_body_buffer_m": 0.0035,
@@ -85,20 +87,28 @@ BODY_DEFAULTS: dict[str, Any] = {
     "projection_pad": 4,
 }
 
-ROBOT_KEY = "arch_b_body"  # per-robot overrides of BODY_DEFAULTS in the HOI robot JSON
+ROBOT_KEY = "two_stage_body"  # per-robot overrides of BODY_DEFAULTS in the HOI robot JSON
+LEGACY_ROBOT_KEY = "arch_b_body"  # the key's name up to 0.1.8, still read (ROBOT_KEY wins when both are set)
+
+# The names up to 0.1.8 that this module used to import from tasks.hoi.config, still importable from here.
+ARCH_B_DEFAULTS = TWO_STAGE_DEFAULTS
+ARCH_B_TO_HAND_FIRST = TWO_STAGE_TO_HAND_FIRST
 
 
 def settings(robot: str, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """The body solve's settings: ``hand_first``'s smoothing keys (:data:`~extreme_motion_retargeting.tasks.hoi.config.
-    DEFAULTS`, ``smooth_*`` from ``refine_*``) for the shared row helpers, the ``arch_b`` keys, and
-    :data:`BODY_DEFAULTS` overridden by the robot JSON's ``arch_b_body`` and then by ``cfg`` (None: kept)."""
+    DEFAULTS`, ``smooth_*`` from ``refine_*``) for the shared row helpers, the ``two_stage`` keys, and
+    :data:`BODY_DEFAULTS` overridden by the robot JSON's ``two_stage_body`` (or its old name ``arch_b_body``) and
+    then by ``cfg`` (None: kept)."""
     from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
 
-    own = {**ARCH_B_DEFAULTS, **{k: v for k, v in (cfg or {}).items() if v is not None or k not in ARCH_B_DEFAULTS}}
+    own = {**TWO_STAGE_DEFAULTS,
+           **{k: v for k, v in (cfg or {}).items() if v is not None or k not in TWO_STAGE_DEFAULTS}}
     out = {**DEFAULTS, **{k: v for k, v in own.items() if k in DEFAULTS}}
-    out.update({hf: own[ab] for ab, hf in ARCH_B_TO_HAND_FIRST.items() if ab in own})
+    out.update({hf: own[ts] for ts, hf in TWO_STAGE_TO_HAND_FIRST.items() if ts in own})
     out.update(smooth_elbow_extra_iters=0)
-    per_robot = dict(HOIRobotConfig.load(robot).raw.get(ROBOT_KEY, {}))
+    raw = HOIRobotConfig.load(robot).raw
+    per_robot = dict(raw.get(ROBOT_KEY, raw.get(LEGACY_ROBOT_KEY, {})))
     for k, v in BODY_DEFAULTS.items():
         out[k] = own[k] if own.get(k) is not None else per_robot.get(k, v)
     for k, v in own.items():
@@ -535,7 +545,11 @@ def _jax_parts():
     @jax.tree_util.register_static
     class ForearmTask(Task):
         """The elbow links' x axes (the forearms) toward ``ref["fore_dir"] [2, 3]`` (right, left) and inside the
-        palm targets' wrist pitch/yaw box ``ref["fore_rw"] [2, 3, 3]``: rows ``x - target`` with Jacobian ``-[x]_x J_w``."""
+        palm targets' wrist pitch/yaw box ``ref["fore_rw"] [2, 3, 3]``: rows ``x - target`` with Jacobian ``-[x]_x J_w``.
+        The box rows keep their weight inside the box, where their residual is zero: their ``J^T J`` then damps the
+        forearm's step (H2, whose box rows are on; the refine's box rows likewise). Weighting them only outside
+        the box raised H2 two_stage body jerk on hoi_h2_batch8 from 26.8 to 29.9 (here) and lost
+        s1/mug_pass_1 to hand-object penetration (in the refine), so the damping stays."""
 
         def __init__(self, robot, elbows, weight, box_weight, lo, hi, gain):
             self.robot, self.elbows = robot, np.asarray(elbows)
@@ -627,9 +641,9 @@ class BodyResult:
 
 
 class BodySolver:
-    """Arch B body solve (module docstring). Built once per process; its programs work on blocks of frames and
-    serve every clip length. ``cfg``: ``arch_b`` settings (:class:`~extreme_motion_retargeting.tasks.hoi.config.
-    ArchBConfig`), with :data:`BODY_DEFAULTS` keys on top."""
+    """Two-stage HOI body solve (module docstring). Built once per process; its programs work on blocks of frames
+    and serve every clip length. ``cfg``: ``two_stage`` settings (:class:`~extreme_motion_retargeting.tasks.hoi.
+    config.TwoStageConfig`), with :data:`BODY_DEFAULTS` keys on top."""
 
     def __init__(self, robot: str = "unitree_g1_sharpa_wave", cfg: dict[str, Any] | None = None) -> None:
         from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
@@ -680,7 +694,7 @@ class BodySolver:
         for f in lcfg.frames:
             if f.robot.endswith("_elbow_link") and float(cfg["elbow_pos_weight"]) > 0:
                 f = dataclasses.replace(f, pos_weight=float(cfg["elbow_pos_weight"]))
-            if f.robot == "pelvis" and cfg.get("pelvis_pos_weight") is not None:
+            if f.human == "pelvis" and cfg.get("pelvis_pos_weight") is not None:  # G1 / H2: pelvis; RP1: base_link
                 f = dataclasses.replace(f, pos_weight=float(cfg["pelvis_pos_weight"]))
             if f.robot == self.torso_link and cfg.get("torso_rot_weight") is not None:
                 f = dataclasses.replace(f, rot_weight=float(cfg["torso_rot_weight"]))
@@ -735,12 +749,25 @@ class BodySolver:
                 ref_out.append(p_ref[order][np.asarray(farthest_points(pw[order], k))])
         return ref_out, all_out
 
+    def _wrist_chains(self) -> list[Any]:
+        """Per side the :class:`~extreme_motion_retargeting.robots.hoi_robot.WristChain` (read once)."""
+        if getattr(self, "_chains", None) is None:
+            self._chains = [self.hoi_cfg.wrist_chain(s) for s in SIDES]
+        return self._chains
+
+    def _wrist_frames(self) -> np.ndarray | None:
+        """``[2, 3, 3]`` per side the wrist chain's canonical frame, None when both are the identity (G1, H2)."""
+        ch = self._wrist_chains()
+        return None if all(c.canonical for c in ch) else np.stack([c.frame for c in ch])
+
     def _forearm_limits(self) -> tuple[np.ndarray, np.ndarray]:
+        """Per side the limits (``forearm_margin_deg`` inside) of the wrist's second and third joint (G1 / H2:
+        pitch, yaw; RP1: yaw, pitch), the "pitch" and "yaw" of the forearm rows."""
         lo, hi = self.loco.q_min, self.loco.q_max
         m = np.radians(float(self.cfg["forearm_margin_deg"]))
         fl, fh = np.zeros((2, 2)), np.zeros((2, 2))
-        for k, s in enumerate(SIDES):
-            ip, iy = (self.joint_names.index(f"{s}_wrist_{j}_joint") for j in ("pitch", "yaw"))
+        for k, ch in enumerate(self._wrist_chains()):
+            ip, iy = (self.joint_names.index(j) for j in ch.joints[1:])
             fl[k] = [lo[ip] + m, lo[iy] + m]
             fh[k] = [hi[ip] - m, hi[iy] - m]
         return fl, fh
@@ -793,8 +820,11 @@ class BodySolver:
                                            self.sc_gain, fl_gain, self.floor_margin,
                                            hand_table_margin=float(cfg["hand_table_margin_m"]), penalty=sc_pen)
         self.object_rows = None
-        if self.head is not None and cfg.get("object_rows", True):
-            self.object_rows = J["ObjectRows"](self.robot, self.table, self.torso_joint, self.head["planes"],
+        if cfg.get("object_rows", True):
+            # a robot without a head of its own (RP1: in the waist yaw link) keeps the table rows: one slab of one
+            # plane everything is outside of (its head rows never bind: head_on is 0 without a head)
+            planes = self.head["planes"] if self.head is not None else np.array([[[0.0, 0.0, 0.0, 1.0]]])
+            self.object_rows = J["ObjectRows"](self.robot, self.table, self.torso_joint, planes,
                                                int(cfg["object_head_rows"]), int(cfg["object_table_rows"]), self.sc_gain,
                                                float(cfg["head_clearance_m"]), gated=bool(cfg["object_gate"]),
                                                penalty=sc_pen)
@@ -812,8 +842,10 @@ class BodySolver:
         frames for finger angles ``fingers [T, 2, F]`` (hand joint order): the hand plan's ``hand_spheres``
         when it brings none."""
         import jax.numpy as jnp
+        import torch
 
-        from extreme_motion_retargeting.robots.hoi_robot import hand_joints, hand_links
+        from extreme_motion_retargeting.robots import RobotHand
+        from extreme_motion_retargeting.robots.hoi_robot import hand_followers, hand_links
 
         hm = self._hoi_model
         hr = hm.robot
@@ -821,8 +853,13 @@ class BodySolver:
         if key not in self._compiled:
             names = list(hm.joint_names)
             nqf = hr.nq_floating
-            cols = np.array([[names.index(self.hoi_cfg.hand_name(n, s)) + nqf for n in hand_joints(self.hoi_cfg, "right")]
-                             for s in SIDES])
+            # the plan's finger columns are the hand model's actuated joints (URDF names; the robot's names by
+            # hand_name), its coupled joints (RP Hand) follow their sources by their laws
+            hand = RobotHand.from_config(self.hoi_cfg.hand, dtype=torch.float64)
+            fol = hand_followers(hand)
+            cols = np.array([[names.index(self.hoi_cfg.hand_name(n, s)) + nqf for n in hand.joint_names] for s in SIDES])
+            fcols = np.array([[names.index(self.hoi_cfg.hand_name(n, s)) + nqf for n, _, _ in fol] for s in SIDES],
+                             dtype=np.int64).reshape(2, len(fol))
             owner = np.asarray(hm.sphere_links())
             K = int(np.asarray(hr.padded_collision_positions).shape[1])
             flat = np.asarray(hr.collision_slice_indices)
@@ -844,6 +881,14 @@ class BodySolver:
 
             def one(f):
                 q = jnp.asarray(q0).at[cols.reshape(-1)].set(f.reshape(-1))
+                if fol:
+                    vals = []
+                    for _, j, coef in fol:
+                        v = jnp.full_like(f[:, j], coef[-1])
+                        for c in reversed(coef[:-1]):
+                            v = v * f[:, j] + c
+                        vals.append(v)
+                    q = q.at[fcols.reshape(-1)].set(jnp.stack(vals, -1).reshape(-1))
                 tfs = hr.joint_to_world_transforms(q)
                 out = []
                 for k in range(2):
@@ -924,10 +969,13 @@ class BodySolver:
         b = clip.body
         out = np.zeros((len(palm), 2, 3))
         rws = np.zeros((len(palm), 2, 3, 3))
+        frames = self._wrist_frames()
         for k, s in enumerate(SIDES):
             u = b.positions[:, b.index(f"{s}_wrist")] - b.positions[:, b.index(f"{s}_elbow")]
             u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-9)
             Rw = palm[:, k, :3, :3] @ self.mounts[k, :3, :3].T
+            if frames is not None:  # the wrist's canonical frame (RP1's roll, yaw, pitch wrist)
+                Rw = Rw @ frames[k].T
             rws[:, k] = Rw
             d = np.einsum("tji,tj->ti", Rw, u)
             p = np.clip(np.arcsin(np.clip(d[:, 2], -1.0, 1.0)), self.fore_lo[k, 0], self.fore_hi[k, 0])
@@ -1023,7 +1071,7 @@ class BodySolver:
         parts_dir = cfg.get(parts_setting(parts.get("dataset"), len(clip.parts) > 1))
         st = {k: cfg[k] for k in ("head_relation", "head_near_m", "head_far_m", "head_sigma_frames",
                                   "head_max_offset_m", "rest_speed_mps")}
-        if cfg.get("body_head_max_offset_m") is not None and cfg["head_max_offset_m"] == ARCH_B_DEFAULTS["head_max_offset_m"]:
+        if cfg.get("body_head_max_offset_m") is not None and cfg["head_max_offset_m"] == TWO_STAGE_DEFAULTS["head_max_offset_m"]:
             st["head_max_offset_m"] = float(cfg["body_head_max_offset_m"])
         st["object_spheres"] = int(cfg.get("object_spheres", 32))
         return ObjectModel.build(clip, plan, scene, torso=torso, head=self.head, torso_offset=self.torso_offset,
@@ -1244,7 +1292,7 @@ class BodySolver:
         prior = prior ** 2
         floor_t = self.floor_margin
         wfl = 1e3 * float(cfg["smooth_w_floor_mm"])
-        sc_mm = (float(cfg["smooth_w_self_mm"]) if cfg["smooth_w_self_mm"] != ARCH_B_DEFAULTS["refine_w_self_mm"]
+        sc_mm = (float(cfg["smooth_w_self_mm"]) if cfg["smooth_w_self_mm"] != TWO_STAGE_DEFAULTS["refine_w_self_mm"]
                  else float(cfg["refine_sc_weight_mm"]))
         wsc = 1e3 * sc_mm
         wdir = 100.0 * float(cfg["smooth_w_arm_dir_cm"])
@@ -1319,6 +1367,7 @@ class BodySolver:
             eb = None
             if wfo_box > 0 and fore_rw is not None:
                 d_cur = np.einsum("tsji,tsj->tsi", fore_rw, xe)
+                # the box rows weigh inside the box too (zero residual, a damping J^T J), as ForearmTask's do
                 pc = np.clip(np.arcsin(np.clip(d_cur[:, :, 2], -1.0, 1.0)), self.fore_lo[:, 0], self.fore_hi[:, 0])
                 yc = np.clip(np.arctan2(-d_cur[:, :, 1], d_cur[:, :, 0]), self.fore_lo[:, 1], self.fore_hi[:, 1])
                 dc = np.stack([np.cos(pc) * np.cos(yc), -np.cos(pc) * np.sin(yc), np.sin(pc)], axis=2)
@@ -1538,14 +1587,15 @@ class BodySolver:
         pitch or yaw outside the joint limits from the elbow of ``q [T, nq]`` (``outside_box_pct``)."""
         Re = self.elbow_rotations(q)
         n = out = 0
-        for k, s in enumerate(SIDES):
+        for k, ch in enumerate(self._wrist_chains()):
             m = np.asarray(blend)[:, k] >= full
             if not m.any():
                 continue
             req = np.einsum("tji,tjk->tik", Re[:, k], palm[:, k, :3, :3] @ self.mounts[k, :3, :3].T)
-            p = np.arcsin(np.clip(req[:, 0, 2], -1.0, 1.0))
-            y = np.arctan2(-req[:, 0, 1], req[:, 0, 0])
-            ip, iy = (self.joint_names.index(f"{s}_wrist_{j}_joint") for j in ("pitch", "yaw"))
+            a = req[:, 0] if ch.canonical else req[:, 0] @ ch.frame.T  # the forearm in the wrist's (canonical) frame
+            p = np.arcsin(np.clip(a[:, 2], -1.0, 1.0))
+            y = np.arctan2(-a[:, 1], a[:, 0])
+            ip, iy = (self.joint_names.index(j) for j in ch.joints[1:])
             lo, hi = self.loco.q_min, self.loco.q_max
             ob = (p < lo[ip]) | (p > hi[ip]) | (y < lo[iy]) | (y > hi[iy])
             n += int(m.sum())

@@ -53,10 +53,10 @@ from pathlib import Path
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")  # CPU only
 
 
-import numpy as np  # noqa: E402
-from scipy.spatial.transform import Rotation  # noqa: E402
+import numpy as np
+from scipy.spatial.transform import Rotation
 
-import importlib.util  # noqa: E402
+import importlib.util
 
 # siblings are loaded by file path (script names repeat across the scripts/ folders), see roots.py
 _spec = importlib.util.spec_from_file_location("emr_data_locomotion_roots", Path(__file__).resolve().parent / "roots.py")
@@ -134,7 +134,7 @@ def rest_positions(path: Path) -> dict[str, np.ndarray]:
     pos = np.zeros((len(names), 3))
     for k, p in enumerate(parents):
         pos[k] = offsets[k] * bvh.CM_TO_M + (pos[p] if p >= 0 else 0.0)
-    return dict(zip(names, pos))
+    return dict(zip(names, pos, strict=True))
 
 
 def read_windows(split: str) -> dict[str, list[int]]:
@@ -183,7 +183,7 @@ def fit_betas(rest: dict[str, np.ndarray], reg: float = 1e-3) -> tuple[np.ndarra
     with torch.no_grad():
         before, after = lengths(torch.zeros(1, 16)), lengths(betas)
     report = {f"{c}-{d}": {"bvh_m": round(float(t), 4), "smplx_m": round(float(a), 4), "beta0_m": round(float(b0), 4)}
-              for (_, _, c, d), t, a, b0 in zip(LIMBS, target, after, before)}
+              for (_, _, c, d), t, a, b0 in zip(LIMBS, target, after, before, strict=True)}
     return betas.detach().numpy()[0], report
 
 

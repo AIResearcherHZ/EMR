@@ -618,7 +618,7 @@ def _rasterize(
         base = 0 if start == 0 else int(ends[start - 1])
         stop = int(torch.searchsorted(ends, base + _MAX_PAIRS, right=True))
         bounds.append(max(stop, start + 1))
-    for s, e in zip(bounds[:-1], bounds[1:]):
+    for s, e in zip(bounds[:-1], bounds[1:], strict=True):
         c = counts[s:e]
         total = int(ends[e - 1]) - (0 if s == 0 else int(ends[s - 1]))
         local_face = torch.repeat_interleave(torch.arange(e - s, device=dev), c, output_size=total)

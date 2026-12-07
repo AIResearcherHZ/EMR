@@ -89,7 +89,7 @@ def parse_sequence(sequence: str) -> dict[str, str]:
     m = _SEQUENCE.match(str(sequence).removesuffix(".mano.npy"))
     if m is None:
         raise ValueError(f"not an ARCTIC sequence name: {sequence!r} (expected e.g. 's01/box_use_01')")
-    return dict(zip(("subject", "object", "intent", "take"), m.groups()))
+    return dict(zip(("subject", "object", "intent", "take"), m.groups(), strict=True))
 
 
 def list_sequences(root: str | os.PathLike[str] | None = None, subjects: Sequence[str] | None = None,

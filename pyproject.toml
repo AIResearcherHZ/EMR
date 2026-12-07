@@ -1,30 +1,36 @@
 [project]
 # The distribution / import name lives here and in the package directory only.
 name = "extreme_motion_retargeting"
-version = "0.1.8"
+version = "0.1.9"
 description = "EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 # JAX >= 0.9.1 (needed by elastiqp's JAX bindings) supports Python >= 3.11 only; torch / smplx stop at 3.12.
 requires-python = ">=3.11,<3.13"
+# Upper bounds keep the 0.1.x line on the tested major / minor versions (uv.lock pins the exact ones; the
+# bounds matter for pip installs and a later `uv lock --upgrade`).
 dependencies = [
     # geometry, human models, contact extraction, evaluation
-    "numpy>=1.26",
-    "scipy>=1.11",
-    "torch>=2.7",
-    "trimesh>=4.0",
-    "yourdfpy>=0.0.56",
-    "smplx>=0.1.28",
+    "numpy>=1.26,<3",
+    "scipy>=1.11,<2",
+    "torch>=2.7,<2.12",
+    "trimesh>=4.0,<6",
+    "yourdfpy>=0.0.56,<0.1",
+    "smplx>=0.1.28,<0.2",
+    # robot collision sets and configs (YAML), rendered panels and text overlays (vis)
+    "pyyaml>=6.0,<7",
+    "pillow>=10,<14",
     # frax solver (CPU JAX)
-    "jax>=0.9.1",
-    "elastiqp[jax]>=0.2",
-    "frax",
+    "jax>=0.9.1,<0.13",
+    "elastiqp[jax]>=0.2,<0.3",
+    # v0.2.0 on PyPI is the git tag v0.2.0, the commit [tool.uv.sources] pins
+    "frax==0.2.0",
 ]
 
 [project.optional-dependencies]
 # MP4 output of scripts/visualize/dexterous.py.
-vis = ["imageio-ffmpeg>=0.8.1"]
+vis = ["imageio-ffmpeg>=0.8.1,<1"]
 # Locomotion evaluation on the robots' MJCF collision geometry (eval/robot_model.py), robot collision fitting
 # (scripts/setup/fit_collision_spheres.py, fit_collision_capsules.py, fit_floor_points.py) and the robot
 # collision-hull geometry of vis/robot.py.
@@ -33,7 +39,7 @@ vis = ["imageio-ffmpeg>=0.8.1"]
 eval = ["mujoco>=3.11,<4"]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8,<10"]
 
 [build-system]
 requires = ["hatchling"]

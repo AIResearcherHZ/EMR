@@ -168,7 +168,7 @@ def test_hold_keeps_stiffness_without_pull_and_start_iter_skips():
     rows = SmoothElbowRows.__new__(SmoothElbowRows)
     rows.start_iter, rows.hold_iters = 1, 1
     calls = []
-    rows.add = lambda *a, hold=False: calls.append(hold)  # noqa: E731
+    rows.add = lambda *a, hold=False: calls.append(hold)
     for it in range(4):
         rows.add_at(it, 4, None, None, None, None, None, None)
     assert calls == [False, False, True]

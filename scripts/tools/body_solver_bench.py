@@ -1,4 +1,4 @@
-"""Benchmark of the HOI Arch B body solver (:class:`~extreme_motion_retargeting.tasks.hoi.body_solver.BodySolver`).
+"""Benchmark of the two-stage HOI body solver (:class:`~extreme_motion_retargeting.tasks.hoi.body_solver.BodySolver`).
 
 ``time``: the body solver alone on a clip set (the hand plans solved once beforehand), pinned to one core with
 one thread: per pass its solve time (``solve_s`` = prep + sweep + refine + projection + object) and per-stage
@@ -6,7 +6,7 @@ one thread: per pass its solve time (``solve_s`` = prep + sweep + refine + proje
 
     python scripts/tools/body_solver_bench.py time --robot unitree_g1_sharpa_wave --clips hoi_smoke6 --core 6
 
-``eval``: ``arch_b`` with ``BodySolver`` overrides (``--set``, any :data:`BODY_DEFAULTS` key too), run through
+``eval``: ``two_stage`` with ``BodySolver`` overrides (``--set``, any :data:`BODY_DEFAULTS` key too), run through
 ``profile_hoi.py`` (its arguments after ``--``)::
 
     python scripts/tools/body_solver_bench.py eval -- --clips hoi_smoke6 --core 6 --baseline B0.json --enforce-budget
@@ -89,12 +89,12 @@ def run_time(args: argparse.Namespace) -> dict[str, Any]:
     from extreme_motion_retargeting.datasets.hoi_clips import expand, load_hoi_clip
     from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
     from extreme_motion_retargeting.tasks.hoi.object_stage import moved, place_object
-    from extreme_motion_retargeting.tasks.hoi.pipeline_b import ArchBPipeline
+    from extreme_motion_retargeting.tasks.hoi.two_stage import TwoStagePipeline
 
     clips = [load_hoi_clip(e, max_frames=args.max_frames) for e in expand(args.clips)]
     base_cfg = {"object_parts": args.object_parts,
                 "object_parts_arctic": args.arctic_parts, "object_parts_humoto": args.humoto_parts}
-    pipe = ArchBPipeline(args.robot, base_cfg)
+    pipe = TwoStagePipeline(args.robot, base_cfg)
     pipe._setup()
     prepared = []
     for clip in clips:

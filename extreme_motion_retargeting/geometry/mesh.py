@@ -86,7 +86,7 @@ def surface_cover_points(
     lengths = np.stack([np.linalg.norm(tri[:, (i + 1) % 3] - tri[:, i], axis=1) for i in range(3)], axis=1)
     base = lengths.argmax(axis=1)
     out = []
-    for t, k in zip(tri, base):
+    for t, k in zip(tri, base, strict=True):
         p0, p1, p2 = t[k], t[(k + 1) % 3], t[(k + 2) % 3]  # base p0-p1 is the longest edge
         d = p1 - p0
         dd = float(d @ d)
@@ -140,7 +140,7 @@ def surface_cover_batches(vertices: np.ndarray, faces: np.ndarray, max_edge: flo
     step = max_edge / math.sqrt(3.0)
     base = np.stack([np.linalg.norm(tri[:, (i + 1) % 3] - tri[:, i], axis=1) for i in range(3)], axis=1).argmax(axis=1)
     out, n = [], 0
-    for t, k in zip(tri, base):
+    for t, k in zip(tri, base, strict=True):
         p0, p1, p2 = t[k], t[(k + 1) % 3], t[(k + 2) % 3]  # as surface_cover_points
         d = p1 - p0
         dd = float(d @ d)

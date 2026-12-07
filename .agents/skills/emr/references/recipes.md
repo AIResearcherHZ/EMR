@@ -8,7 +8,7 @@ its full options.
 ```bash
 uv run python scripts/setup/check_env.py                                           # platform, Python, torch, solver packages, extras
 uv run python -c "import extreme_motion_retargeting, jax; print(jax.devices())"   # env works, CPU devices
-uv run python scripts/setup/fetch_assets.py --check                                # robot models present
+uv run python scripts/setup/fetch_assets.py --no-download --check                  # robot models present and unchanged (SHA-256; exit 1 if not)
 ls assets/robots/                                                                  # one folder per robot; unitree_dex5_emr, rp_hand_emr, linker_hand_{l20,o6}_emr are derived
 uv run python -c "from extreme_motion_retargeting import paths as p; print(p.DATA_DIR, p.default_grab_dir(), p.default_body_models_dir())"
 ```

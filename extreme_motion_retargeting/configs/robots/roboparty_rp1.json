@@ -52,7 +52,7 @@
       "offset": [0.024, 0.0, -0.045]
     }
   },
-  "end_effector_note": "hands: 10 cm past the wrist pitch joint along the forearm (the hand mount flange sits at 6.6 cm in rp1_hand.urdf); feet: the sole under the middle of the foot (the foot spans x in [-0.086, 0.135] m and both its 7 sole cylinders and visual mesh reach 45.0 mm below the ankle roll joint)",
+  "end_effectors_note": "hands: 10 cm past the wrist pitch joint along the forearm (the hand mount flange sits at 6.6 cm in rp1_hand.urdf); feet: the sole under the middle of the foot (the foot spans x in [-0.086, 0.135] m and both its 7 sole cylinders and visual mesh reach 45.0 mm below the ankle roll joint)",
   "default_base_height": 0.7766,
   "ankle_height": 0.045,
   "ankle_height_note": "height of the ankle roll joint (ankle_roll_link origin) above the sole when standing: both the 7 collision cylinders (z = -0.035, r = 0.01) and the visual foot mesh reach 45.0 mm below it; with base_link at 0.7766 m the sole is 0.95 mm above the floor at the zero pose (base_link to ankle_roll_link 0.73065 m)",

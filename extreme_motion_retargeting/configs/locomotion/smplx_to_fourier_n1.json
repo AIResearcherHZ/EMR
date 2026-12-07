@@ -222,7 +222,8 @@
       },
       "wrist": {
         "joints": ["left_wrist_yaw_joint", "right_wrist_yaw_joint"],
-        "value": 100.0
+        "value": 1000.0,
+        "note": "untracked mid-forearm wrist yaw damped heavily so floor / self-collision CBF rows do not drift it"
       },
       "ankle": {
         "joints": ["left_ankle_roll_joint", "left_ankle_pitch_joint", "right_ankle_roll_joint", "right_ankle_pitch_joint"],
@@ -247,7 +248,8 @@
     "margin": 0.002,
     "selection": "capsules",
     "capsules": "config:robots/collision/fourier_n1_capsules.yml",
-    "zero_pose_clearance": true
+    "zero_pose_clearance": true,
+    "penalty": 1e8
   },
   "rest_calibration": {
     "enabled": true,

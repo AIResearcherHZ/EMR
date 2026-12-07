@@ -67,7 +67,8 @@ either way.
   (`sched_setaffinity`, `taskset`); on macOS and Windows the processes run unpinned. `--memory-max` of
   `scripts/visualize/hoi_compare.py` runs each process in a `systemd-run` scope and is refused on macOS
   and Windows.
-- **Symlinks on Windows.** `fetch_assets.py --link-from` and `derive_dex5.py` link instead of copy.
+- **Symlinks on Windows.** `fetch_assets.py --link-from`, `derive_dex5.py`, `derive_rp_hand.py` and
+  `derive_linker_hand.py` link instead of copy.
   Windows creates symlinks only with Developer Mode on or as administrator; without that privilege a
   folder becomes a directory junction (a copy when the junction fails) and a file becomes a copy.
 - **Unicode output on Windows.** `scripts/retarget/dexterous.py` and `scripts/eval/compare_dexterous_runs.py`
@@ -75,8 +76,7 @@ either way.
   it in the ANSI code page, which has no arrows, and the script stops with a `UnicodeEncodeError`. Set
   `PYTHONUTF8=1` first (PowerShell: `$env:PYTHONUTF8 = "1"`). The `.md` and `.json` files the scripts
   write are UTF-8 on every OS.
-- **Linux only:** the dataset converters in `scripts/data/` and the motion-tracking study in
-  `downstream/`.
+- **Linux only:** the dataset converters in `scripts/data/`.
 - Commands in these documents are written for bash. In PowerShell, set a variable with
   `$env:EMR_DATA_DIR = "../emr-data"` and write a multi-line command on one line.
 
@@ -92,10 +92,13 @@ uv run python scripts/setup/derive_rp_hand.py         # RP Hand model with finge
 uv run python scripts/setup/derive_linker_hand.py     # Linker Hand L20 / O6 models with fingertip frames and convex collision meshes
 ```
 
-`--link-from DIR` links an existing local copy instead of downloading (on Windows without the symlink
-privilege: junctions or copies, see [Platform differences](#platform-differences)).
-[ASSETS.md](ASSETS.md) lists every asset with its source, pinned commit and licence, and the configs
-shipped with the package.
+`--check` verifies the SHA-256 of every pinned vendor model file and exits 1 when one is missing or
+differs. `--link-from DIR` links an existing local copy instead of downloading (on Windows without the
+symlink privilege: junctions or copies, see [Platform differences](#platform-differences)); with
+`--no-download --check` it sets up fully offline from a copy at the pinned commits, e.g. the `release/0.1`
+asset archive ([ASSETS.md](ASSETS.md#offline-reuse-and-the-release01-archive)).
+[ASSETS.md](ASSETS.md) lists every asset with its source, pinned commit and licence (four groups have no
+upstream licence: [Licences](ASSETS.md#licences)), and the configs shipped with the package.
 
 Run the tests with `uv run pytest -q` once the commands above have run: the tests need the fetched
 robot models and the derived hands, and the environment with the `eval` extra. Tests that need a

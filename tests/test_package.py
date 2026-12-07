@@ -97,7 +97,7 @@ def test_task_config_json_matches_the_dataclass_defaults():
         assert task.settings(v) == frax_settings(v)
     raw = json.loads(path.read_text(encoding="utf-8"))
     fields = {f.name for f in dataclasses.fields(SolverConfig)}
-    assert set(raw["objective"]) | {"init_thumb_map"} == fields
+    assert set(raw["objective"]) | {"init_thumb_map", "m_self_mm"} == fields
 
 
 def test_shipped_thumb_map_loads_exactly(tmp_path):

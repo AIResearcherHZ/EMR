@@ -131,6 +131,7 @@
  "palm_test_exclude": [
   "rh_thumb_metacarpals"
  ],
+ "palm_hull_max_planes": 512,
  "notes": [
   "URDF: linker-bot/linkerhand-urdf O6/right/linkerhand_o6_right.urdf with fixed fingertip links rh_<finger>_tip, DIP links rh_<finger>_dip_site (index..pinky) and the thumb IP link rh_thumb_ip_site, and convex-hull collision meshes of the visual meshes (the palm as a union of 5 mm z-slab hulls), written by scripts/setup/derive_linker_hand.py; kinematics, limits and mimic laws unchanged.",
   "Couplings: the URDF's linear <mimic> joints (rh_thumb_ip = 1.86 x rh_thumb_cmc_pitch, rh_<finger>_dip = 0.89 x rh_<finger>_mcp_pitch, offsets 0) equal the equality constraints of the vendor MJCF (linker-bot/linker-sim-assets hands/o6/o6_{right,left}.xml, polycoef 0 1.86 / 0 0.89, identical on both hands), so theta holds the 6 actuated joints and no joint_coupling is needed; every follower's range covers its source's range times the multiplier.",
@@ -140,6 +141,7 @@
   "Many-to-one maps: <finger>_middle and <finger>_distal both map to the fused distal link, and palm, upper_palm and pinky_base to the palm body; their anchors merge per frame (RobotHand.merge_region_anchors).",
   "palm_test_exclude: the thumb's middle link rh_thumb_metacarpals (its metacarpal) runs along the palm housing from its CMC (palm-hull gap 2.6 mm at rest, below 6 mm in every sampled pose, down to -5 mm), so the palm-finger hard test (m = 6 mm) would reject every pose; it is left out of that test like Dex5's Link_13R and the RP Hand's finger12_link (the thumb's distal link stays in). Its contact with the palm is still a collision term (Eq. 12).",
   "pad_geometry: no tactile pad links; the distal pads are the distal links' convex shells.",
-  "Left hand: the vendor's left O6 (O6/left, lh_ links) is the right one reflected across the base y axis with the same joint angles (equal to 1e-6 m, tests/test_robot_linker_hand.py)."
+  "Left hand: the vendor's left O6 (O6/left, lh_ links) is the right one reflected across the base y axis with the same joint angles (equal to 1e-6 m, tests/test_robot_linker_hand.py).",
+  "palm_hull_max_planes = 512: the palm-finger test uses an outer approximation of the palm hull (3,376 facets -> 512 planes, each offset to the farthest hull vertex, so it contains the hull; plane distances at most 0.8 mm short), which makes the test much cheaper."
  ]
 }

@@ -460,6 +460,20 @@ def _smallest(x, k: int):
     return jnp.stack(vals, -1), jnp.stack(idx, -1)
 
 
+def exit_planes(V, outer=None):
+    """Plane each sample inside a convex part leaves it through: the nearest one (largest plane value of
+    ``V [B, M, H]``, samples ``M`` of part ``b``) among the part's outer facets ``outer [B, H]`` (True = on the
+    union's boundary, :func:`part_outer_geometry`); all planes for a part without outer facets or with
+    ``outer`` None. An internal cut face shared with a sibling part is no exit: pushing a sample out through it
+    moves it into the sibling, and which face is nearest flips from frame to frame. Returns ``[B, M]``."""
+    import jax.numpy as jnp
+
+    if outer is None:
+        return jnp.argmax(V, -1)
+    ok = outer | ~jnp.any(outer, -1, keepdims=True)
+    return jnp.argmax(jnp.where(ok[:, None, :], V, -jnp.inf), -1)
+
+
 def bidirectional_rows(fm: Any, hull_data: dict, x, Rp, tp, part_ok, o_pts, o_mask, o_eq, o_cen, o_rad,
                        o_outer=None, n_pairs: int = MAX_PAIRS, rows_per_dir: int = ROWS_PER_DIR,
                        max_rows: int = MAX_PEN_ROWS):
@@ -521,9 +535,9 @@ def bidirectional_rows(fm: Any, hull_data: dict, x, Rp, tp, part_ok, o_pts, o_ma
     oeq_b = o_eq[pi]  # [Bp, Ho, 4]
     V1 = Xp[:, :, None, 0] * oeq_b[:, None, :, 0] + Xp[:, :, None, 1] * oeq_b[:, None, :, 1] \
         + Xp[:, :, None, 2] * oeq_b[:, None, :, 2] + oeq_b[:, None, :, 3]  # [Bp, Sh, Ho]
-    v1_all = jnp.max(V1, -1)
+    v1_all = jnp.max(V1, -1)  # exact inside / depth test: every plane of the part
     phi1, s1 = _smallest(jnp.where(hm_b & pair_ok[:, None], v1_all, jnp.inf), M_dir)  # [Bp, M_dir]
-    h1 = jnp.argmax(jnp.take_along_axis(V1, s1[..., None], 1), -1)  # [Bp, M_dir]
+    h1 = exit_planes(jnp.take_along_axis(V1, s1[..., None], 1), None if o_outer is None else jnp.asarray(o_outer)[pi])
     pw1 = jnp.take_along_axis(Xw, s1[..., None], 1)  # [Bp, M_dir, 3]
     n_loc1 = jnp.take_along_axis(oeq_b[:, None, :, :3], h1[:, :, None, None], 2)[..., 0, :]  # [Bp, M_dir, 3]
     n_push1 = jnp.einsum("bij,bmj->bmi", Rp_b, n_loc1)
@@ -566,9 +580,10 @@ def bidirectional_rows(fm: Any, hull_data: dict, x, Rp, tp, part_ok, o_pts, o_ma
     return phi_q, G_q, valid_q, min_pbound < NEAR_SKIP_M, min_phi
 
 
-def make_parts_projector(fm: Any, hull_data: dict, st: Any, m_mm: float = 6.0):
+def make_parts_projector(fm: Any, hull_data: dict, st: Any, m_mm: float = 6.0, m_self_mm: float | None = None):
     """Build jitted ``chunk(carry, frs, mask, statics, tol_m, iters_i32, w_gap_scale, w_act_mm)``
-    for sequential convex-parts projection (returning ``delta`` and active-row ``H`` for ``info_smooth``)."""
+    for sequential convex-parts projection (returning ``delta`` and active-row ``H`` for ``info_smooth``).
+    ``m_mm``: the palm-finger margin; ``m_self_mm``: the finger-finger margin (None = ``m_mm``)."""
     import elastiqp.jax as eqp
     import jax
     import jax.numpy as jnp
@@ -586,6 +601,7 @@ def make_parts_projector(fm: Any, hull_data: dict, st: Any, m_mm: float = 6.0):
     n_fp = model.n_finger_pairs
     per = len(model.self_pairs) // n_fp
     m_m = 1e-3 * float(m_mm)
+    m_self_m = m_m if m_self_mm is None else 1e-3 * float(m_self_mm)
     reach_m = max(1e-3 * float(st.surface_reach_mm), 0.010)
     w_gap = float(st.parts_project_w_gap)
     w_fid = jnp.concatenate([jnp.full(3, float(st.parts_project_wt) * M.MM),
@@ -684,7 +700,7 @@ def make_parts_projector(fm: Any, hull_data: dict, st: Any, m_mm: float = 6.0):
                     dist0 = jnp.sqrt(jnp.sum((s_w0 - fr["c"]) ** 2, -1) + 1e-18)
                     taper = jnp.clip(1.0 - dist0 / reach_m, 0.0, 1.0) ** 2
                     wg = (w_gap * w_gap_scale) * fr["rho"] * fr["act"] * taper  # [F], C^1 smooth at reach_m
-                    gap_ref = jnp.minimum(model.self_gaps_mm(P0) * 1e-3, m_m + 3e-4)  # [n_fp] meters
+                    gap_ref = jnp.minimum(model.self_gaps_mm(P0) * 1e-3, m_self_m + 3e-4)  # [n_fp] meters
                     palm_ref_m = jnp.minimum(model.palm_gap_mm(P0, model.palm_select(P0)) * 1e-3, m_m)
 
                     def body_iter(_, c_it):
@@ -853,7 +869,8 @@ def _run_pass(chunk_fn: Any, q_in: np.ndarray, fr: dict, Rp: np.ndarray, tp: np.
 
 
 def project_parts_trajectory(cache: Any, fm: Any, hull_data: dict, st: Any, q: np.ndarray, fr: dict, obj: Any,
-                             lower: np.ndarray, upper: np.ndarray, m_mm: float = 6.0) -> tuple[np.ndarray, dict, float]:
+                             lower: np.ndarray, upper: np.ndarray, m_mm: float = 6.0,
+                             m_self_mm: float | None = None) -> tuple[np.ndarray, dict, float]:
     """Run the sequential convex-parts clearance projection over ``q [T, 6 + nj]``.
 
     Pass 1 solves penetrating frames to a slightly tighter tolerance (``max(0, tol - 0.15 mm)``) and
@@ -885,14 +902,15 @@ def project_parts_trajectory(cache: Any, fm: Any, hull_data: dict, st: Any, q: n
     n_passes = max(1, int(st.parts_project_passes))
     iters2 = max(3, (iters1 + 1) // 2)
     sig = ("proj_v2", P_pad, float(st.parts_project_wt), float(st.parts_project_wr),
-           float(st.parts_project_wj), float(st.parts_project_smooth), float(st.parts_project_w_gap), float(m_mm))
+           float(st.parts_project_wj), float(st.parts_project_smooth), float(st.parts_project_w_gap), float(m_mm),
+           None if m_self_mm is None else float(m_self_mm))
 
     compile_s = 0.0
     progs = cache.lookup(sig)
     if progs is None:
         t_c = time.perf_counter()
         cache.make_room()
-        chunk_fn = make_parts_projector(fm, hull_data, st, m_mm=m_mm)(P_pad)
+        chunk_fn = make_parts_projector(fm, hull_data, st, m_mm=m_mm, m_self_mm=m_self_mm)(P_pad)
         apply_fn = make_apply(fm)
         idx = np.zeros(CHUNK, int)
         dummy = {"q_ref": jnp.asarray(q[idx]), "Rp": jnp.asarray(Rp[idx]), "tp": jnp.asarray(tp[idx]),
@@ -975,6 +993,7 @@ def project_parts_trajectory(cache: Any, fm: Any, hull_data: dict, st: Any, q: n
 
 __all__ = [
     "bidirectional_rows",
+    "exit_planes",
     "build_parts_sdf_grid",
     "hull_samples_and_planes",
     "make_parts_projector",

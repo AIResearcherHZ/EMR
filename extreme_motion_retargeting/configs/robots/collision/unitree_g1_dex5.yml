@@ -18,22 +18,11 @@ meta:
   self_collision:
     tree_distance: 2
     body_pairs: 374
-    hand_pairs: 1578
-    sphere_pairs: 275719
-    dropped_overlap_at_zero_pose:
-    - [left_wrist_yaw_link, left_Link_12R]
-    - [left_wrist_yaw_link, left_Link_13R]
-    - [left_wrist_yaw_link, left_Link_22R]
-    - [left_wrist_yaw_link, left_Link_32R]
-    - [left_wrist_yaw_link, left_Link_42R]
-    - [left_wrist_yaw_link, left_Link_52R]
-    - [right_wrist_yaw_link, Link_12R]
-    - [right_wrist_yaw_link, Link_13R]
-    - [right_wrist_yaw_link, Link_22R]
-    - [right_wrist_yaw_link, Link_32R]
-    - [right_wrist_yaw_link, Link_42R]
-    - [right_wrist_yaw_link, Link_52R]
-    note: pairs within one hand are left out (the dexterous terms)
+    hand_pairs: 1440
+    sphere_pairs: 252019
+    dropped_overlap_at_zero_pose: []
+    note: pairs within one hand (its palm on the wrist link included) are left out (the dexterous terms), and so are those
+      of a hand and its own forearm
   hand_links:
     right_wrist_yaw_link:
       group: palm

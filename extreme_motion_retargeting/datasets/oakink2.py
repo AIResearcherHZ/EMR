@@ -190,6 +190,7 @@ def object_mesh_path(obj: str, root: str | os.PathLike[str] | None = None) -> st
 
 
 def load_object_mesh(obj: str, root: str | os.PathLike[str] | None = None) -> trimesh.Trimesh:
+    """An OakInk2 object's mesh (float64 vertices, not processed)."""
     base = resolve_oakink2_root(root)
     mesh = trimesh.load(base / object_mesh_path(obj, base), process=False, force="mesh", skip_materials=True)
     return trimesh.Trimesh(np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces), process=False)

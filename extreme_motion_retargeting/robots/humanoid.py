@@ -52,6 +52,7 @@ FLOATING_JOINTS: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class EndEffector:
+    """An end-effector frame: a fixed offset from a parent joint's frame."""
     parent_joint: str
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
@@ -172,6 +173,8 @@ class HumanoidConfig:
 
 
 def resolve_humanoid_config(name_or_path: str | os.PathLike[str]) -> Path:
+    """Path of a humanoid config: a registered robot's config file, else the given path (a relative one that does
+    not exist is taken under the config root); KeyError / FileNotFoundError when there is none."""
     from extreme_motion_retargeting import params
 
     if isinstance(name_or_path, str) and name_or_path in params.ROBOTS:
@@ -220,6 +223,7 @@ def format_config_json(data: Any, indent: int = 2, width: int = 110) -> str:
 
 
 def mirror_link(link: str) -> str:
+    """The other side's name of a ``left_`` / ``right_`` link (other names unchanged)."""
     for a, b in (("left_", "right_"), ("right_", "left_")):
         if link.startswith(a):
             return b + link[len(a):]

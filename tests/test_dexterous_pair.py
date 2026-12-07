@@ -1,5 +1,6 @@
-"""The two-hand solve's bookkeeping: DexterousPipeline.run_pair (polish variants, solve time) and the
-job order, FPS frame count and summary labels of scripts/retarget/dexterous.py. Fake solves only."""
+"""The two-hand solve's bookkeeping: DexterousPipeline.run_pair (polish variants, solve time; fake solves, the
+final hand separation off) and the job order, FPS frame count and summary labels of
+scripts/retarget/dexterous.py; and the final hand separation (bimanual.separate_hands) on a real hand."""
 
 from __future__ import annotations
 
@@ -75,7 +76,8 @@ def close_hands(monkeypatch):
 
 def test_run_pair_polish_variant_runs_its_rounds_without_the_window(close_hands):
     pipe = FakePipeline()
-    runs_r, runs_l, report = pipe.run_pair(CLIP, CLIP, ["fast"], None, None, rounds=2, pair=None, window=True)
+    runs_r, runs_l, report = pipe.run_pair(CLIP, CLIP, ["fast"], None, None, rounds=2, pair=None, window=True,
+                                           separate_mm=None)
     assert report["rounds_done"] == {"fast": 2}
     calls = [c for c in pipe.calls if c["names"] == ["fast"]]
     assert len(calls) == 2 + 4 and all(c["resume"] is None and c["window"] is None for c in calls)  # round 0 too
@@ -87,7 +89,7 @@ def test_run_pair_polish_variant_runs_its_rounds_without_the_window(close_hands)
 def test_run_pair_window_kept_for_the_other_methods(close_hands):
     pipe = FakePipeline()
     runs_r, _, report = pipe.run_pair(CLIP, CLIP, ["fast", "surface"], None, None, rounds=1, pair=None,
-                                      window=True)
+                                      window=True, separate_mm=None)
     assert report["rounds_done"] == {"fast": 1, "surface": 1} and report["window"] is True
     surf = [c for c in pipe.calls if c["names"] == ["surface"]]
     assert all(c["resume"] is not None and c["window"] is not None for c in surf)
@@ -99,7 +101,7 @@ def test_run_pair_window_kept_for_the_other_methods(close_hands):
 def test_run_pair_solve_time_subtracts_the_prior_only_where_it_was_added(close_hands, window):
     pipe = FakePipeline()
     runs_r, runs_l, _ = pipe.run_pair(CLIP, CLIP, ["fast", "surface", KEYPOINTS], None, None, rounds=2,
-                                      pair=None, window=window)
+                                      pair=None, window=window, separate_mm=None)
     for runs in (runs_r, runs_l):
         # geometric start: round 0 and the rounds, no prior
         assert runs["fast"].info["timing"]["solve_s"] == pytest.approx(ROUND0_S + 2 * ROUND_S)
@@ -139,3 +141,42 @@ def test_bimanual_summary_labels_only_paired_methods(tmp_path, monkeypatch):
     assert "two-hand solve, 2 rounds" in gap["contact_surface"]
     out = mod.bimanual_summary(None, tmp_path, rows, metrics, methods, 2)  # default: every method paired
     assert sum("two-hand solve, 2 rounds" in line for line in out) == 2
+
+
+def test_separate_hands_removes_the_overlap_smoothly():
+    """Two L20 hands pushed 6 mm into each other on a few frames: the bases move apart there (joints kept), no
+    frame overlaps after, frames far from the overlap are untouched and the move ramps in and out."""
+    import torch
+
+    from extreme_motion_retargeting.robots import RobotHand
+    from extreme_motion_retargeting.robots.config import RobotConfig, resolve_config_path
+
+    cfg = RobotConfig.load(resolve_config_path("linker_hand_l20"))
+    if not cfg.urdf_path.is_file():
+        pytest.skip("linker_hand_l20 URDF not present")
+    robot = RobotHand.from_config("linker_hand_l20", dtype=torch.float64, device="cpu")
+    n = len(robot.q_lower)
+    T = 30
+    q_r = np.zeros((T, 6 + n))
+    q_r[:, 6:] = np.clip(0.0, robot.q_lower.numpy(), robot.q_upper.numpy())
+    q_l = q_r.copy()  # the left hand in its mirrored scene: the same pose is the right hand's mirror image
+    # both bases 50 mm from the mirror plane (outermost capsule point), then 6 mm into each other on frames 12..17
+    x_touch = float(np.min(bimanual._hand_capsules(robot, q_r[:1], False)[0][..., 0]))
+    q_r[:, 0] = q_l[:, 0] = 0.05 - x_touch
+    gap_apart = bimanual.hand_gap_mm(robot, q_r, q_l)
+    assert gap_apart.min() > 0
+    push = np.zeros(T)
+    push[12:18] = 1e-3 * (gap_apart[12:18] / 2 + 3.0)  # each hand to touching, then 3 mm further
+    q_r[:, 0] -= push
+    q_l[:, 0] -= push
+    gap0 = bimanual.hand_gap_mm(robot, q_r, q_l)
+    assert gap0.min() < -4.0 and (gap0 < 0).sum() == 6
+    out_r, out_l, rep = bimanual.separate_hands(robot, q_r, q_l, margin_mm=0.5)
+    gap1 = bimanual.hand_gap_mm(robot, out_r, out_l)
+    assert gap1.min() >= 0.0 and rep["overlap_frames_after"] == 0 and rep["overlap_frames_before"] == 6
+    np.testing.assert_array_equal(out_r[:, 3:], q_r[:, 3:])  # joints and base rotation kept
+    np.testing.assert_array_equal(out_l[:, 3:], q_l[:, 3:])
+    np.testing.assert_array_equal(out_r[:5], q_r[:5])  # far from the overlap: untouched
+    np.testing.assert_array_equal(out_r[-5:], q_r[-5:])
+    move = np.linalg.norm(out_r[:, :3] - q_r[:, :3], axis=1)
+    assert np.all(np.abs(np.diff(move)) <= 0.6 * move.max() + 1e-12)  # ramped, no single-frame jump to the peak

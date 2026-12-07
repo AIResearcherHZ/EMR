@@ -50,7 +50,7 @@ def test_evaluator_scores_a_shared_format_result(tmp_path, monkeypatch):
     from extreme_motion_retargeting.eval.robot_model import MjRobotModel
     from extreme_motion_retargeting.human.soma import SOMA_JOINT_NAMES
 
-    soma_tests = _load_script("tests/test_soma.py", "emr_tests_soma")
+    soma_tests = _load_script("tests/test_human_soma.py", "emr_tests_soma")
     evaluator = _load_script("scripts/eval/locomotion.py", "emr_scripts_eval_locomotion")
     data = tmp_path / "data"
     (data / "set").mkdir(parents=True)

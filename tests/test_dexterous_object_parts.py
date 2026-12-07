@@ -19,10 +19,10 @@ from extreme_motion_retargeting.robots import RobotHand
 from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
 from extreme_motion_retargeting.tasks.dexterous.object_parts import ConvexPartsObject, reduced_part_planes
 
-from extreme_motion_retargeting.tasks.dexterous import model as M  # noqa: E402  (configures JAX first)
-from extreme_motion_retargeting.tasks.dexterous import solver as FS  # noqa: E402
+from extreme_motion_retargeting.tasks.dexterous import model as M  # configures JAX first
+from extreme_motion_retargeting.tasks.dexterous import solver as FS
 
-import jax.numpy as jnp  # noqa: E402
+import jax.numpy as jnp
 
 
 def box(lo, hi) -> np.ndarray:
@@ -128,7 +128,7 @@ def test_reduced_parts_from_the_cache_are_the_computed_ones(tmp_path, monkeypatc
     for _ in range(2):  # built and stored, then read
         reduced, ids = reduced_parts(parts, 16)
         assert ids == [0, 2]
-        for (planes, hull, err), (p0, h0, e0) in zip(reduced, direct):
+        for (planes, hull, err), (p0, h0, e0) in zip(reduced, direct, strict=True):
             assert planes.tobytes() == p0.tobytes() and hull.tobytes() == h0.tobytes() and err == e0
     assert len(list((tmp_path / "derived").glob("part_planes_*.npz"))) == 1
     reduced_parts(parts, 8)

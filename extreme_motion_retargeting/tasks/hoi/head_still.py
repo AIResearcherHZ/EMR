@@ -36,6 +36,7 @@ KEY_H = "head_still_human"  # [T, 3] s x the human head joint
 
 
 def head_vel_on(cfg: dict[str, Any]) -> bool:
+    """Whether the smoothing's head-velocity rows are on (``smooth_w_head_vel > 0``)."""
     return float(cfg.get("smooth_w_head_vel", 0.0)) > 0
 
 
@@ -112,6 +113,7 @@ def head_vel_blocks(Pt: np.ndarray, Jt: np.ndarray, frames: dict[str, np.ndarray
 
 
 def arm_acc_on(cfg: dict[str, Any]) -> bool:
+    """Whether the arm acceleration weight is scaled while the head is still (``smooth_head_still_arm_acc != 1``)."""
     return float(cfg.get("smooth_head_still_arm_acc", 1.0)) != 1.0
 
 

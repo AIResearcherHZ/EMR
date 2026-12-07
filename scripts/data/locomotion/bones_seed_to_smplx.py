@@ -49,8 +49,8 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np  # noqa: E402
-from scipy.spatial.transform import Rotation  # noqa: E402
+import numpy as np
+from scipy.spatial.transform import Rotation
 
 _spec = importlib.util.spec_from_file_location("emr_data_locomotion_roots", Path(__file__).resolve().parent / "roots.py")
 if _spec.name not in sys.modules:
@@ -133,7 +133,7 @@ def fit_betas(rest: dict[str, np.ndarray], reg: float = 1e-3) -> tuple[np.ndarra
     with torch.no_grad():
         after = lengths(betas)
     report = {f"{c}-{d}": {"soma_m": round(float(t), 4), "smplx_m": round(float(a), 4)}
-              for (_, _, c, d), t, a in zip(LIMBS, target, after)}
+              for (_, _, c, d), t, a in zip(LIMBS, target, after, strict=True)}
     return betas.detach().numpy()[0], report
 
 
@@ -322,7 +322,7 @@ def main() -> None:
                  "num_betas": 16, "source": "bones_seed_soma npz", "ground_offset_m": args.ground_offset,
                  "pose_fit": fit,
                  "rest_marker_offset_mm": {a: [round(float(1e3 * x), 1) for x in m]
-                                           for (a, _), m in zip(POS_PAIRS, marker)}}
+                                           for (a, _), m in zip(POS_PAIRS, marker, strict=False)}}
     args.out_dir.mkdir(parents=True, exist_ok=True)
     recs, t0 = {}, time.perf_counter()
     for k, move in enumerate(moves):

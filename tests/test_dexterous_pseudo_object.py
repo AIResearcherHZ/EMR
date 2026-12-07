@@ -16,7 +16,7 @@ from extreme_motion_retargeting.tasks.dexterous.pseudo_object import MeshObjectS
 # A flat right-hand keypoint layout in its own frame: wrist at 0, fingers along +x, the
 # index knuckle at +y (W = identity for these keypoints).
 _REST = np.zeros((21, 3))
-for k, y in zip(range(5), (0.04, 0.025, 0.0, -0.02, -0.04)):
+for k, y in zip(range(5), (0.04, 0.025, 0.0, -0.02, -0.04), strict=True):
     for j in range(4):
         _REST[1 + 4 * k + j] = [0.08 + 0.025 * j, y, 0.0]
 _REST[1:5] = [[0.03, 0.04, 0], [0.05, 0.06, 0], [0.07, 0.07, 0], [0.09, 0.075, 0]]

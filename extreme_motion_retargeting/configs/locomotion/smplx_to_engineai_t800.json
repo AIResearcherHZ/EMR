@@ -224,17 +224,23 @@
       "hip": {
         "joints": ["J00_HIP_PITCH_L", "J01_HIP_ROLL_L", "J02_HIP_YAW_L", "J06_HIP_PITCH_R", "J07_HIP_ROLL_R", "J08_HIP_YAW_R"],
         "value": 300.0
+      },
+      "wrist": {
+        "joints": ["J17_ELBOW_YAW_L", "J22_ELBOW_YAW_R"],
+        "value": 100.0,
+        "note": "the forearm yaw is the robot's last arm joint (no wrist): wrist-level damping as on G1 / H2"
       }
     }
   },
   "self_collision": {
-    "note": "capsule CBF as for G1 (scripts/setup/fit_collision_capsules.py --two-links ELBOW_YAW,ANKLE: two capsules on the forearm-and-fist links and on both ankle links, one elsewhere, every radius 5 mm under the geometry's bounding capsule), the 32 closest capsule pairs per step. Margin 6 mm as for roboparty_rp1 (G1 / A3: 2 mm): the capsules leave up to 5 mm of the geometry outside, and the fists swing close past the thighs; on SOMA LAFAN1 walk1_subject1, dance1_subject1 and fight1_subject2 (19,132 frames) 2 mm left the evaluation meshes interpenetrating in 1.9 % of the frames (deepest 6.7 mm, a fist against a thigh), 6 mm in 0.1 % (deepest 3.1 mm), limb error +0.04 deg",
+    "note": "capsule CBF as for G1 (scripts/setup/fit_collision_capsules.py --mirror --two-links ELBOW_YAW,ANKLE --shrink-mm-links ELBOW_YAW=0,HIP_YAW=0: mirror-symmetric, two capsules on the forearm-and-fist links and on both ankle links, one elsewhere, every radius 5 mm under the geometry's bounding capsule except the forearms and the hip yaw links), the 32 closest capsule pairs per step. Margin 6 mm as for roboparty_rp1 (G1 / A3: 2 mm): the capsules leave up to 5 mm of the geometry outside, and the fists swing close past the thighs; on SOMA LAFAN1 walk1_subject1, dance1_subject1 and fight1_subject2 (19,132 frames) 2 mm left the evaluation meshes interpenetrating in 1.9 % of the frames (deepest 6.7 mm, a fist against a thigh), 6 mm in 0.1 % (deepest 3.1 mm), limb error +0.04 deg. Crouching with the forearms on the thighs (SOMA 100STYLE Crouched, OnToesCrouched) still presses a fist up to 3.6 mm into the hip yaw housing, 2.7 % of the 100STYLE frames: their capsules overlap by 5 mm at the zero pose, which zero_pose_clearance then allows",
     "max_rows": 32,
     "gain": 30.0,
     "margin": 0.006,
     "selection": "capsules",
     "capsules": "config:robots/collision/engineai_t800_capsules.yml",
-    "zero_pose_clearance": true
+    "zero_pose_clearance": true,
+    "penalty": 1e8
   },
   "rest_calibration": {
     "enabled": true,

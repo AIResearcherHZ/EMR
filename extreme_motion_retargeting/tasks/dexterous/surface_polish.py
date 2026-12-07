@@ -153,7 +153,7 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
         keep = surface_subset(np.asarray(surf), link_np, frac, np.asarray(model.tip_link))
         surf, link_np = surf[jnp.asarray(keep)], link_np[keep]
     cuts = np.r_[0, np.flatnonzero(np.diff(link_np) != 0) + 1, len(link_np)]
-    blocks = [(int(link_np[a]), int(a), int(b)) for a, b in zip(cuts[:-1], cuts[1:])]
+    blocks = [(int(link_np[a]), int(a), int(b)) for a, b in zip(cuts[:-1], cuts[1:], strict=True)]
     surf_link = jnp.asarray(link_np)
     n_cand = min(N_CANDIDATES, len(link_np))
 
@@ -210,7 +210,10 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
         pts = jnp.concatenate([a + jax.lax.top_k(dense[a:b], min(k_pen, b - a))[1] for _, a, b in blocks])
         ls = surf_link[pts]
         tol_pts = tol_link[ls]
-        gap_ref = jnp.minimum(model.self_gaps_mm(P0), m_mm)  # per finger pair
+        # per finger pair: keep the start's gap up to the margin, and pull fingers that start inside each other
+        # (contact anchors of two pads on one small object part can outweigh the solver's soft self term)
+        # back out to touching
+        gap_ref = jnp.clip(model.self_gaps_mm(P0), 0.0, m_mm)
 
         def step(carry, _):
             x, delta = carry

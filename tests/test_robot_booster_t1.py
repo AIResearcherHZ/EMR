@@ -99,8 +99,10 @@ def test_booster_t1_capsules_and_floor_points_cover_the_links():
     cfg = HumanoidConfig.load(ROBOT)
     caps = yaml.safe_load(COLLISION_FILES[1].read_text(encoding="utf-8"))
     assert set(caps["capsules"]) == set(cfg.link_names)
-    for link in ("left_wrist_roll_link", "right_wrist_roll_link", "left_ankle_roll_link", "right_ankle_roll_link"):
-        assert len(caps["capsules"][link]) == 2, link  # the hands and feet carry two capsules
+    for link in ("trunk", "left_ankle_roll_link", "right_ankle_roll_link"):
+        assert len(caps["capsules"][link]) == 2, link  # the trunk and feet carry two capsules
+    for link in ("left_wrist_roll_link", "right_wrist_roll_link"):
+        assert len(caps["capsules"][link]) == 1, link  # cylindrical hand shell: one axial capsule
     # T1 is left/right symmetric: a pair is excluded from the capsule rows on both sides or on neither
     excluded = {tuple(sorted(p)) for p in caps["exclude_pairs"]}
     assert excluded == {tuple(sorted(map(_mirror, p))) for p in excluded}
@@ -336,7 +338,7 @@ def t1_engines():
 
 @pytest.fixture(scope="module")
 def synthetic_results(t1_engines):
-    from test_soma import _rename
+    from test_human_soma import _rename
 
     m = spine_subject(40, speed=0.02)
     return m, t1_engines["smplx"].retarget(m, bucket=64), t1_engines["soma"].retarget(_rename(m), bucket=64)

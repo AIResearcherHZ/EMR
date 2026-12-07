@@ -10,11 +10,15 @@ establishes (App. G, Eq. 15). The clip name is shown in the method panel titles.
 
 Trajectories and anchors are read from ``<run-dir>/<clip>.npz`` written by
 ``scripts/retarget/dexterous.py`` (``--methods``: any method stored there), and the episode is loaded
-with the settings the run was made with (frame rate, contact crop and pad, hand template), so the
-video matches the scored run.
+with the settings the run was made with (frame rate, contact crop and pad, hand template, and the
+first ``--max-frames`` frames of a run made with that option), so the video matches the scored run.
 
-Roots: GRAB / MANO from ``EMR_GRAB_DIR`` / ``EMR_MANO_DIR`` (default under the data root);
-``--run-dir`` and ``--out-dir`` relative to the repository. Needs the ``vis`` extra for MP4 output.
+Roots: GRAB / MANO from ``EMR_GRAB_DIR`` / ``EMR_MANO_DIR`` (default under the data root).
+``--run-dir`` and ``--out-dir`` are absolute, or relative to the repository when their first folder
+exists in it (``outputs/grab_to_robot_hand/grab_runs``), else relative to the outputs root
+(``EMR_OUTPUTS_DIR``), where ``scripts/retarget/dexterous.py`` writes (``grab_to_robot_hand/grab_runs``).
+``--out-dir`` defaults to ``videos/grab_to_robot_hand`` under the outputs root. Needs the ``vis`` extra
+for MP4 output. Exits 1 when a clip fails to render, 2 when ``--run-dir`` is missing or holds no run.
 
 Example::
 
@@ -37,7 +41,7 @@ from pathlib import Path
 import numpy as np
 
 from extreme_motion_retargeting._platform import ffmpeg_concat_entry
-from extreme_motion_retargeting.paths import resolve_repo_path, show_path
+from extreme_motion_retargeting.paths import OUTPUTS_DIR, REPO_ROOT, resolve_repo_path, show_path
 
 LABELS = {"contact_frax": "Hand mesh only", "contact_surface": "Hand mesh + Object mesh",
           "contact_surface_strict": "Hand mesh + Object mesh (strict)", "interaction_mesh": "Keypoints + Object mesh"}
@@ -52,6 +56,27 @@ BACKGROUND = (0.97, 0.97, 0.97)
 def region_color(k: int) -> tuple[float, float, float]:
     """Distinct color per human region (golden-ratio HSV wheel)."""
     return colorsys.hsv_to_rgb((k * 0.61803398875) % 1.0, 0.75, 0.95)
+
+
+def resolve_dir(path: str | Path) -> Path:
+    """A run or output folder: as given when absolute; relative to the repository when its first folder exists
+    there (``outputs/grab_to_robot_hand/grab_runs``, the meaning before 0.1.9); else relative to the outputs root
+    (``grab_to_robot_hand/grab_runs``, as ``scripts/retarget/dexterous.py`` prints it when the outputs root is
+    outside the repository)."""
+    path = Path(path)
+    if path.is_absolute():
+        return path
+    if not path.parts or (REPO_ROOT / path.parts[0]).exists():
+        return REPO_ROOT / path
+    return OUTPUTS_DIR / path
+
+
+def check_run_dir(parser: argparse.ArgumentParser, spec: str) -> Path:
+    """``--run-dir`` resolved by :func:`resolve_dir`; a missing folder is a usage error (exit 2)."""
+    run_dir = resolve_dir(spec)
+    if not run_dir.is_dir():
+        parser.error(f"--run-dir {spec}: no such folder in the repository or the outputs root (EMR_OUTPUTS_DIR)")
+    return run_dir
 
 
 def stored_key(files: list[str], method: str) -> str | None:
@@ -141,7 +166,7 @@ def _render(label: str, args: argparse.Namespace) -> Path:
     from extreme_motion_retargeting.vis.video import write_mp4
 
     torch.set_num_threads(args.threads)
-    run_dir = resolve_repo_path(args.run_dir)
+    run_dir = resolve_dir(args.run_dir)
     row = json.loads((run_dir / f"{label}.json").read_text(encoding="utf-8"))
     settings = row.get("settings", {})
     seq = row.get("sequence") or label.replace("_", "/", 1) + ".npz"
@@ -168,10 +193,17 @@ def _render(label: str, args: argparse.Namespace) -> Path:
             seq, resolve_grab_root(args.grab_root), mano_dir=args.mano_dir, fps=settings.get("fps", 30.0),
             crop=settings.get("crop", "contact"), contact_pad_s=settings.get("contact_pad_s", 0.5),
             hand_template=settings.get("hand_template", "subject"))
-    bodies = object_bodies(episode)  # one rigid body, or an articulated object's bodies
     q, anchors, counts = load_stored(run_dir / f"{label}.npz", methods)
+    run_max = settings.get("max_frames")
+    if run_max is not None and int(run_max) < episode.num_frames:
+        # a run of retarget/dexterous.py --max-frames N keeps the first N frames of the loaded clip
+        from extreme_motion_retargeting.eval.bench import cut_clip
+
+        episode, _ = cut_clip(episode, anchors, slice(0, int(run_max)))
     if anchors.num_frames != episode.num_frames:
-        raise ValueError(f"stored run has {anchors.num_frames} frames, the episode {episode.num_frames}")
+        raise ValueError(f"stored run has {anchors.num_frames} frames, the episode {episode.num_frames} "
+                         f"(run settings: max_frames {run_max}, crop {settings.get('crop', 'contact')})")
+    bodies = object_bodies(episode)  # one rigid body, or an articulated object's bodies
     titles = [f"Human ({dataset.upper()}, MANO)"] + [f"{LABELS.get(m, m)}  |  {label}" for m in methods]
     robot = RobotHand.from_config(run_robot(settings), dtype=torch.float32)  # the run's robot
     T = episode.num_frames if args.max_frames is None else min(args.max_frames, episode.num_frames)
@@ -217,7 +249,7 @@ def _render(label: str, args: argparse.Namespace) -> Path:
             c, d = anchors.c[t, act], anchors.d[t, act]
             colors = np.array([region_color(REGIONS.index(anchors.region_names[k])) for k in act]).reshape(-1, 3)
 
-            def base_scene() -> Scene:
+            def base_scene(objs=objs, act=act, colors=colors, c=c, d=d) -> Scene:
                 s = Scene(background=BACKGROUND, device=args.device)
                 for v, f in objs:
                     s.add_mesh(v, f, color=OBJECT)
@@ -253,7 +285,7 @@ def _render(label: str, args: argparse.Namespace) -> Path:
                     tiles.append(draw_text(img, text, xy=(8, 8), font_size=15))
             yield compose_panels(tiles, titles=titles + [""] * len(titles), ncols=len(titles))
 
-    out_dir = resolve_repo_path(args.out_dir)
+    out_dir = resolve_dir(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{label}_{'_'.join(methods)}.mp4"
     write_mp4(path, frames(), fps=hand.fps * args.speed)
@@ -274,10 +306,11 @@ def concat(paths: list[Path], out: Path) -> None:
                     "-i", lst.name, "-c", "copy", out.name], cwd=out.parent, check=True)
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run-dir", required=True, help="per-clip run dir of scripts/retarget/dexterous.py (grab_runs<tag>)")
-    p.add_argument("--out-dir", default="outputs/videos/grab_to_robot_hand")
+    p.add_argument("--out-dir", default=str(OUTPUTS_DIR / "videos" / "grab_to_robot_hand"),
+                   help="video folder (default: videos/grab_to_robot_hand under the outputs root)")
     p.add_argument("--methods", nargs="+", default=["contact_frax"])
     p.add_argument("--clips", nargs="+", help="clip labels (default: every <label>.npz in --run-dir, sorted)")
     p.add_argument("--grab-root", default=None, help="GRAB root (default $EMR_GRAB_DIR or <data>/raw_datasets/dexterous/grab)")
@@ -293,13 +326,16 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--height", type=int, default=360, help="panel height in pixels")
     p.add_argument("--fov", type=float, default=35.0, help="vertical field of view in degrees")
     p.add_argument("--speed", type=float, default=1.0, help="playback speed factor")
-    p.add_argument("--max-frames", type=int, default=None, help="render only the first frames")
+    p.add_argument("--max-frames", type=int, default=None,
+                   help="render only the first frames (a run made with --max-frames is rendered on its own frames)")
     p.add_argument("--concat", default=None, help="file name (in --out-dir) of the concatenated video")
     args = p.parse_args(argv)
 
-    run_dir = resolve_repo_path(args.run_dir)
+    run_dir = check_run_dir(p, args.run_dir)
     labels = args.clips or sorted(q.stem for q in run_dir.glob("*.npz"))
-    out_dir = resolve_repo_path(args.out_dir)
+    if not labels:
+        p.error(f"--run-dir {args.run_dir}: holds no <clip>.npz run")
+    out_dir = resolve_dir(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     mp4 = {lb: out_dir / f"{lb}_{'_'.join(args.methods)}.mp4" for lb in labels}
     todo = [lb for lb in labels if not mp4[lb].is_file()]
@@ -318,7 +354,8 @@ def main(argv: list[str] | None = None) -> None:
         done = [mp4[lb] for lb in labels if mp4[lb].is_file()]
         concat(done, out_dir / args.concat)
         print(f"concatenated {len(done)} clips into {show_path(out_dir / args.concat)}")
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

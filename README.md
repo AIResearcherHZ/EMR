@@ -33,6 +33,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
+- **2026-12-07**: v0.1.9: final 0.1.x stable release — major locomotion/dexterous/teleop jerk reductions, symmetric capsules for all 12 humanoids, full RP1+RP Hand HOI support, strict 31-file SHA-256 asset checks & 0.1.x contract freeze.
 - **2026-12-07**: v0.1.8: EngineAI PM01/T800, LimX Oli, Fourier N1 & Booster T1 (locomotion + teleop), RP1 teleop, and Linker Hand L20/O6 (dexterous + teleop).
 - **2026-12-06**: v0.1.7: faster HOI retargeting (up to 280 FPS, 1 core) & two-stage HOI solver for G1/H2.
 - **2026-12-05**: v0.1.6: real-time humanoid & dexterous hand teleoperation ([docs/TELEOP.md](docs/TELEOP.md)).
@@ -53,6 +54,10 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 | Robot hands | SHARPA Wave (22 DoF), Unitree Dex5-1 (20 DoF), Wuji Hand 2.2 (20 DoF), RoboParty RP Hand (DH116S, 6 actuated + 5 coupled), LinkerBot Linker Hand L20 (16 actuated + 5 coupled), Linker Hand O6 (6 actuated + 5 coupled) |
 | Humanoids with hands (HOI) | G1 or H2 with SHARPA Wave or Dex5-1 hands, RoboParty RP1 with RP Hand |
 
+The RoboParty RP1, RP Hand and EngineAI PM01 Edu / T800 models have no licence from their upstream
+repositories: unspecified (upstream repo has no LICENSE file; user responsible for compliance). EMR fetches
+them for local use and does not redistribute them ([docs/ASSETS.md](docs/ASSETS.md#licences)).
+
 We plan to support more robots. Pull requests that add a robot are welcome.
 
 ## Quick install
@@ -60,7 +65,7 @@ We plan to support more robots. Pull requests that add a robot are welcome.
 ```bash
 uv sync --python 3.11 --extra vis --extra eval        # Python 3.11 or 3.12, CPU only
 uv run python scripts/setup/check_env.py              # checks the set-up, prints the command for your OS
-uv run python scripts/setup/fetch_assets.py --check   # robot models into assets/
+uv run python scripts/setup/fetch_assets.py --check   # robot models into assets/, SHA-256 verified
 uv run python scripts/setup/derive_dex5.py            # Dex5-1 hand model with fingertip frames
 uv run python scripts/setup/derive_rp_hand.py         # RP Hand model with fingertip frames & hulls
 uv run python scripts/setup/derive_linker_hand.py     # Linker Hand L20 / O6 models with fingertip frames & hulls
@@ -97,7 +102,7 @@ Every task's commands (retargeting, evaluation, videos), its methods and the Pyt
 Causal, frame-by-frame retargeters for all twelve humanoids (`full` body poses, `five_point` with or without a
 pelvis position, or pure `four_point` hands + feet only) and for the SHARPA Wave, Unitree Dex5-1, Linker Hand L20,
 and Linker Hand O6 hands (object-mesh-free 21 keypoints or MANO hand input, one or two hands with self and
-hand-to-hand collision avoidance). On one CPU core a Unitree G1 step on LAFAN1 takes 1.6-2.1 ms (p50); a hand
+hand-to-hand collision avoidance). Wuji Hand 2.2 and RP Hand are offline only (no streaming teleoperation in 0.1.x). On one CPU core a Unitree G1 step on LAFAN1 takes 1.6-2.1 ms (p50); a hand
 step takes 1.7-1.8 ms single-hand and 3.5-3.7 ms bimanual.
 
 ```bash

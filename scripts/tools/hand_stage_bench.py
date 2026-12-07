@@ -1,4 +1,4 @@
-"""Benchmark of the HOI Arch B hand stage (:class:`~extreme_motion_retargeting.tasks.hoi.hand_stage.HandStage`).
+"""Benchmark of the two-stage HOI hand stage (:class:`~extreme_motion_retargeting.tasks.hoi.hand_stage.HandStage`).
 
 ``time``: the hand stage alone on a clip set, pinned to one core with one thread: per pass its solve time (the
 plan's ``solve_s``), CPU and wall seconds, after untimed warm-up passes (compilation)::

@@ -60,6 +60,10 @@ out like ours (``DIR/robots/sharpa_wave``, e.g. another checkout's ``assets/``) 
 linked, the others are downloaded (unless ``--no-download``). Existing entries are left alone unless
 ``--force``.
 
+``--check`` then verifies the SHA-256 of every pinned vendor model file (``CHECKSUMS``) of the requested
+groups and exits 1 when a file is missing or differs, or when a group has no pin. Linked copies get no
+``SOURCE.txt``, so for them the checksums are the provenance check: a copy at another commit fails it.
+
 Examples::
 
     uv run python scripts/setup/fetch_assets.py                                  # download everything
@@ -95,6 +99,11 @@ class Group:
     items: dict[str, str]
 
 
+# The licence of the groups whose upstream repository grants none (RoboParty RP1, RP Hand, EngineAI PM01 / T800).
+# The models are fetched from the pinned commit for local use and are not redistributed with EMR; docs/ASSETS.md and
+# README.md use the same words.
+LICENSE_UNSPECIFIED = "unspecified (upstream repo has no LICENSE file; user responsible for compliance)"
+
 GROUPS: dict[str, Group] = {
     "sharpa_wave": Group(
         "https://github.com/sharpa-robotics/sharpa-urdf-usd-xml", "0d19cac602f46456b819e4b6a2c09a74982c9a3e",
@@ -127,21 +136,19 @@ GROUPS: dict[str, Group] = {
         "Apache-2.0", {"robots/limx_oli": "HU_D04_description"}),
     "roboparty_rp1": Group(
         "https://github.com/Roboparty/rp1_description", "7b7d807e52cbec23f22f36444ed3129f082d76ca",
-        "Unspecified (no LICENSE file upstream)", {"robots/roboparty_rp1": "."}),
+        LICENSE_UNSPECIFIED, {"robots/roboparty_rp1": "."}),
     "fourier_n1": Group(
         "https://github.com/FFTAI/Wiki-GRx-MJCF", "3079af890e8db4d243e5729abfa9860ecf7487f6",
         "Apache-2.0", {"robots/fourier_n1": "models/N1"}),
     "rp_hand": Group(
         "https://github.com/Roboparty/rp_dexhand", "338b53f0aeecff21e72ac2a6a76d45c74dfab9bb",
-        "BSD (URDF package.xml; see LICENSES.md)", {"robots/rp_hand": "DH116S_URDF_MJCF_Files_2026_4_9"}),
+        LICENSE_UNSPECIFIED, {"robots/rp_hand": "DH116S_URDF_MJCF_Files_2026_4_9"}),
     "engineai_pm01": Group(
         "https://github.com/engineai-robotics/engineai_robotics_description",
-        "c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e", "Unspecified (no LICENSE file upstream)",
-        {"robots/engineai_pm01": "pm01_edu"}),
+        "c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e", LICENSE_UNSPECIFIED, {"robots/engineai_pm01": "pm01_edu"}),
     "engineai_t800": Group(
         "https://github.com/engineai-robotics/engineai_robotics_description",
-        "c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e", "Unspecified (no LICENSE file upstream)",
-        {"robots/engineai_t800": "t800"}),
+        "c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e", LICENSE_UNSPECIFIED, {"robots/engineai_t800": "t800"}),
     "linker_hand_l20": Group(
         "https://github.com/linker-bot/linkerhand-urdf", "49f26021b0a91ff5c33150df22970c07bb548672",
         "Apache-2.0", {"robots/linker_hand_l20": "L20"}),
@@ -150,7 +157,7 @@ GROUPS: dict[str, Group] = {
         "Apache-2.0", {"robots/linker_hand_o6": "O6"}),
 }
 
-# SHA-256 of the SHARPA Wave, Wuji Hand 2.2, RoboParty and Booster T1 URDF / archive files (docs/ASSETS.md).
+# SHA-256 of single vendor files, kept under their earlier names (CHECKSUMS below is the complete list).
 SHARPA_URDF_SHA256 = "7a9ab7f824482d23765b2da40b7e96fc605e7e70eda4615a5ca51fea88afb845"
 WUJI_HAND2_URDF_SHA256 = "9ad34330b2fd30b4d4d192ecd4d8a52e80fa266c938d0d51e9fe454267c42d86"
 RP1_URDF_SHA256 = "a3e366ab03e1a0262dca1a239ca57daada00bc7dd009a9a65361769480ff2b6b"
@@ -173,6 +180,78 @@ LINKER_HAND_URDF_SHA256 = {
                         "171c28116fe6f1e7b885fd5cf046044c4367c7d0b8036ab4743946cc8e619b9a"),
     "linker_hand_o6": ("right/linkerhand_o6_right.urdf",
                        "6ad8cca6ff8a385086eb3b805cd9c8df3b05ee96edfcc8b6ab92fc6ce0ce1838"),
+}
+
+# SHA-256 of every vendor model file EMR reads, per asset group, at the pinned commit: the URDF / MJCF the robot
+# configs name (solver, evaluation and collision-fitting models) and the vendor files the derive scripts read
+# (both hands). `--check` verifies all of them, so a --link-from copy at another commit is caught. Each digest
+# equals the upstream git blob at the group's commit (RP Hand: the files of the SHA-256-pinned release archive),
+# and where a shipped collision set records `source_model_sha256` it equals that too. Derived files (the
+# `*_emr.urdf` written by this script, the `*_emr/` folders of the derive scripts) are not pinned. Not pinned
+# either: the SHARPA Wave left hand (`robots/sharpa_wave/left/`), which a `--link-from` copy from before the
+# left hand was fetched lacks; the canonical fetch at the pinned commit has
+# left/left_sharpa_wave.urdf 4cf9fcf07a4545b538995c6c17aaf1a5768e61541b11b1cc385026da3626bad8.
+CHECKSUMS: dict[str, dict[str, str]] = {
+    "sharpa_wave": {"robots/sharpa_wave/right_sharpa_wave.urdf": SHARPA_URDF_SHA256},
+    "unitree_ros": {
+        "robots/unitree_g1/g1_29dof_rev_1_0.urdf": "c0ae739c640c3e2c00d1bdd8810b5d6e59601487bd1a3995859f9543269ee5c8",
+        "robots/unitree_g1/g1_29dof_rev_1_0.xml": "165fa7a5275745e45fa25e1bc78010c1055d81bb81c013b3c7bc8b9347a3b9c3",
+        "robots/unitree_h2/H2.urdf": "32866f6f2dae8ed79dc622b015160f4f8fc018ce266ce4f84322084ddc741401",
+        "robots/unitree_h2/H2_loop.xml": "399284179c4b7067b82cc5dc910b832936f35c0d7981dc8954897251f731e458",
+        "robots/unitree_dex5/Dex5-URDF-R/Dex5-URDF-R.urdf":
+            "c675dddac38629e02a0f0ce09a034d21fef873aa061fbfdb7eb941dc2b096238",
+        "robots/unitree_dex5/Dex5-URDF-L/Dex5-URDF-L.urdf":
+            "5506071edd18c2112c7bb76056406bcf351e5f575fd5bbed78778d83bc06be48",
+    },
+    "wuji_hand2": {
+        "robots/wuji_hand2/urdf/right.urdf": WUJI_HAND2_URDF_SHA256,
+        "robots/wuji_hand2/urdf/left.urdf": "1980c678724637c7241d2cf68eeafc74011864718f8723e5ba4ddcc99724186a",
+    },
+    "agibot_a3": {
+        "robots/agibot_a3/urdf/model.urdf": "8d0e4b4da983d0329a3fb8beb6cdaec983624a7833313ae9525278335bf80f16",
+        "robots/agibot_a3/mjcf/a3_p1d0.xml": "30f9c7358c9da4de1c3697618de53cc2e9d17ec915c3a96a06399fd2ab8b8e6e",
+    },
+    "booster_k1": {
+        "robots/booster_k1/K1_22dof.urdf": "834e17faf4681e5fcae116130a9da6d81b696c7f8278b95f281cec0551ca6124",
+        "robots/booster_k1/K1_22dof.xml": "1f1a1cdd451f777600c66fc30ad8d7537198ee7bc51f8ed20d67a51b5001a651",
+    },
+    "booster_t1": {"robots/booster_t1/T1_29dof.urdf": BOOSTER_T1_URDF_SHA256},
+    "agibot_x2": {
+        "robots/agibot_x2/X2-Ultra.urdf": "5973626d3639968daf48c688609d032d6dc73490ef63834c172481a112e33c60",
+        "robots/agibot_x2/X2-Ultra.xml": "20119fc61f43812daf2e72182a5c9e3b255f274e2e8da4c91c429f203093b292",
+    },
+    "tienkung": {
+        "robots/tienkung/urdf/tiangong3.urdf": "6c020e464ba99f765bc069f6caf4ef6105362a4a1b2a0d0013e0e1d7bd0f8ebe",
+    },
+    "limx_oli": {
+        "robots/limx_oli/urdf/HU_D04_01.urdf": LIMX_OLI_URDF_SHA256,
+        "robots/limx_oli/xml/HU_D04_01.xml": "143c49ba04d9335c23a9d5bc8974a4023bde851e2eb27e8fc6a7c8e20e089ab9",
+    },
+    "roboparty_rp1": {
+        "robots/roboparty_rp1/urdf/rp1.urdf": RP1_URDF_SHA256,
+        "robots/roboparty_rp1/mjcf/robot.xml": "7f441b8f4a59bfab9449067b73b8244a755522beb11007e7ee558b08e173a2e3",
+    },
+    "fourier_n1": {
+        "robots/fourier_n1/urdf/N1_raw.urdf": FOURIER_N1_URDF_SHA256,
+        "robots/fourier_n1/scene/N1_raw_refine.xml": "8571a321802678ff1dfce49579aaa6875b0cde85fad59e905f2346b546265371",
+    },
+    "rp_hand": {
+        "robots/rp_hand/DH116S-R000-A1/urdf/DH116S-R000-A1.urdf": RP_HAND_URDF_SHA256,
+        "robots/rp_hand/DH116S-L000-A1/urdf/DH116S-L000-A1.urdf":
+            "deccaef771224a09901d297888662308f62d1713057f5d8d2071a1196c0f8d7f",
+    },
+    "engineai_pm01": {"robots/engineai_pm01/urdf/serial_pm01_edu.urdf": ENGINEAI_PM01_URDF_SHA256},
+    "engineai_t800": {"robots/engineai_t800/urdf/serial_t800.urdf": ENGINEAI_T800_URDF_SHA256},
+    "linker_hand_l20": {
+        f"robots/linker_hand_l20/{LINKER_HAND_URDF_SHA256['linker_hand_l20'][0]}": LINKER_HAND_URDF_SHA256["linker_hand_l20"][1],
+        "robots/linker_hand_l20/left/linkerhand_l20_left.urdf":
+            "2c29f77a892d026ad92dfba6a61b3c5b70e90784c4a6dabdc09503f7f0209e3e",
+    },
+    "linker_hand_o6": {
+        f"robots/linker_hand_o6/{LINKER_HAND_URDF_SHA256['linker_hand_o6'][0]}": LINKER_HAND_URDF_SHA256["linker_hand_o6"][1],
+        "robots/linker_hand_o6/left/linkerhand_o6_left.urdf":
+            "e1e42ccd1ff55a28153acb025046f42d810ac97367f7bbfdaebe042d01cd75ba",
+    },
 }
 
 
@@ -622,7 +701,8 @@ def download_rp_hand(dst_root: Path, force: bool) -> None:
         f"Commit: {g.commit}\n"
         f"Archive: {RP_HAND_ARCHIVE_URL.removeprefix('https://')}\n"
         f"Archive-SHA256: {RP_HAND_ARCHIVE_SHA256}\n"
-        f"License: {g.license} (DH116S-*/package.xml declares BSD; see LICENSES.md, NOTICE.txt)\n"
+        f"License: {g.license} (LICENSES.md: no repository licence selected; DH116S-*/package.xml declares BSD; "
+        "see LICENSES.md, NOTICE.md)\n"
         "Derive robots/rp_hand_emr with scripts/setup/derive_rp_hand.py.\n", encoding="utf-8")
     print("  fetched robots/rp_hand")
 
@@ -650,39 +730,31 @@ def download_linker_hand(group: str, dst_root: Path, force: bool) -> None:
 
 
 def check(dst_root: Path, groups: list[str] | None = None) -> bool:
-    targets = set(GROUPS if groups is None else groups)
-    checks = []
-    if "sharpa_wave" in targets:
-        checks.append(("robots/sharpa_wave/right_sharpa_wave.urdf", SHARPA_URDF_SHA256))
-    if "wuji_hand2" in targets:
-        checks.append(("robots/wuji_hand2/urdf/right.urdf", WUJI_HAND2_URDF_SHA256))
-    if "roboparty_rp1" in targets:
-        checks.append(("robots/roboparty_rp1/urdf/rp1.urdf", RP1_URDF_SHA256))
-    if "limx_oli" in targets:
-        checks.append(("robots/limx_oli/urdf/HU_D04_01.urdf", LIMX_OLI_URDF_SHA256))
-    if "fourier_n1" in targets:
-        checks.append(("robots/fourier_n1/urdf/N1_raw.urdf", FOURIER_N1_URDF_SHA256))
-    if "rp_hand" in targets:
-        checks.append(("robots/rp_hand/DH116S-R000-A1/urdf/DH116S-R000-A1.urdf", RP_HAND_URDF_SHA256))
-    if "booster_t1" in targets:
-        checks.append(("robots/booster_t1/T1_29dof.urdf", BOOSTER_T1_URDF_SHA256))
-    if "engineai_pm01" in targets:
-        checks.append(("robots/engineai_pm01/urdf/serial_pm01_edu.urdf", ENGINEAI_PM01_URDF_SHA256))
-    if "engineai_t800" in targets:
-        checks.append(("robots/engineai_t800/urdf/serial_t800.urdf", ENGINEAI_T800_URDF_SHA256))
-    for group, (urdf, digest) in LINKER_HAND_URDF_SHA256.items():
-        if group in targets:
-            checks.append((f"{next(iter(GROUPS[group].items))}/{urdf}", digest))
-    all_ok = True
-    for rel, expected in checks:
-        urdf = dst_root / rel
-        if not urdf.is_file():
-            print(f"  missing {rel}")
-            all_ok = False
+    """Verify the pinned SHA-256 (:data:`CHECKSUMS`) of every vendor model file of ``groups`` (default: all).
+
+    Prints one line per file (``ok``, ``CHECKSUM MISMATCH`` or ``missing``) and one per group without a pin
+    (``NO CHECKSUM PINNED``), then a summary; True only when every requested group has pins and all of them match.
+    """
+    targets = list(GROUPS if groups is None else dict.fromkeys(groups))
+    print("[check] SHA-256 of the pinned vendor model files")
+    counts = {"ok": 0, "failed": 0}
+    for group in targets:
+        pins = CHECKSUMS.get(group)
+        if not pins:
+            print(f"  {group}: NO CHECKSUM PINNED")
+            counts["failed"] += 1
             continue
-        ok = sha256(urdf) == expected
-        print(f"  {rel}: {'ok' if ok else 'CHECKSUM MISMATCH'}")
-        all_ok &= ok
+        for rel, expected in pins.items():
+            path = dst_root / rel
+            if not path.is_file():
+                verdict = "missing"
+            else:
+                verdict = "ok" if sha256(path) == expected else "CHECKSUM MISMATCH"
+            print(f"  {rel}: {verdict}")
+            counts["ok" if verdict == "ok" else "failed"] += 1
+    all_ok = counts["failed"] == 0 and counts["ok"] > 0
+    print(f"[check] {'passed' if all_ok else 'FAILED'}: {counts['ok']} ok, {counts['failed']} failed "
+          f"({len(targets)} group{'s' if len(targets) != 1 else ''})")
     return all_ok
 
 
@@ -694,7 +766,9 @@ def main(argv: list[str] | None = None) -> int:
                         "relative paths resolve against the current directory)")
     p.add_argument("--no-download", action="store_true", help="only link; skip groups without a local copy")
     p.add_argument("--force", action="store_true", help="replace existing entries")
-    p.add_argument("--check", action="store_true", help="verify the pinned hand / robot URDF checksums afterwards")
+    p.add_argument("--check", action="store_true",
+                   help="verify the pinned SHA-256 of every vendor model file of the --groups afterwards; exit 1 "
+                        "when a file is missing or differs (or a group has no pin)")
     args = p.parse_args(argv)
 
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
@@ -706,7 +780,8 @@ def main(argv: list[str] | None = None) -> int:
             for dst, src in local.items():
                 link_asset(src, ASSETS_DIR / dst, args.force)
         elif args.no_download:
-            print("  no local copy found; skipped (--no-download)")
+            present = all((ASSETS_DIR / dst).exists() for dst in GROUPS[group].items)
+            print("  present (kept; --no-download)" if present else "  no local copy found; skipped (--no-download)")
         elif group == "sharpa_wave":
             download_sharpa(ASSETS_DIR, args.force)
         elif group == "wuji_hand2":
@@ -721,9 +796,7 @@ def main(argv: list[str] | None = None) -> int:
             download_sparse(group, ASSETS_DIR, args.force)
         else:
             download_unitree(ASSETS_DIR, args.force)
-    if args.check and ({"sharpa_wave", "wuji_hand2", "roboparty_rp1", "rp_hand", "booster_t1",
-                        "limx_oli", "fourier_n1", "engineai_pm01", "engineai_t800", *LINKER_HAND_URDF_SHA256}
-                       & set(args.groups)):
+    if args.check:
         return 0 if check(ASSETS_DIR, args.groups) else 1
     return 0
 

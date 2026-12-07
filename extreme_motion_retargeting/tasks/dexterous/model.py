@@ -40,6 +40,7 @@ SQRT_HALF = math.sqrt(0.5)
 
 # --------------------------------------------------------------------------- rotations
 def aa_to_quat(w):
+    """wxyz quaternion of an axis-angle vector ``w`` (series expansion near zero)."""
     th2 = jnp.dot(w, w)
     small = th2 < 1e-12
     th = jnp.sqrt(jnp.where(small, 1.0, th2))
@@ -260,7 +261,9 @@ class HandModel:
                 self.link_src[child] = ("fixed", parent, np.asarray(R["kin_origin"][k]))
             else:
                 self.link_src[child] = ("joint", jidx[str(R["kin_name"][k])], None)
-        f = lambda k: jnp.asarray(R[k])
+        def f(k: str) -> Any:
+            return jnp.asarray(R[k])
+
         self.q_lower, self.q_upper = np.asarray(R["q_lower"]), np.asarray(R["q_upper"])
         self.pad_link = np.asarray(R["pad_link_index"])
         self.pad_pts = f("pad_points_local")
@@ -556,7 +559,7 @@ def card_cost(model: HandModel, q, ref, cfg) -> dict:
     smooth = ref["has_prev"] * (cfg["w_theta"] ** 2 * jnp.sum(dth**2) + cfg["w_t"] ** 2 * jnp.sum((dt * MM) ** 2)
                                 + cfg["w_omega"] ** 2 * jnp.sum(dw**2))
     h = model.self_gaps_mm(P)
-    coll_self = cfg["w_self"] ** 2 * jnp.sum(jnp.maximum(cfg["m_mm"] - h, 0.0) ** 2)
+    coll_self = cfg["w_self"] ** 2 * jnp.sum(jnp.maximum(cfg.get("m_self_mm", cfg["m_mm"]) - h, 0.0) ** 2)
     depth = model.object_depth_mm(P, ref)
     coll_obj = cfg["w_obj"] ** 2 * jnp.sum(jnp.maximum(depth - cfg["eps_mm"], 0.0) ** 2)
     max_pen = jnp.max(depth)
@@ -676,7 +679,7 @@ def merged_rows(model: HandModel, x, ref, cfg, sel, margin_mm: float, slide: boo
     hp = ref["has_prev"]
     r_smooth = jnp.concatenate([hp * cfg["w_t"] * MM * dt, hp * cfg["w_omega"] * dw, hp * cfg["w_theta"] * dth])
     h = model.self_gaps_mm(P)
-    r_self = cfg["w_self"] * jnp.maximum(cfg["m_mm"] - h, 0.0)
+    r_self = cfg["w_self"] * jnp.maximum(cfg.get("m_self_mm", cfg["m_mm"]) - h, 0.0)
     if "oh_p0" in ref:  # two-hand solve: gap of every own capsule to the other hand's (DexterousPipeline.run_pair)
         g_hh = model.other_hand_gaps(P, ref)[0]
         r_self = jnp.concatenate([r_self, cfg["w_hh"] * jnp.maximum(cfg["hh_m_mm"] - g_hh, 0.0)])

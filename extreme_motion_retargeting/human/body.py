@@ -124,7 +124,7 @@ class HumanMotion:
 
         pos_idx = self.indices(names)
         rot_names = list(names) if rot_names is None else [r if r is not None else n
-                                                          for n, r in zip(names, rot_names)]
+                                                          for n, r in zip(names, rot_names, strict=False)]
         rot_idx = self.indices(rot_names)
         rot = self.rotations[:, rot_idx].reshape(-1, 3, 3)
         quat = Rotation.from_matrix(rot).as_quat(scalar_first=True).reshape(self.num_frames, len(names), 4)

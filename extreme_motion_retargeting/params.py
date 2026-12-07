@@ -249,6 +249,7 @@ THUMB_MAPS: dict[tuple[str, str], str] = {
 
 
 def robot(name: str) -> RobotEntry:
+    """The registry entry of a robot; KeyError naming the registered robots when unknown."""
     try:
         return ROBOTS[name]
     except KeyError:

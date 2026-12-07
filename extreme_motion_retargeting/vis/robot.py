@@ -33,7 +33,7 @@ def _hull_mesh(points: np.ndarray, radii: np.ndarray) -> tuple[np.ndarray, np.nd
         hull = trimesh.convex.convex_hull(points)
     else:
         ball = trimesh.creation.icosphere(subdivisions=2)
-        pts = np.concatenate([p + r * ball.vertices for p, r in zip(points, radii)])
+        pts = np.concatenate([p + r * ball.vertices for p, r in zip(points, radii, strict=False)])
         hull = trimesh.convex.convex_hull(pts)
     return np.asarray(hull.vertices), np.asarray(hull.faces)
 
@@ -127,7 +127,7 @@ class RobotRenderer:
             scene = Scene(background=(1.0, 1.0, 1.0), device=self.device)
             fv, ff, fc = _floor(np.asarray(root_pos[t]))
             scene.add_mesh(fv, ff, vertex_colors=fc, smooth=False)
-            for (_, _, f), v, c in zip(self.geoms, self.geom_vertices(), self.colors):
+            for (_, _, f), v, c in zip(self.geoms, self.geom_vertices(), self.colors, strict=True):
                 scene.add_mesh(v, f, color=c, smooth=False)
             if human is not None:
                 pts = human["points"][t] + off

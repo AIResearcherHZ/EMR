@@ -43,6 +43,7 @@ PALM_SIDES = ("right", "left")  # the order of the palm rows (``Jp``)
 
 
 def rows_on(cfg: dict[str, Any]) -> bool:
+    """Whether the smoothing's elbow rows are on (``smooth_w_elbow_cm > 0``)."""
     return float(cfg.get("smooth_w_elbow_cm", 0.0)) > 0
 
 

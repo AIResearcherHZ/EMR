@@ -1,4 +1,4 @@
-"""HOI Arch B hand stage (tasks/hoi/hand_stage.py) and its additions to the interaction-mesh solve: the batched
+"""Two-stage HOI hand stage (tasks/hoi/hand_stage.py) and its additions to the interaction-mesh solve: the batched
 palm frames and axis-angle unwrap, the strided topology, keyframes and their interpolation, the wrist-range
 rows, the HandPlan, the fingers-only refit and the hand's collision spheres.
 

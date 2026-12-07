@@ -195,6 +195,7 @@
    ]
   }
  },
+ "palm_hull_max_planes": 512,
  "notes": [
   "URDF: the vendor DH116S-R000-A1 (Roboparty/rp_dexhand) with relative mesh paths, fixed fingertip links <finger>_tip_R and DIP links <finger>_dip_R (index..pinky), and convex-hull collision meshes, written by scripts/setup/derive_rp_hand.py.",
   "joint_coupling: the vendor MJCF's equality/joint laws (DH116S-{R,L}000-A1/mjcf, identical for both hands; follower = c0 + c1 x + c2 x^2 in rad, from the vendor's degree formulas, e.g. index y = 0.0067 x^2 + 0.8847 x + 2.1926 deg), which replace the URDF's linear <mimic> (the same c0 and c1, no x^2 term). The kinematics, the frax solver (CoupledFrax), the thumb chain, the initializer and the evaluator all move the followers by them, so theta holds the 6 actuated joints only. A follower's URDF range then limits its source (MuJoCo limits both): finger21..51 stop where their PIP reaches 1.75 rad and finger12 where the thumb IP stays in [0, 1.13] (KinematicTree.declared_lower / declared_upper keep the URDF's ranges).",
@@ -203,6 +204,7 @@
   "pad_geometry: each distal pad is the distal link plus its elastomer pad link (finger14_link, finger{k}3_link), the counterpart of SHARPA's elastomer: its exposed samples count as palmar face (App. G).",
   "ASSUMPTION: palm_keypoint_links: base_link's origin (the wrist mount) is the hand centre; the knuckles are the origins of the MCP flexion frames finger{k}1_link.",
   "Many-to-one maps: <finger>_middle and <finger>_distal both map to the fused distal link, and palm, upper_palm and pinky_base to the palm body; their anchors merge per frame (RobotHand.merge_region_anchors).",
-  "palm_test_exclude: the thumb's middle link finger12_link (its proximal phalanx) rests against the palm housing in the zero pose (palm-hull gap -2.4 mm), so the palm-finger hard test (m = 6 mm) would reject every pose; it is left out of that test like Dex5's Link_13R (the thumb's distal link stays in). Its contact with the palm is still a collision term (Eq. 12)."
+  "palm_test_exclude: the thumb's middle link finger12_link (its proximal phalanx) rests against the palm housing in the zero pose (palm-hull gap -2.4 mm), so the palm-finger hard test (m = 6 mm) would reject every pose; it is left out of that test like Dex5's Link_13R (the thumb's distal link stays in). Its contact with the palm is still a collision term (Eq. 12).",
+  "palm_hull_max_planes = 512: the palm-finger test uses an outer approximation of the palm hull (3,810 facets -> 512 planes, each offset to the farthest hull vertex, so it contains the hull; plane distances at most 0.8 mm short), which makes the test much cheaper."
  ]
 }

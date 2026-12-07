@@ -558,7 +558,7 @@ def test_low_rate_fast_reach_does_not_false_trigger_jump_reset(synthetic_hand: S
 def test_noisy_input_filters_reject_fingertip_spikes(
     synthetic_hand: SyntheticHand, name: str, overrides: dict[str, object]
 ) -> None:
-    """Single-frame 5 cm fingertip spikes barely disturb the robot fingertips under Route A, Route B, or Hybrid."""
+    """Single-frame 5 cm fingertip spikes barely disturb the robot fingertips under the robust, Kalman or hybrid filter."""
     frames = _pinch_stream_keypoints(synthetic_hand, finger_idx=1, num_frames=48, hold_frames=20)
     spikes = {24: (8, [0.05, 0.0, 0.0]), 32: (4, [0.0, -0.05, 0.0]), 40: (12, [0.0, 0.0, 0.05])}
     spiked = []

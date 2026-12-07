@@ -409,7 +409,7 @@ def test_causal_joint_limiter_isotropic_norm_cap() -> None:
         CausalJointLimiter(vel_max=np.array([1.0, 2.0, 3.0]), isotropic=True)
 
 
-def _route_a_stages() -> dict[str, object]:
+def _robust_filter_stages() -> dict[str, object]:
     return {
         "iso_euro": OneEuroFilter(
             min_cutoff_hz=2.0, beta=0.3, d_cutoff_hz=1.0, isotropic=True, deadzone=(0.002, 0.006)
@@ -420,7 +420,7 @@ def _route_a_stages() -> dict[str, object]:
 
 
 @pytest.mark.parametrize("split", [1, 7, 19, 35])
-def test_route_a_stages_are_strictly_causal_and_repeatable(split: int) -> None:
+def test_robust_filter_stages_are_strictly_causal_and_repeatable(split: int) -> None:
     rng = np.random.default_rng(42 + split)
     n_steps, dt = 45, 1.0 / 30.0
     pos_a = np.cumsum(rng.normal(scale=0.02, size=(n_steps, 4, 3)), axis=0)
@@ -431,7 +431,7 @@ def test_route_a_stages_are_strictly_causal_and_repeatable(split: int) -> None:
     quat_b[split:] = Rotation.random((n_steps - split) * 3, random_state=rng).as_quat(scalar_first=True).reshape(
         n_steps - split, 3, 4
     )
-    for name, stage in _route_a_stages().items():
+    for name, stage in _robust_filter_stages().items():
         seq_a, seq_b = (quat_a, quat_b) if name == "so3_dz" else (pos_a, pos_b)
         runs = []
         for seq in (seq_a, seq_b, seq_a):

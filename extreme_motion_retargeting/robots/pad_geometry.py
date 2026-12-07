@@ -433,7 +433,7 @@ def derive_hand_geometry(config: RobotConfig, tree: KinematicTree) -> HandGeomet
     F, S = len(pad_links), max(len(s[0]) for s in samples)
     pad_points, pad_normals = np.zeros((F, S, 3)), np.zeros((F, S, 3))
     pad_valid, pad_tactile, pad_palmar = (np.zeros((F, S), dtype=bool) for _ in range(3))
-    for i, ((pts, nrm), cone, tactile) in enumerate(zip(samples, cone_masks, tactile_masks)):
+    for i, ((pts, nrm), cone, tactile) in enumerate(zip(samples, cone_masks, tactile_masks, strict=True)):
         n = len(pts)
         pad_points[i, :n], pad_normals[i, :n] = pts, nrm
         # ASSUMPTION: the palmar face S^pal (App. G) is every sample whose normal lies in

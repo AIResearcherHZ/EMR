@@ -90,6 +90,7 @@ def trs_matrix(t: np.ndarray, q: np.ndarray, s: np.ndarray) -> np.ndarray:
 
 @dataclass
 class Channel:
+    """One glTF animation channel: the keyframes of a node's translation, rotation or scale."""
     node: int
     path: str  # translation / rotation / scale
     times: np.ndarray  # [K]

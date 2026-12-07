@@ -300,7 +300,7 @@ def balance_forces(
 
     out = np.zeros(act.shape)
     converged = True
-    for s, e in zip(*runs(act.any(axis=1))):
+    for s, e in zip(*runs(act.any(axis=1)), strict=True):
         out[s:e], ok = _solve_grasp(anchors.c[s:e], anchors.d[s:e], act[s:e], f0[s:e], config)
         converged &= ok
     if not converged:

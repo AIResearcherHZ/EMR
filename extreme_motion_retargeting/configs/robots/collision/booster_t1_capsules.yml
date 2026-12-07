@@ -6,71 +6,74 @@ meta:
   source_model_sha256: e2bb70467a5b7685a47fe79d406a396cb06a4551623e5e24f97e031206e938ea
   geometry: MuJoCo-compiled evaluation geometry (visual_supplement; mesh convex hulls) in link frames at qpos0
   two_ratio: 0.8
-  two_links: [wrist_roll, ankle_roll]
+  two_links: [ankle_roll, trunk]
   split_axes: [0, 1, 2]
+  split_axes_links:
+    trunk: [2]
   shrink_mm: 2.0
   shrink_links: []
-  num_capsules: 34
+  mirror: true
+  num_capsules: 33
   links:
-    trunk: {capsules: 1, volume_one_l: 20.3567, volume_two_l: 23.5482, volume_over_hulls: 2.208, sample_points: 52848, max_outside_mm: 2.0,
-      shrink_mm: 2.0}
+    trunk: {capsules: 2, volume_one_l: 20.3567, volume_two_l: 25.2161, volume_over_hulls: 2.713, sample_points: 52848, max_outside_mm: 1.9493,
+      forced_two: true, shrink_mm: 2.0, mirror_asymmetry_mm: 4.24}
     aahead_yaw_link: {capsules: 1, volume_one_l: 0.1937, volume_two_l: 0.2546, volume_over_hulls: 1.161, sample_points: 3058,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    aahead_pitch_link: {capsules: 1, volume_one_l: 4.4773, volume_two_l: 6.2664, volume_over_hulls: 0.933, sample_points: 36215,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 3.67}
+    aahead_pitch_link: {capsules: 1, volume_one_l: 4.4773, volume_two_l: 6.2664, volume_over_hulls: 0.94, sample_points: 36215,
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 4.48}
     left_shoulder_pitch_link: {capsules: 1, volume_one_l: 0.292, volume_two_l: 0.3556, volume_over_hulls: 1.253, sample_points: 3846,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    left_shoulder_roll_link: {capsules: 1, volume_one_l: 0.6272, volume_two_l: 0.6445, volume_over_hulls: 2.032, sample_points: 5779,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 4.37}
+    left_shoulder_roll_link: {capsules: 1, volume_one_l: 0.6272, volume_two_l: 0.6445, volume_over_hulls: 2.014, sample_points: 5779,
+      max_outside_mm: 1.9809, shrink_mm: 2.0, mirror_asymmetry_mm: 3.66}
     left_elbow_pitch_link: {capsules: 1, volume_one_l: 0.6465, volume_two_l: 0.7492, volume_over_hulls: 1.034, sample_points: 8384,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 4.07}
     left_elbow_yaw_link: {capsules: 1, volume_one_l: 0.9426, volume_two_l: 1.4116, volume_over_hulls: 1.19, sample_points: 9140,
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 3.89}
+    left_wrist_pitch_link: {capsules: 1, volume_one_l: 0.3261, volume_two_l: 0.4409, volume_over_hulls: 1.754, sample_points: 4129,
+      max_outside_mm: 0.1701, shrink_mm: 2.0, mirror_asymmetry_mm: 4.47}
+    left_wrist_yaw_link: {capsules: 1, volume_one_l: 0.6321, volume_two_l: 0.6377, volume_over_hulls: 2.489, sample_points: 5103,
+      max_outside_mm: 0.0786, shrink_mm: 2.0, mirror_asymmetry_mm: 5.52}
+    left_wrist_roll_link: {capsules: 1, volume_one_l: 2.459, volume_two_l: 3.7448, volume_over_hulls: 1.336, sample_points: 15948,
+      max_outside_mm: 1.9999, shrink_mm: 2.0, mirror_asymmetry_mm: 3.84}
+    right_shoulder_pitch_link: {capsules: 1, mirror_of: left_shoulder_pitch_link, volume_over_hulls: 1.253, sample_points: 3846,
       max_outside_mm: 2.0, shrink_mm: 2.0}
-    left_wrist_pitch_link: {capsules: 1, volume_one_l: 0.3261, volume_two_l: 0.4409, volume_over_hulls: 1.419, sample_points: 4129,
+    right_shoulder_roll_link: {capsules: 1, mirror_of: left_shoulder_roll_link, volume_over_hulls: 2.014, sample_points: 5779,
+      max_outside_mm: 1.9809, shrink_mm: 2.0}
+    right_elbow_pitch_link: {capsules: 1, mirror_of: left_elbow_pitch_link, volume_over_hulls: 1.034, sample_points: 8384,
       max_outside_mm: 2.0, shrink_mm: 2.0}
-    left_wrist_yaw_link: {capsules: 1, volume_one_l: 0.6321, volume_two_l: 0.6377, volume_over_hulls: 2.214, sample_points: 5103,
+    right_elbow_yaw_link: {capsules: 1, mirror_of: left_elbow_yaw_link, volume_over_hulls: 1.19, sample_points: 9140, max_outside_mm: 1.9999,
+      shrink_mm: 2.0}
+    right_wrist_pitch_link: {capsules: 1, mirror_of: left_wrist_pitch_link, volume_over_hulls: 1.565, sample_points: 4127,
       max_outside_mm: 2.0, shrink_mm: 2.0}
-    left_wrist_roll_link: {capsules: 2, volume_one_l: 2.459, volume_two_l: 3.7448, volume_over_hulls: 2.031, sample_points: 15948,
-      max_outside_mm: 2.0, forced_two: true, shrink_mm: 2.0}
-    right_shoulder_pitch_link: {capsules: 1, volume_one_l: 0.292, volume_two_l: 0.3668, volume_over_hulls: 1.253, sample_points: 3846,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_shoulder_roll_link: {capsules: 1, volume_one_l: 0.6272, volume_two_l: 0.6445, volume_over_hulls: 2.032, sample_points: 5779,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_elbow_pitch_link: {capsules: 1, volume_one_l: 0.6465, volume_two_l: 0.7361, volume_over_hulls: 1.034, sample_points: 8384,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_elbow_yaw_link: {capsules: 1, volume_one_l: 0.9426, volume_two_l: 1.5458, volume_over_hulls: 1.19, sample_points: 9140,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_wrist_pitch_link: {capsules: 1, volume_one_l: 0.3991, volume_two_l: 0.5461, volume_over_hulls: 1.565, sample_points: 4127,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_wrist_yaw_link: {capsules: 1, volume_one_l: 0.654, volume_two_l: 0.6617, volume_over_hulls: 2.176, sample_points: 5170,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_wrist_roll_link: {capsules: 2, volume_one_l: 2.459, volume_two_l: 3.7424, volume_over_hulls: 2.03, sample_points: 15948,
-      max_outside_mm: 2.0, forced_two: true, shrink_mm: 2.0}
+    right_wrist_yaw_link: {capsules: 1, mirror_of: left_wrist_yaw_link, volume_over_hulls: 2.358, sample_points: 5170, max_outside_mm: 2.0,
+      shrink_mm: 2.0}
+    right_wrist_roll_link: {capsules: 1, mirror_of: left_wrist_roll_link, volume_over_hulls: 1.336, sample_points: 15948,
+      max_outside_mm: 1.9999, shrink_mm: 2.0}
     waist_yaw_link: {capsules: 1, volume_one_l: 1.8318, volume_two_l: 2.4617, volume_over_hulls: 1.487, sample_points: 12166,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 3.78}
     left_hip_pitch_link: {capsules: 1, volume_one_l: 0.8451, volume_two_l: 1.0843, volume_over_hulls: 1.398, sample_points: 7439,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 3.66}
     left_hip_roll_link: {capsules: 1, volume_one_l: 0.8092, volume_two_l: 1.1838, volume_over_hulls: 1.421, sample_points: 7155,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 3.63}
     left_hip_yaw_link: {capsules: 1, volume_one_l: 1.3927, volume_two_l: 1.9787, volume_over_hulls: 1.483, sample_points: 10118,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 3.8}
     left_knee_pitch_link: {capsules: 1, volume_one_l: 2.6776, volume_two_l: 2.8268, volume_over_hulls: 2.218, sample_points: 13288,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    left_ankle_pitch_link: {capsules: 1, volume_one_l: 0.1125, volume_two_l: 0.1028, volume_over_hulls: 2.348, sample_points: 1416,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 4.51}
+    left_ankle_pitch_link: {capsules: 1, volume_one_l: 0.1125, volume_two_l: 0.1028, volume_over_hulls: 2.291, sample_points: 1416,
+      max_outside_mm: 2.0, shrink_mm: 2.0, mirror_asymmetry_mm: 3.43}
     left_ankle_roll_link: {capsules: 2, volume_one_l: 2.7002, volume_two_l: 1.9251, volume_over_hulls: 1.721, sample_points: 14676,
-      max_outside_mm: 2.0, forced_two: true, shrink_mm: 2.0}
-    right_hip_pitch_link: {capsules: 1, volume_one_l: 0.8451, volume_two_l: 1.0843, volume_over_hulls: 1.398, sample_points: 7439,
+      max_outside_mm: 2.0, forced_two: true, shrink_mm: 2.0, mirror_asymmetry_mm: 3.66}
+    right_hip_pitch_link: {capsules: 1, mirror_of: left_hip_pitch_link, volume_over_hulls: 1.398, sample_points: 7439, max_outside_mm: 2.0,
+      shrink_mm: 2.0}
+    right_hip_roll_link: {capsules: 1, mirror_of: left_hip_roll_link, volume_over_hulls: 1.421, sample_points: 7155, max_outside_mm: 2.0,
+      shrink_mm: 2.0}
+    right_hip_yaw_link: {capsules: 1, mirror_of: left_hip_yaw_link, volume_over_hulls: 1.483, sample_points: 10118, max_outside_mm: 2.0,
+      shrink_mm: 2.0}
+    right_knee_pitch_link: {capsules: 1, mirror_of: left_knee_pitch_link, volume_over_hulls: 2.218, sample_points: 13288,
       max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_hip_roll_link: {capsules: 1, volume_one_l: 0.8092, volume_two_l: 1.1838, volume_over_hulls: 1.421, sample_points: 7155,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_hip_yaw_link: {capsules: 1, volume_one_l: 1.3927, volume_two_l: 1.9787, volume_over_hulls: 1.483, sample_points: 10118,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_knee_pitch_link: {capsules: 1, volume_one_l: 2.6776, volume_two_l: 2.8268, volume_over_hulls: 2.218, sample_points: 13288,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_ankle_pitch_link: {capsules: 1, volume_one_l: 0.1103, volume_two_l: 0.1008, volume_over_hulls: 2.286, sample_points: 1416,
-      max_outside_mm: 2.0, shrink_mm: 2.0}
-    right_ankle_roll_link: {capsules: 2, volume_one_l: 2.7002, volume_two_l: 1.9251, volume_over_hulls: 1.721, sample_points: 14676,
+    right_ankle_pitch_link: {capsules: 1, mirror_of: left_ankle_pitch_link, volume_over_hulls: 2.291, sample_points: 1416,
+      max_outside_mm: 1.9838, shrink_mm: 2.0}
+    right_ankle_roll_link: {capsules: 2, mirror_of: left_ankle_roll_link, volume_over_hulls: 1.721, sample_points: 14676,
       max_outside_mm: 2.0, forced_two: true, shrink_mm: 2.0}
   pair_check:
     note: 'self-collision link pairs of the default sphere set at most tree_distance joints apart: share of random poses of
@@ -79,14 +82,14 @@ meta:
     samples: 20000
     tree_distance: 4
     pairs:
-      left_elbow_pitch_link / trunk: {tree_distance: 3, capsule_overlap: 0.0464, geometry_overlap: 0.0008}
-      left_elbow_yaw_link / trunk: {tree_distance: 4, capsule_overlap: 0.0254, geometry_overlap: 0.0135}
-      right_elbow_pitch_link / trunk: {tree_distance: 3, capsule_overlap: 0.0478, geometry_overlap: 0.0006}
-      right_elbow_yaw_link / trunk: {tree_distance: 4, capsule_overlap: 0.0246, geometry_overlap: 0.0126}
-      left_hip_roll_link / trunk: {tree_distance: 3, capsule_overlap: 0.1192, geometry_overlap: 0.0617}
-      left_hip_yaw_link / trunk: {tree_distance: 4, capsule_overlap: 0.0385, geometry_overlap: 0.0234}
-      right_hip_roll_link / trunk: {tree_distance: 3, capsule_overlap: 0.119, geometry_overlap: 0.0629}
-      right_hip_yaw_link / trunk: {tree_distance: 4, capsule_overlap: 0.0388, geometry_overlap: 0.0228}
+      left_elbow_pitch_link / trunk: {tree_distance: 3, capsule_overlap: 0.0019, geometry_overlap: 0.0008}
+      left_elbow_yaw_link / trunk: {tree_distance: 4, capsule_overlap: 0.0204, geometry_overlap: 0.0135}
+      right_elbow_pitch_link / trunk: {tree_distance: 3, capsule_overlap: 0.0012, geometry_overlap: 0.0006}
+      right_elbow_yaw_link / trunk: {tree_distance: 4, capsule_overlap: 0.0204, geometry_overlap: 0.0126}
+      left_hip_roll_link / trunk: {tree_distance: 3, capsule_overlap: 0.1152, geometry_overlap: 0.0617}
+      left_hip_yaw_link / trunk: {tree_distance: 4, capsule_overlap: 0.042, geometry_overlap: 0.0234}
+      right_hip_roll_link / trunk: {tree_distance: 3, capsule_overlap: 0.1158, geometry_overlap: 0.0629}
+      right_hip_yaw_link / trunk: {tree_distance: 4, capsule_overlap: 0.0406, geometry_overlap: 0.0228}
       aahead_yaw_link / left_shoulder_roll_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
       aahead_yaw_link / left_elbow_pitch_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       aahead_yaw_link / right_shoulder_roll_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
@@ -96,7 +99,7 @@ meta:
       aahead_yaw_link / right_hip_pitch_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
       aahead_yaw_link / right_hip_roll_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       aahead_pitch_link / left_shoulder_pitch_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
-      aahead_pitch_link / left_shoulder_roll_link: {tree_distance: 4, capsule_overlap: 0.0001, geometry_overlap: 0.0}
+      aahead_pitch_link / left_shoulder_roll_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       aahead_pitch_link / right_shoulder_pitch_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
       aahead_pitch_link / right_shoulder_roll_link: {tree_distance: 4, capsule_overlap: 0.0001, geometry_overlap: 0.0}
       aahead_pitch_link / waist_yaw_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
@@ -118,10 +121,10 @@ meta:
       left_hip_pitch_link / left_shoulder_roll_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       left_shoulder_roll_link / right_hip_pitch_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       left_elbow_pitch_link / left_wrist_yaw_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
-      left_elbow_pitch_link / left_wrist_roll_link: {tree_distance: 4, capsule_overlap: 0.0019, geometry_overlap: 0.0008}
+      left_elbow_pitch_link / left_wrist_roll_link: {tree_distance: 4, capsule_overlap: 0.0008, geometry_overlap: 0.0008}
       left_elbow_pitch_link / right_shoulder_pitch_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       left_elbow_pitch_link / waist_yaw_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
-      left_elbow_yaw_link / left_wrist_roll_link: {tree_distance: 3, capsule_overlap: 0.1128, geometry_overlap: 0.0076}
+      left_elbow_yaw_link / left_wrist_roll_link: {tree_distance: 3, capsule_overlap: 0.1512, geometry_overlap: 0.0076}
       right_elbow_yaw_link / right_shoulder_pitch_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
       right_shoulder_pitch_link / right_wrist_pitch_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       left_hip_pitch_link / right_shoulder_pitch_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
@@ -134,9 +137,9 @@ meta:
       left_hip_pitch_link / right_shoulder_roll_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       right_hip_pitch_link / right_shoulder_roll_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       right_elbow_pitch_link / right_wrist_yaw_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
-      right_elbow_pitch_link / right_wrist_roll_link: {tree_distance: 4, capsule_overlap: 0.0018, geometry_overlap: 0.001}
+      right_elbow_pitch_link / right_wrist_roll_link: {tree_distance: 4, capsule_overlap: 0.001, geometry_overlap: 0.001}
       right_elbow_pitch_link / waist_yaw_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
-      right_elbow_yaw_link / right_wrist_roll_link: {tree_distance: 3, capsule_overlap: 0.1176, geometry_overlap: 0.0077}
+      right_elbow_yaw_link / right_wrist_roll_link: {tree_distance: 3, capsule_overlap: 0.1512, geometry_overlap: 0.0077}
       left_hip_yaw_link / waist_yaw_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
       left_knee_pitch_link / waist_yaw_link: {tree_distance: 4, capsule_overlap: 0.0, geometry_overlap: 0.0}
       right_hip_yaw_link / waist_yaw_link: {tree_distance: 3, capsule_overlap: 0.0, geometry_overlap: 0.0}
@@ -161,103 +164,100 @@ exclude_pairs:
 - [aahead_pitch_link, right_shoulder_roll_link]
 capsules:
   trunk:
-  - p0: [0.06, 0.0, 0.230435]
-    p1: [0.06, -0.0, 0.009565]
-    radius: 0.12653
+  - p0: [0.019358, 0.0, 0.248735]
+    p1: [0.016345, 0.0, -0.001409]
+    radius: 0.100081
+  - p0: [0.103189, 0.0, -0.004659]
+    p1: [0.102994, 0.0, 0.240168]
+    radius: 0.100429
   aahead_yaw_link:
   - p0: [-0.0, -0.028898, 0.06]
     p1: [-0.0, 0.028898, 0.06]
     radius: 0.023852
   aahead_pitch_link:
-  - p0: [0.015675, 0.004068, 0.047849]
-    p1: [0.01163, -0.00044, 0.11149]
-    radius: 0.086507
+  - p0: [0.015675, 0.0, 0.047849]
+    p1: [0.01163, 0.0, 0.11149]
+    radius: 0.086809
   left_shoulder_pitch_link:
   - p0: [-0.026524, 0.047, 0.0]
     p1: [0.026524, 0.047, -0.0]
     radius: 0.029315
   left_shoulder_roll_link:
-  - p0: [-0.007084, 0.019402, 0.002221]
-    p1: [0.008427, 0.019674, -0.002603]
+  - p0: [-0.007084, 0.019402, -0.0]
+    p1: [0.008427, 0.019674, 0.0]
     radius: 0.047334
   left_elbow_pitch_link:
-  - p0: [-0.0, -0.021204, -0.0]
+  - p0: [-0.0, -0.021204, 0.0]
     p1: [-0.0, 0.161204, 0.0]
     radius: 0.028384
   left_elbow_yaw_link:
   - p0: [-0.0, 0.01818, -0.0]
-    p1: [-0.0, 0.141819, 0.0]
+    p1: [-0.0, 0.141819, -0.0]
     radius: 0.039018
   left_wrist_pitch_link:
-  - p0: [-0.000117, 0.042015, 0.010598]
-    p1: [-0.000565, 0.037564, -0.000125]
-    radius: 0.037985
+  - p0: [-0.0, 0.042, 0.008632]
+    p1: [0.0, 0.036342, -0.000699]
+    radius: 0.041104
   left_wrist_yaw_link:
-  - p0: [-0.000426, 0.070316, 0.000569]
-    p1: [0.007136, 0.012924, -0.030938]
-    radius: 0.038879
+  - p0: [-0.000455, 0.072477, 0.001184]
+    p1: [0.001539, 0.015788, -0.02447]
+    radius: 0.041296
   left_wrist_roll_link:
-  - p0: [-0.008211, 0.062209, -0.008141]
-    p1: [0.011659, 0.061801, 0.011392]
-    radius: 0.068597
-  - p0: [0.006902, 0.139057, -0.008209]
-    p1: [-0.007664, 0.136456, 0.008845]
-    radius: 0.068697
+  - p0: [0.0, 0.041036, -0.0]
+    p1: [-0.0, 0.158964, 0.0]
+    radius: 0.060387
   right_shoulder_pitch_link:
-  - p0: [-0.026523, -0.047, 0.0]
-    p1: [0.026522, -0.047, -0.0]
+  - p0: [-0.026524, -0.047, 0.0]
+    p1: [0.026524, -0.047, -0.0]
     radius: 0.029315
   right_shoulder_roll_link:
-  - p0: [-0.007084, -0.019402, -0.002221]
-    p1: [0.008427, -0.019674, 0.002603]
+  - p0: [-0.007084, -0.019402, -0.0]
+    p1: [0.008427, -0.019674, 0.0]
     radius: 0.047334
   right_elbow_pitch_link:
-  - p0: [-0.0, -0.161204, -0.0]
-    p1: [-0.0, 0.021203, 0.0]
+  - p0: [-0.0, 0.021204, 0.0]
+    p1: [-0.0, -0.161204, 0.0]
     radius: 0.028384
   right_elbow_yaw_link:
-  - p0: [-0.0, -0.141819, -0.0]
-    p1: [-0.0, -0.01818, 0.0]
+  - p0: [-0.0, -0.01818, -0.0]
+    p1: [-0.0, -0.141819, -0.0]
     radius: 0.039018
   right_wrist_pitch_link:
   - p0: [-0.0, -0.042, 0.008632]
     p1: [0.0, -0.036342, -0.000699]
     radius: 0.041104
   right_wrist_yaw_link:
-  - p0: [-0.004058, -0.018653, -0.018002]
-    p1: [-0.000485, -0.074638, 0.001799]
-    radius: 0.040368
+  - p0: [-0.000455, -0.072477, 0.001184]
+    p1: [0.001539, -0.015788, -0.02447]
+    radius: 0.041296
   right_wrist_roll_link:
-  - p0: [-0.008841, -0.138097, -0.008424]
-    p1: [0.007805, -0.137473, 0.007675]
-    radius: 0.068692
-  - p0: [0.009973, -0.063587, -0.011126]
-    p1: [-0.007768, -0.060824, 0.009019]
-    radius: 0.068633
+  - p0: [0.0, -0.041036, -0.0]
+    p1: [-0.0, -0.158964, 0.0]
+    radius: 0.060387
   waist_yaw_link:
   - p0: [-0.0, 0.027432, 0.0]
-    p1: [-0.0, -0.027432, -0.0]
+    p1: [-0.0, -0.027432, 0.0]
     radius: 0.062376
   left_hip_pitch_link:
   - p0: [-0.029346, 0.0, -0.02]
     p1: [0.025346, -0.0, -0.02]
     radius: 0.04569
   left_hip_roll_link:
-  - p0: [-0.0, -0.0, -0.134022]
+  - p0: [-0.0, 0.0, -0.134022]
     p1: [-0.0, 0.0, -0.085978]
     radius: 0.045958
   left_hip_yaw_link:
-  - p0: [-0.015, -0.023937, -0.134999]
-    p1: [-0.015, 0.023935, -0.135]
+  - p0: [-0.015, -0.023936, -0.135]
+    p1: [-0.015, 0.023936, -0.135]
     radius: 0.057145
   left_knee_pitch_link:
   - p0: [-0.0, 0.0, -0.201089]
     p1: [-0.0, 0.0, -0.098911]
     radius: 0.064766
   left_ankle_pitch_link:
-  - p0: [0.012088, 0.000278, -0.003832]
-    p1: [-0.020057, 0.000214, -0.009232]
-    radius: 0.021631
+  - p0: [0.01717, 0.000381, -0.000555]
+    p1: [-0.023722, -0.000144, -0.005296]
+    radius: 0.020279
   left_ankle_roll_link:
   - p0: [-0.100309, 0.024942, -0.021145]
     p1: [0.117426, 0.025142, -0.021421]
@@ -266,29 +266,29 @@ capsules:
     p1: [-0.099407, -0.022859, -0.021423]
     radius: 0.032955
   right_hip_pitch_link:
-  - p0: [-0.029346, 0.0, -0.02]
-    p1: [0.025346, -0.0, -0.02]
+  - p0: [-0.029346, -0.0, -0.02]
+    p1: [0.025346, 0.0, -0.02]
     radius: 0.04569
   right_hip_roll_link:
-  - p0: [-0.0, -0.0, -0.134022]
+  - p0: [-0.0, 0.0, -0.134022]
     p1: [-0.0, 0.0, -0.085978]
     radius: 0.045958
   right_hip_yaw_link:
-  - p0: [-0.015, -0.023937, -0.134999]
-    p1: [-0.015, 0.023935, -0.135]
+  - p0: [-0.015, 0.023936, -0.135]
+    p1: [-0.015, -0.023936, -0.135]
     radius: 0.057145
   right_knee_pitch_link:
-  - p0: [-0.0, 0.0, -0.201089]
-    p1: [-0.0, 0.0, -0.098911]
+  - p0: [-0.0, -0.0, -0.201089]
+    p1: [-0.0, -0.0, -0.098911]
     radius: 0.064766
   right_ankle_pitch_link:
   - p0: [0.01717, -0.000381, -0.000555]
     p1: [-0.023722, 0.000144, -0.005296]
-    radius: 0.020263
+    radius: 0.020279
   right_ankle_roll_link:
-  - p0: [-0.100309, 0.024942, -0.021145]
-    p1: [0.117426, 0.025142, -0.021421]
+  - p0: [-0.100309, -0.024942, -0.021145]
+    p1: [0.117426, -0.025142, -0.021421]
     radius: 0.031476
-  - p0: [0.11485, -0.026441, -0.021069]
-    p1: [-0.099407, -0.022859, -0.021423]
+  - p0: [0.11485, 0.026441, -0.021069]
+    p1: [-0.099407, 0.022859, -0.021423]
     radius: 0.032955

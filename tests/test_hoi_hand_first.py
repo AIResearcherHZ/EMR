@@ -108,7 +108,9 @@ def test_smooth_off_contact_keeps_contact_frames():
     c[20:35] = True
     out = smooth_off_contact(P, c, 4, 6.0, 6.0)
     np.testing.assert_allclose(out[20:35], P[20:35], atol=1e-12)  # contact frames keep the floating palm
-    acc = lambda X: np.linalg.norm(np.diff(X[:, :3, 3], 2, axis=0), axis=1)
+    def acc(X):
+        return np.linalg.norm(np.diff(X[:, :3, 3], 2, axis=0), axis=1)
+
     far = np.r_[1:14, 41:58]  # frames beyond the ramp
     assert acc(out)[far].mean() < 0.5 * acc(P)[far].mean()
     rel = Rotation.from_matrix(np.einsum("tji,tjk->tik", out[:-1, :3, :3], out[1:, :3, :3])).magnitude()

@@ -38,6 +38,7 @@ from scipy.spatial import ConvexHull, cKDTree
 
 @dataclass(frozen=True)
 class SpherePart:
+    """A sphere primitive of a link's geometry."""
     center: tuple[float, float, float]
     radius: float
 
@@ -150,6 +151,7 @@ def capsule_surface_samples(p0: np.ndarray, p1: np.ndarray, r: float, n: int,
 
 
 def part_surface_samples(part: Part, n: int, rng: np.random.Generator) -> np.ndarray:
+    """``[n, 3]`` random points on the surface of a part (sphere, capsule or convex hull)."""
     if isinstance(part, SpherePart):
         return np.asarray(part.center) + part.radius * _unit_sphere(n, rng)
     if isinstance(part, CapsulePart):
@@ -333,7 +335,10 @@ def greedy_cover(hulls: Sequence[np.ndarray], targets: np.ndarray, settings: Fit
     return centers[idx], radii[idx], radii[idx] - np.maximum(depths[idx], 0.0)
 
 
-def fit_link(parts: Sequence[Part], settings: FitSettings = FitSettings()) -> LinkSpheres:
+_DEFAULT_FIT_SETTINGS = FitSettings()
+
+
+def fit_link(parts: Sequence[Part], settings: FitSettings = _DEFAULT_FIT_SETTINGS) -> LinkSpheres:
     """Sphere set of one link's collision parts (module docstring) and its report: sphere counts,
     the settings, the inflation bound (largest reach of a sphere beyond the part it was fitted to,
     mm) and the coverage gap statistics on ``settings.n_check`` independent surface samples."""

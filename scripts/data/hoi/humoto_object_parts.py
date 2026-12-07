@@ -67,7 +67,9 @@ def check(mesh, parts: list, n: int = 20000) -> dict:
         d = np.abs(trimesh.proximity.closest_point(mesh, pts[out])[1]) if out.any() else np.zeros(1)
     else:  # open mesh: distance of every part sample to the surface (an upper bound of the reach)
         d = np.abs(trimesh.proximity.closest_point(mesh, pts)[1])
-    pct = lambda x, q: round(float(1e3 * np.percentile(x, q)), 2)
+    def pct(x: np.ndarray, q: float) -> float:
+        return round(float(1e3 * np.percentile(x, q)), 2)
+
     return {"parts": len(parts), "mesh_watertight": bool(mesh.is_watertight),
             "outside_mm": {"p50": pct(d, 50), "p95": pct(d, 95), "max": pct(d, 100)},
             "uncovered_mm": {"p95": pct(gap, 95), "max": pct(gap, 100)}}

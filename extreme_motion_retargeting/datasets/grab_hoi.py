@@ -38,6 +38,8 @@ CLIP_LISTS: dict[str, str] = {"hoi_grab22": "datasets/hoi_grab22.json", "hoi_tun
 
 
 def clip_list_path(name_or_path: str | os.PathLike[str]) -> Path:
+    """Path of a clip list given by name or path
+    (:func:`~extreme_motion_retargeting.datasets.hoi_clips.clip_list_path`)."""
     from extreme_motion_retargeting.datasets.hoi_clips import clip_list_path as _path
 
     return _path(name_or_path)

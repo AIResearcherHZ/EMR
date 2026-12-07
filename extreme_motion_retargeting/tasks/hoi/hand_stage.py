@@ -1,4 +1,4 @@
-"""HOI Arch B hand stage: both robot hands planned before the body.
+"""Two-stage HOI hand stage: both robot hands planned before the body.
 
 :class:`HandStage` solves each floating hand with the dexterous task's Keypoints + Object mesh method
 (:class:`~extreme_motion_retargeting.tasks.dexterous.interaction_mesh.InteractionMeshRetargeter`, the floating
@@ -68,6 +68,7 @@ DEFAULTS: dict[str, Any] = {
 
 @dataclass
 class HandPlan:
+    """The hand stage's plan for both hands (fields below), which the body solve follows."""
     side_names: tuple[str, str]          # ("right", "left")
     fingers: np.ndarray                  # [T, 2, F] hand joint angles, hand joint order (HOIRobotConfig.hand_name)
     palm_in_part: np.ndarray             # [T, 2, 4, 4] palm pose in its contacted part's frame (real-size object)
@@ -94,10 +95,15 @@ def wrist_row_planes(limits: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.nda
     return n, b, np.array([p_hi < np.pi / 2, p_lo > -np.pi / 2, yaw, yaw])
 
 
-def wrist_angles(palm_R: np.ndarray, forearm: np.ndarray, mount_R: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def wrist_angles(palm_R: np.ndarray, forearm: np.ndarray, mount_R: np.ndarray, frame: np.ndarray | None = None
+                 ) -> tuple[np.ndarray, np.ndarray]:
     """Wrist pitch and yaw ``[T]`` (rad) of hand roots ``palm_R [T, 3, 3]`` mounted by ``mount_R`` (the root in
-    the wrist-yaw link) on a forearm along ``forearm [T, 3]`` (unit, the elbow link's x axis): ``a = mount_R
-    palm_R^T f`` read as :func:`wrist_row_planes`' ``a``."""
+    the wrist's last link) on a forearm along ``forearm [T, 3]`` (unit, the elbow link's x axis): ``a = frame
+    mount_R palm_R^T f`` read as :func:`wrist_row_planes`' ``a``. ``frame``: the wrist's canonical frame
+    (:attr:`~extreme_motion_retargeting.robots.hoi_robot.WristChain.frame`; None: the identity, the G1 / H2
+    roll, pitch, yaw wrist); "pitch" and "yaw" are then the angles of its second and third joint."""
+    if frame is not None and not np.array_equal(frame, np.eye(3)):
+        mount_R = np.asarray(frame) @ mount_R
     a = np.einsum("ij,tkj,tk->ti", mount_R, palm_R, forearm)
     return np.arcsin(np.clip(a[:, 2], -1.0, 1.0)), np.arctan2(-a[:, 1], a[:, 0])
 
@@ -204,7 +210,7 @@ def sg_filtered(q: np.ndarray, window: int, order: int) -> np.ndarray:
 
 # ---------------------------------------------------------------------- the stage
 class HandStage:
-    """The hand stage of ``arch_b`` (module docstring). ``cfg``: the method's settings (a mapping or an object
+    """The hand stage of ``two_stage`` (module docstring). ``cfg``: the method's settings (a mapping or an object
     with those attributes): ``hand``, ``object_parts`` / ``object_parts_arctic`` / ``object_parts_humoto``,
     ``object_max_planes``, ``delta_max_mm_with_parts``, the palm-target settings of ``hand_first``
     (``contact_ramp``, ``near_m``, ``far_m``, ``near_pos_sigma_frames``, ``near_rot_sigma_frames``,
@@ -226,6 +232,7 @@ class HandStage:
             max_planes=int(self.setting("object_max_planes")),
             delta_max_mm_with_parts=self.setting("delta_max_mm_with_parts"), release=False, robot=robot)
         self.joint_names = list(self.solver.hand.joint_names)
+        self._chains: dict[str, Any] = {}
         self.wrist = {s: None if self.setting("wrist_rows") is False else self._wrist_rows(s) for s in SIDES}
         self._kp: Any = None
         self._prior: Any = None
@@ -264,14 +271,32 @@ class HandStage:
         if self._kp is not None:
             self._kp.release()
 
+    def wrist_chain(self, side: str) -> Any:
+        """The side's :class:`~extreme_motion_retargeting.robots.hoi_robot.WristChain` (read once)."""
+        if side not in self._chains:
+            self._chains[side] = self.hoi_cfg.wrist_chain(side)
+        return self._chains[side]
+
     def _wrist_rows(self, side: str) -> dict[str, np.ndarray] | None:
         """The side's wrist-range rows on the solver's ``u = Rxyz(e)^T g`` (``a = C u``), or None when none
-        can bind."""
-        n, b, on = wrist_row_planes(self.hoi_cfg.wrist_limits(side))
+        can bind. A wrist whose joints :meth:`HOIRobotConfig.wrist_chain` cannot read gets no rows when the
+        setting is None (a warning) and a ValueError when it is True."""
+        try:
+            ch = self.wrist_chain(side)
+        except ValueError as err:
+            if self.setting("wrist_rows") is True:
+                raise
+            import warnings
+
+            warnings.warn(f"two_stage: no wrist-range rows on {self.robot} ({err})", stacklevel=2)
+            return None
+        n, b, on = wrist_row_planes(ch.limits)
         if not on.any():
             return None
         Q = self.hoi_cfg.mount_transform(side)[:3, :3]
         C = Q @ self.hoi_cfg.hand_mirror if side == "left" else Q
+        if not ch.canonical:
+            C = ch.frame @ C
         return {"n": n @ C, "b": b, "on": on.astype(np.float64)}
 
     def forearm(self, clip: Any, side: str) -> np.ndarray:
@@ -285,9 +310,10 @@ class HandStage:
         """Share of frames whose palm rotation ``palm_R [T, 3, 3]`` (real world) has its wrist pitch or yaw
         relative to the human forearm more than ``tol`` (rad) outside the URDF box."""
         f = self.forearm(clip, side)
+        ch = self.wrist_chain(side)
         pitch, yaw = wrist_angles(palm_R, f @ MIRROR_X if side == "left" else f,
-                                  self.hoi_cfg.mount_transform(side)[:3, :3])
-        lim = self.hoi_cfg.wrist_limits(side)
+                                  self.hoi_cfg.mount_transform(side)[:3, :3], ch.frame)
+        lim = ch.limits
         out = (pitch < lim[1, 0] - tol) | (pitch > lim[1, 1] + tol) | (yaw < lim[2, 0] - tol) | (yaw > lim[2, 1] + tol)
         return float(out.mean())
 
@@ -578,22 +604,11 @@ class HandStage:
         return kp.frame_depths(planes, q, sum(len(loc) for loc, _ in inp["samples"]))[0]
 
     # ------------------------------------------------------------------ collision spheres
-    def _sphere_data(self) -> dict[str, Any]:
-        """Per side the hand's spheres from the robot's sphere set: the palm's (fixed in the wrist-yaw link) and
-        each hand link's (centres in the link frame, link index in the hand model)."""
-        if self._spheres is not None:
-            return self._spheres
-        import torch
-        import yaml
-
-        from extreme_motion_retargeting.robots import RobotHand
-        from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, resolve_sphere_source
-
-        text = resolve_sphere_source(HumanoidConfig.load(self.robot).sphere_source()).read_text(encoding="utf-8")
-        data = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-        spheres, meta = data["collision_spheres"], data.get("meta", {}).get("hand_links", {})
-        hand = RobotHand.from_config(self.solver.hand_name, dtype=torch.float64)
-        kin = hand.kinematics
+    @staticmethod
+    def _fk_tables(kin: Any) -> dict[str, Any]:
+        """The numpy forward-kinematics tables of a hand's :class:`~extreme_motion_retargeting.robots.urdf_fk.
+        KinematicTree` (:meth:`hand_spheres`): joint origins and axes, each joint's source column (URDF mimic:
+        multiplier and offset; a polynomial coupling, RP Hand's: its coefficients), parents and the base link."""
         origin = kin._origin.numpy()
         axis = kin._axis.numpy()
         kind = kin._kind.numpy()
@@ -603,42 +618,28 @@ class HandStage:
         z = np.zeros(len(rev))
         skew_a = np.stack([np.stack([z, -ar[:, 2], ar[:, 1]], -1), np.stack([ar[:, 2], z, -ar[:, 0]], -1),
                            np.stack([-ar[:, 1], ar[:, 0], z], -1)], -2)
-        fk = {
+        return {
             "origin_R": origin[:, :3, :3], "origin_p": origin[:, :3, 3], "axis": axis,
             "src": kin._src.numpy(), "mult": kin._mult.numpy(), "offset": kin._offset.numpy(),
+            "poly_row": kin._poly_row.numpy(), "poly_src": kin._poly_src.numpy(), "poly_coef": kin._poly_coef.numpy(),
             "kind": kind, "rev": rev, "aaT": aaT, "skew_a": skew_a, "pris": np.flatnonzero(kind == 2),
             "parent": kin._parent.numpy().tolist(),
             "base_idx": kin.link_index[kin.base_link] if kin.base_link != kin.root_link else 0,
         }
-        out: dict[str, Any] = {"hand": hand, "fk": fk}
-        for side in SIDES:
-            mp = self.hoi_cfg.mount_parent(side)
-            n_palm = int(meta.get(mp, {}).get("spheres", 0))
-            palm = spheres.get(mp, [])[len(spheres.get(mp, [])) - n_palm:]
-            link, local, radius = [], [], []
-            for i, name in enumerate(hand.link_names):
-                for s in spheres.get(name if side == "right" else self.hoi_cfg.left_name(name), []):
-                    link.append(i)
-                    local.append(s["center"])
-                    radius.append(s["radius"])
-            out[side] = {"palm": np.array([[*s["center"], s["radius"]] for s in palm], np.float64).reshape(-1, 4),
-                         "link": np.asarray(link, np.int64), "local": np.asarray(local, np.float64).reshape(-1, 3),
-                         "radius": np.asarray(radius, np.float64),
-                         "mount": self.hoi_cfg.mount_transform(side)}
-        self._spheres = out
-        return out
 
-    def hand_spheres(self, fingers: np.ndarray) -> np.ndarray:
-        """``[T, 2, S, 4]`` the hands' collision spheres ``(x, y, z, r)`` in their wrist-yaw (mount-parent) link
-        frames at joint angles ``fingers [T, 2, F]``: the palm's, then the hand links'. A side with fewer
-        spheres repeats its last one (``diagnostics``-free; :meth:`sphere_counts` gives the real counts)."""
-        data = self._sphere_data()
-        fk = data["fk"]
-        fingers = np.asarray(fingers, np.float64)
-        T = len(fingers)
-        B = 2 * T
-        theta = np.swapaxes(fingers, 0, 1).reshape(B, fingers.shape[2])
+    @staticmethod
+    def _fk_np(fk: dict[str, Any], theta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Link rotations ``[B, J + 1, 3, 3]`` and positions ``[B, J + 1, 3]`` in the base link's frame at the
+        actuated angles ``theta [B, F]`` (followers by their mimic or polynomial law)."""
+        B = len(theta)
         qj = theta[:, fk["src"]] * fk["mult"] + fk["offset"]
+        if len(fk["poly_row"]):
+            x = theta[:, fk["poly_src"]]
+            coef = fk["poly_coef"]
+            val = np.broadcast_to(coef[:, -1], x.shape).copy()
+            for k in range(coef.shape[1] - 2, -1, -1):  # Horner, as KinematicTree.joint_values
+                val = val * x + coef[:, k]
+            qj[:, fk["poly_row"]] = val
         J = len(fk["parent"])
         R_loc = np.broadcast_to(fk["origin_R"], (B, J, 3, 3)).copy()
         p_loc = np.broadcast_to(fk["origin_p"], (B, J, 3)).copy()
@@ -664,8 +665,71 @@ class HandStage:
             Rb_T = np.swapaxes(R_all[:, bi], -1, -2)
             p_all = (Rb_T[:, None] @ (p_all - p_all[:, bi : bi + 1])[..., None])[..., 0]
             R_all = Rb_T[:, None] @ R_all
-        R_all = R_all.reshape(2, T, J + 1, 3, 3)
-        p_all = p_all.reshape(2, T, J + 1, 3)
+        return R_all, p_all
+
+    def _sphere_data(self) -> dict[str, Any]:
+        """Per side the hand's spheres from the robot's sphere set: the palm's (fixed in the wrist-yaw link) and
+        each hand link's (centres in the link frame, link index in the side's hand model). The sphere set names
+        the links as the robot does (:meth:`HOIRobotConfig.hand_name`: RP Hand's ``rh_`` / ``lh_`` prefixes).
+        A hand with its own left URDF (``left_hand``, RP Hand) gets that URDF's kinematics for its left side
+        (``fk_left``, the actuated angles in the right hand's joint order); otherwise the left hand is the
+        right one mirrored."""
+        if self._spheres is not None:
+            return self._spheres
+        import torch
+        import yaml
+
+        from extreme_motion_retargeting.robots import RobotHand
+        from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, resolve_sphere_source
+
+        text = resolve_sphere_source(HumanoidConfig.load(self.robot).sphere_source()).read_text(encoding="utf-8")
+        data = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        spheres, meta = data["collision_spheres"], data.get("meta", {}).get("hand_links", {})
+        hand = RobotHand.from_config(self.solver.hand_name, dtype=torch.float64)
+        kin = hand.kinematics
+        out: dict[str, Any] = {"hand": hand, "fk": self._fk_tables(kin)}
+        link_names = {"right": list(hand.link_names), "left": list(hand.link_names)}
+        if self.hoi_cfg.own_left():
+            from extreme_motion_retargeting.robots.urdf_fk import KinematicTree
+
+            left = KinematicTree.from_urdf(self.hoi_cfg.hand_urdf_path("left"), base_link=kin.base_link,
+                                           dtype=torch.float64, coupling=hand.config.joint_coupling)
+            fk_left = self._fk_tables(left)
+            missing = sorted(set(left.joint_names) ^ set(kin.joint_names))
+            if missing:
+                raise ValueError(f"{self.robot}: the left hand URDF's actuated joints differ from the right one's: {missing}")
+            fk_left["theta_cols"] = np.array([list(kin.joint_names).index(n) for n in left.joint_names])
+            out["fk_left"] = fk_left
+            link_names["left"] = list(left.link_names)
+        for side in SIDES:
+            mp = self.hoi_cfg.mount_parent(side)
+            n_palm = int(meta.get(mp, {}).get("spheres", 0))
+            palm = spheres.get(mp, [])[len(spheres.get(mp, [])) - n_palm:]
+            link, local, radius = [], [], []
+            for i, name in enumerate(link_names[side]):
+                for s in spheres.get(self.hoi_cfg.hand_name(name, side), []):
+                    link.append(i)
+                    local.append(s["center"])
+                    radius.append(s["radius"])
+            out[side] = {"palm": np.array([[*s["center"], s["radius"]] for s in palm], np.float64).reshape(-1, 4),
+                         "link": np.asarray(link, np.int64), "local": np.asarray(local, np.float64).reshape(-1, 3),
+                         "radius": np.asarray(radius, np.float64),
+                         "mount": self.hoi_cfg.mount_transform(side)}
+        self._spheres = out
+        return out
+
+    def hand_spheres(self, fingers: np.ndarray) -> np.ndarray:
+        """``[T, 2, S, 4]`` the hands' collision spheres ``(x, y, z, r)`` in their wrist-yaw (mount-parent) link
+        frames at joint angles ``fingers [T, 2, F]``: the palm's, then the hand links'. A side with fewer
+        spheres repeats its last one (``diagnostics``-free; :meth:`sphere_counts` gives the real counts)."""
+        data = self._sphere_data()
+        fk = data["fk"]
+        fingers = np.asarray(fingers, np.float64)
+        T = len(fingers)
+        theta = np.swapaxes(fingers, 0, 1).reshape(2 * T, fingers.shape[2])
+        R_all, p_all = self._fk_np(fk, theta)
+        R_all = R_all.reshape((2, T) + R_all.shape[1:])
+        p_all = p_all.reshape((2, T) + p_all.shape[1:])
         m_diag = np.diag(self.hoi_cfg.hand_mirror)
         m_rot = np.outer(m_diag, m_diag)
         S = max(len(data[s]["palm"]) + len(data[s]["link"]) for s in SIDES)
@@ -673,7 +737,10 @@ class HandStage:
         for k, side in enumerate(SIDES):
             d = data[side]
             Rl, pl = R_all[k], p_all[k]
-            if side == "left":
+            if side == "left" and "fk_left" in data:  # the vendor's own left hand: its own kinematics, nothing mirrored
+                fl = data["fk_left"]
+                Rl, pl = self._fk_np(fl, fingers[:, k][:, fl["theta_cols"]])
+            elif side == "left":
                 Rl = Rl * m_rot
                 pl = pl * m_diag
             M = d["mount"]

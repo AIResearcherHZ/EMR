@@ -336,7 +336,7 @@ class ThumbChain:
                 axes.append((s, k, R @ axis, float(poly.polyval(theta[k], poly.polyder(coef)))))
                 R = R @ _rotation(axis, float(poly.polyval(theta[k], coef)))
             rot_at[s] = R
-        d = np.stack([rot_at[self._link_step[l]] @ v for l, v in zip(self._owner, self._local)])
+        d = np.stack([rot_at[self._link_step[l]] @ v for l, v in zip(self._owner, self._local, strict=True)])
         if not jacobian:
             return d, None
         J = np.zeros((4, 3, len(self.joint_names)))

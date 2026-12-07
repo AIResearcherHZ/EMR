@@ -520,7 +520,7 @@ def build_hand(shape: HandShape | None = None) -> SyntheticHand:
     sizes = np.array([p["vertices"].shape[0] for p in parts])
     offsets = np.concatenate([[0], np.cumsum(sizes)[:-1]])
     verts = np.concatenate([p["vertices"] for p in parts])
-    faces = np.concatenate([p["faces"] + o for p, o in zip(parts, offsets)]).astype(np.int64)
+    faces = np.concatenate([p["faces"] + o for p, o in zip(parts, offsets, strict=True)]).astype(np.int64)
     part = np.repeat(np.arange(-1, NUM_FINGERS), sizes)
 
     # Remove the buried vertices and every face touching one; drop unreferenced vertices.

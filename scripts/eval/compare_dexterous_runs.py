@@ -1,13 +1,17 @@
 """Compare GRAB dexterous runs stored by scripts/retarget/dexterous.py in different run dirs.
 
-Each ``--run LABEL=RUN_DIR:METHOD`` names a per-clip run dir (``<out-dir>/grab_runs<tag>``,
-relative to the repository) and the method stored in it (``contact_frax``, ``contact_surface``,
-``interaction_mesh``, ...). Only clips present in every run are compared. For the whole set and
+Each ``--run LABEL=RUN_DIR:METHOD`` names a per-clip run dir (``<out-dir>/grab_runs<tag>``) and the
+method stored in it (``contact_frax``, ``contact_surface``, ``interaction_mesh``, ...). ``RUN_DIR`` and
+``--out`` are absolute, or relative to the repository when their first folder exists in it
+(``outputs/grab_to_robot_hand/grab_runs``), else relative to the outputs root (``EMR_OUTPUTS_DIR``), where
+``scripts/retarget/dexterous.py`` writes (``grab_to_robot_hand/grab_runs``). Only clips present in every
+run are compared; a missing run dir is a usage error (exit 2), no common clip exits 1. For the whole set and
 for each ``--subset NAME=FILE`` (a JSON list of clip labels, e.g.
 ``extreme_motion_retargeting/configs/datasets/grab_dev22.json``; the rest of the clips form
 ``not NAME``), the Tab. 1 rows (``eval.aggregate`` over the stored per-clip metrics), FPS (frames /
 solve seconds), the fraction of frames whose per-frame solution passes the hard tests, and the
-feasible-box check of the per-frame solutions ``q_<method>_raw`` (joint limits, velocity caps).
+feasible-box check of the per-frame solutions ``q_<method>_raw`` (the run's robot hand's joint limits,
+velocity caps).
 
 Consistency checks between the first run and the others: the stored anchors and ``q^init``
 (``q_<method>_init``) must match, so every method saw the same targets.
@@ -16,8 +20,8 @@ Consistency checks between the first run and the others: the stored anchors and 
 rebuilt (cached anchors) and the Eq. 1 objective (``tasks.dexterous.costs.evaluate_costs``, torch,
 float64, CPU) is evaluated along every run's per-frame trajectory with its own sequential state,
 and the JAX objective of the frax solver (``tasks.dexterous.model.card_cost``) on the same poses
-(objective parity). GRAB / MANO roots: ``EMR_GRAB_DIR`` / ``EMR_MANO_DIR`` (default under the
-data root).
+(objective parity); SHARPA Wave runs only. GRAB / MANO roots: ``EMR_GRAB_DIR`` / ``EMR_MANO_DIR``
+(default under the data root).
 
 Example::
 
@@ -41,7 +45,7 @@ import torch
 from extreme_motion_retargeting import params
 from extreme_motion_retargeting.eval import aggregate
 from extreme_motion_retargeting.eval.metrics import ClipMetrics
-from extreme_motion_retargeting.paths import REPO_ROOT, resolve_repo_path, use_relative_warning_paths
+from extreme_motion_retargeting.paths import OUTPUTS_DIR, REPO_ROOT, resolve_repo_path, use_relative_warning_paths
 
 ROWS = [("Contact rate (%) ↑", "contact_rate", "rate"), ("Correct region (%) ↑", "correct_region_rate", "rate"),
         ("In-cone (%) ↑", "in_cone_rate", "rate"), ("Gap (mm) ↓", "gap_mm_tab1", "mm"),
@@ -50,6 +54,29 @@ ROWS = [("Contact rate (%) ↑", "contact_rate", "rate"), ("Correct region (%) �
 
 def resolve(p: str | Path) -> Path:
     return resolve_repo_path(p)
+
+
+def resolve_dir(p: str | Path) -> Path:
+    """A run dir or ``--out`` stem: as given when absolute; relative to the repository when its first folder
+    exists there (the meaning before 0.1.9); else relative to the outputs root."""
+    p = Path(p)
+    if p.is_absolute():
+        return p
+    if not p.parts or (REPO_ROOT / p.parts[0]).exists():
+        return REPO_ROOT / p
+    return OUTPUTS_DIR / p
+
+
+def run_robot(row: dict) -> str:
+    """The robot hand of a stored clip: ``settings["robot"]``, else its task config's robot, else SHARPA Wave."""
+    settings = row.get("settings", {})
+    if settings.get("robot"):
+        return str(settings["robot"])
+    if settings.get("task_config"):
+        from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+
+        return load_task_config(resolve_repo_path(settings["task_config"])).robot
+    return "sharpa_wave"
 
 
 def fmt(v, kind):
@@ -62,7 +89,7 @@ def fmt(v, kind):
 def parse_run(spec: str) -> tuple[str, Path, str]:
     label, rest = spec.split("=", 1)
     run_dir, method = rest.rsplit(":", 1)
-    return label, resolve(run_dir), method
+    return label, resolve_dir(run_dir), method
 
 
 def load(run_dir: Path, method: str, clips: list[str]) -> dict:
@@ -96,6 +123,9 @@ def objective(clip_label: str, seq: str, runs: dict, args, cache: dict) -> dict:
     from extreme_motion_retargeting.tasks.dexterous.pseudo_object import build_pseudo_object
     from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
 
+    robots = {run_robot(r[clip_label]["row"]) for r in runs.values()}
+    if robots != {"sharpa_wave"}:
+        raise SystemExit(f"--objective evaluates SHARPA Wave runs only; the runs are of {sorted(robots)}")
     if "robot" not in cache:
         cache["robot"] = RobotHand.from_config("sharpa_wave", dtype=torch.float64)
         cfg = load_task_config(params.task_config_path("dexterous", "mano", "sharpa_wave")).objective
@@ -107,7 +137,8 @@ def objective(clip_label: str, seq: str, runs: dict, args, cache: dict) -> dict:
 
         cache["frax"] = FraxRetargeter(cache["robot"], cfg)
     robot, cfg, setup, fx = cache["robot"], cache["cfg"], cache["setup"], cache["frax"]
-    clip = make_grab_clip(seq, resolve_grab_root(None), hand_template="subject")
+    run_max = next(iter(runs.values()))[clip_label]["row"].get("settings", {}).get("max_frames")
+    clip = make_grab_clip(seq, resolve_grab_root(None), hand_template="subject", max_frames=run_max)
     hand, anchors = clip.hand, clip.anchors
     pads = setup.pad_anchors(hand, anchors)
     obj = build_pseudo_object(hand, anchors, cfg)
@@ -157,13 +188,24 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--thumb-map", default=None,
                    help="initializer thumb map of the runs (repo-relative; 'synthetic' = the synthetic default; "
                         "default: the task config's; only for --objective)")
-    p.add_argument("--out", required=True, help="output stem (writes .md and .json), relative to this repository")
+    p.add_argument("--out", required=True,
+                   help="output stem (writes .md and .json): absolute, repository-relative when its first folder "
+                        "exists in the repository, else under the outputs root")
     args = p.parse_args(argv)
-    specs = [parse_run(s) for s in args.run]
+    specs = []
+    for s in args.run:
+        if "=" not in s or ":" not in s.split("=", 1)[1]:
+            p.error(f"--run {s}: expected LABEL=RUN_DIR:METHOD")
+        label, d, m = parse_run(s)
+        if not d.is_dir():
+            p.error(f"--run {s}: no such run dir in the repository or the outputs root (EMR_OUTPUTS_DIR)")
+        specs.append((label, d, m))
     common = None
-    for _, d, m in specs:
+    for label, d, m in specs:
         names = {f.stem for f in d.glob("*.json")}
         names = {n for n in names if m in json.loads((d / f"{n}.json").read_text(encoding="utf-8")).get("methods", {})}
+        if not names:
+            print(f"run {label}: no clip of method {m} in its run dir", file=sys.stderr)
         common = names if common is None else common & names
     clips = sorted(common or [])
     if not clips:
@@ -192,8 +234,13 @@ def main(argv: list[str] | None = None) -> None:
     from extreme_motion_retargeting.robots import RobotHand
     from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
 
-    robot = RobotHand.from_config("sharpa_wave", dtype=torch.float64)
-    lo, hi = robot.q_lower.numpy(), robot.q_upper.numpy()
+    limits = {}  # per run: the joint limits of the run's robot hand (box check)
+    for lab in labels:
+        name = run_robot(runs[lab][clips[0]]["row"])
+        if name not in limits:
+            robot = RobotHand.from_config(name, dtype=torch.float64)
+            limits[name] = (robot.q_lower.numpy(), robot.q_upper.numpy())
+        limits[lab] = limits[name]
     cfg = SolverConfig()
     result: dict = {"clips": len(clips), "checks": checks, "subsets": {}}
     md = ["# GRAB comparison", "", f"{len(clips)} clips stored in every run. Runs: "
@@ -209,7 +256,7 @@ def main(argv: list[str] | None = None) -> None:
             has_feas = all("feasible_frames" in runs[lab][c]["m"] for c in members)
             feas = (sum(runs[lab][c]["m"]["feasible_frames"] * runs[lab][c]["row"]["frames"] for c in members)
                     if has_feas else None)
-            boxes = [box_check(runs[lab][c]["q_raw"], lo, hi, cfg.vel_cap_t_m, cfg.vel_cap_theta_rad)
+            boxes = [box_check(runs[lab][c]["q_raw"], *limits[lab], cfg.vel_cap_t_m, cfg.vel_cap_theta_rad)
                      for c in members if runs[lab][c]["q_raw"] is not None]
             extra[lab] = {"fps": frames / secs if secs > 0 else None, "hard_pass": feas / frames if frames and feas is not None else None,
                           "frames": frames,
@@ -271,7 +318,7 @@ def main(argv: list[str] | None = None) -> None:
                 md.append(f"* on {lab} poses: total max rel diff {pt:.1e}, max penetration max |diff| {pp:.1e} mm, "
                           f"hard-test verdict agreement (worst clip) {100 * ag:.2f}%")
         md.append("")
-    out = resolve(args.out)
+    out = resolve_dir(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.with_suffix(".md").write_text("\n".join(md), encoding="utf-8")
     out.with_suffix(".json").write_text(json.dumps(result, indent=1, default=float), encoding="utf-8")

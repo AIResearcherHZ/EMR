@@ -81,7 +81,8 @@ def elevated(joints: np.ndarray, names: list[str], fps: float) -> list[tuple[int
     still = (speed[:, [0, 2]].max(axis=1) < STILL_MPS) | (speed[:, [1, 3]].max(axis=1) < STILL_MPS)
     mask = np.concatenate([[0], ((low > LIFT_M) & still).astype(int), [0]])
     edges = np.diff(mask)
-    return [(int(a), int(b)) for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)) if b - a >= MIN_RUN]
+    return [(int(a), int(b)) for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True)
+            if b - a >= MIN_RUN]
 
 
 def convert_move(bvh: Path, names: list[str], parents: np.ndarray, orient: np.ndarray, step: int) -> tuple[dict, dict]:

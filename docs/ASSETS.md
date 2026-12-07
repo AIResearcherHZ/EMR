@@ -18,19 +18,31 @@ Every asset is pinned to an upstream commit. Paths below are relative to the ass
 | `robots/booster_t1/` | Booster Robotics T1 (URDF / MJCF variants, meshes), LICENSE | same, `robots/T1` | `12a97516f57469078707afb587a5f84c1cb110d1` | BSD-3-Clause | locomotion task (`T1_29dof.urdf`, the 7-DoF-arm variant, for solver, evaluation and fitting), tests |
 | `robots/tienkung/` | X-Humanoid Tien Kung 3.0 (`tiangong3` URDF V3, meshes), LICENSE (the upstream `licence`), plus `urdf/tiangong3_emr.urdf`: mesh URIs made relative, meshes over 40k triangles vertex-clustered into `meshes_emr/` (MuJoCo reads at most 200k); kinematics unchanged | [Open-X-Humanoid/TienKung_URDF](https://github.com/Open-X-Humanoid/TienKung_URDF), `tiangong3_urdf`; derived URDF by `fetch_assets.py` | `d9f04ec2b950ba1c4858923f2f5621e4727a5ac2` | OpenAtom Open Hardware License 1.0 | locomotion task (`urdf/tiangong3_emr.urdf` for solver, evaluation and fitting), tests |
 | `robots/limx_oli/` | LimX Dynamics Oli (`HU_D04_01`: URDF, meshes, MJCF `xml/`, LICENSE; the USD files are not fetched), plus `urdf/HU_D04_01_emr.urdf`: the `package://HU_D04_description/` mesh URIs made relative; kinematics unchanged | [limxdynamics/humanoid-description](https://github.com/limxdynamics/humanoid-description), `HU_D04_description`; derived URDF by `fetch_assets.py` | `cfbacf6a8bf0e52f7fac98dcd34eedac0b9e9d30` | Apache-2.0 | locomotion task (`urdf/HU_D04_01_emr.urdf` for solver, evaluation and fitting), teleop, tests |
-| `robots/roboparty_rp1/` | RoboParty RP1 humanoid (`urdf/rp1.urdf` 28 DoF body, `urdf/rp1_hand.urdf` 50-joint body+hands, `urdf/rp1_hand_fixed.urdf`, `mjcf/`, meshes, LICENSE) | [Roboparty/rp1_description](https://github.com/Roboparty/rp1_description) | `7b7d807e52cbec23f22f36444ed3129f082d76ca` | Apache-2.0 | locomotion task (`urdf/rp1.urdf` for solver, evaluation and fitting), HOI task (`roboparty_rp1_rp_hand`), tests |
+| `robots/roboparty_rp1/` | RoboParty RP1 humanoid (`urdf/rp1.urdf` 28 DoF body, `urdf/rp1_hand.urdf` 50-joint body+hands, `urdf/rp1_hand_fixed.urdf`, `mjcf/`, meshes; the repository has no licence file) | [Roboparty/rp1_description](https://github.com/Roboparty/rp1_description) | `7b7d807e52cbec23f22f36444ed3129f082d76ca` | unspecified (upstream repo has no LICENSE file; user responsible for compliance) | locomotion task (`urdf/rp1.urdf` for solver, evaluation and fitting), HOI task (`roboparty_rp1_rp_hand`), tests |
 | `robots/fourier_n1/` | Fourier N1 (`models/N1`: `urdf/N1_raw.urdf` 23 DoF, `urdf/N1_rotor.urdf`, `scene/N1_raw_refine.xml` MJCF, STL meshes), LICENSE | [FFTAI/Wiki-GRx-MJCF](https://github.com/FFTAI/Wiki-GRx-MJCF) (branch `FourierN1`), `models/N1` | `3079af890e8db4d243e5729abfa9860ecf7487f6` | Apache-2.0 | locomotion task (`urdf/N1_raw.urdf` for solver, evaluation and sphere/capsule/floor-point fitting), tests |
-| `robots/rp_hand/` | RoboParty RP Hand (`DH116S-{R,L}000-A1`: right and left URDF / MJCF, STL meshes; 6 active revolute joints + 5 linear `<mimic>` joints + 5 fixed elastomer pad links per hand), LICENSE | [Roboparty/rp_dexhand](https://github.com/Roboparty/rp_dexhand), `resources/DH116S_URDF_MJCF_Files_2026_4_9.7z` (`sha256: 81437158...`) | `338b53f0aeecff21e72ac2a6a76d45c74dfab9bb` | MIT | source of `robots/rp_hand_emr/` |
-| `robots/rp_hand_emr/` | RP Hand (`DH116S-{R,L}000-A1`) URDFs derived for EMR: relative mesh paths, fixed fingertip links `<finger>_tip_{R,L}`, watertight convex-hull collision meshes (`collision/`; 5 mm `+z` slab union on `base_link`); `meshes/` links to the vendor meshes | `scripts/setup/derive_rp_hand.py` from `robots/rp_hand/` | (derived) | MIT | dexterous task (`rp_hand`), HOI task (`roboparty_rp1_rp_hand`), tests |
-| `robots/engineai_pm01/` | EngineAI PM01 Edu (`pm01_edu` folder, v2: `urdf/serial_pm01_edu.urdf` 24 DoF, 12 leg, 1 waist, 10 arm, 1 head, serial ankles; the closed-chain ankle variants, MJCF, COLLADA meshes with the vendor's same-named OBJ copies, STL), the repository's `README_EN.md`, plus `urdf/serial_pm01_edu_emr.urdf`: COLLADA mesh URIs pointed at the OBJ copies, the other mesh URIs made relative, every link's visual mesh as its collision geometry (the vendor's 36 spheres, cylinders and boxes leave gaps along the limbs), the 2 cm foot-frame marker spheres dropped; kinematics, inertias and limits unchanged | [engineai-robotics/engineai_robotics_description](https://github.com/engineai-robotics/engineai_robotics_description), `pm01_edu`; derived URDF by `fetch_assets.py` | `c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e` | unspecified (the upstream repository has no licence file) | locomotion task (`urdf/serial_pm01_edu_emr.urdf` for solver, evaluation and fitting), streaming teleoperation, tests |
-| `robots/engineai_t800/` | EngineAI T800 (`t800` folder, v1.1: `urdf/serial_t800.urdf` 25 DoF, 12 leg, 1 waist, 10 arm, 2 head, serial ankles; MJCF, meshes, head sensor STLs), the repository's `README_EN.md`, plus `urdf/serial_t800_emr.urdf` derived as for PM01 (and written with LF line endings: the vendor URDF has CRLF) | same, `t800` | `c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e` | unspecified (no licence file upstream) | locomotion task (`urdf/serial_t800_emr.urdf` for solver, evaluation and fitting), streaming teleoperation, tests |
+| `robots/rp_hand/` | RoboParty RP Hand (`DH116S-{R,L}000-A1`: right and left URDF / MJCF, STL meshes; 6 active revolute joints + 5 linear `<mimic>` joints + 5 fixed elastomer pad links per hand), the repository's `LICENSES.md` (no repository licence selected; `DH116S-*/package.xml` declares BSD) and `NOTICE.md` | [Roboparty/rp_dexhand](https://github.com/Roboparty/rp_dexhand) (repository metadata) and its release asset [`DH116S_URDF_MJCF_Files_2026_4_9.7z`](https://github.com/Roboparty/rp_dexhand/releases/download/resources-2026.10.05/DH116S_URDF_MJCF_Files_2026_4_9.7z) (SHA-256 `8143715828fe7196ff2906aee25f929c1b5b15127d6b6c45c66fd93e60560617`, checked at download) | `338b53f0aeecff21e72ac2a6a76d45c74dfab9bb` | unspecified (upstream repo has no LICENSE file; user responsible for compliance) | source of `robots/rp_hand_emr/` |
+| `robots/rp_hand_emr/` | RP Hand (`DH116S-{R,L}000-A1`) URDFs derived for EMR: relative mesh paths, fixed fingertip links `<finger>_tip_{R,L}`, watertight convex-hull collision meshes (`collision/`; 5 mm `+z` slab union on `base_link`); `meshes/` links to the vendor meshes | `scripts/setup/derive_rp_hand.py` from `robots/rp_hand/` | (derived) | unspecified (upstream repo has no LICENSE file; user responsible for compliance) | dexterous task (`rp_hand`), HOI task (`roboparty_rp1_rp_hand`), tests |
+| `robots/engineai_pm01/` | EngineAI PM01 Edu (`pm01_edu` folder, v2: `urdf/serial_pm01_edu.urdf` 24 DoF, 12 leg, 1 waist, 10 arm, 1 head, serial ankles; the closed-chain ankle variants, MJCF, COLLADA meshes with the vendor's same-named OBJ copies, STL), the repository's `README_EN.md`, plus `urdf/serial_pm01_edu_emr.urdf`: COLLADA mesh URIs pointed at the OBJ copies, the other mesh URIs made relative, every link's visual mesh as its collision geometry (the vendor's 36 spheres, cylinders and boxes leave gaps along the limbs), the 2 cm foot-frame marker spheres dropped; kinematics, inertias and limits unchanged | [engineai-robotics/engineai_robotics_description](https://github.com/engineai-robotics/engineai_robotics_description), `pm01_edu`; derived URDF by `fetch_assets.py` | `c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e` | unspecified (upstream repo has no LICENSE file; user responsible for compliance) | locomotion task (`urdf/serial_pm01_edu_emr.urdf` for solver, evaluation and fitting), streaming teleoperation, tests |
+| `robots/engineai_t800/` | EngineAI T800 (`t800` folder, v1.1: `urdf/serial_t800.urdf` 25 DoF, 12 leg, 1 waist, 10 arm, 2 head, serial ankles; MJCF, meshes, head sensor STLs), the repository's `README_EN.md`, plus `urdf/serial_t800_emr.urdf` derived as for PM01 (and written with LF line endings: the vendor URDF has CRLF) | same, `t800` | `c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e` | unspecified (upstream repo has no LICENSE file; user responsible for compliance) | locomotion task (`urdf/serial_t800_emr.urdf` for solver, evaluation and fitting), streaming teleoperation, tests |
 | `robots/linker_hand_l20/` | LinkerBot Linker Hand L20 right and left hands (`right/linkerhand_l20_right.urdf`, `left/linkerhand_l20_left.urdf`, STL meshes; 16 active revolute joints + 5 linear `<mimic>` joints per hand), LICENSE | [linker-bot/linkerhand-urdf](https://github.com/linker-bot/linkerhand-urdf), `L20` | `49f26021b0a91ff5c33150df22970c07bb548672` | Apache-2.0 | source of `robots/linker_hand_l20_emr/` |
 | `robots/linker_hand_l20_emr/` | Linker Hand L20 URDFs derived for EMR (`{right,left}/linkerhand_l20_{right,left}_emr.urdf`): fixed fingertip links `<finger>_tip`, a wrist link `wrist_site` fixed 34 mm up the palm link's forearm stub (the human wrist keypoint; the vendor root sits at the stub's base), watertight convex-hull collision meshes (`collision/`; the palm as a union of 5 mm `z` slab hulls); kinematics, limits and mimic laws unchanged; `meshes/` links to the vendor meshes | `scripts/setup/derive_linker_hand.py --models l20` from `robots/linker_hand_l20/` | (derived) | Apache-2.0 | dexterous task (`linker_hand_l20`), teleoperation, tests |
 | `robots/linker_hand_o6/` | LinkerBot Linker Hand O6 right and left hands (`right/linkerhand_o6_right.urdf`, `left/linkerhand_o6_left.urdf`, GLB visual and OBJ collision meshes; 6 active revolute joints + 5 linear `<mimic>` joints per hand), LICENSE | same, `O6` | `49f26021b0a91ff5c33150df22970c07bb548672` | Apache-2.0 | source of `robots/linker_hand_o6_emr/` |
 | `robots/linker_hand_o6_emr/` | Linker Hand O6 URDFs derived for EMR (`{right,left}/linkerhand_o6_{right,left}_emr.urdf`): fixed fingertip links `{rh,lh}_<finger>_tip`, DIP links `{rh,lh}_<finger>_dip_site` and thumb IP link `{rh,lh}_thumb_ip_site` (21-keypoint consumers), watertight convex-hull collision meshes of the visual meshes (`collision/`; palm slab union); kinematics, limits and mimic laws unchanged; `meshes/` links to the vendor meshes | `scripts/setup/derive_linker_hand.py --models o6` from `robots/linker_hand_o6/` | (derived) | Apache-2.0 | dexterous task (`linker_hand_o6`), teleoperation, tests |
 
-The SHARPA Wave URDF is used unmodified; only the meshes it references are kept. Every fetched
-folder gets a `SOURCE.txt` with the source and commit.
+The SHARPA Wave URDF is used unmodified; only the meshes it references are kept. Every downloaded
+folder gets a `SOURCE.txt` with the source, commit and licence. A folder linked with `--link-from` gets
+none: its pinned checksums ([below](#checksums)) are its provenance check.
+
+### Licences
+
+Four asset groups have no licence from their upstream repository: `roboparty_rp1`, `rp_hand` (its
+`LICENSES.md` says that no repository licence has been selected; `DH116S-*/package.xml` carries a `BSD`
+tag), `engineai_pm01` and `engineai_t800`. Their licence is **unspecified (upstream repo has no LICENSE file; user responsible for compliance)**.
+`fetch_assets.py` fetches them from the pinned commit for local use, EMR does not redistribute them, and
+whether a use is allowed is for the user to settle with the vendor. The registry entries built on them
+are `roboparty_rp1`, `rp_hand`, `roboparty_rp1_rp_hand`, `engineai_pm01` and `engineai_t800`. For them EMR
+ships only its own configs (joint maps, fitted collision spheres, capsules and floor points, a thumb map),
+no vendor file.
 
 The G1 model of EMR (`g1_29dof_rev_1_0.urdf` of unitree_ros) is kinematically identical to the one
 frax ships (`frax/assets/unitree_g1`): the two URDFs differ only in the mesh paths and in the fixed
@@ -54,21 +66,54 @@ constraints that forward kinematics alone cannot satisfy. The two have the same 
 
 EngineAI PM01 Edu and T800: the serial-ankle URDFs (`serial_pm01_edu.urdf`, `serial_t800.urdf`) are used, through
 the derived `*_emr.urdf` copies written by `fetch_assets.py` (see the table). The upstream repository carries no
-licence file: its terms are unspecified, so the models are fetched from the pinned commit for local use and are not
-redistributed with EMR; `SOURCE.txt` records this and `README_EN.md` is copied as it is. Neither robot has a wrist:
+licence file ([Licences](#licences)); `SOURCE.txt` records this and `README_EN.md` is copied as it is. Neither robot has a wrist:
 the hands are rigid on the forearm-twist links (`LINK_ELBOW_YAW_L/R`), like Booster K1's.
 
 ```bash
-uv run python scripts/setup/fetch_assets.py --check                 # download (git, pinned commits)
+uv run python scripts/setup/fetch_assets.py --check                 # download (git, pinned commits), then verify
 uv run python scripts/setup/fetch_assets.py --groups sharpa_wave    # one group
-uv run python scripts/setup/fetch_assets.py --link-from ../other_project/assets --link-from ../unitree_ros --no-download
+uv run python scripts/setup/fetch_assets.py --link-from ../other_project/assets --link-from ../unitree_ros --no-download --check
 ```
 
 `--link-from DIR` accepts an assets root laid out like ours (e.g. another checkout's `assets/`) or a
 unitree_ros checkout, and creates relative symlinks. On Windows, symlinks need Developer Mode or an
 administrator shell; without them a folder is linked as a directory junction (copied when the junction
-fails) and a file is copied. `--check` verifies the pinned URDF checksums (SHARPA Wave, Wuji Hand 2.2,
-RP1, RP Hand, Booster T1, LimX Oli, Fourier N1, EngineAI PM01 / T800, Linker Hand L20 / O6).
+fails) and a file is copied. Groups already present are kept (`--force` replaces them).
+
+### Checksums
+
+`--check` verifies the SHA-256 of every vendor model file EMR reads, in every requested group (all 16 by
+default): the URDF and MJCF files the robot configs name (solver, evaluation and collision-fitting models)
+and the vendor files the derive scripts read, 31 files in all (`CHECKSUMS` in `fetch_assets.py`; each
+digest equals the upstream file at the pinned commit). It prints one line per file (`ok`,
+`CHECKSUM MISMATCH` or `missing`) and exits 1 unless every file matches; a requested group without pinned
+checksums fails as well. Derived files (the `*_emr.urdf` copies written by `fetch_assets.py`, the `*_emr/`
+folders of the derive scripts) are not pinned. Nor is the SHARPA Wave left hand yet
+(`left/left_sharpa_wave.urdf`, SHA-256 `4cf9fcf07a4545b538995c6c17aaf1a5768e61541b11b1cc385026da3626bad8` at
+the pinned commit): copies linked from before the left hand was fetched lack it.
+
+### Offline reuse and the `release/0.1` archive
+
+Every group is pinned to a commit and its model files to SHA-256, so a copy of the assets at those
+commits can stand in for the download: another checkout's `assets/`, a unitree_ros checkout, or the
+asset archive of the `release/0.1` line. The maintainers archive the assets at the line's tag: one
+`<group>.tar.zst` per group (`robots/<folder>/` with its `SOURCE.txt`, derived folders included), a
+`manifest.json` (repository, commit, licence and the SHA-256 of every file per group) and `SHA256SUMS`.
+The licence-unspecified groups ([Licences](#licences)) are archived privately and never published. To
+set up offline from such an archive, e.g. after an upstream repository moved or disappeared:
+
+```bash
+sha256sum -c SHA256SUMS                                   # the archives are intact
+mkdir -p ../emr-assets-0.1
+for f in *.tar.zst; do zstd -dc "$f" | tar -xf - -C ../emr-assets-0.1; done   # robots/<folder>/ per group
+uv run python scripts/setup/fetch_assets.py --link-from ../emr-assets-0.1 --no-download --check
+uv run python scripts/setup/derive_dex5.py && uv run python scripts/setup/derive_rp_hand.py \
+    && uv run python scripts/setup/derive_linker_hand.py
+```
+
+`--check` must print `ok` for every file and exit 0. The links point into the unpacked folder, so keep
+it. A copy at another commit fails `--check`; on `release/0.1` a pin is never changed silently, only in a
+declared patch release (with the same file hashes when upstream merely moved).
 
 ## Shipped with the package (tracked configs)
 
@@ -92,11 +137,13 @@ RP1, RP Hand, Booster T1, LimX Oli, Fourier N1, EngineAI PM01 / T800, Linker Han
 | `robots/agibot_a3.json`, `robots/collision/agibot_a3*.yml` | AgiBot Expedition A3 (P1.0, 31 DoF) humanoid config, 382 fitted collision spheres, 39 self-collision capsules and 2,844 body floor points | hand-written from `a3_p1d0/urdf/model.urdf`; collision/floor sets by `fit_collision_spheres.py`, `fit_collision_capsules.py`, `fit_floor_points.py` |
 | `locomotion/{smplx,soma}_to_agibot_a3.json`, `locomotion/soma_to_agibot_a3_caltennis.json` | SMPL-X / SOMA -> AgiBot A3 locomotion IK configs, plus an opt-in CalTennis-tuned preset (`base`: `soma_to_agibot_a3.json`) for noisy monocular sports strokes | hand-written; offsets verified against `matching_offsets_wxyz` |
 | `robots/{agibot_x2,booster_k1,booster_t1,tienkung}.json`, `robots/collision/<robot>{,_capsules,_floor_points}.yml` | humanoid configs of AgiBot X2 Ultra (31 DoF), Booster K1 (22), T1 (29) and Tien Kung 3.0 (31): joints, end effectors, base and ankle heights, evaluation keypoints (K1: wrist points on the forearm, it has no wrist link), fitted collision spheres with their self-collision pairs, self-collision capsules and body floor points | hand-written from each robot's URDF; collision and floor sets by `fit_collision_spheres.py --write-config --set-default`, `fit_collision_capsules.py` (settings in each YAML's `meta`), `fit_floor_points.py` |
-| `locomotion/{smplx,soma}_to_<robot>.json` for the four robots above | SMPL-X / SOMA -> robot locomotion IK configs: the G1 frame table with each robot's links, offsets from the zero pose (X2: arms at 78 deg for its 12 deg shoulder mount), head locked at 0; T1 and K1 (no waist pitch / roll) turn the trunk with the human lower spine (`spine1`); T1 scales from the legs alone (short legs) | hand-written; offsets verified against `matching_offsets_wxyz` (tests/test_robot_<robot>.py) |
+| `locomotion/{smplx,soma}_to_{agibot_x2,booster_k1,booster_t1,tienkung}.json` | SMPL-X / SOMA -> robot locomotion IK configs: the G1 frame table with each robot's links, offsets from the zero pose (X2: arms at 78 deg for its 12 deg shoulder mount), head locked at 0; T1 and K1 (no waist pitch / roll) turn the trunk with the human lower spine (`spine1`); T1 scales from the legs alone (short legs) | hand-written; offsets verified against `matching_offsets_wxyz` (tests/test_robot_<robot>.py) |
 | `robots/limx_oli.json`, `robots/collision/limx_oli{,_capsules,_floor_points}.yml`, `locomotion/{smplx,soma}_to_limx_oli.json` | LimX Dynamics Oli (31 DoF) humanoid config: joints, end effectors, base and ankle heights, evaluation keypoints; the evaluation scores the foot's visual mesh (`evaluation.supplement_links`, `foot_geometry: "visual"`), as the URDF's only foot collision geom is a 2 cm sole box whose corners stick out of the rounded sole; 349 fitted collision spheres with 110 floor points per foot, 38 self-collision capsules (the feet unshrunk) and 2,194 body floor points; SMPL-X / SOMA locomotion IK configs (the G1 frame table with Oli's links, offsets from the zero pose, no elbow hyperextension, head locked at 0) | hand-written from `HU_D04_01.urdf`; collision and floor sets by `fit_collision_spheres.py --write-config --set-default`, `fit_collision_capsules.py` (settings in the YAML's `meta`), `fit_floor_points.py`; offsets verified against `matching_offsets_wxyz` (`tests/test_robot_limx_oli.py`) |
 | `robots/fourier_n1.json`, `robots/collision/fourier_n1{,_capsules,_floor_points}.yml`, `locomotion/{smplx,soma}_to_fourier_n1.json` | Fourier N1 (23 DoF: 12 leg, 1 waist yaw, 10 arm with one wrist yaw each, ball hands) humanoid config (evaluation wrist keypoints at the start of the ball hand, 8.45 cm past the mid-forearm wrist yaw), 239 fitted collision spheres with 229 self-collision link pairs, 31 self-collision capsules (two on the hand and both foot links, 2 mm shrink), 2,201 body floor points, and the SMPL-X / SOMA locomotion IK configs (no hand frame: the arms follow the human shoulder and elbow rotations) | hand-written from `urdf/N1_raw.urdf`; collision and floor sets by `fit_collision_spheres.py --write-config --set-default`, `fit_collision_capsules.py --two-links hand_yaw,foot --shrink-mm 2`, `fit_floor_points.py`; offsets verified against `matching_offsets_wxyz` (`tests/test_robot_fourier_n1.py`) |
 | `robots/{engineai_pm01,engineai_t800}.json`, `robots/collision/<robot>{,_capsules,_floor_points}.yml` | humanoid configs of EngineAI PM01 Edu (24 DoF) and T800 (25 DoF): joints, end effectors (hands on the forearm-twist axis where the claw / fist begins, feet under the sole middle), base and ankle heights, evaluation keypoints on the limb lines (shoulders where the shoulder pitch axis crosses the upper-arm twist axis, wrists on the forearm-twist axis; PM01's hips where the canted hip pitch axis crosses the hip roll axis, T800's elbows in the hinge plane through the shoulder), fitted collision spheres (PM01: 250, T800: 315) with their self-collision pairs, self-collision capsules (31 / 32; two on the forearm-and-hand and ankle links; PM01's pelvis capsule not shrunk, its claws and hip yaw housings pass close to the pelvis) and body floor points (2,505 / 2,771) | hand-written from each derived URDF; collision and floor sets by `fit_collision_spheres.py --write-config --set-default`, `fit_collision_capsules.py --two-links ELBOW_YAW,ANKLE` (PM01: `--shrink-links HIP,KNEE,ANKLE,TORSO,HEAD,SHOULDER,ELBOW`), `fit_floor_points.py` |
 | `locomotion/{smplx,soma}_to_{engineai_pm01,engineai_t800}.json` | SMPL-X / SOMA -> EngineAI locomotion IK configs: the G1 frame table with the EngineAI links, no hand frame (no wrist), the pelvis turned with the human `spine1` (one waist yaw joint), offsets from the zero pose (arms hanging 3.6 / 4.1 deg out, forearm and leg lines as measured), scale from the legs alone, hips narrowed against a flipped leg branch, self-collision margin 6 mm, head locked at 0 | hand-written; offsets verified against `matching_offsets_wxyz` (tests/test_robot_engineai.py) |
+| `robots/roboparty_rp1.json`, `robots/collision/roboparty_rp1{,_capsules,_floor_points}.yml`, `locomotion/{smplx,soma}_to_roboparty_rp1.json` | RoboParty RP1 (28 DoF: 12 leg, 2 waist, 14 arm; no head joints) humanoid config, 284 fitted collision spheres with 152 foot floor points, 35 self-collision capsules (two on the wrist-pitch and ankle links) and 2,423 body floor points on 27 links, and the SMPL-X / SOMA locomotion IK configs | hand-written from `urdf/rp1.urdf`; collision and floor sets by `fit_collision_spheres.py`, `fit_collision_capsules.py --two-links wrist_pitch,ankle`, `fit_floor_points.py` (settings in each YAML's `meta`); offsets verified against `matching_offsets_wxyz` (`tests/test_robot_roboparty_rp1.py`) |
+| `robots/rp_hand.json`, `dexterous/mano_to_rp_hand.json`, `dexterous/thumb_maps/rp_hand_grab_s1.json` | RoboParty RP Hand config (finger chains on the derived `rp_hand_emr` URDFs, semantic map, pad links), its task config (the Dex5-1 objective and frax settings, 2 mm hard-test floor in `surface_strict`) and its thumb map (held-out error 3.1 deg mean) | config hand-written; task config copied from `mano_to_unitree_dex5.json` with the robot's thumb map; the map by `scripts/setup/fit_thumb_map.py --robot rp_hand --hand-template subject --out ...` |
 | `dexterous/thumb_maps/sharpa_wave_grab_s1.json` | Eq. 8 thumb map fitted on 720 frames of 20 GRAB s1 clips outside the evaluation manifest | `scripts/setup/fit_thumb_map.py --hand-template subject` (needs GRAB, MANO and the GRAB subject hand templates) |
 | `dexterous/thumb_maps/unitree_dex5_grab_s1.json` | the same fit for the Dex5-1 (held-out error 1.9 deg mean) | `scripts/setup/fit_thumb_map.py --robot unitree_dex5 --hand-template subject --out ...` |
 | `dexterous/thumb_maps/wuji_hand2_grab_s1.json` | the same fit for Wuji Hand 2.2 (held-out error 4.7 deg mean) | `scripts/setup/fit_thumb_map.py --robot wuji_hand2 --hand-template subject --out ...` |
@@ -112,9 +159,11 @@ least squares are not bit-reproducible across thread counts).
 
 The other clip lists and splits (`configs/benchmarks/*.json`, the rest of `configs/datasets/`) are
 described in [docs/benchmarks/](benchmarks/README.md) (one page per task). The humanoids with hands
-(`robots/unitree_{g1,h2}_{sharpa_wave,dex5}.json`: body, hand and mount, hand-written) get their
-collision spheres (`robots/collision/<robot>.yml` and the config's `fitted` sphere set) from
-`scripts/setup/build_hoi_robot.py --robot <robot> --write-config` (its docstring has the exact commands).
+(`robots/unitree_{g1,h2}_{sharpa_wave,dex5}.json` and `robots/roboparty_rp1_rp_hand.json`, RP1 with an RP
+Hand on each wrist: body, hand and mount, hand-written) get their collision spheres
+(`robots/collision/<robot>.yml` and the config's `fitted` sphere set; RP1 + RP Hand: 652 spheres) from
+`scripts/setup/build_hoi_robot.py --robot <robot> --write-config` (its docstring has the exact commands
+of the G1 / H2 robots; the settings of every set are in its YAML `meta`).
 
 ## Derived (cache root, rebuilt on demand)
 

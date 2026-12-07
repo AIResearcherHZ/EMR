@@ -91,6 +91,8 @@ def parse_clip_id(text: str, tags: tuple[str, ...] = ()) -> ClipEntry:
 
 
 def clip_list_path(name_or_path: str | os.PathLike[str]) -> Path:
+    """Path of a clip list: a name stands for ``datasets/<name>.json``; a relative path that does not exist is taken
+    under the config root."""
     path = Path(name_or_path)
     if path.suffix != ".json":
         path = Path(f"datasets/{name_or_path}.json")
@@ -98,6 +100,7 @@ def clip_list_path(name_or_path: str | os.PathLike[str]) -> Path:
 
 
 def is_clip_list(text: str) -> bool:
+    """Whether ``text`` names a clip list (a ``.json`` path or a shipped list) rather than a clip id."""
     return str(text).endswith(".json") or clip_list_path(text).is_file()
 
 

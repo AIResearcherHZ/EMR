@@ -78,7 +78,7 @@ class Memo:
         key = ("id",) + tuple(("v", o) if _plain(o) else id(o) for o in seq)
         hit = self._d.get(key)
         if hit is not None and len(hit[0]) == len(seq) and all(
-                (a == b if _plain(b) else a is b) for a, b in zip(hit[0], seq)):
+                (a == b if _plain(b) else a is b) for a, b in zip(hit[0], seq, strict=True)):
             self._d.move_to_end(key)
             return hit[1]
         value = build()

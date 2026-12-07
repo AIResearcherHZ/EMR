@@ -13,16 +13,16 @@ import numpy as np
 import pytest
 import torch
 
-from extreme_motion_retargeting.eval.bench import cut_clip, evaluate_clip, make_clip  # noqa: E402
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig, frax_settings  # noqa: E402
-from extreme_motion_retargeting.tasks.dexterous.costs import FrameTargets, evaluate_costs  # noqa: E402
-from extreme_motion_retargeting.robots import RobotHand  # noqa: E402
+from extreme_motion_retargeting.eval.bench import cut_clip, evaluate_clip, make_clip
+from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig, frax_settings
+from extreme_motion_retargeting.tasks.dexterous.costs import FrameTargets, evaluate_costs
+from extreme_motion_retargeting.robots import RobotHand
 
-from extreme_motion_retargeting.tasks.dexterous import model as M  # noqa: E402  (configures JAX before it is imported)
-from extreme_motion_retargeting.tasks.dexterous import solver as FS  # noqa: E402
+from extreme_motion_retargeting.tasks.dexterous import model as M  # configures JAX before it is imported
+from extreme_motion_retargeting.tasks.dexterous import solver as FS
 
-import jax  # noqa: E402
-import jax.numpy as jnp  # noqa: E402
+import jax
+import jax.numpy as jnp
 
 
 @pytest.fixture(scope="module")
@@ -157,14 +157,15 @@ def test_jacobian_matches_jvp(frax, data):
         x = M.card_to_x(jnp.asarray(q_init[t] + 0.003))
         _, _, sel = ev(x, ref)
 
-        def rows(x):
+        def rows(x, ref=ref, sel=sel):
             a, b, c = M.merged_rows(model, x, ref, cfg, sel, st.margin_mm)
             return jnp.concatenate([a, b, c])
 
         E = model.robot.velocity_to_qdot_map(x)
         _, jvp = jax.linearize(rows, x)
         J_ref = np.asarray(jax.vmap(jvp, out_axes=1)(E.T))
-        J = np.asarray(jnp.concatenate(jax.jit(lambda x: fm.jacobian(x, ref, cfg, sel, st.margin_mm))(x)))
+        jac = jax.jit(lambda x, ref=ref, sel=sel: fm.jacobian(x, ref, cfg, sel, st.margin_mm))
+        J = np.asarray(jnp.concatenate(jac(x)))
         worst = max(worst, np.abs(J - J_ref).max() / max(1.0, np.abs(J_ref).max()))
     assert worst < 1e-8
 

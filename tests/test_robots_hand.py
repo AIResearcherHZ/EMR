@@ -252,7 +252,7 @@ def test_centerline_follows_palmar_surface(hand: RobotHand) -> None:
     nodes = hand.centerline_nodes_local
     K = nodes.shape[1]
     assert torch.equal(hand.centerline_local, nodes[:, [0, -1]])
-    for finger, spec in hand.config.fingers.items():
+    for spec in hand.config.fingers.values():
         for seg in SEGMENTS:
             link = spec.segment_links[seg]
             f = hand.pad_index[link]
@@ -445,3 +445,45 @@ def test_gpu_matches_cpu(hand: RobotHand) -> None:
     assert torch.allclose(gpu.self_collision_gaps(poses_gpu).double().cpu(), hand.self_collision_gaps(poses_cpu), atol=1e-5)
     assert torch.allclose(gpu.palm_finger_gaps(poses_gpu).double().cpu(), hand.palm_finger_gaps(poses_cpu), atol=1e-4)
     assert gpu.hand_surface_world(poses_gpu).shape == (64, hand.hand_surface_local.shape[0], 3)
+
+
+def _derive_dex5():
+    import importlib.util
+
+    from extreme_motion_retargeting.paths import REPO_ROOT
+
+    spec = importlib.util.spec_from_file_location("emr_derive_dex5", REPO_ROOT / "scripts" / "setup" / "derive_dex5.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_derive_dex5_fixes_vendor_joints_and_caps_both_hands(tmp_path) -> None:
+    """scripts/setup/derive_dex5.py on the vendor Dex5-1 URDFs: the left ring abduction joint is named Roll_41L,
+    no joint keeps a zero effort or velocity (Roll_41R / Roll_51R had velocity 0), and both hands get the five
+    fingertip caps on the palmar side (+y of the distal links, from the distal joints' axes and limits)."""
+    from extreme_motion_retargeting.paths import ASSETS_DIR
+
+    src = ASSETS_DIR / "robots" / "unitree_dex5"
+    if not (src / "Dex5-URDF-L" / "Dex5-URDF-L.urdf").is_file():
+        pytest.skip("vendor Dex5-1 URDFs not installed")
+    mod = _derive_dex5()
+    mod.ASSETS_DIR = tmp_path  # write under tmp_path (paths in the report are relative to it)
+    info = {side: mod.derive(side, src, tmp_path / "unitree_dex5_emr") for side in ("right", "left")}
+    for side, s in (("right", "R"), ("left", "L")):
+        text = (tmp_path / "unitree_dex5_emr" / f"Dex5-URDF-{s}" / f"dex5_{side}_emr.urdf").read_text(encoding="utf-8")
+        lim = mod.joint_limits(text)
+        assert all(v["velocity"] > 0 and v["effort"] > 0 for v in lim.values()), side
+        assert set(info[side]["fingertip_caps"]) == set(mod.FINGERS)
+        for finger, k in mod.FINGERS.items():
+            assert f'<link name="{finger}_cap_{s}">' in text
+            np.testing.assert_allclose(mod.palmar_axis(lim[f"Pitch_{k}4{s}"]), [0.0, 1.0, 0.0], atol=1e-12)
+    left = (tmp_path / "unitree_dex5_emr" / "Dex5-URDF-L" / "dex5_left_emr.urdf").read_text(encoding="utf-8")
+    assert '<joint name="Roll_41L"' in left and '<joint name="Link_41L"' not in left
+    assert '<link name="Link_41L">' in left  # the link keeps its name
+    assert info["right"]["joint_fixes"]["Roll_41R"]["velocity"] == pytest.approx(0.76794)
+    assert info["left"]["joint_fixes"]["Roll_41L"]["renamed_from"] == "Link_41L"
+    # the two hands' caps are mirror images: the same faces and areas
+    for finger in mod.FINGERS:
+        r, l = info["right"]["fingertip_caps"][finger], info["left"]["fingertip_caps"][finger]
+        assert abs(r["area_mm2"] - l["area_mm2"]) <= 0.05 * r["area_mm2"], finger

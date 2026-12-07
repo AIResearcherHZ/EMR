@@ -30,6 +30,9 @@ FLOAT_HEIGHT = 0.03  # m, robot sole above this while the human foot is in conta
 PEN_TOL = 1e-3  # m, floor / self penetration counted above this depth
 PEN_TOL_EXTRA = (2e-3, 3e-3, 5e-3, 1e-2)  # m, extra floor-penetration tolerances reported next to PEN_TOL
 LIMIT_TOL = 1e-3  # rad, joint limit exceedance counted above this
+# relative: a joint speed is over its velocity limit above (1 + VEL_LIMIT_TOL) x the limit (a joint driven exactly at
+# its cap by the solver's velocity limit reads at the cap up to floating-point rounding, not over it)
+VEL_LIMIT_TOL = 1e-6
 HUMAN_CONTACT = {"height_margin": 0.03, "speed_thresh": 0.3, "floor_percentile": 5.0}
 TRUNK_PERCENTILE = 95.0
 STEP_EVENT_DEG = 45.0  # deg, a single-frame joint change above this is a jump event (IK branch snap)
@@ -136,6 +139,7 @@ def rotation_angle_deg(ra: np.ndarray, rb: np.ndarray) -> np.ndarray:
 
 
 def wrap_angle(a: np.ndarray) -> np.ndarray:
+    """Angles wrapped to ``[-pi, pi)``."""
     return (a + np.pi) % (2 * np.pi) - np.pi
 
 
@@ -159,6 +163,7 @@ def paired_headings(human_rot: np.ndarray, robot_rot: np.ndarray) -> tuple[np.nd
 
 
 def yaw_matrix(yaw: np.ndarray) -> np.ndarray:
+    """``[..., 3, 3]`` rotations about z by ``yaw`` (rad)."""
     c, s = np.cos(yaw), np.sin(yaw)
     out = np.zeros(yaw.shape + (3, 3))
     out[..., 0, 0], out[..., 0, 1] = c, -s
@@ -329,6 +334,7 @@ def joint_limit_violation(q: np.ndarray, limits: np.ndarray, tol: float = LIMIT_
 
 
 def finite_diff(x: np.ndarray, order: int, fps: float) -> np.ndarray:
+    """``order``-th finite difference of ``x`` along time (axis 0), per second at ``fps``."""
     d = np.asarray(x, dtype=np.float64)
     for _ in range(order):
         d = np.diff(d, axis=0) * fps
@@ -336,6 +342,7 @@ def finite_diff(x: np.ndarray, order: int, fps: float) -> np.ndarray:
 
 
 def rms(x: np.ndarray) -> float:
+    """Root mean square of ``x`` (NaN when empty)."""
     x = np.asarray(x)
     return float(np.sqrt(np.mean(x ** 2))) if x.size else float("nan")
 
@@ -393,11 +400,12 @@ def cartesian_jerk_rms(points: Mapping[str, np.ndarray], fps: float) -> float:
 
 
 def velocity_limit_violation(q: np.ndarray, vel_limits: np.ndarray, fps: float) -> dict[str, float]:
-    """Joint speed (forward difference) vs actuator velocity limits."""
+    """Joint speed (forward difference) vs actuator velocity limits: a frame counts when a joint is above
+    ``1 + VEL_LIMIT_TOL`` times its limit."""
     if len(q) < 2:
         return {"frac": 0.0, "max_ratio": 0.0}
     ratio = np.abs(finite_diff(q, 1, fps)) / vel_limits[None]
-    return {"frac": float((ratio > 1.0).any(axis=1).mean()), "max_ratio": float(ratio.max())}
+    return {"frac": float((ratio > 1.0 + VEL_LIMIT_TOL).any(axis=1).mean()), "max_ratio": float(ratio.max())}
 
 
 # ------------------------------------------------------------------ literature thresholds
@@ -784,7 +792,7 @@ __all__ = [
     "BENCH_PREFIX", "END_EFFECTORS", "FLOAT_HEIGHT", "HUMAN_CONTACT", "HUMAN_KEYPOINTS", "LIMBS", "LIMB_GROUPS",
     "LIMIT_TOL", "LITERATURE_KEYS", "LIT_FEASIBLE", "LIT_FIDELITY_POS", "LIT_FIDELITY_ROT_DEG", "LIT_JUMP",
     "LIT_LIMIT_MARGIN", "LIT_PEN", "MPJPE_KEYPOINTS", "HUMAN_REGIONS", "JUMP_SOURCE_SLOW", "PEN_TOL", "PEN_TOL_EXTRA", "ROBOT_CONTACT_HEIGHT", "SMPLX_TO_PELVIS", "STEP_EVENT_DEG",
-    "STEP_EVENT_MERGE_GAP", "SUMMARY_KEYS", "TRUNK_PERCENTILE", "add_centers", "angular_velocity",
+    "STEP_EVENT_MERGE_GAP", "SUMMARY_KEYS", "TRUNK_PERCENTILE", "VEL_LIMIT_TOL", "add_centers", "angular_velocity",
     "cartesian_jerk_rms", "chain_lengths", "contact_metrics", "depth_over", "direction_angle_deg",
     "end_effector_errors", "evaluate_trajectory", "fast_motion_mask", "feasible_frames", "fidelity_metrics", "finite_diff", "floating", "fmt", "foot_lowest",
     "heading", "human_foot_contacts", "human_reference", "human_to_robot_scale", "jerk_percentile",

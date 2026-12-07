@@ -23,7 +23,7 @@ Examples::
 
     uv run python scripts/tools/profile_hoi.py --method two_stage --robot unitree_h2_sharpa_wave \\
         --clips hoi_h2_batch8 --object-parts $GRAB_PARTS --core auto --warmup 1 --repeats 1 \\
-        --baseline outputs/hoi/profile/h2_batch8_hand_first.json --out hoi/profile/h2_batch8_arch_b
+        --baseline outputs/hoi/profile/h2_batch8_hand_first.json --out hoi/profile/h2_batch8_two_stage
 """
 
 from __future__ import annotations
@@ -139,7 +139,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--clips", nargs="+", default=["hoi_smoke6"],
                     help="clip lists (hoi_smoke6, hoi_small17, ...) and / or clip ids")
     ap.add_argument("--method", default="hand_first",
-                    help="registered HOI method: hand_first (default), arch_b, decoupled")
+                    help="registered HOI method: hand_first (default), hand_first_fast, two_stage (alias arch_b), decoupled")
     ap.add_argument("--robot", default="unitree_g1_sharpa_wave")
     ap.add_argument("--object-parts", default=os.environ.get("EMR_GRAB_PARTS_DIR"),
                     help="GRAB convex parts folder (or $EMR_GRAB_PARTS_DIR)")
@@ -183,13 +183,27 @@ def _cpu_max_khz(core: int) -> int:
         return 0
 
 
+def _online_cpus() -> list[int]:
+    """Every online CPU (``/sys/devices/system/cpu/online``, e.g. ``0-19``), whatever this process's affinity."""
+    try:
+        text = Path("/sys/devices/system/cpu/online").read_text(encoding="utf-8").strip()
+        cpus = []
+        for part in filter(None, text.split(",")):
+            lo, _, hi = part.partition("-")
+            cpus.extend(range(int(lo), int(hi or lo) + 1))
+        if cpus:
+            return cpus
+    except (OSError, ValueError):
+        pass
+    return list(range(os.cpu_count() or 1))
+
+
 def _p_cores() -> list[int]:
-    """Performance cores on Linux (highest max-frequency tier), or all online cores when uniform."""
-    online: list[int] = []
-    if hasattr(os, "sched_getaffinity"):
-        online = sorted(os.sched_getaffinity(0))
-    if not online:
-        online = list(range(os.cpu_count() or 1))
+    """Performance cores on Linux: the highest max-frequency tier among all online CPUs, or all of them when
+    uniform. The tier is taken over every online CPU, not only this process's affinity mask: under
+    ``taskset -c 16-17`` (two E-cores of a Core Ultra 7 265K) the mask alone would make its own peak the
+    P-core tier and label the E-cores P-cores."""
+    online = _online_cpus()
     freqs = {c: _cpu_max_khz(c) for c in online}
     peak = max(freqs.values(), default=0)
     if peak <= 0:
@@ -233,7 +247,9 @@ def resolve_core(spec: str) -> int | None:
         return int(text)
     if sys.platform != "linux":
         return None
-    candidates = _p_cores()
+    allowed = set(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else set(_online_cpus())
+    # the least busy P-core this process may run on; its allowed cores when none of them is a P-core
+    candidates = [c for c in _p_cores() if c in allowed] or sorted(allowed)
     busy = _sample_core_busy_pct(0.25)
     if not busy:
         return candidates[0]
@@ -665,10 +681,11 @@ def instrument_hoi_pipeline(pipe: Any, rec: SubstageRecorder):
 
 
 @contextlib.contextmanager
-def instrument_arch_b(pipe: Any, rec: SubstageRecorder):
-    """Temporarily wrap the stages of ``ArchBPipeline`` (and the sub-stages its hand stage and body solver
-    expose) for wall-clock and CPU timing. A stage's time includes any compilation it triggers."""
-    from extreme_motion_retargeting.tasks.hoi import pipeline_b as pb_mod
+def instrument_two_stage(pipe: Any, rec: SubstageRecorder):
+    """Temporarily wrap the stages of ``TwoStagePipeline`` (and the sub-stages its hand stage and body solver
+    expose) for wall-clock and CPU timing. A stage's time includes any compilation it triggers. The stage labels
+    (``b1.*`` ... ``b5.*``) are part of the stored profile reports and stay as they are."""
+    from extreme_motion_retargeting.tasks.hoi import two_stage as ts_mod
 
     patches: list[tuple[Any, str, Any]] = []
 
@@ -685,7 +702,7 @@ def instrument_arch_b(pipe: Any, rec: SubstageRecorder):
 
     pipe._setup()
     patch(pipe, "scene_map", "b1.scene_map")
-    patch(pb_mod, "place_object", "b1.place_object")
+    patch(ts_mod, "place_object", "b1.place_object")
     patch(pipe.hands, "solve", "b2.hand_stage")
     patch(pipe, "_release_hand_programs", "b2.release_programs")
     patch(pipe.body, "solve", "b3.body_total")
@@ -693,7 +710,7 @@ def instrument_arch_b(pipe: Any, rec: SubstageRecorder):
         patch(pipe.body, attr, f"b3.{attr}")
     patch(pipe, "_refit", "b4.refit_total")
     patch(pipe.hands, "refit", "b4.refit")
-    patch(pb_mod, "plan_floating_q", "b5.floating_reference")
+    patch(ts_mod, "plan_floating_q", "b5.floating_reference")
     try:
         yield
     finally:
@@ -701,15 +718,18 @@ def instrument_arch_b(pipe: Any, rec: SubstageRecorder):
             setattr(obj, attr, orig)
 
 
+instrument_arch_b = instrument_two_stage  # the name up to 0.1.8
+
+
 def instrumenter(method: Any, rec: SubstageRecorder) -> Any:
     """The deep-profile hooks of a method instance: ``hand_first``'s sub-stages, ``two_stage``'s stages, or none."""
     from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-    from extreme_motion_retargeting.tasks.hoi.pipeline_b import ArchBPipeline
+    from extreme_motion_retargeting.tasks.hoi.two_stage import TwoStagePipeline
 
     if isinstance(method, HOIPipeline):
         return instrument_hoi_pipeline(method, rec)
-    if isinstance(method, ArchBPipeline):
-        return instrument_arch_b(method, rec)
+    if isinstance(method, TwoStagePipeline):
+        return instrument_two_stage(method, rec)
     return contextlib.nullcontext()
 
 

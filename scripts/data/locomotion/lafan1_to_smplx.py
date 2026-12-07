@@ -51,9 +51,9 @@ import time
 from pathlib import Path
 
 
-import numpy as np  # noqa: E402
+import numpy as np
 
-import importlib.util  # noqa: E402
+import importlib.util
 
 # siblings are loaded by file path (script names repeat across the scripts/ folders), see roots.py
 _spec = importlib.util.spec_from_file_location("emr_data_locomotion_roots", Path(__file__).resolve().parent / "roots.py")

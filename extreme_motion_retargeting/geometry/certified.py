@@ -119,6 +119,7 @@ def save_cached(kind: str, key: str, num_faces: int, arrays: dict[str, np.ndarra
 
 
 def geometry_key(vertices: np.ndarray, faces: np.ndarray, *params: Any) -> str:
+    """Hash of a mesh and the certificate parameters (with the certificate format version), for cache file names."""
     h = hashlib.sha1(np.ascontiguousarray(vertices, dtype=np.float64).tobytes())
     h.update(np.ascontiguousarray(faces, dtype=np.int64).tobytes())
     h.update(repr((CERTIFIED_VERSION,) + params).encode())

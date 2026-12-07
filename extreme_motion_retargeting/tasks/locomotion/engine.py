@@ -72,7 +72,7 @@ def contact_intervals(mask: np.ndarray, min_frames: int = 1) -> list[tuple[int, 
     """``[start, stop)`` runs of True in a 1-D mask, at least ``min_frames`` long."""
     m = np.concatenate([[False], np.asarray(mask, dtype=bool), [False]])
     edges = np.flatnonzero(np.diff(m.astype(np.int8)))
-    return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2]) if b - a >= min_frames]
+    return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2], strict=True) if b - a >= min_frames]
 
 
 def contact_weights(contact: np.ndarray, min_frames: int = 3, blend_frames: int = 3,
@@ -112,6 +112,7 @@ def farthest_points(points: np.ndarray, k: int) -> np.ndarray:
 
 
 def chain_length(points: Sequence[np.ndarray]) -> float:
+    """Length of the polyline through ``points``."""
     pts = np.stack(points)
     return float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())
 
@@ -239,7 +240,12 @@ class LocomotionRetargeter:
         self.sc_caps_shift: Any = 0.0
         v_max = np.array(robot.actuated_joint_max_velocities, dtype=float)
         for name, v in cfg.joint_velocity_overrides.items():
-            v_max[model.joint_index(name) - robot.nv_floating] = v
+            i = model.joint_index(name) - robot.nv_floating
+            if v > v_max[i]:  # an override may only lower the robot's limit: the actuator cannot go faster
+                warnings.warn(f"{cfg.name}: the velocity override of {name} ({v} rad/s) exceeds the robot's limit "
+                              f"({v_max[i]} rad/s); the robot's limit is used", stacklevel=2)
+                v = v_max[i]
+            v_max[i] = v
         v_max = v_max / cfg.solver.steps_per_frame  # per frame: each of the steps integrates the frame time
         self.v_max = v_max
         constraints: list[Any] = [JointLimits(robot, q_min=q_min, q_max=q_max, v_max=v_max, gain=cfg.joint_limit_gain)]
@@ -332,7 +338,8 @@ class LocomotionRetargeter:
                                  f"{list(cl.ankles)}; floor-point links {feet}")
             sole = [foot_points[f][farthest_points(foot_points[f], cl.no_slip_points)] for f in feet]
             tasks.append(NoSlipTask(
-                robot, np.concatenate([np.full(len(p), model.link_joint_index(f)) for f, p in zip(feet, sole)]),
+                robot,
+                np.concatenate([np.full(len(p), model.link_joint_index(f)) for f, p in zip(feet, sole, strict=True)]),
                 np.concatenate(sole), np.concatenate([np.full(len(p), i) for i, p in enumerate(sole)]),
                 weight=cl.no_slip_weight, sigma=cl.no_slip_sigma, plant_weight=cl.plant_weight,
                 plant_gain=cfg.gain if cl.plant_gain is None else cl.plant_gain,
@@ -343,9 +350,11 @@ class LocomotionRetargeter:
         # SCA-local smoothing acts on the capsule self-collision pairs: none without them (self-collision off or
         # another selection), so it is then left out
         use_sca = so.sca_smooth_weight > 0 and self.sc_caps is not None
-        if so.root_smooth_weight > 0 or use_sca:
+        use_cap = so.cap_smooth_weight > 0 or so.cap_smooth_root_weight > 0
+        if so.root_smooth_weight > 0 or use_sca or use_cap:
             # velocity reference terms: root_smooth_weight on the root translation (frax's v[:3], world frame; its
-            # reference: see SolverSpec.root_smooth_weight), sca_smooth_* on the joints of nearly touching capsule pairs
+            # reference: see SolverSpec.root_smooth_weight), sca_smooth_* on the joints of nearly touching capsule pairs,
+            # cap_smooth_* on the joints near their speed cap, their chains and the root translation
             from extreme_motion_retargeting.tasks.locomotion.constraints import AccelSmoothRetargeter, AccelSmoothSolver
 
             self.solver = AccelSmoothSolver(robot, tasks, constraints, regularization=regularization,
@@ -360,8 +369,18 @@ class LocomotionRetargeter:
                 mask[:, :robot.nv_floating] = 0.0  # actuated joints only
                 sca = {"caps": caps, "pair_mask": mask, "weight": so.sca_smooth_weight, "near": so.sca_smooth_near,
                        "decay": so.sca_smooth_decay}
+            vcap = None
+            if use_cap:
+                nf = robot.nv_floating
+                vm = np.asarray(robot.velocity_mask, dtype=bool)  # [joint, v]; joint i moves coordinate i
+                chain = (vm | vm.T).astype(np.float64)  # coordinate i: its ancestors and descendants
+                chain[:nf, :] = 0.0
+                chain[:, :nf] = 0.0
+                vcap = {"v_max": np.concatenate([np.full(nf, np.inf), v_max]), "chain": chain,
+                        "weight": so.cap_smooth_weight, "root_weight": so.cap_smooth_root_weight,
+                        "near": so.cap_smooth_near, "decay": so.cap_smooth_decay}
             self.retargeter = AccelSmoothRetargeter(self.solver, preprocess, initial_q,
-                                                    steps=cfg.solver.steps_per_frame, sca=sca, **kwargs)
+                                                    steps=cfg.solver.steps_per_frame, sca=sca, vcap=vcap, **kwargs)
         else:
             self.solver = DiffIKSolver(robot, tasks, constraints, regularization=regularization,
                                        solver_tol=cfg.solver.solver_tol)
@@ -651,10 +670,10 @@ class LocomotionRetargeter:
             by_fps.setdefault(float(m.fps), []).append(i)
         for batch, (fps, idx) in enumerate(by_fps.items()):
             params = [self.clip_params(motions[i]) for i in idx]
-            clips = [self.frames(motions[i], p) for i, p in zip(idx, params)]
+            clips = [self.frames(motions[i], p) for i, p in zip(idx, params, strict=True)]
             qs, timing = self.retarget_frames(clips, fps, devices, bucket)
             timing["index"] = batch
-            for i, p, q in zip(idx, params, qs):
+            for i, p, q in zip(idx, params, qs, strict=True):
                 results[i] = self._result(motions[i], q, p, timing)
         return results  # type: ignore[return-value]
 

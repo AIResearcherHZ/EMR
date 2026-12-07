@@ -76,9 +76,9 @@
     },
     "gain": 10.0,
     "overrides": {
-      "shoulder_pitch_l_joint": [-2.8449, 1.149],
+      "shoulder_pitch_l_joint": [-2.8448, 1.149],
       "shoulder_yaw_l_joint": [-1.4, 2.0],
-      "shoulder_pitch_r_joint": [-2.8449, 1.149],
+      "shoulder_pitch_r_joint": [-2.8448, 1.149],
       "shoulder_yaw_r_joint": [-2.0, 1.4],
       "head_yaw_joint": [0.0, 0.0],
       "head_pitch_joint": [0.0, 0.0]
@@ -115,7 +115,8 @@
     "selection": "capsules",
     "capsules": "config:robots/collision/tienkung_capsules.yml",
     "zero_pose_clearance": true,
-    "note": "capsules fitted with --two-links wrist_roll,ankle and every radius 5 mm smaller than the geometry's bounding capsule except on the pelvis and hip pitch links (--shrink-links without them): the hanging forearm passes 10 mm outside the hip pitch motor housing at the zero pose, and shrunk capsules there let it press about 1 cm into the housing (small-batch self-collision 0.75 % -> 0.28 % of LAFAN1 frames, 1.4 % -> 0.8 % on BONES-SEED)"
+    "penalty": 1e8,
+    "note": "capsules fitted mirror-symmetric (--mirror) with --two-links wrist_roll,ankle and every radius 5 mm smaller than the geometry's bounding capsule except on the pelvis, hip pitch, hip yaw, elbow and wrist links (--shrink-links without the pelvis and hip pitch, --shrink-mm-links wrist=0,elbow=0,hip_yaw=0): the hanging forearm passes 10 mm outside the hip pitch motor housing at the zero pose, and shrunk capsules there let it press about 1 cm into the housing (small-batch self-collision 0.75 % -> 0.28 % of LAFAN1 frames, 1.4 % -> 0.8 % on BONES-SEED). Even unshrunk, the forearm and hip housing capsules overlap at the zero pose (hip pitch / wrist pitch -15 mm, the meshes 10-16 mm apart), so zero_pose_clearance only holds that overlap: hands pressed to the hips (SOMA 100STYLE HandsInPockets, Angry, BouncyLeft) still sink up to 13 mm into the housings, 3.9 % of the 100STYLE frames. Without zero_pose_clearance 0.02 %, but the elbow then snaps 6 deg in one frame where a hand is pushed out"
   },
   "rest_calibration": {
     "enabled": true,

@@ -125,8 +125,8 @@ no overlap between the two hands' collision spheres. On one core it is about 2x 
 `hand_first` (3.7x faster solve / 13.4x faster warm wall time than before the speed-up), with no core
 metric more than 5 % worse on `hoi_smoke6` ([Speed](#speed)). The paper's numbers are `hand_first`.
 
-`two_stage` (`--method two_stage`, alias `arch_b`; `extreme_motion_retargeting/tasks/hoi/pipeline_b.py`) is the lean
-two-stage HOI redesign, on all four robots, with its own settings (`ArchBConfig` in
+`two_stage` (`--method two_stage`, alias `arch_b`; `extreme_motion_retargeting/tasks/hoi/two_stage.py`) is the lean
+two-stage HOI redesign, on all four robots, with its own settings (`TwoStageConfig` in
 `tasks/hoi/config.py`, 57 against `hand_first`'s 100). Its hand stage (`HandStage`,
 `tasks/hoi/hand_stage.py`) solves both floating hands with the Keypoints + Object mesh method on
 keyframes (the frames in between interpolated, and solved again where they sink into the object) and

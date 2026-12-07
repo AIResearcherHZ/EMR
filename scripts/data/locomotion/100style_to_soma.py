@@ -253,12 +253,12 @@ class Body:
         def residual(x: np.ndarray) -> np.ndarray:
             # the identity is global: keep the foot (ankle above the sole) as it was, or the clip's ground
             # placement (lowest vertex) would lift or sink the whole motion
-            return np.concatenate([(w * (a - t)).ravel() for a, t in zip(apply(x), targets)]
+            return np.concatenate([(w * (a - t)).ravel() for a, t in zip(apply(x), targets, strict=False)]
                                   + [np.sqrt(reg * n_frames) * x[:n_coeffs],
                                      [np.sqrt(n_frames) * 3.0 * (self._sole - sole0)]])
 
         def err(x: np.ndarray) -> list[float]:
-            e = np.concatenate([np.linalg.norm(a - t, axis=-1) for a, t in zip(apply(x), targets)])
+            e = np.concatenate([np.linalg.norm(a - t, axis=-1) for a, t in zip(apply(x), targets, strict=False)])
             return (1e3 * e.mean(axis=0)).round(1).tolist()
 
         x = np.concatenate([self.identity[0, :n_coeffs].numpy(), self.scale[0, shoulders].numpy()]).astype(float)

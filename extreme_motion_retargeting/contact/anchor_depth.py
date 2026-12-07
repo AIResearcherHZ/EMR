@@ -120,7 +120,8 @@ def clamp_anchor_depth_bodies(anchors: ContactAnchors, grids: list, body_poses: 
     inv = [torch.as_tensor(np.linalg.inv(np.asarray(P, np.float64))) for P in body_poses]
 
     def sdf(xw):
-        vals = [f(torch.einsum("tij,trj->tri", Ti[:, :3, :3], xw) + Ti[:, None, :3, 3]) for f, Ti in zip(samplers, inv)]
+        vals = [f(torch.einsum("tij,trj->tri", Ti[:, :3, :3], xw) + Ti[:, None, :3, 3])
+                for f, Ti in zip(samplers, inv, strict=False)]
         return torch.stack(vals).min(0).values
 
     act = torch.as_tensor(np.asarray(anchors.active, bool))

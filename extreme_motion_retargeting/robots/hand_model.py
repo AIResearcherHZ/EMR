@@ -143,7 +143,7 @@ class RobotHand(torch.nn.Module):
         self.capsules = [
             Capsule(link, p0, p1, float(r))
             for link, p0, p1, r in zip(
-                geometry.capsule_links, geometry.capsule_p0, geometry.capsule_p1, geometry.capsule_radius
+                geometry.capsule_links, geometry.capsule_p0, geometry.capsule_p1, geometry.capsule_radius, strict=True
             )
         ]
         self.capsule_fingers = [FINGERS[int(i)] for i in geometry.capsule_finger]
@@ -227,7 +227,7 @@ class RobotHand(torch.nn.Module):
         bounds = np.flatnonzero(np.diff(geometry.surface_link)) + 1
         starts = np.concatenate(([0], bounds))
         ends = np.concatenate((bounds, [len(geometry.surface_link)]))
-        self._surface_runs = [(int(surface_link[s]), int(s), int(e)) for s, e in zip(starts, ends)]
+        self._surface_runs = [(int(surface_link[s]), int(s), int(e)) for s, e in zip(starts, ends, strict=True)]
 
     # ------------------------------------------------------------------ construction
     @classmethod

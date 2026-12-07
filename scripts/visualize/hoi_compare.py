@@ -52,7 +52,7 @@ import numpy as np
 from extreme_motion_retargeting._platform import pin_process_to_cores, pinned_command
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from hoi import HAND_COLOR, HUMAN_COLOR, OBJECT_COLOR, TABLE_COLOR, camera_for  # noqa: E402  (scripts/visualize/hoi.py)
+from hoi import HAND_COLOR, HUMAN_COLOR, OBJECT_COLOR, TABLE_COLOR, camera_for  # scripts/visualize/hoi.py
 
 GATE_COLOR = (0.9, 0.12, 0.12)
 HOVER_COLOR = (0.95, 0.9, 0.1)  # yellow: the object itself is orange-brown
@@ -139,7 +139,7 @@ class ClipComparison:
         self.dofs = [r.joints(list(self.renderers[r.robot].model.joint_names)) for _, r, _ in self.runs]
         # per run: [n] bool, a hand deeper than 5 mm / a hand in a breaking hover run (the run's evaluation)
         self.gate, self.hover = [], []
-        for _, r, ev in self.runs:
+        for _, _r, ev in self.runs:
             for key, dst in (("hand_obj_gt5_list", self.gate), ("hover_break_list", self.hover)):
                 g = np.zeros(self.n, dtype=bool)
                 for s in ("right", "left"):
@@ -188,7 +188,7 @@ class ClipComparison:
                     continue
                 pts = c[ft][act[ft]]
                 local = [(pts - p.poses[ft][:3, 3]) @ p.poses[ft][:3, :3] for p in clip.parts]
-                near = np.argmin(np.stack([t.query(lp)[0] for t, lp in zip(trees, local)]), axis=0)
+                near = np.argmin(np.stack([t.query(lp)[0] for t, lp in zip(trees, local, strict=True)]), axis=0)
                 for j in np.unique(near):
                     self.anchors.setdefault(int(ft), []).append((s, int(j), local[j][near == j]))
 
@@ -234,12 +234,12 @@ class ClipComparison:
         rs = Scene(background=(1.0, 1.0, 1.0))
         fv, ff, fc = _floor(r.q[t, :3])
         rs.add_mesh(fv, ff, vertex_colors=fc, smooth=False)
-        for (_, _, f), v, c in zip(rend.geoms, rend.geom_vertices(), rend.colors):
+        for (_, _, f), v, c in zip(rend.geoms, rend.geom_vertices(), rend.colors, strict=True):
             rs.add_mesh(v, f, color=c, smooth=False)
         parts_t = r.part_poses[t] if len(r.part_names) == len(clip.parts) else \
             r.parts_like(r.object_poses[t:t + 1], clip, r.frames[t:t + 1])[0]
         color = GATE_COLOR if self.gate[k][t] else HOVER_COLOR if self.hover[k][t] else OBJECT_COLOR
-        for part, Tp in zip(clip.parts, parts_t):
+        for part, Tp in zip(clip.parts, parts_t, strict=False):
             self._rigid(rs, part.vertices, part.faces, Tp, r.object_scale, color)
         if clip.table_vertices is not None and r.table_poses is not None:
             self._rigid(rs, clip.table_vertices, clip.table_faces, r.table_poses[t], r.table_scale, TABLE_COLOR)
@@ -266,7 +266,7 @@ class ClipComparison:
         out = np.full(2, np.inf)
         for side in range(2):
             pts = X[kind == 1 + side]
-            for sdf, T in zip(self.sdfs, parts_t):
+            for sdf, T in zip(self.sdfs, parts_t, strict=False):
                 out[side] = min(out[side], float(sdf((pts - T[:3, 3]) @ T[:3, :3] / s_obj).min() * s_obj))
         return out
 
@@ -274,7 +274,7 @@ class ClipComparison:
     def _label(img: np.ndarray, dist: np.ndarray) -> np.ndarray:
         from extreme_motion_retargeting.vis.render import draw_text
 
-        txt = "   ".join(f"{s} {1e3 * v:.0f} mm" for s, v in zip("RL", dist))
+        txt = "   ".join(f"{s} {1e3 * v:.0f} mm" for s, v in zip("RL", dist, strict=True))
         h = img.shape[0]
         img = img.copy()
         img[h - 22:h] = (255 * 0.92 + img[h - 22:h] * 0.08).astype(img.dtype)
@@ -400,8 +400,10 @@ def main(argv: list[str] | None = None) -> int:
     from extreme_motion_retargeting.datasets.hoi_clips import expand
 
     entries = expand(args.clips)
-    done = lambda e: (out_dir / f"{e.name}_sheet.png").is_file() and (
-        args.sheet_only or (out_dir / f"{e.name}.mp4").is_file())
+    def done(e) -> bool:
+        return (out_dir / f"{e.name}_sheet.png").is_file() and (
+            args.sheet_only or (out_dir / f"{e.name}.mp4").is_file())
+
     todo = [e for e in entries if args.overwrite or not done(e)]
     cores = parse_cores(args.cores)
     if args.worker or len(cores) <= 1 and not args.memory_max:

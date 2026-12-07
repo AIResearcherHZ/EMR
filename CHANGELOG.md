@@ -2,6 +2,47 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.1.9] - 2026-12-07
+
+Final stabilization release of the `0.1.x` series (branched as `release/0.1` for long-term maintenance before `0.2.0` work). Every public CLI, Python API, robot/hand registry key, and `.npz` output schema remains 100% backward-compatible.
+
+### Fixed & Improved
+
+- **Offline locomotion smoothness, speed-limit safety & mirror-symmetric capsules (all 12 humanoids)**:
+  - **LimX Dynamics Oli (`limx_oli`)**: added opt-in near-velocity-cap acceleration smoothing (`solver.cap_smooth_*`) while preserving the URDF `5.0 rad/s` hip/knee hardware limits — cutting near-cap pelvis jump p99 from **15.2 → 9.6 mm** (worst **35.0 → 20.7 mm**) on LAFAN1 — and restored the 6 hand-vs-hip self-collision pairs (100STYLE self-collision **1.00% → 0.017%**, `Chicken_BR` **76% → 0%**).
+  - **Unitree H2 (`unitree_h2`)**: balanced foot `no_slip_weight` (`200 → 150`) to eliminate lift-off ankle snap (end-effector jerk ratio **1.55 → 1.18** on 100STYLE, **1.27 → 1.06** on LAFAN1).
+  - **Mirror-symmetric collision capsules & uniform `penalty = 1e8`**: added opt-in `--mirror` / `--supplement-links` / `--shrink-mm-links` to `scripts/setup/fit_collision_capsules.py` and regenerated symmetric capsule sets across all 12 humanoids, slashing 100STYLE / LAFAN1 self-collision on Unitree G1 (**6.71% → 1.53%** / **0.63% → 0.10%**), AgiBot X2 (**2.82% → 0%** / **1.34% → 0.02%**), RoboParty RP1 (**1.72% → 0%** / **0.39% → 0%**), and AgiBot A3 (halved).
+  - **Speed & joint-limit guards**: enforced `velocity_overrides <= URDF velocity` in the locomotion engine (lowering AgiBot A3 leg overrides to URDF bounds, speed-limit frames **0.036% → 0%**), added wrist speed caps on AgiBot X2, fixed Tien Kung shoulder lower-limit rounding, added hip/waist/elbow-yaw/wrist-yaw damping where missing, added `1e-6` rounding tolerance to `vel_limit_frac` in locomotion eval, and removed the unregistered `soma_to_agibot_a3_caltennis.json` preset.
+- **Humanoid streaming teleoperation (`LocomotionTeleopRetargeter`)**:
+  - **Systemic jerk & chatter reduction**: replaced the ineffective substep smoothing with frame-level velocity-change smoothing (`joint_accel_weight = 60.0`, `root_accel_weight = 2.0`) and null-space damping (`5e-4`). Across all 36 (12 robots × 3 modes) cells on LAFAN1, joint jerk RMS dropped in every cell (median **×0.70**, RoboParty RP1 `four_point` **4,040 → 762**) and total chatter runs/min fell **>15×** (**3,228 → 207**), keeping strict causality, determinism, cache size 1, and worst p99 latency **6.0 ms**.
+  - **Geometry, sparse calibration & knee fixes**: fixed shoulder anchors on leg-only-scaled robots (`booster_t1`, `engineai_pm01`, `engineai_t800`) so `workspace_clamp` never anchors at the knees; fixed sparse-mode calibration under-scaling (`T1`/`PM01`/`T800`/`K1`/`N1` now within 2% of `full`); fixed RoboParty RP1 left-knee bend sign; added `booster_k1` to 6-substep `LOCOMOTION_SUBSTEPS`; and resolved `booster_k1`/`booster_t1` straight-knee lock in `full` mode.
+- **Dexterous manipulation & hand streaming teleoperation (all 6 hands)**:
+  - **Teleop bang-bang jitter eliminated**: added acceleration rows, fixed One-Euro `beta` unit scaling, and synced wrist orientation after rate-limiting — dropping GRAB `eyeglasses_wear_1` finger joint jerk from **4.64 / 5.25 / 2.90 / 1.31×** human to **1.13 / 0.91 / 1.15 / 0.98×** (bang-bang frames ≤ 0.8%, single-hand p99 **2.6–4.7 ms**).
+  - **Teleop input & CLI fixes**: aligned MANO `flat_hand_mean` convention (fingertip offset **66–69 mm → 2.5–6.4 mm**), honored `--input-mode` on dataset clips, fixed `--dataset oakink2` crash, and raised a clear `ValueError` for offline-only `rp_hand`.
+  - **Offline quality & limits**: re-clipped `interaction_mesh` output Savitzky-Golay filter to URDF joint limits (**0.00 mrad** overshoot on all 6 hands); fixed `linker_hand_l20` bimanual overlap (**0%**) and self-penetration (**7.23 → 2.12 mm**); calibrated physically feasible finger-finger self margins for abduction-free `rp_hand` (`2.5 mm`) and `linker_hand_o6` (`3.5 mm`); fixed `o_outer` seam-plane masking in convex-parts collision; capped palm hulls to 512 planes on L20/O6/RP Hand; and fixed `scripts/setup/derive_dex5.py` left-hand caps, `Roll_41L`, and zero-velocity metadata.
+- **Whole-body HOI (all 5 robot-hand combinations)**:
+  - **RoboParty RP1 + RP Hand (`roboparty_rp1_rp_hand`)**: now runs end-to-end across all three methods (`hand_first`, `hand_first_fast`, and `two_stage`) with zero crashes and zero non-finite frames — fixing arbitrary wrist joint order/sign in `hoi_robot.py`, coupled RP Hand followers in `two_stage`, inverted `left_knee_joint` sign in `leg_rows.py` and `eval/hoi.py`, right/left hand sphere mapping, root `base_link` weight, and table rows.
+  - **`hand_first_fast` & `two_stage` improvements**: fixed narrow-phase self-collision witnesses, per-pass `v_max` scaling, forearm-hand masking, and re-derived clean collision pair lists; added `penalty = 1e8` for H2/RP1 HOI; and raised `two_stage` hand covering spheres from `48 → 96` (Unitree G1 `two_stage` jerk **24.8 → 23.0**, Contact@5/P2 **34.3 → 34.6**, G1 smoke6 `5/6` and H2 batch8 `5/8` preserved).
+- **Assets, packaging, docs & `0.1.x` contract freeze**:
+  - Pinned SHA-256 digests for all **31 vendor model files across all 16 asset groups** and made `scripts/setup/fetch_assets.py --check` fail non-zero on missing/changed files; resolved RoboParty license entries and documented upstream-unlicensed groups and `release/0.1` offline `--link-from` reuse in `docs/ASSETS.md`.
+  - Fixed documented dexterous compare/render CLI paths, `--max-frames` rendering and exit codes, and `profile_hoi.py` core-tier detection.
+  - Declared direct `pyyaml` / `pillow` dependencies, `frax == 0.2.0`, and upper bounds in `pyproject.toml`; added asset-free `0.1.x` contract tests (`tests/test_v019_contracts.py`) and capsule tests (`tests/test_locomotion_capsules.py`) to 3-OS GitHub CI.
+
+### Changed (names & hygiene; every old name still works, no output changes)
+
+- **Two-stage HOI**: the module is `tasks/hoi/two_stage.py`, the class `TwoStagePipeline`, its settings
+  `TwoStageConfig` / `TWO_STAGE_DEFAULTS` / `TWO_STAGE_TO_HAND_FIRST`. The development names
+  (`tasks/hoi/pipeline_b.py`, `ArchBPipeline`, `ArchBConfig`, `ARCH_B_DEFAULTS`, `ARCH_B_TO_HAND_FIRST`) are
+  aliases, and `--method arch_b` still runs it. The per-robot body overrides in the HOI robot configs are
+  `two_stage_body`; configs that still say `arch_b_body` are read as before.
+- **Robot configs**: every humanoid config names its free-text end-effector note `end_effectors_note`.
+- **Teleop input filters**: the presets are described as robust, Kalman and hybrid (no setting changed).
+- **Code hygiene**: `ruff check extreme_motion_retargeting/ scripts/ tests/` reports no finding (was 112;
+  every `zip()` states `strict=`), every public function and class has a docstring, the tests follow
+  `test_<package>_<module>` names (`test_human_soma.py`, `test_geometry_sphere_fit.py`,
+  `test_hoi_two_stage_*.py`, `test_hoi_robot_grid.py`, `test_dexterous_surface_preset.py`) and the 0.1.7 HOI
+  GIFs are `docs/media/hoi_two_stage_*.gif`.
+
 ## [0.1.8] - 2026-12-07
 
 ### Added & Improved
@@ -92,15 +133,15 @@ uv run python scripts/retarget/hoi.py --method two_stage --robot unitree_h2_shar
 
 #### Unitree H2 + SHARPA Wave — Mug Pass (worst hand-object penetration: 15.1 mm → 2.3 mm)
 
-![Unitree H2 HOI comparison on mug pass: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_arch_b_h2_mug.gif)
+![Unitree H2 HOI comparison on mug pass: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_two_stage_h2_mug.gif)
 
 #### Unitree H2 + SHARPA Wave — Bimanual Toothpaste Squeeze (worst penetration: 12.1 mm → 3.0 mm)
 
-![Unitree H2 HOI comparison on bimanual toothpaste squeeze: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_arch_b_h2_toothpaste.gif)
+![Unitree H2 HOI comparison on bimanual toothpaste squeeze: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_two_stage_h2_toothpaste.gif)
 
 #### Unitree G1 + SHARPA Wave — Articulated Bimanual Scissors (252 FPS on 1 CPU core)
 
-![Unitree G1 HOI comparison on articulated bimanual scissors: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_arch_b_g1_scissors.gif)
+![Unitree G1 HOI comparison on articulated bimanual scissors: human vs v0.1.6 vs v0.1.7 two-stage solver](docs/media/hoi_two_stage_g1_scissors.gif)
 
 ---
 

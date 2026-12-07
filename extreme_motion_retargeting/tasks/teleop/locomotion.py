@@ -67,12 +67,78 @@ _HIP_CENTER_PER_CHEST_HEIGHT: dict[str, float] = {"smplx": 0.670, "soma": 0.754}
 _LIMB_CHAINS_PER_CHEST_HEIGHT: dict[str, float] = {"smplx": 1.588, "soma": 1.724}
 _HIP_CENTER_PER_ROOT_HEIGHT: dict[str, float] = {"smplx": 0.891, "soma": 0.901}
 _LIMB_CHAINS_PER_ROOT_HEIGHT: dict[str, float] = {"smplx": 2.113, "soma": 2.082}
+# Share of each human segment in its group's length (rest poses of 12 LAFAN1 subjects): the "arm" group is the
+# hip center -> shoulder -> elbow -> wrist chain the ratios above count as the upper body, the "leg" group hip -> knee
+# -> ankle. A config's scaling chains are measured as the sum of their segments' shares, so a chain that ends at the
+# elbow (Booster K1, Fourier N1) or repeats the legs (leg-only scale: Booster T1, EngineAI PM01 / T800) gets the
+# matching human length instead of the full arm's.
+_HUMAN_SEGMENT_SHARES: dict[str, dict[tuple[str, str], tuple[str, float]]] = {
+    "smplx": {
+        ("hip_center", "shoulder"): ("arm", 0.510),
+        ("shoulder", "elbow"): ("arm", 0.250),
+        ("elbow", "wrist"): ("arm", 0.240),
+        ("hip", "knee"): ("leg", 0.483),
+        ("knee", "ankle"): ("leg", 0.517),
+    },
+    "soma": {
+        ("hip_center", "shoulder"): ("arm", 0.483),
+        ("shoulder", "elbow"): ("arm", 0.293),
+        ("elbow", "wrist"): ("arm", 0.224),
+        ("hip", "knee"): ("leg", 0.507),
+        ("knee", "ankle"): ("leg", 0.493),
+    },
+}
+_STANDARD_HUMAN_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
+    "leg": (("hip", "knee"), ("knee", "ankle")),
+    "arm": (("hip_center", "shoulder"), ("shoulder", "elbow"), ("elbow", "wrist")),
+}
+_HUMAN_JOINT_KIND: dict[str, str] = {
+    **{f"{s}_{k}": k for s in ("left", "right") for k in ("hip", "knee", "ankle", "shoulder", "elbow", "wrist")},
+    **{f"{s}{n}": k for s in ("Left", "Right") for n, k in
+       (("Leg", "hip"), ("Shin", "knee"), ("Foot", "ankle"), ("Arm", "shoulder"), ("ForeArm", "elbow"),
+        ("Hand", "wrist"))},
+}
+
+
+def _human_chain_group_lengths(
+    chains: Sequence[Sequence[str | Sequence[str]]],
+    human_model: str,
+) -> tuple[float, float] | None:
+    """Mean length of ``chains`` as ``(leg, arm)`` multiples of the standard human leg and upper-body chains, or
+    None when a segment is not in :data:`_HUMAN_SEGMENT_SHARES`. A standard chain counts exactly 1 of its group."""
+    shares = _HUMAN_SEGMENT_SHARES.get(human_model, _HUMAN_SEGMENT_SHARES["smplx"])
+    totals: list[tuple[float, float]] = []
+    for chain in chains:
+        kinds = [
+            "hip_center" if not isinstance(p, str) else _HUMAN_JOINT_KIND.get(p, p)
+            for p in chain
+        ]
+        segs = tuple(zip(kinds[:-1], kinds[1:], strict=True))
+        if any(s not in shares for s in segs):
+            return None
+        group_len = {"leg": 0.0, "arm": 0.0}
+        for group, standard in _STANDARD_HUMAN_CHAINS.items():
+            if tuple(s for s in segs if shares[s][0] == group) == standard:
+                group_len[group] = 1.0
+            else:
+                group_len[group] = sum(shares[s][1] for s in segs if shares[s][0] == group)
+        totals.append((group_len["leg"], group_len["arm"]))
+    return float(np.mean([t[0] for t in totals])), float(np.mean([t[1] for t in totals]))
 
 
 class _StreamingKernelState(NamedTuple):
     q: jax.Array
     qp_warm_start: tuple[jax.Array, jax.Array, jax.Array]
     v_prev: jax.Array
+
+
+def _knee_flex_sign(joint_name: str, lower: float, upper: float) -> float:
+    """+1 / -1: the flexion direction of a knee joint (the side of zero its range extends to), 0: not a knee."""
+    if "knee" not in joint_name.lower():
+        return 0.0
+    if upper > 0.2 and upper >= -lower:
+        return 1.0
+    return -1.0 if lower < -0.2 else 0.0
 
 
 def _unit_vec(v: np.ndarray, axis: int = -1) -> np.ndarray:
@@ -544,6 +610,11 @@ class LocomotionTeleopRetargeter:
         self._robot_upper_length = float(
             np.mean([chain_length([m.link_position(p, tfs0) for p in c]) for c in base.scaling.upper.robot])
         )
+        # straight-leg hip -> ankle distance (the knees are straight at the zero pose): the reach the hip target is
+        # held within, so a stance knee keeps a few degrees of bend instead of locking at its straight limit
+        self._robot_leg_reach = float(
+            np.mean([np.linalg.norm(m.link_position(c[0], tfs0) - m.link_position(c[-1], tfs0)) for c in base.scaling.leg.robot])
+        )
         self._robot_ankle_z = float(rcfg.ankle_height)
 
         chest_frames = cfg.frames_by_role("chest")
@@ -566,16 +637,9 @@ class LocomotionTeleopRetargeter:
 
         arm_lengths: list[float] = []
         sh_positions_zero: list[np.ndarray] = []
-        for chain_links, hand_role in zip(base.scaling.upper.robot, ("left_hand", "right_hand"), strict=True):
-            sh_pos = m.link_position(chain_links[1], tfs0)
-            sh_positions_zero.append(sh_pos)
-            arm_pts = [m.link_position(p, tfs0) for p in chain_links[1:]]
-            hand_specs = [f for f in cfg.frames_by_role(hand_role) if f.pos_weight > 0.0]
-            if hand_specs:
-                spec = hand_specs[0]
-                ee_zero = (tfs0[m.link_joint_index(spec.robot)] @ spec.local_transform())[:3, 3]
-                if float(np.linalg.norm(ee_zero - arm_pts[-1])) > 1e-6:
-                    arm_pts.append(ee_zero)
+        for side in (0, 1):
+            arm_pts = self._arm_points_zero(side)
+            sh_positions_zero.append(arm_pts[0])
             arm_lengths.append(chain_length(arm_pts))
 
         self._chest_to_sh_l_local = self._chest_rot_zero.T @ (sh_positions_zero[0] - chest_pos_zero)
@@ -619,6 +683,59 @@ class LocomotionTeleopRetargeter:
         self._fwd_zero_3d = np.array([self._fwd_zero_xy[0], self._fwd_zero_xy[1], 0.0], dtype=np.float64)
         self._yaw_zero = float(math.atan2(self._fwd_zero_xy[1], self._fwd_zero_xy[0]))
         self._root_zero_human_base = self._root_rot_zero @ self._rot_offsets[self._root_idx].T
+
+    def _hand_frame_zero(self, hand_role: str) -> tuple[int, np.ndarray]:
+        """The frax joint and zero-pose position of the tracked point of one hand (its first position frame, else
+        the robot config's end effector)."""
+        m, tfs0, cfg = self._model, self._zero_tfs, self.config
+        specs = [f for f in cfg.frames_by_role(hand_role) if f.pos_weight > 0.0] or list(cfg.frames_by_role(hand_role))
+        if specs:
+            j = m.link_joint_index(specs[0].robot)
+            return j, (tfs0[j] @ specs[0].local_transform())[:3, 3]
+        ee = cfg.robot_config.end_effectors[hand_role]
+        j = m.link_joint_index(cfg.robot_config.joint_to_child[ee.parent_joint])
+        return j, (tfs0[j] @ ee.transform())[:3, 3]
+
+    def _arm_points_zero(self, side: int) -> list[np.ndarray]:
+        """Zero-pose shoulder, elbow, wrist and tracked hand point of one arm (``side`` 0 left, 1 right).
+
+        The anchor is the robot's own arm: its evaluation keypoints (``l_/r_shoulder``, ``_elbow``, ``_wrist``);
+        without them the upper-body scaling chain, if every link of it after the hip center lies on this hand's
+        kinematic chain; else the origins of the joints that move this hand and not the other one. The scaling
+        chain is not trusted blindly because leg-only scaling configs (Booster T1, EngineAI PM01 / T800) repeat
+        the leg chains there, which put the "shoulder" at the knee."""
+        m, tfs0 = self._model, self._zero_tfs
+        hand_role, other_role = ("left_hand", "right_hand") if side == 0 else ("right_hand", "left_hand")
+        j_hand, hand_pt = self._hand_frame_zero(hand_role)
+        kp = self.config.robot_config.evaluation.get("keypoints") or {}
+        prefix = "l" if side == 0 else "r"
+        names = [f"{prefix}_{k}" for k in ("shoulder", "elbow", "wrist")]
+        if all(n in kp for n in names):
+            pts = [self._keypoint_zero(kp[n]) for n in names]
+        else:
+            vm = np.asarray(self._robot.velocity_mask, dtype=bool)
+            chain = self.config.base_config.scaling.upper.robot[side]
+            links = [p for p in chain[1:] if isinstance(p, str)]
+            # a link is on the hand's chain when every velocity coordinate that moves it also moves the hand
+            on_chain = all(np.all(vm[j_hand] >= vm[m.link_joint_index(p)]) for p in links)
+            if links and len(links) == len(chain) - 1 and on_chain:
+                pts = [m.link_position(p, tfs0) for p in links]
+            else:
+                j_other, _ = self._hand_frame_zero(other_role)
+                arm_cols = vm[j_hand] & ~vm[j_other]
+                joints = [j for j in range(len(tfs0)) if np.all(vm[j_hand] >= vm[j]) and np.any(vm[j] & arm_cols)]
+                joints.sort(key=lambda j: int(np.sum(vm[j] & arm_cols)))
+                pts = [tfs0[j, :3, 3] for j in joints] or [tfs0[j_hand, :3, 3]]
+        if float(np.linalg.norm(hand_pt - pts[-1])) > 1e-6:
+            pts.append(hand_pt)
+        return [np.asarray(p, dtype=np.float64) for p in pts]
+
+    def _keypoint_zero(self, spec: str | Mapping[str, Any]) -> np.ndarray:
+        """Zero-pose position of an evaluation keypoint: a link name, or ``{"body": link, "offset": [x, y, z]}``."""
+        if isinstance(spec, str):
+            return self._model.link_position(spec, self._zero_tfs)
+        tf = self._zero_tfs[self._model.link_joint_index(spec["body"])]
+        return tf[:3, :3] @ np.asarray(spec.get("offset", (0.0, 0.0, 0.0)), dtype=np.float64) + tf[:3, 3]
 
     def _build_filters(self) -> None:
         cfg = self.config
@@ -804,7 +921,10 @@ class LocomotionTeleopRetargeter:
             gain=cfg.posture_gain,
             q_nominal=q_nom,
             nullspace=cfg.nullspace_posture,
-            mu=1e-4,
+            # projector damping (m^2): 1e-4 let the projector flip near a straight arm (four- / five-point walking),
+            # a saw-tooth on the elbow and wrist of RoboParty RP1 and Fourier N1; 5e-4 keeps its first-order pull
+            # on the hands small enough that the trajectory stays the same at 20-90 Hz
+            mu=5e-4,
             arm_blocks=arm_blocks,
             decoupled_act_cols=decoupled_cols,
             decoupled_weights=decoupled_weights,
@@ -820,10 +940,14 @@ class LocomotionTeleopRetargeter:
         for name, (lo, hi) in base.joint_limit_overrides.items():
             idx = self._model.joint_index(name) - robot.nv_floating
             q_min[idx], q_max[idx] = lo, hi
+        knee_flex = np.array(
+            [_knee_flex_sign(j_name, q_min[i], q_max[i]) for i, j_name in enumerate(self._model.joint_names)]
+        )
         if cfg.mode in ("five_point", "four_point"):
-            for i, j_name in enumerate(self._model.joint_names):
-                if "knee" in j_name.lower() and q_max[i] > 0.2:
-                    q_min[i] = max(q_min[i], 0.05)
+            # no knee targets: keep every knee bent at least 0.05 rad, in its own flexion direction (RoboParty RP1's
+            # left knee flexes negative)
+            q_min = np.where(knee_flex > 0.0, np.maximum(q_min, 0.05), q_min)
+            q_max = np.where(knee_flex < 0.0, np.minimum(q_max, -0.05), q_max)
         self._q_min = q_min
         self._q_max = q_max
 
@@ -952,8 +1076,12 @@ class LocomotionTeleopRetargeter:
                 self._has_stance_lock = True
 
         regularization = self._build_damping()
+        # frame-to-frame velocity smoothing |v_frame - v_frame_prev|^2 (the reference is the previous frame's total
+        # velocity minus this frame's substeps so far), weighted per velocity coordinate at >= 30 Hz and by
+        # 30 dt less below 30 Hz, so a slow stream is not held back; it enters each substep's QP through
+        # AccelSmoothSolver's per-step "lam_local" term
         acc_reg = np.zeros(robot.nv, dtype=np.float64)
-        acc_reg[:3] = 2.0
+        acc_reg[:3] = cfg.root_accel_weight
         acc_reg[robot.nv_floating :] = cfg.joint_accel_weight
 
         self._solver = AccelSmoothSolver(
@@ -963,7 +1091,6 @@ class LocomotionTeleopRetargeter:
             regularization=regularization,
             damping=0.0,
             solver_tol=base.solver.solver_tol,
-            accel_weight=acc_reg,
         )
         self._init_solver = DiffIKSolver(
             robot,
@@ -1004,6 +1131,7 @@ class LocomotionTeleopRetargeter:
         hip_l_hc_np = self._hip_l_from_hc_zero
         hip_r_hc_np = self._hip_r_from_hc_zero
         r_leg_len = self._robot_leg_length
+        r_leg_reach = self._robot_leg_reach
         r_ankle_z = self._robot_ankle_z
         r_hip_z_above_ankle = float(self._hip_center_z_zero - r_ankle_z)
         r_sh_z_above_hc = float(self._shoulder_z_above_hc)
@@ -1011,9 +1139,8 @@ class LocomotionTeleopRetargeter:
         r_max_r = self._arm_max_reach_r
         r_arm_mean = 0.5 * (r_max_l + r_max_r)
         q_default_np = np.asarray(robot.default_configuration, dtype=np.float64).copy()
-        for i, j_name in enumerate(self._model.joint_names):
-            if "knee" in j_name.lower() and q_max[i] > 0.2:
-                q_default_np[robot.nq_floating + i] = np.clip(0.12, q_min[i], q_max[i])
+        for i in np.flatnonzero(knee_flex):
+            q_default_np[robot.nq_floating + i] = np.clip(0.12 * knee_flex[i], q_min[i], q_max[i])
         q_default_np[robot.nq_floating :] = np.clip(q_default_np[robot.nq_floating :], q_min, q_max)
         base_pos_w_np = self._base_pos_weights
         base_rot_w_np = self._base_rot_weights
@@ -1089,7 +1216,7 @@ class LocomotionTeleopRetargeter:
                 delta_spine,
             )
             z_min = jnp.minimum(lf_tgt[2], rf_tgt[2]) + 0.25 * r_leg_len
-            eta_leg = 0.995 * r_leg_len
+            eta_leg = 0.995 * r_leg_reach
             hip_l_off = rmats[root_idx] @ jnp.asarray(hip_l_hc_np, dtype=pos_h.dtype)
             hip_r_off = rmats[root_idx] @ jnp.asarray(hip_r_hc_np, dtype=pos_h.dtype)
             lf_grounded = lf_tgt[2] <= (r_ankle_z + 0.06)
@@ -1108,6 +1235,10 @@ class LocomotionTeleopRetargeter:
                     h,
                 )
                 return h.at[2].set(jnp.maximum(h[2], z_min))
+
+            # a known hip center's root target is held within the stance legs' reach as well (the scaled human legs
+            # can be longer than the robot's); the hand and limb targets stay where the human put them
+            targets_known = targets_known.at[root_idx].add(_clamp_hips(hips_known) - hips_known)
 
             hips_inf_5pt = _clamp_hips(chest_r - arc_disp)
             targets_inf_5pt = chest_r[None, :] + s_up * (pos_h - chest_p_h[None, :])
@@ -1264,6 +1395,7 @@ class LocomotionTeleopRetargeter:
                 is_four_point,
             )
             substep_gain = 0.95 / dt if gain_cap is None else jnp.minimum(0.95 / dt, gain_cap)
+            acc_scaled = jnp.asarray(acc_reg, dtype=jnp.float64) * jnp.minimum(1.0, 1.0 / (30.0 * dt))
 
             w_rot = jnp.asarray(base_rot_w_np, dtype=jnp.float64)
             q_cur = state.q
@@ -1273,14 +1405,15 @@ class LocomotionTeleopRetargeter:
             v_frame_prev = jnp.sum(state.v_prev, axis=0)
             v_done = jnp.zeros(robot.nv, dtype=jnp.float64)
 
-            for k in range(substeps):
+            for _ in range(substeps):
                 ref = {
                     "frame_pos": f_pos,
                     "frame_rmat": f_rmat,
                     "weight_pos": w_pos,
                     "weight_rot": w_rot,
                     "gain": substep_gain,
-                    "v_ref": state.v_prev[k],
+                    "lam_local": acc_scaled,
+                    "v_ref_local": v_frame_prev - v_done,
                     "v_lo": v_frame_prev - accel_limit * dt - v_done,
                     "v_hi": v_frame_prev + accel_limit * dt - v_done,
                     "contact": contact_w,
@@ -1351,6 +1484,18 @@ class LocomotionTeleopRetargeter:
         )
         return self.calibration
 
+    def _sparse_human_lengths(self, leg_std: float, upper_std: float) -> tuple[float, float]:
+        """Human ``(leg, upper)`` chain lengths of the config's scaling chains, from the standard leg and upper-body
+        lengths a sparse frame estimates (``leg_std``: hip -> knee -> ankle, ``upper_std``: hip center -> shoulder ->
+        elbow -> wrist). Configs whose upper chain ends at the elbow or repeats the legs get their own length, so the
+        sparse scale matches the scale of the full-body calibration (:meth:`calibrate_from_motion`)."""
+        base, hm = self.config.base_config, self.config.human_model
+        leg = _human_chain_group_lengths(base.scaling.leg.human, hm)
+        up = _human_chain_group_lengths(base.scaling.upper.human, hm)
+        if leg is None or up is None:
+            return leg_std, upper_std
+        return leg[0] * leg_std + leg[1] * upper_std, up[0] * leg_std + up[1] * upper_std
+
     def calibrate_from_frame(
         self,
         frame: FullBodyFrame | FivePointFrame | FourPointFrame,
@@ -1377,10 +1522,10 @@ class LocomotionTeleopRetargeter:
                 h_root = max(h_hands / divisor, 0.30)
             hc_ratio = _HIP_CENTER_PER_ROOT_HEIGHT.get(hm, _HIP_CENTER_PER_ROOT_HEIGHT["smplx"])
             chain_ratio = _LIMB_CHAINS_PER_ROOT_HEIGHT.get(hm, _LIMB_CHAINS_PER_ROOT_HEIGHT["smplx"])
-            h_leg = hc_ratio * h_root
-            h_up = (chain_ratio - hc_ratio) * h_root
+            h_hc = hc_ratio * h_root
+            h_leg, h_up = self._sparse_human_lengths(h_hc, (chain_ratio - hc_ratio) * h_root)
             foot_mid_xy = 0.5 * (frame.left_foot.pos[:2] + frame.right_foot.pos[:2])
-            p_hc = np.array([foot_mid_xy[0], foot_mid_xy[1], ankle_z + h_leg], dtype=np.float64)
+            p_hc = np.array([foot_mid_xy[0], foot_mid_xy[1], ankle_z + h_hc], dtype=np.float64)
             p_root = frame.root_pos
             if p_root is not None:
                 p_hc[:2] = p_root[:2]
@@ -1421,9 +1566,9 @@ class LocomotionTeleopRetargeter:
         h_chest = max(float(five.chest.pos[2]) - ankle_z, 0.30)
         hip_ratio = _HIP_CENTER_PER_CHEST_HEIGHT.get(hm, _HIP_CENTER_PER_CHEST_HEIGHT["smplx"])
         chain_ratio = _LIMB_CHAINS_PER_CHEST_HEIGHT.get(hm, _LIMB_CHAINS_PER_CHEST_HEIGHT["smplx"])
-        h_leg = hip_ratio * h_chest
-        h_up = (chain_ratio - hip_ratio) * h_chest
-        p_hc = np.array([five.chest.pos[0], five.chest.pos[1], ankle_z + h_leg], dtype=np.float64)
+        h_hc = hip_ratio * h_chest
+        h_leg, h_up = self._sparse_human_lengths(h_hc, (chain_ratio - hip_ratio) * h_chest)
+        p_hc = np.array([five.chest.pos[0], five.chest.pos[1], ankle_z + h_hc], dtype=np.float64)
         p_root = five.root_pos
         if p_root is not None:
             p_hc[:2] = p_root[:2]

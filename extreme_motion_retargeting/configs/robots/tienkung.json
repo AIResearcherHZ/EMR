@@ -54,7 +54,7 @@
       "offset": [0.04, 0.0, -0.0568]
     }
   },
-  "end_effector_note": "hands: 12 cm along the forearm past the wrist roll joint (the tool flange is at 4.4 cm, no hand is mounted); feet: the sole under the middle of the foot (the foot mesh spans x in [-0.100, 0.179] m and reaches 56.8 mm below the ankle)",
+  "end_effectors_note": "hands: 12 cm along the forearm past the wrist roll joint (the tool flange is at 4.4 cm, no hand is mounted); feet: the sole under the middle of the foot (the foot mesh spans x in [-0.100, 0.179] m and reaches 56.8 mm below the ankle)",
   "default_base_height": 1.0,
   "ankle_height": 0.0568,
   "ankle_height_note": "height of the ankle roll joint (ankle_roll_l/r_link origin) above the sole when standing: the foot mesh reaches 56.8 mm below it; with the base at 1.0 m the sole is 0.9 mm above the floor at the zero pose (pelvis to ankle 0.9424 m)",

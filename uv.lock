@@ -259,7 +259,7 @@ epath = [
 
 [[package]]
 name = "extreme-motion-retargeting"
-version = "0.1.8"
+version = "0.1.9"
 source = { editable = "." }
 dependencies = [
     { name = "elastiqp", extra = ["jax"] },
@@ -268,6 +268,8 @@ dependencies = [
     { name = "jax", version = "0.12.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pillow" },
+    { name = "pyyaml" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "smplx" },
@@ -292,23 +294,25 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "elastiqp", extras = ["jax"], specifier = ">=0.2" },
+    { name = "elastiqp", extras = ["jax"], specifier = ">=0.2,<0.3" },
     { name = "frax", git = "https://github.com/StanfordASL/frax?rev=f5e87ab59a0b82ba43095e882c1b88c9b0dacf07" },
-    { name = "imageio-ffmpeg", marker = "extra == 'vis'", specifier = ">=0.8.1" },
-    { name = "jax", specifier = ">=0.9.1" },
+    { name = "imageio-ffmpeg", marker = "extra == 'vis'", specifier = ">=0.8.1,<1" },
+    { name = "jax", specifier = ">=0.9.1,<0.13" },
     { name = "mujoco", marker = "extra == 'eval'", specifier = ">=3.11,<4" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "scipy", specifier = ">=1.11" },
-    { name = "smplx", specifier = ">=0.1.28" },
-    { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.7" },
-    { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.7", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "trimesh", specifier = ">=4.0" },
-    { name = "yourdfpy", specifier = ">=0.0.56" },
+    { name = "numpy", specifier = ">=1.26,<3" },
+    { name = "pillow", specifier = ">=10,<14" },
+    { name = "pyyaml", specifier = ">=6.0,<7" },
+    { name = "scipy", specifier = ">=1.11,<2" },
+    { name = "smplx", specifier = ">=0.1.28,<0.2" },
+    { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.7,<2.12" },
+    { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.7,<2.12", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "trimesh", specifier = ">=4.0,<6" },
+    { name = "yourdfpy", specifier = ">=0.0.56,<0.1" },
 ]
 provides-extras = ["vis", "eval"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
+dev = [{ name = "pytest", specifier = ">=8,<10" }]
 
 [[package]]
 name = "filelock"

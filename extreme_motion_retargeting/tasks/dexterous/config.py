@@ -20,6 +20,7 @@ import dataclasses
 import json
 import math
 import os
+import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,10 @@ class SolverConfig:
     (:func:`extreme_motion_retargeting.geometry.axis_angle_chart_difference`).
 
     Collision group (Eq. 12) and hard tests: w_self, m_mm; w_obj_pseudo (3.5) and w_obj_mesh
-    (14) are picked from the object field's ``kind``; ``w_obj`` overrides both. eps_mm:
+    (14) are picked from the object field's ``kind``; ``w_obj`` overrides both. m_self_mm: the
+    finger-finger margin of the self term when not None (None = m_mm, Tab. 5), for hands whose
+    adjacent fingers stand closer than m_mm apart at rest (the self term could never be met there;
+    m_mm stays the palm-finger hard-test margin). eps_mm:
     barrier allowance; delta_max_mm: hard penetration floor. palm_gap_exact_within_m: the
     distance below which the palm-finger gap is exact (must be >= m).
 
@@ -85,6 +89,7 @@ class SolverConfig:
     # --- collision group, Eq. 12, and hard tests ------------------------------------------
     w_self: float = 1.5
     m_mm: float = 6.0
+    m_self_mm: float | None = None
     w_obj_pseudo: float = 3.5
     w_obj_mesh: float = 14.0
     w_obj: float | None = None
@@ -119,6 +124,13 @@ class SolverConfig:
             raise ValueError("pseudo_min_inradius_mm must be >= 0")
         if self.palm_gap_exact_within_m * 1000.0 < self.m_mm:
             raise ValueError("palm_gap_exact_within_m must be >= m (the hard test needs exact gaps below m)")
+        if self.m_self_mm is not None and not self.m_self_mm >= 0.0:
+            raise ValueError("m_self_mm must be None or >= 0")
+
+    @property
+    def self_margin_mm(self) -> float:
+        """Finger-finger margin of the self term: ``m_self_mm``, else ``m_mm``."""
+        return float(self.m_mm if self.m_self_mm is None else self.m_self_mm)
 
     def alpha(self, segment: str | None) -> float:
         """``alpha_f`` (Tab. 5) of a segment kind; ``None`` or ``"palm"`` = palm-type pad."""
@@ -352,10 +364,12 @@ class FraxSettings:
     parts_project_info_lambda: float = 2000.0
     parts_project_w_gap: float = 20.0
     parts_project_passes: int = 2
-    parts_project_sg_window: int = 7
 
 
 FRAX_VARIANTS: tuple[str, ...] = ("fast", "surface", "surface_strict")
+
+REMOVED_FRAX_SETTINGS: frozenset[str] = frozenset({"parts_project_sg_window"})
+"""Former :class:`FraxSettings` fields that nothing read: still accepted (and ignored) in JSON task configs."""
 
 
 def frax_settings(variant: str = "fast") -> FraxSettings:
@@ -475,6 +489,11 @@ def load_task_config(path: str | os.PathLike[str]) -> TaskConfig:
     known = {f.name for f in dataclasses.fields(FraxSettings)}
     variants = {}
     for name, values in fx.get("variants", {}).items():
+        dropped = sorted(set(values) & REMOVED_FRAX_SETTINGS)
+        if dropped:
+            warnings.warn(f"{Path(path).name}: frax settings {dropped} in variant {name!r} are no longer used "
+                          "and are ignored", DeprecationWarning, stacklevel=2)
+            values = {k: v for k, v in values.items() if k not in REMOVED_FRAX_SETTINGS}
         if set(values) - known:
             raise ValueError(f"unknown frax settings {sorted(set(values) - known)} in variant {name!r}")
         variants[name] = replace(FraxSettings(), **values)
@@ -568,7 +587,7 @@ class InteractionMeshSettings:
     # Ruiz equilibration of the QPs; False also moves the per-frame broad phase out of the iterations
     qp_ruiz: bool = True
     # The settings below act only through InteractionMeshRetargeter.frame_data's frame subsets and
-    # solve_frames (the HOI Arch B hand stage); retarget, the dexterous method, does not read them.
+    # solve_frames (the two-stage HOI hand stage); retarget, the dexterous method, does not read them.
     # Delaunay on every topology_stride-th frame of a solve; the frames in between keep its edges, with
     # their exp(-k d) weights taken at their own points.
     topology_stride: int = 1
@@ -599,5 +618,5 @@ class InteractionMeshSettings:
         return dict(self.__dict__)
 
 
-__all__ = ["FRAX_VARIANTS", "FraxSettings", "InteractionMeshSettings", "SolverConfig", "TaskConfig",
+__all__ = ["FRAX_VARIANTS", "REMOVED_FRAX_SETTINGS", "FraxSettings", "InteractionMeshSettings", "SolverConfig", "TaskConfig",
            "frax_settings", "load_task_config", "task_config_dict"]

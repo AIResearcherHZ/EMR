@@ -193,7 +193,7 @@
   "gain": 30.0,
   "joint_limits": {
     "note": "arm limits narrowed against the flipped shoulder/elbow branch, matching G1/H2: shoulder pitch backward swing capped at 1.149 rad, shoulder yaw at [-1.4, 2.0] / [-2.0, 1.4], elbow extension at 1.7 rad (within A3 URDF [-0.96, 1.745]); head joints locked at zero.",
-    "velocity_note": "every joint capped at min(URDF, 14.9) rad/s so at 30 fps no joint jumps > 0.5 rad/frame",
+    "velocity_note": "every joint capped at min(URDF, 14.9) rad/s so at 30 fps no joint jumps > 0.5 rad/frame (URDF values rounded down: hip roll / yaw 12.0427, knee 14.6607, ankle pitch 10.8)",
     "velocity_overrides": {
       "waist_yaw_joint": 12.04,
       "waist_roll_joint": 14.9,
@@ -215,16 +215,16 @@
       "right_wrist_pitch_joint": 12.77,
       "right_wrist_yaw_joint": 12.77,
       "left_hip_pitch_joint": 12.04,
-      "left_hip_roll_joint": 14.9,
-      "left_hip_yaw_joint": 14.9,
-      "left_knee_joint": 14.9,
-      "left_ankle_pitch_joint": 14.9,
+      "left_hip_roll_joint": 12.0427,
+      "left_hip_yaw_joint": 12.0427,
+      "left_knee_joint": 14.6607,
+      "left_ankle_pitch_joint": 10.8,
       "left_ankle_roll_joint": 14.9,
       "right_hip_pitch_joint": 12.04,
-      "right_hip_roll_joint": 14.9,
-      "right_hip_yaw_joint": 14.9,
-      "right_knee_joint": 14.9,
-      "right_ankle_pitch_joint": 14.9,
+      "right_hip_roll_joint": 12.0427,
+      "right_hip_yaw_joint": 12.0427,
+      "right_knee_joint": 14.6607,
+      "right_ankle_pitch_joint": 10.8,
       "right_ankle_roll_joint": 14.9
     },
     "gain": 10.0,
@@ -292,7 +292,8 @@
     "margin": 0.002,
     "selection": "capsules",
     "capsules": "config:robots/collision/agibot_a3_capsules.yml",
-    "zero_pose_clearance": true
+    "zero_pose_clearance": true,
+    "penalty": 1e8
   },
   "rest_calibration": {
     "enabled": true,

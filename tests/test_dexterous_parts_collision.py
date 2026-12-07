@@ -20,16 +20,17 @@ from extreme_motion_retargeting.tasks.dexterous.parts_collision import (
     _prepare_part_frames,
     _prepare_part_statics,
     bidirectional_rows,
+    exit_planes,
     part_outer_geometry,
     parts_sdf_grid,
     robot_hull_collision,
 )
 
-from extreme_motion_retargeting.tasks.dexterous import model as M  # noqa: E402  (configures JAX first)
-from extreme_motion_retargeting.tasks.dexterous import solver as FS  # noqa: E402
+from extreme_motion_retargeting.tasks.dexterous import model as M  # configures JAX first
+from extreme_motion_retargeting.tasks.dexterous import solver as FS
 
-import jax  # noqa: E402
-import jax.numpy as jnp  # noqa: E402
+import jax
+import jax.numpy as jnp
 
 
 def _box(lo, hi) -> np.ndarray:
@@ -168,3 +169,22 @@ def test_wuji_parts_projection_caps_penetration():
     assert (res.q[:, 6:] >= lo - 1e-9).all() and (res.q[:, 6:] <= hi + 1e-9).all()
     pp = res.diagnostics["parts_project"]
     assert pp["depth_mm_max_after"] <= 0.75
+
+
+def test_exit_planes_skip_internal_seams(tmp_path, monkeypatch):
+    """A sample inside a part next to the seam it shares with a sibling part leaves through the nearest outer
+    facet, not the seam; a part without outer facets keeps every plane."""
+    monkeypatch.setattr(array_cache, "array_cache_dir", lambda: tmp_path / "derived")
+    b1 = _box([0.0, -0.02, -0.02], [0.052, 0.02, 0.02])
+    b2 = _box([0.048, -0.02, -0.02], [0.10, 0.02, 0.02])
+    obj = ConvexPartsObject([b1, b2], np.eye(4)[None])
+    _, _, outer = part_outer_geometry(obj, n_samples=128)
+    eq = np.asarray(obj.equations[0, :6])
+    x = np.array([[0.050, 0.0, 0.0], [0.010, 0.0, 0.019]])  # 2 mm from the seam; 1 mm under the +z face
+    V = jnp.asarray((x @ eq[:, :3].T + eq[:, 3])[None])  # [1, 2, 6]
+    seam = int(np.flatnonzero(~outer[0, :6])[0])
+    h_all = np.asarray(exit_planes(V))
+    h_out = np.asarray(exit_planes(V, jnp.asarray(outer[:1, :6])))
+    assert h_all[0, 0] == seam and h_out[0, 0] != seam and outer[0, h_out[0, 0]]
+    assert h_out[0, 1] == h_all[0, 1]  # the nearest facet is an outer one anyway
+    np.testing.assert_array_equal(np.asarray(exit_planes(V, jnp.zeros((1, 6), bool))), h_all)

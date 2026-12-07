@@ -238,7 +238,8 @@
     "margin": 0.002,
     "selection": "capsules",
     "capsules": "config:robots/collision/booster_k1_capsules.yml",
-    "zero_pose_clearance": true
+    "zero_pose_clearance": true,
+    "penalty": 1e8
   },
   "rest_calibration": {
     "enabled": true,

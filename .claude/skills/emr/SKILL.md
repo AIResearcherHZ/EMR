@@ -44,8 +44,7 @@ flag.
   the set-up command for the OS. torch is the CUDA 12.8 build on Linux, CPU only on macOS (EMR never
   uses MPS: float64) and the CPU build by default on Windows; the CUDA opt-in on Windows is in
   `docs/INSTALL.md` ("Windows with an NVIDIA GPU"). Linux only: core pinning (`--cores` and `taskset`;
-  elsewhere processes run unpinned), `hoi_compare.py --memory-max`, the converters in `scripts/data/`
-  and `downstream/`. On Windows without the symlink privilege, `fetch_assets.py --link-from` makes
+  elsewhere processes run unpinned), `hoi_compare.py --memory-max` and the converters in `scripts/data/`. On Windows without the symlink privilege, `fetch_assets.py --link-from` makes
   junctions or copies.
 - **CPU only, one thread per process.** The solver modules set `JAX_PLATFORMS=cpu`,
   `JAX_ENABLE_X64=1` and single-threaded XLA unless the environment sets them. Throughput comes from
@@ -68,14 +67,20 @@ flag.
   `contact_surface_strict` (no penetration band), `interaction_mesh` (Keypoints + Object mesh),
   `contact_frax` (Hand mesh only, no object geometry). **HOI methods**: `hand_first` (the default),
   `hand_first_fast` (the same cascade with cheaper settings, `HOIConfig.fast()`; no core metric more
-  than 5 % worse) and `decoupled` (body and hands solved independently, a lower bound).
+  than 5 % worse), `two_stage` (alias `arch_b`: a wrist-feasible hand plan, one finger-free body solve with
+  the held object as a link of its hand, fingers refit; the four G1 / H2 robots) and `decoupled` (body and
+  hands solved independently, a lower bound; `unitree_g1_sharpa_wave` and `roboparty_rp1_rp_hand` only).
 - **Speed** is reported for solving only (no start-up, compilation, preprocessing or writing).
   `scripts/tools/profile_hoi.py` profiles an HOI method on one pinned core and checks it against a
   baseline report (`docs/benchmarks/hoi.md`, Speed). On `hoi_smoke6` (1,996 frames, G1 + SHARPA Wave,
   one loaded P-core of a Core Ultra 7 265K): `hand_first` 14.13 s solve (141.2 FPS), `hand_first_fast`
   7.12 s (280.5 FPS), against 26.45 s (75.5 FPS) before the speed-up (commit 2a4df09).
 - **Licences.** EMR's code is Apache-2.0. SMPL-X, MANO, GRAB, ARCTIC and the `smplx` package are for
-  non-commercial research; check the user's use against `docs/INSTALL.md` and `docs/ASSETS.md`.
+  non-commercial research; check the user's use against `docs/INSTALL.md` and `docs/ASSETS.md`. The
+  RoboParty RP1 / RP Hand and EngineAI PM01 / T800 models have no upstream licence ("unspecified (upstream
+  repo has no LICENSE file; user responsible for compliance)", `docs/ASSETS.md`, Licences).
+  `fetch_assets.py --check` verifies the SHA-256 of every pinned vendor model file and exits 1 on a
+  missing or changed one.
 
 ## Changing the code
 

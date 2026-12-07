@@ -117,7 +117,6 @@ def test_palmar_directions(rest_sequence: HumanHandSequence) -> None:
 
 
 def test_apex_in_distal_region(rest_sequence: HumanHandSequence) -> None:
-    kp = rest_sequence.keypoints[0]
     v0 = rest_sequence.vertices[0]
     for k, finger in enumerate(FINGERS):
         v = rest_sequence.tip_apex_vertex[k]

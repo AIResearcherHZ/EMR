@@ -60,7 +60,7 @@ Scripts: `retarget/dexterous.py`, `eval/compare_dexterous_runs.py`, `visualize/d
 |---|---|
 | `__init__.py`, `types.py` | method registry (`METHODS`), `HOIRetargeter`, `HOIInput`, `HOIResult` |
 | `pipeline.py`, `config.py`, `object_stage.py`, `body_stage.py`, `head_avoidance.py` | the HOI cascade (`HOIPipeline`, registered as `hand_first`; `HOIFastPipeline` with `HOIConfig.fast()`, as `hand_first_fast`): typed `HOIConfig` / `DEFAULTS`, scene and object placement, floating dexterous hands (`floating.py`), whole-body QP and smoothing (`BodyStage`), head clearance and object feedback |
-| `pipeline_b.py`, `hand_stage.py`, `body_solver.py`, `held_object.py` | Two-stage HOI (`ArchBPipeline`, registered as `two_stage`, alias `arch_b`, settings `ArchBConfig` in `config.py`): the hand plan (`HandStage`), one finger-free body solve with a held object as a link of its hand (`BodySolver`, `ObjectModel`), fingers refit at the achieved palms |
+| `two_stage.py`, `hand_stage.py`, `body_solver.py`, `held_object.py` | Two-stage HOI (`TwoStagePipeline`, registered as `two_stage`, alias `arch_b`, settings `TwoStageConfig` in `config.py`, per-robot body overrides `two_stage_body` in the HOI robot JSON; the names up to 0.1.8, `pipeline_b.py`, `ArchBPipeline`, `ArchBConfig`, `arch_b_body`, still work): the hand plan (`HandStage`), one finger-free body solve with a held object as a link of its hand (`BodySolver`, `ObjectModel`), fingers refit at the achieved palms |
 | `elbow_rows.py`, `leg_rows.py`, `head_still.py`, `head_fit.py` | posture rows of the smoothing; the robot head model |
 | `scene.py` | `SceneMap` (human world -> robot world), palm frames, mirroring |
 | `decoupled.py` | body and hands solved independently |

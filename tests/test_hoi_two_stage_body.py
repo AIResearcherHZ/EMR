@@ -1,4 +1,4 @@
-"""Arch B body solve (``tasks/hoi/body_solver.py``) and held object (``tasks/hoi/held_object.py``): the sphere cover,
+"""Two-stage HOI body solve (``tasks/hoi/body_solver.py``) and held object (``tasks/hoi/held_object.py``): the sphere cover,
 the sweep's causality, the refine's descent, gated object rows, the object outside the head, the held object on the
 palm and the H2 forearm term. The hand plan is built from the dexterous initializer's floating hands (no hand solve is
 compiled; ``hand_stage.py`` is not imported)."""
@@ -36,7 +36,7 @@ def test_reduce_spheres_cover_the_spheres():
 
 
 def _plan(robot: str, clip, scene):
-    """A ``HandPlan``-shaped plan from the dexterous initializer's floating hands, assembled as the ``arch_b``
+    """A ``HandPlan``-shaped plan from the dexterous initializer's floating hands, assembled as the ``two_stage``
     stand-in hand stage does (``hand_spheres`` left empty: the body solver takes the HOI model's)."""
     from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
     from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig

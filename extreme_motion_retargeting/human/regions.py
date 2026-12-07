@@ -52,7 +52,7 @@ KEYPOINT_NAMES: tuple[str, ...] = ("wrist",) + tuple(
 BONES: tuple[tuple[int, int], ...] = tuple(
     pair
     for f in FINGERS
-    for pair in zip((WRIST,) + FINGER_KEYPOINTS[f][:3], FINGER_KEYPOINTS[f])
+    for pair in zip((WRIST,) + FINGER_KEYPOINTS[f][:3], FINGER_KEYPOINTS[f], strict=True)
 )
 
 # Bounding keypoints (j0, j1) of each region, used for the fractional position u_f of Eq. 2.

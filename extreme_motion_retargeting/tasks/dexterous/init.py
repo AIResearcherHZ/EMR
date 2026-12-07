@@ -323,7 +323,7 @@ def robot_keypoints(robot: "RobotHand", q: np.ndarray | torch.Tensor) -> np.ndar
             kp[:, mcp], kp[:, pip], kp[:, tip] = (poses[:, idx[l], :3, 3] for l in links)
             kp[:, dip] = 0.5 * (kp[:, pip] + kp[:, tip])
             continue
-        for j, link in zip(FINGER_KEYPOINTS[finger], links):
+        for j, link in zip(FINGER_KEYPOINTS[finger], links, strict=False):
             kp[:, j] = poses[:, idx[link], :3, 3]
     return kp
 

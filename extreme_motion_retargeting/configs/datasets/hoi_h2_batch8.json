@@ -1,7 +1,7 @@
 {
  "name": "hoi_h2_batch8",
  "format": "hoi_clip_list_v1 (datasets/hoi_clips.py): clips with dataset, sequence, tags and window",
- "source": "HOI Arch B, Stage 1: the GRAB clips where H2+SHARPA is hard for hand_first",
+ "source": "Two-stage HOI, stage 1: the GRAB clips where H2+SHARPA is hard for hand_first",
  "fps": 30.0,
  "window_note": "window = [start, stop) in source frames (GRAB 120 fps), the hoi_small17 rule: the span from the first to the last contact of either hand +- 0.5 s",
  "tags_note": "rigid; one_hand / bimanual (any frame with both hands in contact); head (head-phase frames); h2_batch8",

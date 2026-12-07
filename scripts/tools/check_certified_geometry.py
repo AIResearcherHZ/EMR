@@ -143,7 +143,7 @@ def compare(args) -> None:
             with np.load(run_dir / f"{lab}.npz") as zr:
                 run_active = zr["anchors_active"] if "anchors_active" in zr.files else None
             if run_active is not None:
-                def same(h):
+                def same(h, run_active=run_active, lab=lab):
                     with np.load(h) as z:
                         return "anchors_active" in z.files and z["anchors_active"].shape == run_active.shape \
                             and np.array_equal(z["anchors_c"], np.load(run_dir / f"{lab}.npz")["anchors_c"])

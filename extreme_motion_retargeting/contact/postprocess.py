@@ -106,11 +106,11 @@ def remove_blinks(active: np.ndarray, min_on: int, min_off: int) -> np.ndarray:
     for r in range(out.shape[1]):
         col = out[:, r]
         s, e = runs(~col)
-        for gs, ge in zip(s, e):
+        for gs, ge in zip(s, e, strict=True):
             if gs > 0 and ge < col.size and ge - gs < min_off:
                 col[gs:ge] = True
         s, e = runs(col)
-        for os_, oe in zip(s, e):
+        for os_, oe in zip(s, e, strict=True):
             if oe - os_ < min_on:
                 col[os_:oe] = False
     return out
@@ -132,7 +132,7 @@ def synchronize_onsets(active: np.ndarray, window: int, mode: str = "first") -> 
         raise ValueError(f"mode must be one of {ONSET_SYNC_MODES}, got {mode!r}")
     out = _as_mask(active)
     gs, ge = runs(out.any(axis=1))
-    for s, e in zip(gs, ge):
+    for s, e in zip(gs, ge, strict=True):
         block = out[s:e]
         has = block.any(axis=0)
         first = np.argmax(block, axis=0)

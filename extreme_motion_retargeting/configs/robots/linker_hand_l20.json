@@ -157,6 +157,7 @@
   "middle",
   "distal"
  ],
+ "palm_hull_max_planes": 512,
  "notes": [
   "URDF: linker-bot/linkerhand-urdf L20/right/linkerhand_l20_right.urdf with fixed fingertip links <finger>_tip, a wrist link wrist_site and convex-hull collision meshes (the palm as a union of 5 mm z-slab hulls), written by scripts/setup/derive_linker_hand.py; kinematics, limits and mimic laws unchanged.",
   "Couplings: the URDF's linear <mimic> joints (every finger's DIP = 0.8917 x its PIP, the thumb's DIP = 1.1619 x its MCP; offsets 0, follower ranges consistent with their sources' ranges) are the vendor's laws, so theta holds the 16 actuated joints and no joint_coupling is needed.",
@@ -165,6 +166,7 @@
   "abduction_joints: the finger MCP rolls turn about the palm normal (+x), limits +-0.17 rad; Eq. 6's sign comes from the derivation. The thumb lists its CMC yaw and roll for completeness (Eq. 6 does not apply to the thumb; the Eq. 8 map drives all four thumb joints).",
   "ASSUMPTION: palm_keypoint_links: the hand centre (the wrist keypoint) is wrist_site, the top of the 33 mm forearm stub of base_link where the palm housing starts (base_link's origin, the wrist mount at the bottom of the stub, is 162 mm from the middle MCP; a human wrist 95 mm); the knuckles are the origins of the MCP pitch frames <finger>_proximal.",
   "pad_geometry: no tactile pad links; the distal pads are the distal links' convex shells.",
-  "Left hand: the vendor's left L20 (L20/left) is a separate CAD: its fingers match the right hand mirrored across the base y axis within 0.1 mm with each MCP roll negated (LEFT_NEGATED_JOINTS), its thumb differs from the mirrored right thumb: the tip by 8 mm at rest and up to 14 mm over the joint range (a 6 deg flatter CMC roll axis and 2-5 mm shorter joint offsets; the two CMC link frames sit 20-25 mm apart). EMR's left hand is the mirrored right hand (bimanual.py), so on the real left L20 the thumb tip lands up to 14 mm from the solved one (tests/test_robot_linker_hand.py)."
+  "Left hand: the vendor's left L20 (L20/left) is a separate CAD: its fingers match the right hand mirrored across the base y axis within 0.1 mm with each MCP roll negated (LEFT_NEGATED_JOINTS), its thumb differs from the mirrored right thumb: the tip by 8 mm at rest and up to 14 mm over the joint range (a 6 deg flatter CMC roll axis and 2-5 mm shorter joint offsets; the two CMC link frames sit 20-25 mm apart). EMR's left hand is the mirrored right hand (bimanual.py), so on the real left L20 the thumb tip lands up to 14 mm from the solved one (tests/test_robot_linker_hand.py).",
+  "palm_hull_max_planes = 512: the palm-finger test uses an outer approximation of the palm hull (4,724 facets -> 512 planes, each offset to the farthest hull vertex, so it contains the hull; plane distances at most 0.8 mm short), which makes the test much cheaper."
  ]
 }

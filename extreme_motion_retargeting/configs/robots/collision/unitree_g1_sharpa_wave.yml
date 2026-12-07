@@ -17,12 +17,11 @@ meta:
   self_collision:
     tree_distance: 2
     body_pairs: 374
-    hand_pairs: 1792
-    sphere_pairs: 266373
-    dropped_overlap_at_zero_pose:
-    - [left_wrist_yaw_link, left_thumb_MC]
-    - [right_wrist_yaw_link, right_thumb_MC]
-    note: pairs within one hand are left out (the dexterous terms)
+    hand_pairs: 1628
+    sphere_pairs: 240484
+    dropped_overlap_at_zero_pose: []
+    note: pairs within one hand (its palm on the wrist link included) are left out (the dexterous terms), and so are those
+      of a hand and its own forearm
   hand_links:
     right_wrist_yaw_link:
       group: palm

@@ -53,7 +53,7 @@ def anchors_from_keypoints(
     s = np.linspace(0.0, 1.0, samples)
     queries, owners = [], []
     for f, bones in _BONES.items():
-        for seg, (a, b) in zip(_SEGMENTS, bones):
+        for seg, (a, b) in zip(_SEGMENTS, bones, strict=True):
             r = REGIONS.index(f"{f}_{seg}")
             pts = kp[:, a, None] + s[None, :, None] * (kp[:, b] - kp[:, a])[:, None]  # [T, S, 3]
             queries.append(pts)

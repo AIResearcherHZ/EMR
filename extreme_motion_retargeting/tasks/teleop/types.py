@@ -46,6 +46,7 @@ FOUR_POINT_JOINTS: dict[str, dict[str, str]] = {
 
 
 def normalize_quat_wxyz(quat: np.ndarray, *, canonical: bool = False) -> np.ndarray:
+    """Unit wxyz quaternions (ValueError on a wrong shape, non-finite values or zero norm); ``canonical``: w >= 0."""
     q = np.asarray(quat, dtype=np.float64)
     if q.shape[-1] != 4:
         raise ValueError(f"expected quaternion last dim 4, got {q.shape}")

@@ -20,6 +20,7 @@ config (``"fast"``, ``"surface"``, ...) or :data:`KEYPOINTS` (the keypoints + ob
 
 from __future__ import annotations
 
+import dataclasses
 import time
 import warnings
 from pathlib import Path
@@ -294,7 +295,10 @@ class DexterousPipeline:
         res = kp_solver.retarget(clip.hand.keypoints, mesh, ep.object_poses, obj, fps=clip.hand.fps, **kw)
         wall = time.perf_counter() - t0
         info = {"timing": dict(res.timing), "object_info": {"kind": "mesh", "parts": obj.info()},
-                "diagnostics": dict(res.diagnostics), "q_raw": res.q_raw, "q_init": res.q}
+                "diagnostics": dict(res.diagnostics), "q_raw": res.q_raw,
+                # the start a frax variant on this prior takes: the filtered solve before its joint-limit clip (the
+                # frax solve bounds its joints itself; the clip changes only this method's own output)
+                "q_init": res.q if res.q_filtered is None else res.q_filtered}
         return MethodRun(method_name, res.q, self._metrics(res.q, clip) if score else None, wall,
                          float(res.timing["fps"]), info)
 
@@ -366,7 +370,7 @@ class DexterousPipeline:
                 anchors, grids, body_poses, 1e-3 * st.anchor_max_depth_mm,
                 min_depth_m=1e-3 * st.anchor_min_depth_mm if st.anchor_min_depth_mm >= 0 else None,
                 pull_m=1e-3 * st.anchor_pull_mm)
-        q_init = prior.q if (st.init_source == "keypoints" and prior is not None) else None
+        q_init = prior.info.get("q_init", prior.q) if (st.init_source == "keypoints" and prior is not None) else None
         surface = (grid, clip.episode.object_poses) if st.surface_iters > 0 and grid is not None else None
         body_report = None
         if st.surface_iters > 0 and clip.episode.object_bodies:
@@ -572,7 +576,8 @@ class DexterousPipeline:
                  rounds: int = 2, margin_mm: float = 2.0, weight: float = 100.0,
                  pair: Sequence[str] | None = None, window: bool = True, window_pad: int = 2,
                  window_slack_mm: float = 1.0, window_opts: dict | None = None,
-                 shared_program: bool = True) -> tuple[dict[str, MethodRun], dict[str, MethodRun], dict]:
+                 shared_program: bool = True,
+                 separate_mm: float | None = 0.5) -> tuple[dict[str, MethodRun], dict[str, MethodRun], dict]:
         """Both hands of a two-hand clip (``clip_l``: the left hand loaded mirrored) with the alternating
         symmetric solve: round 0 solves each hand alone (:meth:`run_clip`); each of ``rounds`` further rounds
         solves every hand again against the other hand's result of the previous round: rows between its
@@ -595,7 +600,13 @@ class DexterousPipeline:
         whole-clip rounds, faster); with ``window=False`` every round solves the whole clip again, and with
         ``shared_program=False`` round 0 has no other-hand rows and the rounds compile their own programs. A
         method with the polish pass (``FraxSettings.polish``, e.g. ``fast``) cannot resume a window, so its
-        rounds always solve the whole clip again."""
+        rounds always solve the whole clip again.
+
+        ``separate_mm``: every method (the keypoint ones included, which get no rounds) whose hands still
+        overlap on some frame after the rounds has its two bases moved apart there until they are
+        ``separate_mm`` apart (:func:`.bimanual.separate_hands`: wrist translations only, ramped over the
+        neighbouring frames), and is graded again; its report is ``diagnostics["hand_separation"]``. None
+        leaves the overlap."""
         names = list(names)
         frax = [n for n in names if n not in KEYPOINT_METHODS and (pair is None or n in pair)]
         # the methods whose rounds re-solve a window (a polish pass has no resumable state)
@@ -670,6 +681,24 @@ class DexterousPipeline:
                 elif windowed:  # this method's rounds solve the whole clip (polish pass)
                     rep = {k: v for k, v in rep.items() if k not in ("window", "window_pad", "window_slack_mm")}
                 runs[n].info["diagnostics"]["pair_solve"] = rep
+        if separate_mm is not None:
+            from extreme_motion_retargeting.tasks.dexterous.bimanual import separate_hands
+
+            report["separate_mm"] = float(separate_mm)
+            for n in names:
+                if float(hand_gap_mm(self.robot, runs_r[n].q, runs_l[n].q).min()) >= 0.0:
+                    continue
+                ts = time.perf_counter()
+                q_r, q_l, srep = separate_hands(self.robot, runs_r[n].q, runs_l[n].q, separate_mm)
+                sep_s = time.perf_counter() - ts
+                for runs, q_new, clip in ((runs_r, q_r, clip_r), (runs_l, q_l, clip_l)):
+                    r = runs[n]
+                    r.info.setdefault("diagnostics", {})["hand_separation"] = srep
+                    t = r.info["timing"]
+                    t["separate_s"] = sep_s
+                    t["solve_s"] += sep_s
+                    t["fps"] = len(q_new) / t["solve_s"]
+                    runs[n] = dataclasses.replace(r, q=q_new, metrics=self._metrics(q_new, clip), fps=t["fps"])
         for runs in (runs_r, runs_l):  # the solve state is not part of the result
             for r in runs.values():
                 r.info.pop("_state", None)

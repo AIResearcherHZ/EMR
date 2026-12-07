@@ -244,6 +244,18 @@
         ],
         "value": 300.0,
         "note": "ankle pitch and roll damping smooths the feet"
+      },
+      "hip": {
+        "joints": [
+          "left_hip_pitch_joint",
+          "left_hip_roll_joint",
+          "left_hip_yaw_joint",
+          "right_hip_pitch_joint",
+          "right_hip_roll_joint",
+          "right_hip_yaw_joint"
+        ],
+        "value": 300.0,
+        "note": "hip damping as on the other robots (H2, A3, X2, ...)"
       }
     }
   },
@@ -256,7 +268,7 @@
     "extra_pairs": [["torso_link", "left_shoulder_yaw_link"], ["torso_link", "right_shoulder_yaw_link"]],
     "zero_pose_clearance": true,
     "penalty": 1e8,
-    "note": "capsule CBF (tasks/locomotion/constraints.py, scripts/setup/fit_collision_capsules.py): one capsule per link, two on the hands and feet, every radius 5 mm smaller than the geometry's bounding capsule (like the sphere sets' under-coverage: capsules that contain the geometry stop a fast hand early, which shows as jerk); the 32 closest capsule pairs per step (closed-form segment distance); margin 2 mm. In the paper's ablation the capsules keep the self-penetration under 1 cm like sphere-pair rows on the fitted spheres (selection \"links\"), at 2.5-2.7x their speed. extra_pairs + zero_pose_clearance: the torso / shoulder-yaw pairs may not overlap more than they do at the zero pose. penalty 1e8 (frax default 1e6) keeps the relaxed rows from giving way during fast foot crossings"
+    "note": "capsule CBF (tasks/locomotion/constraints.py, scripts/setup/fit_collision_capsules.py): one capsule per link, two on the hands and feet, mirror-symmetric (--mirror), every radius 5 mm smaller than the geometry's bounding capsule (like the sphere sets' under-coverage: capsules that contain the geometry stop a fast hand early, which shows as jerk) except 1 mm on the hands and hip roll links (--shrink-mm-links wrist=1,hip_roll=1), where 5 mm let a hand sink into the hip (SOMA 100STYLE self-collision 6.7 % -> 1.5 % of frames, LAFAN1 0.63 % -> 0.10 %); the 32 closest capsule pairs per step (closed-form segment distance); margin 2 mm. In the paper's ablation the capsules keep the self-penetration under 1 cm like sphere-pair rows on the fitted spheres (selection \"links\"), at 2.5-2.7x their speed. extra_pairs + zero_pose_clearance: the torso / shoulder-yaw pairs may not overlap more than they do at the zero pose. penalty 1e8 (frax default 1e6) keeps the relaxed rows from giving way during fast foot crossings"
   },
 
   "rest_calibration": {

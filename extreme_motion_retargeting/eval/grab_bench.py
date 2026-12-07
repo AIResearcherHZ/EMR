@@ -105,6 +105,7 @@ def anchor_cache_key(episode: Any, threshold: float, pipeline: ContactPipelineCo
 
 
 def default_cache_dir() -> Path:
+    """Cache folder of the GRAB benchmark's derived data (under the cache root)."""
     from extreme_motion_retargeting.paths import CACHE_DIR
 
     return CACHE_DIR / GRAB_CACHE_SUBDIR
@@ -262,7 +263,8 @@ def clip_from_episode(
         name = re.sub(r"[^A-Za-z0-9_-]", "_", str(episode.meta.get("object", "object"))) + ("_mirrored" if mirrored else "")
         if bodies:  # one solid per body (None where the body has no open cavity)
             solids = [scoring_solid(b.mesh, cache_dir, label=f"{name}_{b.name}") for b in bodies]
-            episode.meta["object_cavity_ratio"] = {b.name: sd.cavity_ratio for b, sd in zip(bodies, solids)}
+            episode.meta["object_cavity_ratio"] = {b.name: sd.cavity_ratio
+                                                   for b, sd in zip(bodies, solids, strict=True)}
             pen_solid = [sd if sd.cavity_ratio >= min_cavity_ratio else None for sd in solids]
             if all(sd is None for sd in pen_solid):
                 pen_solid = None

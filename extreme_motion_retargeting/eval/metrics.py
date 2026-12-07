@@ -363,7 +363,7 @@ def _link_visual_geometry(robot: RobotHand, link: str) -> _LinkGeometry:
         raise ValueError(f"link {link!r} has no visual or collision geometry")
     verts = np.concatenate([c.mesh.vertices for c in components])
     offs = np.cumsum([0] + [len(c.mesh.vertices) for c in components])
-    faces = np.concatenate([c.mesh.faces + o for c, o in zip(components, offs)])
+    faces = np.concatenate([c.mesh.faces + o for c, o in zip(components, offs, strict=False)])
     return _LinkGeometry(link, components, _MeshQuery(verts, faces))
 
 
@@ -608,7 +608,7 @@ class ClipMetrics:
             and not np.array_equal(r.established, r.established_grouped)
         est = sentence if was_sentence else grouped
         near = np.asarray(r.nearest_palmar_pad, dtype=np.int64)
-        same_finger = np.asarray([pad_finger[g] == fi for g, fi in zip(near, r.finger)], dtype=bool)
+        same_finger = np.asarray([pad_finger[g] == fi for g, fi in zip(near, r.finger, strict=True)], dtype=bool)
         rec = replace(r, within_delta=within, established=est, established_sentence=sentence,
                       established_grouped=grouped,
                       in_cone=est & (np.asarray(r.cos_normal) >= math.cos(math.radians(self.cone_deg))),
@@ -819,13 +819,14 @@ def evaluate_trajectory(
     established = established_sentence if eq15 == "sentence" else established_grouped
     finger = [data.pad_finger[f] for f in ff]
     correct_region = established & np.asarray(
-        [data.pad_finger[g] == fi for g, fi in zip(near_pad, finger)], dtype=bool
+        [data.pad_finger[g] == fi for g, fi in zip(near_pad, finger, strict=True)], dtype=bool
     )
     correct_pad = established & (near_pad == ff)
     in_cone = established & (cosn >= math.cos(math.radians(cone_deg)))  # Eq. 16
 
     regions = [
-        tuple(r for r in robot.pad_regions[f] if r in col and region_active[t, col[r]]) for t, f in zip(tt, ff)
+        tuple(r for r in robot.pad_regions[f] if r in col and region_active[t, col[r]])
+        for t, f in zip(tt, ff, strict=True)
     ]
     records = AnchorFrameRecords(
         frame=tt.astype(np.int64),
@@ -909,7 +910,7 @@ def bodies_penetration_per_frame(
     from extreme_motion_retargeting.geometry.cavity import penetration_solid_per_frame
 
     cavity = np.max([penetration_solid_per_frame(surface_world, s, b.poses)
-                     for b, s in zip(bodies, solids) if s is not None], axis=0)
+                     for b, s in zip(bodies, solids, strict=True) if s is not None], axis=0)
     return np.maximum(shell, cavity), shell, cavity
 
 

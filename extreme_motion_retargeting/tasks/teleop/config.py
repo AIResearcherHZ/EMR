@@ -164,11 +164,12 @@ SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
     "engineai_t800",
 )
 
-LOCOMOTION_SUBSTEPS: dict[str, int] = {"booster_t1": 6}
-"""QP substeps per frame of the humanoids that need more than the default 3. T1's trunk is its root, so its hips also
-take the human lower spine's turn against the pelvis and reach their speed limit in fast turns; each substep's floor
-rows are linear in the joint step, and with 3 substeps a turning foot corner went up to 4.2 mm below the floor on
-4 of 7347 frames of LAFAN1 ``fight1_subject2`` (6 substeps: -0.1 mm at most, p50 step latency 2.1 -> 2.8 ms)."""
+LOCOMOTION_SUBSTEPS: dict[str, int] = {"booster_t1": 6, "booster_k1": 6}
+"""QP substeps per frame of the humanoids that need more than the default 3. Booster T1 and K1 use the trunk as their
+root (no waist pitch / roll), so their hips also take the human lower spine's turn against the pelvis and reach their
+speed limit in fast turns; each substep's floor rows are linear in the joint step, and with 3 substeps a turning T1 foot
+corner went up to 4.2 mm below the floor on 4 of 7347 frames of LAFAN1 ``fight1_subject2`` (6 substeps: -0.1 mm at
+most, p50 step latency 2.1 -> 2.8 ms). K1 has the same trunk-root legs."""
 
 SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
     "sharpa_wave",
@@ -182,9 +183,13 @@ _LEFT_HAND_JOINTS = frozenset({"left_wrist", "LeftHand"})
 _RIGHT_HAND_JOINTS = frozenset({"right_wrist", "RightHand"})
 _LEFT_FOOT_JOINTS = frozenset({"left_ankle", "left_foot", "LeftFoot", "LeftToeBase"})
 _RIGHT_FOOT_JOINTS = frozenset({"right_ankle", "right_foot", "RightFoot", "RightToeBase"})
+_LEG_LIMB_JOINTS = frozenset(
+    {"left_hip", "right_hip", "left_knee", "right_knee", "LeftLeg", "RightLeg", "LeftShin", "RightShin"}
+)
 
 
 def classify_frame_role(frame: FrameSpec) -> FrameRole:
+    """The role of a frame task in teleoperation: root, left / right hand, left / right foot, chest or limb."""
     if frame.position == "root":
         return "root"
     joints = (frame.human, frame.rot_joint)
@@ -248,6 +253,7 @@ def _derive_teleop_frames(
     root_rot_weight: float | None,
     chest_rot_weight: float,
     limb_rot_weight_scale: float,
+    leg_limb_rot_weight_scale: float,
 ) -> tuple[TeleopFrameSpec, ...]:
     derived: list[TeleopFrameSpec] = []
     by_link_rot_offset = {f.robot: f.rot_offset_wxyz for f in base.frames}
@@ -271,12 +277,19 @@ def _derive_teleop_frames(
             pw = ee_pos_weight if f.pos_weight > 0.0 else 0.0
             rw = ee_rot_weight if f.rot_weight > 0.0 else 0.0
         elif role in ("left_foot", "right_foot"):
-            fpw = max(ee_pos_weight, f.pos_weight) if foot_pos_weight is None else foot_pos_weight
+            if foot_pos_weight is None:
+                # full mode tracks the thighs and shins too: feet at twice the hands' weight, so those orientation
+                # targets bend the knees without pulling the feet off their targets
+                fpw = max((2.0 if mode == "full" else 1.0) * ee_pos_weight, f.pos_weight)
+            else:
+                fpw = foot_pos_weight
             pw = fpw if f.pos_weight > 0.0 else 0.0
             rw = ee_rot_weight if f.rot_weight > 0.0 else 0.0
         else:
-            pw = f.pos_weight * limb_rot_weight_scale
-            rw = f.rot_weight * limb_rot_weight_scale
+            is_leg_limb = f.human in _LEG_LIMB_JOINTS or f.rot_joint in _LEG_LIMB_JOINTS
+            scale = leg_limb_rot_weight_scale if is_leg_limb else limb_rot_weight_scale
+            pw = f.pos_weight * scale
+            rw = f.rot_weight * scale
         derived.append(
             TeleopFrameSpec(
                 robot=f.robot,
@@ -326,6 +339,14 @@ class LocomotionTeleopConfig:
     (m, None: the locomotion config's) is the self-collision clearance; ``workspace_clamp`` projects hand targets
     into each arm's reach.
 
+    Smoothing and weight fields: ``joint_accel_weight`` / ``root_accel_weight`` weight the change of the frame's
+    joint / root velocity from the previous frame's (a frame-level reference shared by all substeps; scaled by
+    ``30 dt`` below 30 Hz so a slow stream is not held back); ``limb_rot_weight_scale``
+    scales the base config's arm and chest-limb orientation weights, ``leg_limb_rot_weight_scale`` its thigh and shin
+    orientation weights (strong enough that a trunk-root robot follows the human knee bend instead of standing on a
+    straight knee); ``foot_pos_weight`` is the foot position weight, None: ``ee_pos_weight`` in the sparse modes and
+    twice it in full mode, so the leg orientation targets do not pull the feet off their targets.
+
     Input-filter options, all off by default: ``input_pos_isotropic`` gives the One-Euro position filter one
     cutoff per tracked point from its 3-D speed; ``input_pos_gate_m`` (None off) replaces a tracked position further
     than this (plus ``input_pos_gate_speed_gain`` times its last step) from both its last value and its
@@ -354,6 +375,7 @@ class LocomotionTeleopConfig:
     root_rot_weight: float | None = None
     chest_rot_weight: float = 60.0
     limb_rot_weight_scale: float = 0.25
+    leg_limb_rot_weight_scale: float = 1.5
     posture_weight: float = 8.0
     posture_gain: float = 20.0
     nullspace_posture: bool = True
@@ -381,7 +403,8 @@ class LocomotionTeleopConfig:
     input_rot_deadzone_rad: tuple[float, float] | None = None
     input_kalman: SE3KalmanParams | None = None
     output_vel_limit_scale: float = 1.0
-    joint_accel_weight: float = 0.5
+    joint_accel_weight: float = 60.0
+    root_accel_weight: float = 2.0
     joint_accel_limit: float | None = 400.0
     joint_accel_penalty: float = 1e5
 
@@ -402,8 +425,10 @@ class LocomotionTeleopConfig:
             raise ValueError("EE tolerances must be > 0")
         if self.posture_weight < 0.0 or self.posture_gain < 0.0:
             raise ValueError("posture_weight and posture_gain must be >= 0")
-        if self.joint_accel_weight < 0.0 or self.output_vel_limit_scale <= 0.0:
-            raise ValueError("joint_accel_weight must be >= 0 and output_vel_limit_scale > 0")
+        if self.limb_rot_weight_scale < 0.0 or self.leg_limb_rot_weight_scale < 0.0:
+            raise ValueError("limb_rot_weight_scale and leg_limb_rot_weight_scale must be >= 0")
+        if self.joint_accel_weight < 0.0 or self.root_accel_weight < 0.0 or self.output_vel_limit_scale <= 0.0:
+            raise ValueError("joint_accel_weight and root_accel_weight must be >= 0 and output_vel_limit_scale > 0")
         if self.joint_accel_limit is not None and not self.joint_accel_limit > 0.0:
             raise ValueError("joint_accel_limit must be None or > 0")
         if self.joint_accel_penalty <= 0.0:
@@ -444,6 +469,7 @@ class LocomotionTeleopConfig:
             "root_rot_weight",
             "chest_rot_weight",
             "limb_rot_weight_scale",
+            "leg_limb_rot_weight_scale",
         }
         updated = dataclasses.replace(self, **changes)
         if "frames" not in changes and (reframe_keys & set(changes)):
@@ -458,6 +484,7 @@ class LocomotionTeleopConfig:
                 root_rot_weight=updated.root_rot_weight,
                 chest_rot_weight=updated.chest_rot_weight,
                 limb_rot_weight_scale=updated.limb_rot_weight_scale,
+                leg_limb_rot_weight_scale=updated.leg_limb_rot_weight_scale,
             )
             updated = dataclasses.replace(updated, frames=frames)
         return updated
@@ -480,6 +507,7 @@ class LocomotionTeleopConfig:
         root_rot_weight: float | None = None,
         chest_rot_weight: float = 60.0,
         limb_rot_weight_scale: float = 0.25,
+        leg_limb_rot_weight_scale: float = 1.5,
         **kwargs: Any,
     ) -> LocomotionTeleopConfig:
         """``substeps`` None: the robot's entry in :data:`LOCOMOTION_SUBSTEPS`, else 3."""
@@ -505,6 +533,7 @@ class LocomotionTeleopConfig:
             root_rot_weight=root_rot_weight,
             chest_rot_weight=chest_rot_weight,
             limb_rot_weight_scale=limb_rot_weight_scale,
+            leg_limb_rot_weight_scale=leg_limb_rot_weight_scale,
         )
         return cls(
             robot=robot_cfg.name,
@@ -523,6 +552,7 @@ class LocomotionTeleopConfig:
             root_rot_weight=root_rot_weight,
             chest_rot_weight=chest_rot_weight,
             limb_rot_weight_scale=limb_rot_weight_scale,
+            leg_limb_rot_weight_scale=leg_limb_rot_weight_scale,
             **kwargs,
         )
 
@@ -665,7 +695,7 @@ ROBUST_LOCOMOTION_INPUT_FILTER: dict[str, Any] = {
     "input_pos_deadzone_m": (0.001, 0.003),
     "input_rot_deadzone_rad": (math.radians(0.25), math.radians(0.75)),
 }
-"""Route A locomotion input filter (isotropic One-Euro + position spike gate + soft deadzone), as
+"""Robust locomotion input filter (isotropic One-Euro + position spike gate + soft deadzone), as
 :class:`LocomotionTeleopConfig` overrides."""
 
 HYBRID_LOCOMOTION_INPUT_FILTER: dict[str, Any] = {
@@ -673,8 +703,8 @@ HYBRID_LOCOMOTION_INPUT_FILTER: dict[str, Any] = {
     "input_pos_deadzone_m": (0.001, 0.003),
     "input_rot_deadzone_rad": (math.radians(0.25), math.radians(0.75)),
 }
-"""Hybrid locomotion input filter: Route B adaptive SE(3) Kalman filter (low lag + Mahalanobis/flip joint gating)
-paired with Route A soft deadzones to suppress stationary micro-tremor."""
+"""Hybrid locomotion input filter: the adaptive SE(3) Kalman filter (low lag + Mahalanobis/flip joint gating)
+paired with the robust filter's soft deadzones to suppress stationary micro-tremor."""
 
 ROBUST_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {
     "input_kp_isotropic": True,
@@ -684,15 +714,15 @@ ROBUST_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {
     "wrist_rot_min_cutoff_hz": 20.0,
     "input_kp_gate_m": 0.025,
 }
-"""Route A dexterous input filter (isotropic One-Euro + palm-local keypoints + fingertip spike gate), as
+"""Robust dexterous input filter (isotropic One-Euro + palm-local keypoints + fingertip spike gate), as
 :class:`DexterousTeleopConfig` overrides."""
 
 HYBRID_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {
     "input_kalman": HAND_KEYPOINT_KALMAN,
     "input_kp_palm_local": True,
 }
-"""Hybrid dexterous input filter: Route B adaptive Kalman filter (``HAND_KEYPOINT_KALMAN``) paired with Route A
-palm-local keypoint filtering so wrist turns never pass through the finger filter."""
+"""Hybrid dexterous input filter: the adaptive Kalman filter (``HAND_KEYPOINT_KALMAN``) paired with the robust
+filter's palm-local keypoint filtering so wrist turns never pass through the finger filter."""
 
 
 def load_locomotion_teleop_config(
@@ -702,6 +732,7 @@ def load_locomotion_teleop_config(
     human_model: str = "smplx",
     **kwargs: Any,
 ) -> LocomotionTeleopConfig:
+    """Shorthand for :meth:`LocomotionTeleopConfig.from_robot`."""
     return LocomotionTeleopConfig.from_robot(robot, mode=mode, human_model=human_model, **kwargs)
 
 
@@ -713,6 +744,7 @@ def load_dexterous_teleop_config(
     input_mode: HandInputMode = "keypoints",
     **kwargs: Any,
 ) -> DexterousTeleopConfig:
+    """Shorthand for :meth:`DexterousTeleopConfig.from_robot`."""
     return DexterousTeleopConfig.from_robot(
         robot,
         side=side,

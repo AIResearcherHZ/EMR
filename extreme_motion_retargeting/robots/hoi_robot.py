@@ -107,6 +107,27 @@ class HandMount:
 
 
 @dataclass(frozen=True)
+class WristChain:
+    """One wrist of a humanoid: its three revolute joints above the hand's mount parent, elbow side first.
+
+    The forearm direction (the elbow link's x axis, the roll axis) read in the mount parent's frame is
+    ``a = frame^T (cos q3 cos q2, -sin q3 cos q2, sin q2)`` at the angles ``q2`` / ``q3`` of the second and
+    third joint, whatever their axes' order and signs; ``frame a`` is that canonical vector (``frame`` = I on
+    G1 and H2, whose wrists turn roll, pitch +y, yaw +z), so ``q2 = asin((frame a)_z)`` and
+    ``q3 = atan2(-(frame a)_y, (frame a)_x)``.
+    """
+
+    joints: tuple[str, str, str]  # URDF joint names: roll, then the two joints after it
+    limits: np.ndarray  # [3, 2] lower / upper limits (rad), the order of ``joints``
+    frame: np.ndarray  # [3, 3] rotation or reflection from the mount parent's link frame to the canonical one
+
+    @property
+    def canonical(self) -> bool:
+        """``frame`` is the identity (the G1 / H2 roll, pitch +y, yaw +z wrist)."""
+        return bool(np.array_equal(self.frame, np.eye(3)))
+
+
+@dataclass(frozen=True)
 class HOIRobotConfig:
     """Parsed ``configs/robots/<name>.json`` of kind ``humanoid_with_hands`` (module docstring)."""
 
@@ -213,32 +234,71 @@ class HOIRobotConfig:
 
         return self.mount.parent_link if side == "right" else mirror_link(self.mount.parent_link)
 
-    def wrist_limits(self, side: str) -> np.ndarray:
-        """``[3, 2]`` lower / upper limits (rad) of the body URDF's three revolute joints above the hand's
-        mount parent, elbow side first. ValueError unless they turn about x, y, z in that order with
-        unrotated origins (roll, pitch, yaw: the wrist-range rows of the HOI hand stage assume it)."""
+    def wrist_chain(self, side: str) -> WristChain:
+        """The side's wrist (:class:`WristChain`): the body URDF's three revolute joints above the hand's mount
+        parent, elbow side first. The first (the roll) turns about the forearm axis (the link x axis, either
+        sign); the other two about the link y and z axes in either order and with either sign (G1 / H2: roll,
+        pitch +y, yaw +z; RP1: roll, yaw -z, pitch -y / +y). The joints' origins (and those of fixed joints
+        in between) carry no rotation. ValueError for any other wrist."""
         root = ET.parse(self.body_config().urdf_path).getroot()
         by_child = {j.find("child").get("link"): j for j in root.iter("joint")}
-        link, chain = self.mount_parent(side), []
+        link, chain, between = self.mount_parent(side), [], []
         while len(chain) < 3:
             j = by_child.get(link)
             if j is None:
                 raise ValueError(f"{self.name}: fewer than 3 joints above {self.mount_parent(side)}")
             if j.get("type") in ("revolute", "continuous"):
                 chain.append(j)
+            between.append(j)
             link = j.find("parent").get("link")
-        out = np.zeros((3, 2))
-        for k, j in enumerate(reversed(chain)):
-            axis = np.asarray((j.find("axis").get("xyz") if j.find("axis") is not None else "1 0 0").split(), float)
+        chain = chain[::-1]
+        for j in between:
             org = j.find("origin")
             rpy = np.asarray((org.get("rpy", "0 0 0") if org is not None else "0 0 0").split(), float)
-            if not np.allclose(axis, np.eye(3)[k]) or not np.allclose(rpy, 0.0):
-                raise ValueError(f"{self.name}: wrist joint {j.get('name')} is not about axis {'xyz'[k]} "
-                                 "with an unrotated origin")
+            if not np.allclose(rpy, 0.0):
+                raise ValueError(f"{self.name}: wrist joint {j.get('name')} has a rotated origin (rpy {rpy.tolist()})")
+        axes = []
+        for j in chain:
+            ax = np.asarray((j.find("axis").get("xyz") if j.find("axis") is not None else "1 0 0").split(), float)
+            axes.append(ax / np.linalg.norm(ax))
+        coord = [int(np.argmax(np.abs(a))) for a in axes]
+        if (any(not np.isclose(abs(a[c]), 1.0) for a, c in zip(axes, coord, strict=True))
+                or coord[0] != 0 or sorted(coord[1:]) != [1, 2]):
+            raise ValueError(f"{self.name}: the {side} wrist joints {[j.get('name') for j in chain]} turn about "
+                             f"{[a.tolist() for a in axes]}: a roll about x then y and z (either order) is needed")
+        limits = np.zeros((3, 2))
+        for k, j in enumerate(chain):
             lim = j.find("limit")
-            out[k] = (-np.inf, np.inf) if lim is None or j.get("type") == "continuous" else (
+            limits[k] = (-np.inf, np.inf) if lim is None or j.get("type") == "continuous" else (
                 float(lim.get("lower")), float(lim.get("upper")))
-        return out
+        e_x = np.eye(3)[0]
+        b2, b3 = np.cross(e_x, axes[1]), np.cross(e_x, axes[2])
+        frame = np.stack([e_x, -b3, b2])
+        return WristChain(joints=tuple(j.get("name") for j in chain), limits=limits, frame=frame)
+
+    def forearm_links(self, side: str) -> tuple[str, ...]:
+        """The side's forearm: the body links from the hand's mount parent up to the parent link of the third
+        revolute joint above it (the elbow link; G1 / H2: elbow, wrist roll, pitch and yaw links; RP1: elbow,
+        wrist roll, yaw and pitch links), the mount parent first. Self-collision pairs of these links with
+        their own hand's links are left out: the wrist keeps the hand clear of its forearm."""
+        root = ET.parse(self.body_config().urdf_path).getroot()
+        by_child = {j.find("child").get("link"): j for j in root.iter("joint")}
+        link, out, n_rev = self.mount_parent(side), [], 0
+        while True:
+            out.append(link)
+            j = by_child.get(link)
+            if j is None or n_rev == 3:
+                break
+            n_rev += j.get("type") in ("revolute", "continuous")
+            link = j.find("parent").get("link")
+        return tuple(out)
+
+    def wrist_limits(self, side: str) -> np.ndarray:
+        """``[3, 2]`` lower / upper limits (rad) of the side's wrist joints (:meth:`wrist_chain`), elbow side
+        first: the roll, then the joint that tilts the forearm out of the hand's plane of the last joint (the
+        "pitch" of :func:`~extreme_motion_retargeting.tasks.hoi.hand_stage.wrist_row_planes`; G1 / H2: the
+        pitch joint, RP1: the yaw joint), then the last joint (its "yaw"; G1 / H2: yaw, RP1: pitch)."""
+        return self.wrist_chain(side).limits
 
     # ------------------------------------------------------------------ sources
     def hand_config(self) -> Any:
@@ -431,6 +491,7 @@ def humanoid_dict(data: dict[str, Any], path: str | None = None) -> dict[str, An
 
 
 def is_hoi_config(name_or_path: str | os.PathLike[str]) -> bool:
+    """Whether a robot name or config path is a humanoid with a hand on each wrist."""
     from extreme_motion_retargeting.robots.humanoid import resolve_humanoid_config
 
     try:
@@ -487,7 +548,7 @@ def _fix_collision_meshes(spec: Any, urdf: Path) -> None:
         geoms = [g for g in b.geoms if g.contype or g.conaffinity]
         if len(geoms) != len(files):
             raise ValueError(f"{urdf.name}: {b.name} has {len(geoms)} collision geoms, its URDF {len(files)}")
-        for g, rel in zip(geoms, files):
+        for g, rel in zip(geoms, files, strict=True):
             if rel is None or not g.meshname or meshes[g.meshname].file == str(urdf.parent / rel):
                 continue
             name = f"{Path(rel).stem}_collision"
@@ -733,6 +794,7 @@ def compile_spec(spec: Any) -> Any:
 
 
 def build_mj_model(name_or_cfg: str | HOIRobotConfig = "unitree_g1_sharpa_wave") -> Any:
+    """The compiled MuJoCo model of a humanoid with hands (:func:`build_mj_spec`)."""
     return compile_spec(build_mj_spec(name_or_cfg))
 
 
@@ -775,6 +837,7 @@ __all__ = [
     "SIDES",
     "HOIRobotConfig",
     "HandMount",
+    "WristChain",
     "build_mj_model",
     "build_mj_spec",
     "combined_urdf_text",

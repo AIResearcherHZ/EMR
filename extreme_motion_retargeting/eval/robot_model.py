@@ -65,6 +65,7 @@ def _mujoco():
 
 
 def evaluation_model_path(config: HumanoidConfig) -> Path:
+    """Path of a humanoid's evaluation model: the config's ``evaluation.model``, else its MJCF, else its URDF."""
     rel = config.evaluation.get("model") or config.mjcf or config.urdf
     return paths.ASSETS_DIR / rel
 
@@ -543,6 +544,7 @@ def geom_points(m: Any, g: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def world_points(m: Any, d: Any, g: int) -> tuple[np.ndarray, np.ndarray]:
+    """A geom's bounding points (:func:`geom_points`) in the world frame, and their radii."""
     p, r = geom_points(m, g)
     return d.geom_xpos[g] + p @ d.geom_xmat[g].reshape(3, 3).T, r
 

@@ -55,10 +55,10 @@ from scipy.signal import savgol_filter  # imported here, not in the timed solve 
 
 from extreme_motion_retargeting.tasks.dexterous import model as M  # sets JAX to CPU / float64 / one thread
 
-import jax  # noqa: E402
-import jax.numpy as jnp  # noqa: E402
+import jax
+import jax.numpy as jnp
 
-from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings  # noqa: E402
+from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
 
 CHUNK = 64  # frames per compiled scan chunk
 MAX_COMPILED = 8  # compiled engines kept per retargeter, memory maps permitting (process-wide budget, as the frax solver)
@@ -602,7 +602,9 @@ def _farthest_subset(points: np.ndarray, k: int) -> np.ndarray:
 @dataclass
 class InteractionMeshResult:
     """``q`` in CARD's layout ``[T, 6 + J]`` (world root translation, axis-angle, joints), after the
-    output filter (``InteractionMeshSettings.output_sg_window``); ``q_raw`` before it."""
+    output filter (``InteractionMeshSettings.output_sg_window``) with the joints clipped to their limits;
+    ``q_raw`` before the filter; ``q_filtered`` after the filter, before the clip (None when the path does not
+    clip): the start of a frax variant on this keypoint prior, which bounds its joints itself."""
 
     q: np.ndarray
     q_solver: np.ndarray  # [T, 6 + J]: wrist offset (t, XYZ Euler) in the palm frame + joints
@@ -612,6 +614,7 @@ class InteractionMeshResult:
     timing: dict = field(default_factory=dict)
     diagnostics: dict = field(default_factory=dict)
     q_raw: np.ndarray | None = None
+    q_filtered: np.ndarray | None = None
 
 
 class InteractionMeshRetargeter:
@@ -818,6 +821,15 @@ class InteractionMeshRetargeter:
             q_card = q_raw.copy()
         q_card[:, 6:] = np.clip(q_card[:, 6:], lo_j, hi_j)
         return q_card, q_raw, qs, R_in, o_in
+
+    def _clip_joints(self, q_card: np.ndarray) -> np.ndarray:
+        """``q_card`` with the joint columns back inside the URDF limits: the output Savitzky-Golay filter
+        overshoots a joint that rests on a stop by a few mrad, while the solve itself stays inside."""
+        out = np.array(q_card, dtype=np.float64, copy=True)
+        lo = np.asarray(self.model.q_lower, np.float64)
+        hi = np.asarray(self.model.q_upper, np.float64)
+        out[:, 6:] = np.clip(out[:, 6:], lo, hi)
+        return out
 
     @staticmethod
     def _near_frames(L: np.ndarray, parts: Any, pen_query: float) -> np.ndarray:
@@ -2481,6 +2493,7 @@ class InteractionMeshRetargeter:
                     if win > st.output_sg_order
                     else q_raw
                 )
+                q_filtered, q_card = q_card, self._clip_joints(q_card)
                 filter_s = time.perf_counter() - t_f
                 solve_s = scan_s + topo_s + filter_s
                 timing = {
@@ -2497,6 +2510,7 @@ class InteractionMeshRetargeter:
                 return InteractionMeshResult(
                     q=q_card, q_solver=qs, palm_rotation=R_in_full, palm_origin=o_in_full,
                     object_points_local=data["obj_local"], timing=timing, diagnostics=diag, q_raw=q_raw,
+                    q_filtered=q_filtered,
                 )
             prep_s = time.perf_counter() - t_all
             t_f = time.perf_counter()
@@ -2585,6 +2599,7 @@ class InteractionMeshRetargeter:
         win = min(int(st.output_sg_window), T_full if T_full % 2 else T_full - 1)
         if win > st.output_sg_order:
             q_card = savgol_filter(q_raw, window_length=win, polyorder=st.output_sg_order, axis=0, mode="interp")
+        q_filtered, q_card = q_card, self._clip_joints(q_card)
         timing["filter_s"] = time.perf_counter() - t_f
         timing["solve_s"] = timing["scan_s"] + timing["topology_s"] + timing["filter_s"]
         timing["fps"] = T_full / timing["solve_s"] if timing["solve_s"] > 0 else float("inf")
@@ -2601,7 +2616,7 @@ class InteractionMeshRetargeter:
                   f"iters {diag['stage1_iters_mean']:.1f}+{diag['stage2_iters_mean']:.1f}")
         return InteractionMeshResult(q=q_card, q_solver=qs, palm_rotation=data["R_in"], palm_origin=data["o_in"],
                                      object_points_local=data["obj_local"], timing=timing, diagnostics=diag,
-                                     q_raw=q_raw)
+                                     q_raw=q_raw, q_filtered=q_filtered)
 
 
 def _chunked(fr: dict, F: int) -> tuple[dict, np.ndarray, int]:

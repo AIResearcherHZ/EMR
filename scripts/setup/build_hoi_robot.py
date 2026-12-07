@@ -11,7 +11,10 @@ link's). The left hand is fitted on its own (mirrored) geometry.
 Self-collision link pairs: the body set's pairs, plus every hand-body and hand-hand (left vs right)
 pair of links more than ``--tree-distance`` joints apart (the evaluation's filter) whose spheres do
 not overlap at the zero pose. Pairs between links of one hand are left to the dexterous terms
-(fingers, palm), as in the dexterous task.
+(fingers, palm: the palm's spheres ride on the wrist link, whose pairs with its own fingers are left
+out too), as in the dexterous task, and pairs of a hand link and its own forearm (the wrist links up
+to the elbow link, :meth:`HOIRobotConfig.forearm_links`) to the wrist, as in the two-stage body solve.
+``--pairs-only`` keeps the sphere set as it is and only derives the pairs again.
 
 Writes ``configs/robots/collision/<robot>.yml`` (bubblify format, the body's floor points, ``meta``)
 and, with ``--write-config``, the ``fitted`` sphere set (source and pairs) of
@@ -23,6 +26,7 @@ Usage::
     uv run --extra eval python scripts/setup/build_hoi_robot.py --robot unitree_h2_sharpa_wave --write-config
     uv run --extra eval python scripts/setup/build_hoi_robot.py --robot unitree_g1_dex5 --palm-max-spheres 96 --write-config
     uv run --extra eval python scripts/setup/build_hoi_robot.py --robot unitree_h2_dex5 --palm-max-spheres 96 --write-config
+    uv run --extra eval python scripts/setup/build_hoi_robot.py --robot roboparty_rp1_rp_hand --pairs-only --write-config
 """
 
 from __future__ import annotations
@@ -100,6 +104,9 @@ def main(argv: list[str] | None = None) -> int:
                          "of adjacent slabs this long (thin slabs only admit spheres as thick as the slab)")
     ap.add_argument("--palm-max-spheres", type=int, default=PALM.max_spheres,
                     help="sphere budget of the palm (default 48, SHARPA Wave's; the larger Dex5 palm takes 96)")
+    ap.add_argument("--pairs-only", action="store_true",
+                    help="keep the robot's sphere set (configs/robots/collision/<robot>.yml) as it is and only derive its "
+                         "self-collision pairs again (with --write-config: into configs/robots/<robot>.json)")
     args = ap.parse_args(argv)
     palm_settings = replace(PALM, max_spheres=args.palm_max_spheres)
 
@@ -126,7 +133,11 @@ def main(argv: list[str] | None = None) -> int:
     # a body set fitted with a stock hand that the dexterous hands replace (H2: <side>_hand_link, a
     # collision mesh fused into the wrist yaw link): that link is refitted to its own geometry in
     # the whole robot's model, with the body set's settings
-    stock = _stock_hand_links(hoi, body_cfg)
+    out = paths.CONFIG_DIR / "robots" / "collision" / f"{hoi.name}.yml"
+    # --pairs-only: the robot's sphere set as it is (no fit), only its self-collision pairs derived again
+    prev = yaml.load(out.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) \
+        if args.pairs_only else None
+    stock = [] if prev is not None else _stock_hand_links(hoi, body_cfg)
     refit: dict[str, dict] = {}
     if stock:
         body_settings = FitSettings(**body_yaml["meta"]["settings"]["body"])
@@ -143,7 +154,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"body  {link:28s} refit without the stock hand: {fit.report['spheres']} spheres, within 2 mm "
                   f"{100 * cov['frac_within_2mm']:.1f}%")
     hand_link_of: dict[str, str] = {}  # frax link -> side
-    for side in SIDES:
+    if prev is not None:
+        spheres = {lk: (np.array([s["center"] for s in ss], dtype=float), np.array([s["radius"] for s in ss], dtype=float))
+                   for lk, ss in prev["collision_spheres"].items()}
+        report = prev["meta"]["hand_links"]
+        hand_link_of = {lk: r["side"] for lk, r in report.items()}
+    for side in SIDES if prev is None else ():
         geoms = [g for g in hand_geoms if m.body(int(m.geom_bodyid[g])).name in hand_bodies[side]]
         parts = collision_parts(m, cfg.link_names, cfg.root_link, geoms=geoms)
         for link, ps in parts.items():
@@ -177,12 +193,19 @@ def main(argv: list[str] | None = None) -> int:
     hand_only = {lk for lk, s in hand_link_of.items() if lk not in body_links}
     kept, dropped = [], []
     have = {tuple(sorted(p)) for p in body_pairs}
+    # each side's forearm (the mount parent, which carries the palm spheres, up to the elbow link): its pairs with
+    # its own hand's links are left out, the palm's (within one hand) and the forearm's (the wrist keeps the hand
+    # clear of its forearm; the two-stage body solve leaves them out too)
+    own_arm = {lk: side for side in SIDES for lk in hoi.forearm_links(side)}
     for i, a in enumerate(links):
         for b in links[i + 1:]:
             if a not in hand_only and b not in hand_only:
                 continue  # body-body pairs: the body set's (palm spheres ride on its wrist pairs)
             if a in hand_only and b in hand_only and hand_link_of[a] == hand_link_of[b]:
                 continue  # one hand: the dexterous terms
+            hand, other = (a, b) if a in hand_only else (b, a)
+            if own_arm.get(other) == hand_link_of[hand]:
+                continue  # a hand link and its own forearm or palm
             if robot.tree_distance_between(m.body(a).id, m.body(b).id) <= args.tree_distance:
                 continue
             if tuple(sorted((a, b))) in have:
@@ -196,7 +219,10 @@ def main(argv: list[str] | None = None) -> int:
     n_sph_pairs = sum(len(spheres[a][1]) * len(spheres[b][1]) for a, b in pairs)
     print(f"spheres: {n_sph} ({n_hand} on the hands); link pairs: {len(body_pairs)} body + {len(kept)} hand "
           f"({n_sph_pairs} sphere pairs); dropped (overlap at the zero pose): {dropped}")
-    out = paths.CONFIG_DIR / "robots" / "collision" / f"{hoi.name}.yml"
+    self_collision = {"tree_distance": args.tree_distance, "body_pairs": len(body_pairs), "hand_pairs": len(kept),
+                      "sphere_pairs": n_sph_pairs, "dropped_overlap_at_zero_pose": dropped,
+                      "note": "pairs within one hand (its palm on the wrist link included) are left out (the "
+                              "dexterous terms), and so are those of a hand and its own forearm"}
     meta = {
         "robot": hoi.name,
         "generator": "scripts/setup/build_hoi_robot.py",
@@ -208,18 +234,19 @@ def main(argv: list[str] | None = None) -> int:
         "settings": {"hand": HAND.to_dict(), "palm": palm_settings.to_dict(), "palm_slab_group_m": args.palm_slab_group_m},
         "num_spheres": n_sph,
         "num_hand_spheres": n_hand,
-        "self_collision": {"tree_distance": args.tree_distance, "body_pairs": len(body_pairs), "hand_pairs": len(kept),
-                           "sphere_pairs": n_sph_pairs, "dropped_overlap_at_zero_pose": dropped,
-                           "note": "pairs within one hand are left out (the dexterous terms)"},
+        "self_collision": self_collision,
         "hand_links": report,
     }
     if refit:
         meta["body_refit"] = refit
     data = {"meta": meta,
             "collision_spheres": {lk: [{"center": [round(float(x), 6) for x in c], "radius": round(float(r), 6)}
-                                       for c, r in zip(*spheres[lk])] for lk in links}}
+                                       for c, r in zip(*spheres[lk], strict=True)] for lk in links}}
     if body_yaml.get("floor_points"):
         data["floor_points"] = body_yaml["floor_points"]
+    if prev is not None:  # the sphere set and its meta as they were, the new pair counts
+        data = prev
+        data["meta"]["self_collision"] = self_collision
     out.write_text("# Generated by scripts/setup/build_hoi_robot.py; do not edit by hand.\n"
                    + yaml.safe_dump(data, sort_keys=False, default_flow_style=None, width=120), encoding="utf-8")
     print(f"wrote {paths.show_path(out)}")
@@ -231,7 +258,8 @@ def main(argv: list[str] | None = None) -> int:
             "self_collision": {
                 "note": f"the body set's {len(body_pairs)} link pairs plus {len(kept)} hand-body and hand-hand pairs "
                         f"(more than {args.tree_distance} joints apart, not overlapping at the zero pose); pairs within "
-                        "one hand are left to the dexterous terms",
+                        "one hand (its palm on the wrist link included) are left to the dexterous terms, those of a "
+                        "hand and its own forearm to the wrist",
                 "pairs": pairs}}}
         raw["default_spheres"] = "fitted"
     cfg_path.write_text(format_config_json(raw), encoding="utf-8")

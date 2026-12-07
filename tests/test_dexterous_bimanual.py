@@ -41,8 +41,8 @@ def test_left_robot_is_the_mirrored_right_robot():
         Tr[:3, :3], Tr[:3, 3] = Rotation.from_rotvec(q[0, 3:6]).as_matrix(), q[0, :3]
         Tl = np.eye(4)
         Tl[:3, :3], Tl[:3, 3] = Rotation.from_rotvec(ql[3:6]).as_matrix(), ql[:3]
-        R.update_cfg(dict(zip(names, q[0, 6:])))
-        L.update_cfg(dict(zip([n.replace("right_", "left_", 1) for n in names], ql[6:])))
+        R.update_cfg(dict(zip(names, q[0, 6:], strict=True)))
+        L.update_cfg(dict(zip([n.replace("right_", "left_", 1) for n in names], ql[6:], strict=True)))
         for link in R.link_map:
             if not link.startswith("right_"):
                 continue
@@ -77,8 +77,8 @@ def test_dex5_left_robot_is_the_mirrored_right_robot():
         Tr[:3, :3], Tr[:3, 3] = Rotation.from_rotvec(q[0, 3:6]).as_matrix(), q[0, :3]
         Tl = np.eye(4)
         Tl[:3, :3], Tl[:3, 3] = Rotation.from_rotvec(ql[3:6]).as_matrix(), ql[:3]
-        R.update_cfg(dict(zip(names, q[0, 6:])))
-        L.update_cfg(dict(zip(left_names, ql[6:])))
+        R.update_cfg(dict(zip(names, q[0, 6:], strict=True)))
+        L.update_cfg(dict(zip(left_names, ql[6:], strict=True)))
         for link in [ln for ln in R.link_map if ln.endswith("R") and (ln.startswith("Link_") or "_tip_" in ln)]:
             pr = (Tr @ R.get_transform(link, "base_link00"))[:3, 3] @ MIRROR_X
             pl = (Tl @ L.get_transform(link[:-1] + "L", "base_link00L"))[:3, 3]
@@ -121,8 +121,8 @@ def test_wuji_hand2_left_robot_is_the_mirrored_right_robot():
         Tr[:3, :3], Tr[:3, 3] = Rotation.from_rotvec(q[0, 3:6]).as_matrix(), q[0, :3]
         Tl = np.eye(4)
         Tl[:3, :3], Tl[:3, 3] = Rotation.from_rotvec(ql[3:6]).as_matrix(), ql[:3]
-        R.update_cfg(dict(zip(names, q[0, 6:])))
-        L.update_cfg(dict(zip(["l_" + n[2:] for n in names], ql[6:])))
+        R.update_cfg(dict(zip(names, q[0, 6:], strict=True)))
+        L.update_cfg(dict(zip(["l_" + n[2:] for n in names], ql[6:], strict=True)))
         for link in R.link_map:
             if not link.startswith("r_") or link == "r_wrist_imu_frame":
                 continue

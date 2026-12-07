@@ -1,4 +1,4 @@
-"""HOI Arch B (``arch_b``): registry, settings, the pipeline's pure helpers, the wrist-bound diagnostic of
+"""Two-stage HOI (``two_stage``, alias ``arch_b``): registry, settings, the pipeline's pure helpers, the wrist-bound diagnostic of
 scripts/tools/profile_hoi.py (with the G1 and SHARPA Wave assets), and with GRAB and its convex parts
 (``EMR_GRAB_PARTS_DIR``) a short G1 and H2 clip end to end."""
 
@@ -41,10 +41,13 @@ def _harness():
 
 def test_registry():
     from extreme_motion_retargeting.tasks import hoi
-    from extreme_motion_retargeting.tasks.hoi.pipeline_b import ArchBPipeline
+    from extreme_motion_retargeting.tasks.hoi import pipeline_b, two_stage
+    from extreme_motion_retargeting.tasks.hoi.two_stage import TwoStagePipeline
 
-    assert hoi.get_method("two_stage") is ArchBPipeline and ArchBPipeline.name == "two_stage"
-    assert hoi.get_method("arch_b") is ArchBPipeline  # compatibility alias
+    assert hoi.get_method("two_stage") is TwoStagePipeline and TwoStagePipeline.name == "two_stage"
+    assert hoi.get_method("arch_b") is TwoStagePipeline  # compatibility alias
+    # the names up to 0.1.8: the module path is the same module, the class name the same class
+    assert pipeline_b is two_stage and pipeline_b.ArchBPipeline is TwoStagePipeline
     assert hoi.get_method("hand_first").__name__ == "HOIPipeline"
     rt = hoi.HOIRetargeter("unitree_h2_sharpa_wave", method="two_stage", config={"refit": False})
     assert rt.method.robot == "unitree_h2_sharpa_wave" and rt.method.config["refit"] is False
@@ -56,25 +59,52 @@ def test_settings_round_trip():
         ARCH_B_DEFAULTS,
         ARCH_B_TO_HAND_FIRST,
         DEFAULTS,
+        TWO_STAGE_DEFAULTS,
+        TWO_STAGE_TO_HAND_FIRST,
         ArchBConfig,
         HOIConfig,
+        TwoStageConfig,
     )
 
-    assert len(DEFAULTS) > len(ARCH_B_DEFAULTS) and HOIConfig().to_dict() == DEFAULTS
-    assert 45 <= len(ARCH_B_DEFAULTS) <= 60 and ArchBConfig().to_dict() == ARCH_B_DEFAULTS
-    cfg = ArchBConfig.from_dict({"refine_iters": 2, "refit_mm": 4.0}, robot="unitree_h2_dex5")
+    # the names up to 0.1.8 are aliases, also where they were importable from before (pipeline_b, body_solver)
+    from extreme_motion_retargeting.tasks.hoi import body_solver, pipeline_b
+
+    assert ArchBConfig is TwoStageConfig and ARCH_B_DEFAULTS is TWO_STAGE_DEFAULTS
+    assert ARCH_B_TO_HAND_FIRST is TWO_STAGE_TO_HAND_FIRST
+    assert pipeline_b.ArchBConfig is TwoStageConfig and body_solver.ARCH_B_DEFAULTS is TWO_STAGE_DEFAULTS
+    assert body_solver.ARCH_B_TO_HAND_FIRST is TWO_STAGE_TO_HAND_FIRST
+    assert len(DEFAULTS) > len(TWO_STAGE_DEFAULTS) and HOIConfig().to_dict() == DEFAULTS
+    assert 45 <= len(TWO_STAGE_DEFAULTS) <= 60 and TwoStageConfig().to_dict() == TWO_STAGE_DEFAULTS
+    cfg = TwoStageConfig.from_dict({"refine_iters": 2, "refit_mm": 4.0}, robot="unitree_h2_dex5")
     assert (cfg.hand, cfg.body_config) == ("unitree_dex5", "smplx_to_unitree_h2")
-    assert ArchBConfig.from_dict(json.loads(json.dumps(cfg.to_dict()))) == cfg
-    assert ArchBConfig.from_dict(None, robot="unitree_g1_sharpa_wave").hand == "sharpa_wave"
+    assert TwoStageConfig.from_dict(json.loads(json.dumps(cfg.to_dict()))) == cfg
+    assert TwoStageConfig.from_dict(None, robot="unitree_g1_sharpa_wave").hand == "sharpa_wave"
     with pytest.raises(KeyError, match="smooth_iters"):
-        ArchBConfig.from_dict({"smooth_iters": 2})
+        TwoStageConfig.from_dict({"smooth_iters": 2})
     with pytest.raises(ValueError, match="hand"):
-        ArchBConfig.from_dict({"hand": "unitree_dex5"}, robot="unitree_g1_sharpa_wave")
+        TwoStageConfig.from_dict({"hand": "unitree_dex5"}, robot="unitree_g1_sharpa_wave")
     st = settings("unitree_h2_dex5", cfg.to_dict())
-    assert all(st[v] == getattr(cfg, k) for k, v in ARCH_B_TO_HAND_FIRST.items())
+    assert all(st[v] == getattr(cfg, k) for k, v in TWO_STAGE_TO_HAND_FIRST.items())
     assert st["smooth_iters"] == 2 and st["steps_per_frame"] == cfg.sweep_steps and st["hand"] == "unitree_dex5"
     assert st["forearm_weight"] == 18.0 and settings("unitree_g1_dex5", cfg.to_dict())["forearm_weight"] == 0.0
     assert settings("unitree_h2_dex5", {**cfg.to_dict(), "forearm_weight": 2.0})["forearm_weight"] == 2.0
+
+
+def test_body_settings_read_the_old_robot_key(monkeypatch):
+    """A robot JSON written before 0.1.9 names the per-robot body overrides ``arch_b_body``; it is still read, and
+    ``two_stage_body`` wins when both are present."""
+    from extreme_motion_retargeting.robots import hoi_robot
+    from extreme_motion_retargeting.tasks.hoi import body_solver
+
+    real = hoi_robot.HOIRobotConfig.load("unitree_h2_dex5")
+    assert body_solver.ROBOT_KEY in real.raw and body_solver.LEGACY_ROBOT_KEY not in real.raw
+    shipped = body_solver.settings("unitree_h2_dex5")["forearm_weight"]
+    for raw, expect in (({"arch_b_body": {"forearm_weight": 7.0}}, 7.0),
+                        ({"arch_b_body": {"forearm_weight": 7.0}, "two_stage_body": {"forearm_weight": 5.0}}, 5.0)):
+        stub = SimpleNamespace(**{k: getattr(real, k) for k in ("hand", "body")},
+                               raw={k: v for k, v in real.raw.items() if k != body_solver.ROBOT_KEY} | raw)
+        monkeypatch.setattr(hoi_robot.HOIRobotConfig, "load", classmethod(lambda cls, robot, _s=stub: _s))
+        assert body_solver.settings("unitree_h2_dex5")["forearm_weight"] == expect != shipped
 
 
 def _poses(rng, n):
@@ -86,7 +116,7 @@ def _poses(rng, n):
 
 def test_plan_helpers_and_merge():
     from extreme_motion_retargeting.tasks.hoi.body_solver import palm_targets
-    from extreme_motion_retargeting.tasks.hoi.pipeline_b import (
+    from extreme_motion_retargeting.tasks.hoi.two_stage import (
         merge_q,
         plan_floating_q,
         plan_targets,
@@ -165,7 +195,7 @@ def _g1_wrist_case(mj, hoi_cfg, T=6, yaw_extra=0.0, yaw_q=None):
         pos[f"{side}_elbow"], pos[f"{side}_wrist"] = e, e + 0.25 * Re[:, 0]
     order = list(pos)
     body = SimpleNamespace(positions=np.tile(np.stack([pos[n] for n in order]), (T, 1, 1)), index=order.index)
-    res = HOIResult(robot="unitree_g1_sharpa_wave", method="arch_b", clip="s1_x_1", fps=30.0, q=q, joint_names=names,
+    res = HOIResult(robot="unitree_g1_sharpa_wave", method="two_stage", clip="s1_x_1", fps=30.0, q=q, joint_names=names,
                     object_poses=np.tile(np.eye(4), (T, 1, 1)),
                     extra={"palm_target": target, "palm_blend": np.ones((T, 2))})
     return res, SimpleNamespace(body=body)
@@ -199,7 +229,7 @@ def test_wrist_bound_diagnostic():
 @pytest.mark.skipif(not GRAB.is_file(), reason="GRAB s1 is not available")
 @pytest.mark.skipif(GRAB_PARTS is None, reason="EMR_GRAB_PARTS_DIR (a GRAB convex-parts folder) is not set")
 @pytest.mark.parametrize("robot", ["unitree_g1_sharpa_wave", "unitree_h2_sharpa_wave"])
-def test_arch_b_end_to_end(robot, tmp_path):
+def test_two_stage_end_to_end(robot, tmp_path):
     pytest.importorskip("mujoco")
     from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip, parse_clip_id
     from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result
