@@ -171,6 +171,11 @@ speed limit in fast turns; each substep's floor rows are linear in the joint ste
 corner went up to 4.2 mm below the floor on 4 of 7347 frames of LAFAN1 ``fight1_subject2`` (6 substeps: -0.1 mm at
 most, p50 step latency 2.1 -> 2.8 ms). K1 has the same trunk-root legs."""
 
+LOCOMOTION_FOOT_ROT_CUTOFF_HZ: dict[str, float | None] = {"roboparty_rp1": None}
+"""Foot orientation filter cutoff (``input_foot_rot_min_cutoff_hz``) of the humanoids that differ from the default
+4 Hz; None turns the filter off. RoboParty RP1 keeps it off: in ``five_point`` / ``four_point`` the lagging foot
+orientation straightened its knees by about 15 deg in walking (limb error 8.7 -> 11.9 deg at 4 Hz)."""
+
 SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
     "sharpa_wave",
     "unitree_dex5",
@@ -356,7 +361,20 @@ class LocomotionTeleopConfig:
     ``inner`` and follow it fully beyond ``outer`` (stationary micro-jitter); ``input_kalman`` (None: One-Euro)
     filters tracked poses with the adaptive SE(3) Kalman filter instead, whose own gate replaces
     ``input_rot_gate_rad``. :data:`ROBUST_LOCOMOTION_INPUT_FILTER` (One-Euro + gate + deadzone) and
-    :data:`HYBRID_LOCOMOTION_INPUT_FILTER` (SE(3) Kalman + deadzone) hold tuned presets."""
+    :data:`HYBRID_LOCOMOTION_INPUT_FILTER` (SE(3) Kalman + deadzone) hold tuned presets.
+
+    Foot orientation: ``input_foot_rot_min_cutoff_hz`` (default 4 Hz; :meth:`from_robot` takes the robot's entry in
+    :data:`LOCOMOTION_FOOT_ROT_CUTOFF_HZ` when it is not given; None: the foot trackers' orientation goes through the
+    shared input filter, the earlier behaviour) filters the orientation of the two foot trackers with their own
+    causal One-Euro SO(3) filter (cutoff ``input_foot_rot_min_cutoff_hz + input_foot_rot_beta * speed``) in place of
+    the shared one. A human foot turns flat within one or two frames at touch-down and lift-off; followed at the
+    end-effector gain, that is a one-frame jerk of the robot foot. 4 Hz cuts large spikes in walking from 5.6 to 3.2
+    per 100 frames (12 humanoids x 3 modes) with hand / foot / limb error unchanged; 2 Hz cuts them to 1.6 but
+    lags enough to bend the knees differently in sparse modes and to tip fast side kicks into another hip solution.
+
+    Pelvis height: ``root_z_weight_scale`` (default 1) multiplies the pelvis position weight along the vertical only.
+    5 holds the pelvis at its target when the hands pull the torso up (overhead reaches), which halves the knee
+    dips that follow on a straight stance leg, but adds large joint jerks in fast fight / dance moves (opt-in)."""
 
     robot: str
     mode: TeleopMode
@@ -407,6 +425,9 @@ class LocomotionTeleopConfig:
     root_accel_weight: float = 2.0
     joint_accel_limit: float | None = 400.0
     joint_accel_penalty: float = 1e5
+    input_foot_rot_min_cutoff_hz: float | None = 4.0
+    input_foot_rot_beta: float = 0.0
+    root_z_weight_scale: float = 1.0
 
     def __post_init__(self) -> None:
         if self.mode not in ("full", "five_point", "four_point"):
@@ -441,6 +462,12 @@ class LocomotionTeleopConfig:
             raise ValueError("input_pos_gate_m must be None or > 0 and input_pos_gate_hold_s >= 0")
         if self.input_pos_gate_speed_gain < 0.0:
             raise ValueError("input_pos_gate_speed_gain must be >= 0")
+        if self.input_foot_rot_min_cutoff_hz is not None and not 0.0 < self.input_foot_rot_min_cutoff_hz < math.inf:
+            raise ValueError("input_foot_rot_min_cutoff_hz must be None or finite and > 0")
+        if not 0.0 <= self.input_foot_rot_beta < math.inf:
+            raise ValueError("input_foot_rot_beta must be finite and >= 0")
+        if not 0.0 < self.root_z_weight_scale < math.inf:
+            raise ValueError("root_z_weight_scale must be finite and > 0")
         for name in ("input_pos_deadzone_m", "input_rot_deadzone_rad"):
             dz = getattr(self, name)
             if dz is not None and not (len(dz) == 2 and 0.0 <= dz[0] < dz[1] < math.inf):
@@ -510,12 +537,15 @@ class LocomotionTeleopConfig:
         leg_limb_rot_weight_scale: float = 1.5,
         **kwargs: Any,
     ) -> LocomotionTeleopConfig:
-        """``substeps`` None: the robot's entry in :data:`LOCOMOTION_SUBSTEPS`, else 3."""
+        """``substeps`` None: the robot's entry in :data:`LOCOMOTION_SUBSTEPS`, else 3. ``input_foot_rot_min_cutoff_hz``
+        not given: the robot's entry in :data:`LOCOMOTION_FOOT_ROT_CUTOFF_HZ`, else 4 Hz."""
         from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
 
         robot_cfg = HumanoidConfig.load(robot)
         if substeps is None:
             substeps = LOCOMOTION_SUBSTEPS.get(robot_cfg.name, 3)
+        if "input_foot_rot_min_cutoff_hz" not in kwargs:
+            kwargs["input_foot_rot_min_cutoff_hz"] = LOCOMOTION_FOOT_ROT_CUTOFF_HZ.get(robot_cfg.name, 4.0)
         if locomotion_config is None:
             base = load_locomotion_config(human_model, robot_cfg.name)
         elif isinstance(locomotion_config, LocomotionConfig):

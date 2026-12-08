@@ -168,6 +168,7 @@
     "init_source": "keypoints",
     "contact_wj": 150.0,
     "smooth_follow": 1.0,
+    "prior_first": true,
     "anchor_max_depth_mm": 1.0,
     "anchor_min_depth_mm": -1.0,
     "anchor_pull_mm": 1.5,

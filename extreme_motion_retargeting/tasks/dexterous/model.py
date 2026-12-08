@@ -694,9 +694,10 @@ def merged_rows(model: HandModel, x, ref, cfg, sel, margin_mm: float, slide: boo
     # Optional solver-only prior (NOT part of CARD's Eq. 1): wrist translation (per mm) and
     # rotation (per rad, chart difference) toward ref["prior_q"]; zero rows when the weights are 0.
     tgt = ref["prior_q"]
-    r_prior = hp * jnp.concatenate([ref["prior_wt"] * MM * (q[:3] - tgt[:3]),
-                                    ref["prior_wr"] * (aa_nearest(q[3:6], tgt[3:6]) - tgt[3:6]),
-                                    ref["prior_wj"] * (q[6:] - tgt[6:])])
+    gate = ref.get("prior_gate", hp)  # has_prev, or 1 under FraxSettings.prior_first
+    r_prior = gate * jnp.concatenate([ref["prior_wt"] * MM * (q[:3] - tgt[:3]),
+                                      ref["prior_wr"] * (aa_nearest(q[3:6], tgt[3:6]) - tgt[3:6]),
+                                      ref["prior_wj"] * (q[6:] - tgt[6:])])
     r_main = jnp.concatenate([r_reach.ravel(), r_cone.ravel(), r_slip.ravel(), r_tip.ravel(), r_nrm.ravel(),
                               r_bone.ravel(), r_smooth, r_self, r_orient.ravel(), r_prior])
     h_pen = jnp.where(sel["valid"] > 0, cfg["delta_max_mm"] - margin_mm - depth, 100.0)

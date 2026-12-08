@@ -85,6 +85,11 @@ BODY_DEFAULTS: dict[str, Any] = {
     "refine_elbow_hold_iters": 1,
     "projection_tol_m": 0.0005,
     "projection_pad": 4,
+    # running median (frames, odd; 0 / 1: off, the former output) of the projection's correction along each window:
+    # the per-frame projection can return a one-frame outlier where a hard row switches on (G1 + Dex5
+    # s1/eyeglasses_wear_1 frame 130: +6.3 deg of the left elbow for one frame, within +-0.4 deg around it), a visible
+    # arm twitch. Default 3 since the jitter check of 2026-12-08
+    "projection_median": 3,
 }
 
 ROBOT_KEY = "two_stage_body"  # per-robot overrides of BODY_DEFAULTS in the HOI robot JSON
@@ -1538,6 +1543,13 @@ class BodySolver:
         if pad > 0:
             alpha = contact_blend(bad, pad)[idx]
             dq = np.asarray(progs["diff"](jnp.asarray(q[idx]), jnp.asarray(qp)))
+            k = int(cfg.get("projection_median") or 0)
+            if k > 1:
+                from scipy.ndimage import median_filter
+
+                dq = dq.copy()
+                for seg in np.split(np.arange(len(idx)), np.flatnonzero(start)[1:]):
+                    dq[seg] = median_filter(dq[seg], size=(k, 1), mode="nearest")
             out[idx] = np.asarray(progs["integ"](jnp.asarray(q[idx]), jnp.asarray(alpha[:, None] * dq)))
         else:
             out[idx] = qp

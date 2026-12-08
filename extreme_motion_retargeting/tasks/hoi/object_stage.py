@@ -103,12 +103,20 @@ def support_heights(clip: HOIInput, scene: SceneMap, xy: np.ndarray) -> np.ndarr
     return np.where(over, top, 0.0)
 
 
-def rest_hold(clip: HOIInput, obj_poses: np.ndarray, speed: float, ramp: int = 4
-              ) -> tuple[np.ndarray | None, dict[str, Any]]:
+def rest_hold(clip: HOIInput, obj_poses: np.ndarray, speed: float, ramp: int = 4, shape: str = "linear",
+              merge_m: float = 0.005) -> tuple[np.ndarray | None, dict[str, Any]]:
     """``[T, 3]`` the translation that holds the robot's object still where the human's rests (its speed
     below ``speed`` m/s between two frames): on each run the object sits at the run's mean
     position, ramped in and out over ``ramp`` frames outside the run. The head placement, the clearance
-    pushes and the palms' feedback otherwise move an object the human holds still."""
+    pushes and the palms' feedback otherwise move an object the human holds still.
+
+    ``shape``: ``"linear"`` (ramp weights ``1 - k / (ramp + 1)``; the object's speed jumps at both ends of the
+    ramp, a one-frame pop of up to the run's offset / (ramp + 1) per frame; two runs a few frames apart hold the
+    object at their own means and it hops between them) or ``"smooth"`` (half-cosine ramp weights
+    ``(1 + cos(pi k / (ramp + 1))) / 2``, so the speed changes smoothly, and runs at most ``ramp`` frames apart
+    across which the human's object moved less than ``merge_m`` are held as one run)."""
+    if shape not in ("linear", "smooth"):
+        raise ValueError(f"rest_hold shape {shape!r}: 'linear' or 'smooth'")
     ho = clip.object_poses[:, :3, 3]
     fps = float(clip.fps)
     T = len(ho)
@@ -118,17 +126,24 @@ def rest_hold(clip: HOIInput, obj_poses: np.ndarray, speed: float, ramp: int = 4
     rest[:-1] |= v < speed
     out = np.zeros((T, 3))
     w = np.zeros(T)
-    runs = np.flatnonzero(np.diff(np.r_[0, rest.astype(int), 0]))
+    edges = np.flatnonzero(np.diff(np.r_[0, rest.astype(int), 0]))
+    runs = [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2], strict=True) if b - a >= 2]
+    if shape == "smooth":  # short gaps where the human's object barely moved: one run
+        merged: list[tuple[int, int]] = []
+        for a, b in runs:
+            if merged and a - merged[-1][1] <= ramp and np.linalg.norm(ho[a] - ho[merged[-1][1] - 1]) < merge_m:
+                merged[-1] = (merged[-1][0], b)
+            else:
+                merged.append((a, b))
+        runs = merged
     n = 0
-    for a, b in zip(runs[::2], runs[1::2], strict=True):
-        if b - a < 2:
-            continue
+    for a, b in runs:
         n += 1
         p = obj_poses[a:b, :3, 3]
         out[a:b] = p.mean(0) - p
         w[a:b] = 1.0
         for k in range(1, ramp + 1):  # ramps: the run's end offsets fade out
-            f = 1.0 - k / (ramp + 1)
+            f = 1.0 - k / (ramp + 1) if shape == "linear" else 0.5 * (1.0 + np.cos(np.pi * k / (ramp + 1)))
             if a - k >= 0 and w[a - k] < f:
                 out[a - k] = f * out[a]
                 w[a - k] = f

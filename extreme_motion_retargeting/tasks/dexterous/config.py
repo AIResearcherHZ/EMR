@@ -248,6 +248,14 @@ class FraxSettings:
     # (q_init - q_init^-), so with 1 they damp the change of the offset from q_init, not the
     # motion itself (a large w_theta then no longer makes the fingers lag the human's).
     smooth_follow: float = 0.0
+    # The wrist and joint priors (free_*, contact_*, prior_wt) also on a clip's first frame. Off: the first
+    # frame has no previous solution, so it is solved with CARD's style terms only and lands up to tens of
+    # degrees (median 13 deg) from q_init, and the second frame snaps back: the output filter turns that
+    # into a wrist swing over the clip's first frames. On in the "surface" preset (--frax-set prior_first=0 gives
+    # the former first frame): it cuts the start-window wrist-rotation jerk ~4.6x on all six hands, but the first
+    # frames then follow the keypoint prior, whose keypoint error there is higher than the style-only first solve
+    # (clip E_key +0.4-0.6 % palm length). Off in "fast" and "surface_strict" (not measured there).
+    prior_first: bool = False
     # Anchor depth band: anchors deeper than anchor_max_depth_mm inside the object (true mesh) are
     # moved out along the object's distance gradient to that depth before the solve (the human hand
     # of a mocap clip sinks into the object; < 0: off). An anchor shallower than anchor_min_depth_mm,
@@ -387,11 +395,11 @@ def frax_settings(variant: str = "fast") -> FraxSettings:
     instead of the polish pass; needs the object's mesh and convex parts. The wrist is filtered in the
     object's denoised pose near contact (``filter_frame_window``; the raw pose on every frame would pass
     the object's tracking noise on to the wrist), and in the raw pose where the human hand moves with the
-    object (``filter_frame_follow``).
+    object (``filter_frame_follow``). The wrist and joint priors act on the first frame too (``prior_first``).
 
     ``"surface_strict"``: ``"surface"`` without the penetration band: anchors on the surface,
     hard test at 1 mm, and a stiffer surface polish to 0 mm whose steps never deepen the hand.
-    Less penetration, less contact within 2 mm.
+    Less penetration, less contact within 2 mm. Its first frame has no priors, as before (``prior_first`` off).
     """
     if variant == "fast":
         return replace(FraxSettings(), polish=True, free_wt=100.0, free_wr=3000.0, free_wj=300.0, contact_wr=3000.0,
@@ -419,7 +427,7 @@ def frax_settings(variant: str = "fast") -> FraxSettings:
                        surface_wt_bodies=40.0, anchor_max_depth_mm=1.0, anchor_min_depth_mm=-1.0,
                        surface_iters=4, surface_passes=1, cavity_plug_mm=0.0, cull_k=192, dt_min=1.0 / 32,
                        surface_skip_far_mm=10.0, surface_sample_frac=0.5, surface_nonzero_size=1024,
-                       surface_smooth_bodies="info", surface_smooth="info", anchor_band_bodies=True)
+                       surface_smooth_bodies="info", surface_smooth="info", anchor_band_bodies=True, prior_first=True)
     if variant == "surface_strict":
         # The pads stop just outside the surface, a few mm from the sunken human anchors: much of the
         # contact within 2 mm goes, little of it within 5 mm. dt_min stays 1/256: the 1 mm hard-test
@@ -431,7 +439,7 @@ def frax_settings(variant: str = "fast") -> FraxSettings:
                        surface_smooth="sg", anchor_band_bodies=False,
                        filter_frame_window=0, filter_frame_follow=False, surface_wt=40.0, surface_wt_bodies=-1.0,
                        surface_tol_mm=0.0, surface_w_pen=3000.0, hard_delta_max_mm=1.0,
-                       surface_monotone=True, dt_min=1.0 / 256)
+                       surface_monotone=True, dt_min=1.0 / 256, prior_first=False)
     raise ValueError(f"unknown frax variant {variant!r}")
 
 

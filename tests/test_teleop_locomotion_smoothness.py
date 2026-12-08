@@ -195,3 +195,67 @@ def test_streaming_walk_is_safe_causal_deterministic_and_smooth(
     assert runs <= max_runs, f"{runs:.0f} chatter runs per minute"
     hand_err = np.mean([[s.ee_pos_error_m["left_hand"], s.ee_pos_error_m["right_hand"]] for s in steps[5:]])
     assert hand_err < 0.03, f"mean hand error {1e3 * hand_err:.1f} mm"
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# foot orientation filter: a human foot turns flat within a frame or two at touch-down and lift-off
+
+
+def _foot_rot_jerk_deg(steps) -> np.ndarray:
+    """Per frame and foot: |second difference of the frame-to-frame rotation vector| (deg / frame^3)."""
+    from scipy.spatial.transform import Rotation
+
+    out = []
+    for role in ("left_foot", "right_foot"):
+        q = np.stack([s.ee_poses[role].quat_wxyz for s in steps])
+        r = Rotation.from_quat(q[:, [1, 2, 3, 0]])
+        w = (r[:-1].inv() * r[1:]).as_rotvec()
+        out.append(np.degrees(np.linalg.norm(np.diff(w, 2, axis=0), axis=-1)))
+    return np.stack(out, axis=1)
+
+
+def test_foot_orientation_filter_config_validation() -> None:
+    cfg = LocomotionTeleopConfig.from_robot("unitree_g1", mode="five_point", human_model="soma")
+    assert cfg.input_foot_rot_min_cutoff_hz == 4.0 and cfg.input_foot_rot_beta == 0.0  # default on, 4 Hz
+    # RoboParty RP1 keeps it off (LOCOMOTION_FOOT_ROT_CUTOFF_HZ); every robot can still switch it off or retune it
+    rp1 = LocomotionTeleopConfig.from_robot("roboparty_rp1", mode="five_point", human_model="soma")
+    assert rp1.input_foot_rot_min_cutoff_hz is None
+    off = LocomotionTeleopConfig.from_robot(
+        "unitree_g1", mode="five_point", human_model="soma", input_foot_rot_min_cutoff_hz=None
+    )
+    assert off.input_foot_rot_min_cutoff_hz is None
+    assert cfg.replace(input_foot_rot_min_cutoff_hz=None).input_foot_rot_min_cutoff_hz is None
+    assert cfg.replace(input_foot_rot_min_cutoff_hz=2.0).input_foot_rot_min_cutoff_hz == 2.0
+    for bad in ({"input_foot_rot_min_cutoff_hz": 0.0}, {"input_foot_rot_beta": -1.0}, {"root_z_weight_scale": 0.0}):
+        with pytest.raises(ValueError):
+            cfg.replace(**bad)
+
+
+@needs_walk
+@_needs("unitree_g1")
+@pytest.mark.parametrize("mode", ["full", "five_point"])
+def test_foot_orientation_filter_removes_touchdown_jerks(mode: str, walk: HumanMotion) -> None:
+    motion = walk.slice(0, 240)
+    fps = float(motion.fps)
+    frames = _frames(motion, mode)
+    peaks = {}
+    for cutoff in (None, 2.0):
+        cfg = LocomotionTeleopConfig.from_robot("unitree_g1", mode=mode, human_model=motion.human_model).replace(
+            fps=fps, input_foot_rot_min_cutoff_hz=cutoff
+        )
+        rt = LocomotionTeleopRetargeter("unitree_g1", config=cfg)
+        assert (rt._foot_rot_filter is None) == (cutoff is None)  # switched off: the shared input filter only
+        if mode == "full":
+            rt.calibrate_from_motion(motion)
+        else:
+            rt.calibrate_from_frame(frames[0], floor_z=float(motion.floor_z))
+        steps = [rt.step(f, dt=1.0 / fps) for f in frames]
+        jerk = _foot_rot_jerk_deg(steps)[30:]
+        peaks[cutoff] = (float(np.percentile(jerk, 99)), int(np.sum(jerk.max(axis=1) >= 10.0)))
+        if cutoff is not None:
+            foot_err = np.mean([[s.ee_pos_error_m["left_foot"], s.ee_pos_error_m["right_foot"]] for s in steps[5:]])
+            assert foot_err < 0.02, f"mean foot error {1e3 * foot_err:.1f} mm"
+    # unfiltered: about a dozen touch-downs above 10 deg / frame^3; filtered: a quarter of them at most, p99 halved
+    assert peaks[None][1] >= 8, peaks
+    assert peaks[2.0][1] <= peaks[None][1] // 4, peaks
+    assert peaks[2.0][0] < 0.5 * peaks[None][0], peaks

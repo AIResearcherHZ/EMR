@@ -335,7 +335,8 @@ class HOIPipeline(HeadAvoidanceMixin):
             obj_poses = E @ obj_poses
             part_poses = E[:, None] @ part_poses
         # where the human's object rests, the robot's stays put (the evaluator's rest rule)
-        hold, dh_ = rest_hold(clip_in, obj_poses, float(cfg["rest_speed_mps"]))
+        hold, dh_ = rest_hold(clip_in, obj_poses, float(cfg["rest_speed_mps"]), int(cfg["rest_ramp_frames"]),
+                              str(cfg["rest_ramp"]))
         if hold is not None:
             obj_poses[:, :3, 3] += hold
             part_poses[:, :, :3, 3] += hold[:, None]

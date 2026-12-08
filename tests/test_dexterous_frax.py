@@ -216,6 +216,54 @@ def test_polish_pass_stays_in_its_box(robot64, clip):
     assert pol.timing["polish_s"] > 0 and pol.timing["solve_s"] >= pol.timing["polish_s"]
 
 
+def test_prior_first_is_on_in_the_surface_preset_only():
+    """The Hand mesh + Object mesh mode ("surface") puts the priors on the first frame, in the Python preset and
+    in every hand's task config; "fast" and "surface_strict" keep the former first frame. Setting it off (the
+    CLI's ``--frax-set prior_first=0``) gives the former first frame back, everything else unchanged."""
+    from dataclasses import replace
+
+    from extreme_motion_retargeting import params
+    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+
+    assert not FS.FraxSettings().prior_first
+    assert FS.frax_settings("surface").prior_first
+    assert not FS.frax_settings("fast").prior_first and not FS.frax_settings("surface_strict").prior_first
+    for hand in ("sharpa_wave", "unitree_dex5", "wuji_hand2", "rp_hand", "linker_hand_l20", "linker_hand_o6"):
+        task = load_task_config(params.task_config_path("dexterous", "mano", hand))
+        assert {name: st.prior_first for name, st in task.frax.items()} == {
+            "fast": False, "surface": True, "surface_strict": False}, hand
+    off = replace(FS.frax_settings("surface"), prior_first=False)
+    assert replace(off, prior_first=True) == FS.frax_settings("surface")
+
+
+def test_prior_first_keeps_the_first_frame_on_its_prior(robot64, clip):
+    """``prior_first`` adds the wrist / joint priors to the first frame: without them (the former behaviour,
+    still the default of "fast") the first raw wrist lands ~12 deg / ~22 mm from q_init on this clip, with them
+    within a degree and a few mm (the fingers may still give way to the contact terms, so only their RMS offset
+    is checked)."""
+    from dataclasses import replace
+
+    st = FS.frax_settings("fast")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*thumb map.*")
+        off = FS.FraxRetargeter(robot64, SolverConfig(), settings=st).retarget(clip.hand, clip.anchors)
+        on = FS.FraxRetargeter(robot64, SolverConfig(), settings=replace(st, prior_first=True)).retarget(
+            clip.hand, clip.anchors)
+    np.testing.assert_allclose(on.q_init, off.q_init)
+
+    def offset(r):  # first frame's wrist rotation (deg), translation (mm) and joint RMS (rad) from q_init
+        from scipy.spatial.transform import Rotation
+
+        q, qi = r.q_raw[0], r.q_init[0]
+        rot = np.degrees((Rotation.from_rotvec(q[3:6]).inv() * Rotation.from_rotvec(qi[3:6])).magnitude())
+        return rot, 1e3 * np.linalg.norm(q[:3] - qi[:3]), np.sqrt(np.mean((q[6:] - qi[6:]) ** 2))
+
+    (rot_on, t_on, j_on), (rot_off, t_off, j_off) = offset(on), offset(off)
+    assert rot_off > 5.0 and rot_on < 1.0, (rot_off, rot_on)
+    assert t_on < 5.0 and t_on < t_off and j_on <= j_off, (t_on, t_off, j_on, j_off)
+    assert on.diagnostics["feasible_frames"] == 1.0
+
+
 def test_free_weight_ramps_away_from_contact():
     active = np.zeros((12, 3), bool)
     active[5:7, 1] = True

@@ -2,6 +2,46 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.1.9.2] - 2026-12-08
+
+Patch release on the `0.1.x` line: jitter fixes from a check of every robot configuration. Each one is on by default
+and has a switch that restores the `0.1.9.1` output exactly.
+
+### Changed
+
+- **Locomotion: push-off speed gate on by default** (`contact_lock.speed_fade` 0.3 m/s, all 12 humanoids). The stance
+  rows let a foot go as the human foot speeds up at push-off, instead of holding it to the end of the contact label and
+  snapping it 1-3 frames after lift-off (53-79 % of the visible jitter events on every robot). Visible jitter events
+  **-16 %** and large events **-13 %** on the 10 % splits (G1 / H2 / T1 / LimX Oli, 206 clips); errors, penetration and
+  joint jerk equal or better; foot skate **+0.4 to +0.7 cm/s**. `"speed_fade": 0` restores the former solve; HOI keeps
+  its former stance rows.
+- **Streaming teleop (locomotion): foot orientation filter on by default** (`input_foot_rot_min_cutoff_hz` 4 Hz, every
+  humanoid except RoboParty RP1, see `LOCOMOTION_FOOT_ROT_CUTOFF_HZ`). The two foot trackers' orientation gets its own
+  causal One-Euro SO(3) filter, so a human toe that flattens or lifts within one or two frames no longer flicks the
+  robot foot: large spikes in walking **5.6 → 3.2** per 100 frames (12 humanoids × 3 modes), fight **34.6 → 22.4**;
+  hand, foot and limb error unchanged. `input_foot_rot_min_cutoff_hz=None` restores the former filter. New opt-in
+  `root_z_weight_scale` (pelvis height weight; 5 halves the knee dips of overhead reaches in sparse modes but adds jerk
+  in fast moves).
+- **Streaming teleop (dexterous): one finger self-collision row per capsule pair** instead of one per finger pair on
+  its closest capsules, which hopped between capsules as the fingers curled: zigzags **5.73 → 3.26** and one-frame
+  twitches **2.87 → 2.46** per 100 frames (4 hands × 5 GRAB clips; SHARPA Wave zigzags 10.7 → 2.8); tip and pinch
+  error within noise; Linker Hand O6 unchanged.
+- **Dexterous, Hand mesh + Object mesh: priors on the first frame** (`FraxSettings.prior_first`, on in the `surface`
+  preset and the six hand configs). The first frame was solved without the wrist and joint priors and the output
+  filter turned its jump into a wrist swing over the first ~8 frames: start wrist jerk **~4.6× lower** on all six
+  hands. Cost: E_key +0.4-0.6 % palm length on the first frames, C@2/P3 -0.46 on the validation subset.
+  `--frax-set prior_first=0` restores the former first frame; HOI `decoupled` follows it (its floating hands use the
+  surface preset).
+- **HOI: jitter fixes on by default.** `hand_first`: stance target lock of the feet (`stance_lock_frames` 8; removes
+  H2 swing-foot snaps of 100-150 mm), a half-cosine rest-hold ramp that also merges rests split by speed flicker
+  (`rest_ramp` `"smooth"`, 8 frames), and joint-limit rows in the trajectory smoothing (`smooth_w_limit_deg` 30;
+  joints ease into and out of a limit instead of being clipped, which also keeps the palm on its target: G1 + Dex5
+  HUMOTO mug palm error 41 → 15 mm). `two_stage`: 3-frame running median of the projection correction
+  (`projection_median` 3; G1 + Dex5 large spikes 5 → 0). Own body spikes fall on all four robots (hoi_small17), H2 / RP1
+  Contact@5/P2 **+3.7 / +4.1** points; foot slide +0.04-0.10 cm/s, G1 + SHARPA Wave body-object max penetration
+  2.98 → 4.26 mm. `hand_first_fast` keeps the former settings; set
+  the switches to 0 / `"linear"` for the former output.
+
 ## [0.1.9.1] - 2026-12-08
 
 Patch release on the `0.1.x` line. One opt-in addition; without the new flag every output is bit-identical to

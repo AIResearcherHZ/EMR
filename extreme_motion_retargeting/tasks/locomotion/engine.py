@@ -76,11 +76,14 @@ def contact_intervals(mask: np.ndarray, min_frames: int = 1) -> list[tuple[int, 
 
 
 def contact_weights(contact: np.ndarray, min_frames: int = 3, blend_frames: int = 3,
-                    ramp_in_frames: int = 0) -> np.ndarray:
+                    ramp_in_frames: int = 0, gate: np.ndarray | None = None) -> np.ndarray:
     """Contact weights ``[T, F]`` in [0, 1] of the contacts of at least ``min_frames`` frames: 1 to
     the end of each contact, then a cosine ramp down over ``blend_frames`` frames after it (so the
     lag the no-slip task builds up is made up once the foot is off the floor). With ``ramp_in_frames``
-    the weight also ramps up (cosine) over the first frames of each contact instead of jumping to 1."""
+    the weight also ramps up (cosine) over the first frames of each contact instead of jumping to 1.
+    ``gate [T, F]`` (in [0, 1], optional) multiplies the weight inside each contact from the contact's frame of
+    largest gate on (the push-off side; the landing side keeps its weight), and the ramp after it starts from the
+    contact's last gated weight (see :meth:`LocomotionRetargeter.contact_gate`)."""
     t = len(contact)
     out = np.zeros(contact.shape, dtype=np.float64)
     k = max(blend_frames, 0)
@@ -89,9 +92,16 @@ def contact_weights(contact: np.ndarray, min_frames: int = 3, blend_frames: int 
     up = 0.5 - 0.5 * np.cos(np.pi * (np.arange(r) + 1) / (r + 1))
     for f in range(contact.shape[1]):
         for a, b in contact_intervals(contact[:, f], min_frames):
-            w = np.concatenate([np.ones(b - a), down])
+            inside = np.ones(b - a)
             n = min(r, b - a)
-            w[:n] = up[:n]
+            inside[:n] = up[:n]
+            if gate is None:
+                w = np.concatenate([inside, down])
+            else:
+                g = np.array(gate[a:b, f], dtype=np.float64)
+                g[:int(np.argmax(g))] = 1.0
+                inside = inside * g
+                w = np.concatenate([inside, inside[-1] * down])
             e = min(b + k, t)
             out[a:e, f] = np.maximum(out[a:e, f], w[:e - a])
     return out
@@ -479,14 +489,40 @@ class LocomotionRetargeter:
             out |= (pts[..., 2] < floor + cl.height_margin) & (vel < cl.speed_thresh)
         return out
 
+    def contact_gate(self, motion: HumanMotion) -> np.ndarray | None:
+        """Push-off speed gate ``[T, F]`` of the stance weights (``contact_lock.speed_fade`` > 0, default 0.3; None
+        when it is 0): per human foot, 1 while its slower contact point (ankle or toe, among those within
+        ``height_margin`` of their floor level) moves slower than ``speed_thresh - speed_fade``, falling (smoothstep)
+        to 0 at ``speed_thresh``.
+        :func:`contact_weights` applies it from each contact's slowest frame on, so a foot that starts to move inside
+        its contact label (push-off) is let go as it speeds up, instead of being held to the label's end and making up
+        the lag in one frame after it."""
+        cl = self.config.contact_lock
+        if cl.speed_fade <= 0:
+            return None
+        speed = np.full((motion.num_frames, len(cl.ankles)), np.inf)
+        for names in (cl.ankles, cl.toes):
+            pts = motion.positions[:, motion.indices(names)]
+            floor = np.percentile(pts[..., 2], cl.floor_percentile)
+            vel = np.zeros(pts.shape[:2])
+            if len(pts) > 1:
+                d = np.linalg.norm(np.diff(pts, axis=0), axis=-1) * motion.fps
+                vel[1:-1] = 0.5 * (d[1:] + d[:-1])
+                vel[0], vel[-1] = d[0], d[-1]
+            speed = np.minimum(speed, np.where(pts[..., 2] < floor + cl.height_margin, vel, np.inf))
+        x = np.clip((cl.speed_thresh - speed) / cl.speed_fade, 0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+
     def frames(self, motion: HumanMotion, params: ClipParams | None = None) -> dict[str, np.ndarray]:
         """Solver input of a motion: smoothed poses ``[T, m, 7]`` and params ``[T, 3]``."""
         poses = motion.poses(self.pose_joints, self.pose_rot_joints)
         if self.config.arm_frames.enabled:
             poses = self.with_arm_frames(motion, poses)
-        contact = self.foot_contacts(motion) if self.config.contact_lock.enabled else None
+        cl = self.config.contact_lock
+        contact = self.foot_contacts(motion) if cl.enabled else None
+        gate = self.contact_gate(motion) if cl.enabled else None
         return self.frames_from_poses(poses, motion.fps, params if params is not None else self.clip_params(motion),
-                                      contact=contact)
+                                      contact=contact, contact_gate=gate)
 
     def lock_stance_targets(self, poses: np.ndarray, contact: np.ndarray) -> np.ndarray:
         """``poses`` with each human ankle's horizontal position held during its contacts (``contact_lock``
@@ -569,9 +605,11 @@ class LocomotionRetargeter:
         return poses
 
     def frames_from_poses(self, poses: np.ndarray, fps: float, params: ClipParams,
-                          contact: np.ndarray | None = None) -> dict[str, np.ndarray]:
+                          contact: np.ndarray | None = None,
+                          contact_gate: np.ndarray | None = None) -> dict[str, np.ndarray]:
         """Solver input from raw poses ``[T, m, 7]`` in :attr:`pose_joints` order (smoothed here);
-        ``contact [T, F]`` (human foot contact labels) gives the no-slip task its weights."""
+        ``contact [T, F]`` (human foot contact labels) gives the no-slip task its weights, ``contact_gate [T, F]``
+        (:meth:`contact_gate`, optional) scales them inside the contacts."""
         from frax.ik import smooth_poses
 
         cfg = self.config
@@ -583,7 +621,7 @@ class LocomotionRetargeter:
             poses = self.lock_stance_targets(poses, contact)
         out = {"poses": poses, "params": np.broadcast_to(params.vector(), (len(poses), 3)).copy()}
         if self.no_slip:  # the task's per-step contact weights (none in contact without labels)
-            out["contact"] = (contact_weights(contact, cl.min_frames, cl.blend_frames, cl.ramp_in_frames)
+            out["contact"] = (contact_weights(contact, cl.min_frames, cl.blend_frames, cl.ramp_in_frames, contact_gate)
                               if contact is not None
                               else np.zeros((len(poses), len(cl.ankles))))
         if cfg.solver.root_smooth_weight > 0:

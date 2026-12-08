@@ -406,7 +406,8 @@ class OffsetFrameTask(Task):
         rot_err = jax.vmap(orientation_error_quat)(tfs_f[:, :3, :3], ref["frame_rmat"])
         v_des = jnp.concatenate([-gain * pos_err, -gain * rot_err], axis=1).reshape(-1)
         jac = jnp.concatenate([jv_f, jw_f], axis=1).reshape(self.num_rows, -1)
-        wp = jnp.repeat(ref["weight_pos"][:, None], 3, axis=1)
+        w_pos = ref["weight_pos"]
+        wp = w_pos if w_pos.ndim == 2 else jnp.repeat(w_pos[:, None], 3, axis=1)
         wr = jnp.repeat(ref["weight_rot"][:, None], 3, axis=1)
         weights = jnp.concatenate([wp, wr], axis=1).reshape(-1)
         return jac, v_des, weights
@@ -775,6 +776,11 @@ class LocomotionTeleopRetargeter:
             )
             self._root_rot_filter = CausalSO3ESKF(kf, deadzone_rad=cfg.input_rot_deadzone_rad)
             self._root_pos_filter = CausalCVKalmanFilter(kf, deadzone=cfg.input_pos_deadzone_m)
+        self._foot_rot_filter: CausalSO3Filter | None = (
+            None
+            if cfg.input_foot_rot_min_cutoff_hz is None
+            else CausalSO3Filter(cfg.input_foot_rot_min_cutoff_hz, cfg.input_foot_rot_beta, cfg.input_d_cutoff_hz)
+        )
         gate_rad = cfg.input_rot_gate_rad if kf is None else None
         self._rot_gate = _RotationGate(math.inf if gate_rad is None else gate_rad, cfg.input_gate_hold_s)
         gate_args = (cfg.input_pos_gate_m, cfg.input_pos_gate_hold_s, cfg.input_pos_gate_speed_gain)
@@ -1143,6 +1149,7 @@ class LocomotionTeleopRetargeter:
             q_default_np[robot.nq_floating + i] = np.clip(0.12 * knee_flex[i], q_min[i], q_max[i])
         q_default_np[robot.nq_floating :] = np.clip(q_default_np[robot.nq_floating :], q_min, q_max)
         base_pos_w_np = self._base_pos_weights
+        root_z_scale = float(cfg.root_z_weight_scale)
         base_rot_w_np = self._base_rot_weights
 
         solver = self._solver
@@ -1294,6 +1301,9 @@ class LocomotionTeleopRetargeter:
             inf_root_scale = jnp.where(is_four_point, 0.75, 0.85)
             root_scale = jnp.where(has_root_pos, 1.0, inf_root_scale)
             pos_w = base_wp.at[root_idx].multiply(root_scale)
+            if root_z_scale != 1.0:
+                # per-axis weights: the pelvis height held root_z_scale times stiffer than its horizontal position
+                pos_w = jnp.repeat(pos_w[:, None], 3, axis=1).at[root_idx, 2].multiply(root_z_scale)
             return targets, rmats, pos_w
 
         def compute_ee_metrics(
@@ -1620,6 +1630,8 @@ class LocomotionTeleopRetargeter:
         self._pose_filter.reset()
         self._root_rot_filter.reset()
         self._root_pos_filter.reset()
+        if self._foot_rot_filter is not None:
+            self._foot_rot_filter.reset()
         self._rot_gate.reset()
         for gate in (self._pos_gate, self._root_pos_gate):
             if gate is not None:
@@ -1827,6 +1839,9 @@ class LocomotionTeleopRetargeter:
 
         raw[:, 3:7] = self._rot_gate.step(raw[:, 3:7], dt)
         filtered = self._pose_filter.step_array(raw, dt)
+        if self._foot_rot_filter is not None:
+            feet = [self._left_foot_rot_idx, self._right_foot_rot_idx]
+            filtered[feet, 3:7] = self._foot_rot_filter.step(raw[feet, 3:7], dt)
         pos_h = filtered[:m_frames, :3]
         quat_h = filtered[:m_frames, 3:7]
         hips_h = filtered[m_frames, :3]
@@ -1834,6 +1849,14 @@ class LocomotionTeleopRetargeter:
         raw_root_quat = quat_h[self._root_idx]
         foot_pos_h = np.stack([pos_h[self._left_foot_pos_idx], pos_h[self._right_foot_pos_idx]], axis=0)
         return pos_h, quat_h, hips_h, chest_pose_h, raw_root_quat, True, foot_pos_h
+
+    def _filter_trackers(self, tracker_raw: np.ndarray, dt: float) -> np.ndarray:
+        """Input filter of the sparse tracker rows (hands 0-1, feet 2-3, then the chest in ``five_point``); the feet's
+        orientation through the foot orientation filter when it is on."""
+        tracker_filt = self._pose_filter.step_array(tracker_raw, dt)
+        if self._foot_rot_filter is not None:
+            tracker_filt[2:4, 3:7] = self._foot_rot_filter.step(tracker_raw[2:4, 3:7], dt)
+        return tracker_filt
 
     def _extract_five_point_inputs(
         self,
@@ -1853,7 +1876,7 @@ class LocomotionTeleopRetargeter:
 
         gated = self._rot_gate.step(np.vstack([tracker_raw[:, 3:7], frame.root_rot]), dt)
         tracker_raw[:, 3:7] = gated[:5]
-        tracker_filt = self._pose_filter.step_array(tracker_raw, dt)
+        tracker_filt = self._filter_trackers(tracker_raw, dt)
         root_rot_filt = self._root_rot_filter.step(gated[5], dt)
 
         has_root_pos = frame.root_pos is not None
@@ -1985,11 +2008,11 @@ class LocomotionTeleopRetargeter:
         if frame.root_rot is not None:
             gated = self._rot_gate.step(np.vstack([tracker_raw[:, 3:7], frame.root_rot]), dt)
             tracker_raw[:, 3:7] = gated[:4]
-            tracker_filt = self._pose_filter.step_array(tracker_raw, dt)
+            tracker_filt = self._filter_trackers(tracker_raw, dt)
             root_rot_filt = self._root_rot_filter.step(gated[4], dt)
         else:
             tracker_raw[:, 3:7] = self._rot_gate.step(tracker_raw[:, 3:7], dt)
-            tracker_filt = self._pose_filter.step_array(tracker_raw, dt)
+            tracker_filt = self._filter_trackers(tracker_raw, dt)
             self._root_rot_filter.reset()
             root_rot_filt = self._infer_four_point_root_rot(
                 tracker_filt[0, :3],

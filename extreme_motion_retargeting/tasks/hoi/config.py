@@ -54,6 +54,11 @@ class HOIConfig:
     plant_weight: float = 1000.0
     no_slip_weight: float = 5000.0
     init_contact_lock: bool = False
+    # stance target lock of the feet (0: off, the former no-slip hold): see BodyStage.__init__. Default since the jitter
+    # check of 2026-12-08: the stance foot comes to rest and leaves with continuous velocity (H2 swing-foot snaps)
+    stance_lock_frames: int = 8
+    stance_lock_settle: int = 5
+    stance_ramp_frames: int = 4
     pelvis_pos_weight: float | None = 300.0
     torso_rot_weight: float | None = 200.0
     elbow_pos_weight: float = 0.0
@@ -90,6 +95,7 @@ class HOIConfig:
     smooth_w_arm_dir_cm: float = 2.0
     smooth_w_floor_mm: float = 30.0
     smooth_w_self_mm: float = 1.0
+    smooth_w_limit_deg: float = 30.0  # joint-limit rows in the smoothing (0: off, the former clip only)
     smooth_active_rounds: int = 3
     smooth_sc_bind_m: float = 0.002
     smooth_sc_palm_scale: float = 1.0
@@ -170,6 +176,8 @@ class HOIConfig:
     head_clear_sigma_frames: float = 6.0
     # stage 4
     rest_speed_mps: float = 0.01
+    rest_ramp_frames: int = 8
+    rest_ramp: str = "smooth"  # "smooth" (half-cosine ramp, merged short gaps) or "linear" (former): see rest_hold
     feedback: str = "shift"
 
     def __post_init__(self) -> None:
@@ -239,6 +247,12 @@ class HOIConfig:
             "head_robot_hull_points": 64,
             "topo_mode": "decimated",
             "topo_stride": 4,
+            # the jitter fixes made default for hand_first on 2026-12-08 were not measured on hand_first_fast: it
+            # keeps the former settings
+            "stance_lock_frames": 0,
+            "rest_ramp": "linear",
+            "rest_ramp_frames": 4,
+            "smooth_w_limit_deg": 0.0,
         }
         if overrides:
             base.update(overrides)
@@ -308,6 +322,7 @@ class TwoStageConfig:
     refine_w_self_mm: float = 1.0
     refine_damping: float = 30.0
     projection: bool = True
+    projection_median: int | None = None  # running median of the projection's correction (frames; None: BODY_DEFAULTS, 3)
     # held object and head
     object_rows: bool = True
     object_spheres: int = 24
@@ -399,9 +414,11 @@ HOI_BODY_SELF_COLLISION: dict[str, dict[str, Any]] = {
 # Locomotion joint-limit overrides HOI leaves out: HOI keeps the robot's own limits for these joints.
 HOI_UNLOCKED_JOINTS = ("head_pitch_joint", "head_yaw_joint")
 # HOI's stance and smoothing settings in place of the locomotion defaults: the no-slip stance task without the stance
-# target lock (target_lock_frames 0, no_slip_weight 600, no ramp-in, a 2-frame blend; HOI's own no_slip_weight /
-# plant_weight settings apply on top) and no root velocity or SCA-local smoothing (both weights 0).
-HOI_BODY_CONTACT_LOCK = {"target_lock_frames": 0, "no_slip_weight": 600.0, "ramp_in_frames": 0, "blend_frames": 2}
+# target lock (target_lock_frames 0, no_slip_weight 600, no ramp-in, a 2-frame blend, no push-off speed gate
+# (speed_fade 0); HOI's own no_slip_weight / plant_weight and stance_lock_* settings apply on top) and no root velocity
+# or SCA-local smoothing (both weights 0).
+HOI_BODY_CONTACT_LOCK = {"target_lock_frames": 0, "no_slip_weight": 600.0, "ramp_in_frames": 0, "blend_frames": 2,
+                         "speed_fade": 0.0}
 HOI_BODY_SOLVER = {"root_smooth_weight": 0.0, "sca_smooth_weight": 0.0}
 
 

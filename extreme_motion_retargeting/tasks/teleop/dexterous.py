@@ -71,6 +71,11 @@ _MAX_STREAM_DT = 0.1
 # a_cap dt^2) even on a smooth input.
 _ACC_W_T, _ACC_W_R, _ACC_W_J = 8.0, 60.0, 600.0
 _JOINT_STOP_RAD = 0.085
+# Finger-finger self rows: one hinge row per capsule pair. False: one row per finger pair, on the pair's closest
+# capsules; neighbouring fingers sit within the clearance on most frames, the closest capsule pair hops as the
+# fingers curl, the row's point and direction jump with it, and the joints twitch (SHARPA Wave on a fast GRAB
+# clip: 9.2 -> 2.1 one-frame twitches per 100 frames, 22.6 -> 3.5 zigzags; self-penetration and tip error unchanged).
+_SELF_ROWS_ALL = True
 _DIP_KEYPOINTS = tuple(FINGER_KEYPOINTS[f][2] for f in FINGERS)
 _BASE_KEYPOINTS = tuple(FINGER_KEYPOINTS[f][0] for f in FINGERS)
 _PROX_NEXT_KEYPOINTS = tuple(FINGER_KEYPOINTS[f][1] for f in FINGERS)
@@ -1262,6 +1267,7 @@ class DexterousTeleopRetargeter:
         self_pair_id_np = rh.self_pair_id.detach().cpu().numpy().copy()
         n_finger_pairs = len(rh.finger_pairs)
         cap_segs = rh.capsule_segments
+        self_rows_all = bool(_SELF_ROWS_ALL)
         recess_pair_np = np.asarray(
             [
                 1.0
@@ -1927,9 +1933,12 @@ class DexterousTeleopRetargeter:
                 raw_gap_mm = (dist_cc - cap_r[self_ci] - cap_r[self_cj]) * _MM
                 eff_gap_mm = raw_gap_mm + (m_self_mm + 9.0) * recess_pair * g_pinch[self_pid]
 
-                per_pair = len(self_pairs_np) // n_finger_pairs
-                best_in_pair = jnp.argmin(eff_gap_mm.reshape(n_finger_pairs, per_pair), axis=-1)
-                k_sel = best_in_pair + per_pair * jnp.arange(n_finger_pairs)
+                if self_rows_all:
+                    k_sel = jnp.arange(len(self_pairs_np))
+                else:
+                    per_pair = len(self_pairs_np) // n_finger_pairs
+                    best_in_pair = jnp.argmin(eff_gap_mm.reshape(n_finger_pairs, per_pair), axis=-1)
+                    k_sel = best_in_pair + per_pair * jnp.arange(n_finger_pairs)
                 gap_pair = eff_gap_mm[k_sel]
                 pa = cp0[self_ci[k_sel]] + sa[k_sel, None] * (cp1[self_ci[k_sel]] - cp0[self_ci[k_sel]])
                 pb = cp0[self_cj[k_sel]] + tb[k_sel, None] * (cp1[self_cj[k_sel]] - cp0[self_cj[k_sel]])

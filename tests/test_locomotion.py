@@ -501,9 +501,42 @@ def test_contact_labels_config_and_weights():
     edge = np.zeros((6, 1), bool)
     edge[2:] = True  # ramps are clipped at the clip's end
     np.testing.assert_allclose(contact_weights(edge, 3, 2)[:, 0], [0, 0, 1, 1, 1, 1])
+    # push-off speed gate: applied from the contact's slowest (largest-gate) frame on; the ramp after the contact
+    # starts from the last gated weight
+    gate = np.ones((20, 2))
+    gate[5:7, 0] = 0.5  # landing: still moving, kept at full weight
+    gate[12:15, 0] = [0.8, 0.4, 0.1]  # push-off
+    g = contact_weights(contact, min_frames=3, blend_frames=2, gate=gate)
+    np.testing.assert_allclose(g[5:12, 0], 1.0)
+    np.testing.assert_allclose(g[12:17, 0], [0.8, 0.4, 0.1, 0.075, 0.025])
+    np.testing.assert_array_equal(contact_weights(contact, 3, 2, gate=np.ones((20, 2))), w)
     pts = np.array([[0, 0, 0], [1, 0, 0], [0.9, 0, 0], [0, 1, 0], [0.5, 0.5, 0]], float)
     assert list(farthest_points(pts, 3)) == [0, 3, 1] or list(farthest_points(pts, 3)) == [0, 1, 3]
     assert list(farthest_points(pts, 0)) == list(range(5))
+
+
+def test_contact_gate_falls_with_the_foot_speed():
+    """The push-off speed gate (contact_lock.speed_fade, default 0.3): 1 for a foot slower than speed_thresh -
+    speed_fade, below 1 when it moves faster; "speed_fade": 0 turns it off (the v0.1.9 behaviour: no gate, the
+    contact weights of the labels alone). Only the config is read, so no robot is built."""
+    from types import SimpleNamespace
+
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    data = json.loads(CONFIG.read_text(encoding="utf-8"))
+    cfg = LocomotionConfig.from_dict(data)
+    assert cfg.contact_lock.speed_fade == 0.3  # the default of every registered humanoid
+    for robot in ("unitree_g1", "unitree_h2", "booster_t1", "limx_oli"):
+        assert load_locomotion_config("soma", robot).contact_lock.speed_fade == 0.3
+    data["contact_lock"]["speed_fade"] = 0.0  # switched off: the former behaviour is still reachable
+    off = LocomotionConfig.from_dict(data)
+    assert off.contact_lock.speed_fade == 0.0
+    assert LocomotionRetargeter.contact_gate(SimpleNamespace(config=off), synthetic_motion(10)) is None
+    slow = LocomotionRetargeter.contact_gate(SimpleNamespace(config=cfg), synthetic_motion(20, speed=0.001))
+    fast = LocomotionRetargeter.contact_gate(SimpleNamespace(config=cfg), synthetic_motion(20, speed=0.012))
+    assert slow.shape == (20, 2)
+    np.testing.assert_allclose(slow, 1.0)  # 0.03 m/s
+    assert 0.0 < fast.min() and fast.max() < 1.0  # 0.36 m/s: inside the fade
 
 
 def test_no_slip_point_weights_follow_the_lowest_points():

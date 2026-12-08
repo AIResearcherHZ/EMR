@@ -401,7 +401,8 @@ class FastModel:
 
         J_smooth = hp * block(cfg["w_t"] * MM, cfg["w_omega"] * dchart(ref["q_prev"][3:6]), cfg["w_theta"])
         tgt = ref["prior_q"]
-        J_prior = hp * block(ref["prior_wt"] * MM, ref["prior_wr"] * dchart(tgt[3:6]), ref["prior_wj"])
+        gate = ref.get("prior_gate", hp)  # has_prev, or 1 under FraxSettings.prior_first
+        J_prior = gate * block(ref["prior_wt"] * MM, ref["prior_wr"] * dchart(tgt[3:6]), ref["prior_wj"])
         pdir = jnp.einsum("fij,fj->fi", R, m.palmar_dir)
         J_orient = (ref["rho"] * ref["active"] * ref["orient_g"] * cfg.get("w_orient", 0.0))[:, None, None] \
             * M.SQRT_HALF * jdir(lp, pdir)
@@ -682,6 +683,8 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings):
                    prior_wt=st.prior_wt * fr["prior_scale"] + a * st.free_wt + (1.0 - a) * st.contact_wt,
                    prior_wr=a * st.free_wr + (1.0 - a) * st.contact_wr,
                    prior_wj=a * st.free_wj + (1.0 - a) * fr["prior_wj_c"])
+        if st.prior_first:  # the priors act on the first frame too (no q^- there: they are its only pull)
+            ref.update(prior_gate=jnp.ones(()))
         dq = fr["q_init"] - fr["q_init_prev"]
         dq = dq.at[3:6].set(M.aa_nearest(fr["q_init"][3:6], fr["q_init_prev"][3:6]) - fr["q_init_prev"][3:6])
         ref.update(dq_ref=st.smooth_follow * has_prev * dq)

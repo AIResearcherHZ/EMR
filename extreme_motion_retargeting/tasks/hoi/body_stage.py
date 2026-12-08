@@ -809,6 +809,15 @@ class BodyStage:
                 dataclasses.replace(f, rot_weight=float(cfg["torso_rot_weight"])) if f.robot == self.torso_link else f
                 for f in lcfg.frames))
         cl_over = {k: float(cfg[k]) for k in ("plant_weight", "no_slip_weight") if cfg.get(k) is not None}
+        if int(cfg.get("stance_lock_frames") or 0) > 0:
+            # the locomotion stance target lock (LocomotionRetargeter.lock_stance_targets): in each human foot contact
+            # the ankle target holds the contact's mean position, faded in / out over stance_lock_frames around it and
+            # following the ankle over its first / last stance_lock_settle frames, and the contact rows ramp in / out
+            # over stance_ramp_frames: the stance foot comes to rest and leaves with continuous velocity instead of
+            # being held by the no-slip rows where the human ankle still moves and snapping after lift-off
+            ramp = int(cfg.get("stance_ramp_frames", 4))
+            cl_over.update(target_lock_frames=int(cfg["stance_lock_frames"]),
+                           target_lock_settle=int(cfg.get("stance_lock_settle", 5)), ramp_in_frames=ramp, blend_frames=ramp)
         if cl_over:  # stance feet drawn to the floor and held (the palms pull the body)
             lcfg = dataclasses.replace(lcfg, contact_lock=dataclasses.replace(lcfg.contact_lock, **cl_over))
         over = {k: float(cfg[k]) for k in ("sigma_rot", "sigma_pos") if cfg.get(k) is not None}
@@ -2372,6 +2381,11 @@ class BodyStage:
         self_t = 0.0
         wfl = 1e3 * float(cfg["smooth_w_floor_mm"])
         wsc = 1e3 * float(cfg["smooth_w_self_mm"])
+        # joint-limit rows (per degree past a limit; 0: off, the joints are only clipped after the smoothing): a
+        # trajectory smoothed without them runs past a limit and the clip leaves a kink (the joint stops dead at the
+        # limit and leaves it at full speed); with them it eases into and out of the limit
+        wlim = np.degrees(1.0) * float(cfg.get("smooth_w_limit_deg") or 0.0)
+        prev_l: np.ndarray | None = None
         wdir = 100.0 * float(cfg["smooth_w_arm_dir_cm"])
         arm_dir = frames.get("arm_dir")
         wpel = 1e3 * float(cfg["smooth_w_pelvis_mm"])
@@ -2389,6 +2403,8 @@ class BodyStage:
         hpos = np.asarray(frames.get("head_pos", np.zeros((T, 1, 3))), dtype=np.float64)[:, 0]
         q_ref = qc.copy()
         act_body_q = self.robot.nq_floating + (self.active[6:] - nvf)
+        nqf_l = self.robot.nq_floating
+        lim_cols = np.arange(6, n)
         Wf_flat = ((np.asarray(foot_w, dtype=np.float64)[:, :, None] * w_foot[None, None]) ** 2).reshape(T, 12)
         Ws_flat = None
         if wsw > 0:
@@ -2533,6 +2549,13 @@ class BodyStage:
             on_s = base_s if prev_s is None else (base_s | (prev_s & (hs < self_t + 2e-4)))
             Hf = Hs = None
             hp = hs
+            if wlim > 0:
+                yl = y[:, 6:]
+                lim_lo, lim_hi = self.loco.q_min[act_body_q - nqf_l], self.loco.q_max[act_body_q - nqf_l]
+                base_l = (yl > lim_hi) | (yl < lim_lo)
+                on_l = base_l if prev_l is None else (
+                    base_l | (prev_l & ((yl > lim_hi - 1e-4) | (yl < lim_lo + 1e-4))))
+                bound_l = np.where(yl > 0.5 * (lim_lo + lim_hi), lim_hi, lim_lo)
             for rnd in range(1 if (fast_smooth and it >= 1) else n_rounds):
                 if Hf is None:
                     Hf, gf = _active_rows(Jz, on_f, wfl ** 2, z - floor_t)
@@ -2541,8 +2564,19 @@ class BodyStage:
                 g = g0 - gf - gs
                 np.add(Hb, Hf, out=H_tot)
                 np.add(H_tot, Hs, out=H_tot)
+                if wlim > 0:
+                    hl = (wlim ** 2) * on_l
+                    H_tot[:, lim_cols, lim_cols] += hl
+                    g = g.copy()
+                    g[:, 6:] -= hl * (yl - bound_l)
                 d = solveh_banded(band.assemble(ab_static, H_tot, Hn), g.reshape(-1) + ga, lower=True,
                                   overwrite_ab=True, check_finite=False).reshape(T, n)
+                if wlim > 0:
+                    yp = yl + d[:, 6:]
+                    new_l = on_l | (yp > lim_hi + 1e-5) | (yp < lim_lo - 1e-5)
+                    if not (new_l == on_l).all() and rnd + 1 < n_rounds:
+                        on_l = new_l
+                        continue
                 hp = hs if sc is None else (hs + np.matmul(Js, d[:, :, None])[:, :, 0])
                 if rnd + 1 >= n_rounds and not (rnd == 0 and prev_f is not None):
                     break
@@ -2563,6 +2597,8 @@ class BodyStage:
                     Hs = None
                 on_f, on_s = new_f, new_s
             prev_f, prev_s = on_f, on_s
+            if wlim > 0:
+                prev_l = on_l
             hs = hp
             v_buf[:, self.active] = d
             qc = np.asarray(prog["integ"](qc, v_buf))

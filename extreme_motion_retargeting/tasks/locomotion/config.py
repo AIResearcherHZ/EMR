@@ -103,6 +103,11 @@ needs besides the robot model:
     ``plant_gain`` (default ``gain``), so that a foot whose human foot is in contact stays on the
     floor, e.g. when the human stands on tiptoe higher than the robot's ankle can follow;
     ``plant_sigma`` (default ``no_slip_sigma``) is the height scale of its point weights.
+    ``speed_fade`` (m/s, default 0.3; 0 turns it off, the v0.1.9 behaviour) gates the stance weights at
+    push-off: from the slowest frame of a contact on, the weight falls smoothly to 0 as the human foot's slower
+    contact point speeds up from ``speed_thresh - speed_fade`` to ``speed_thresh``. The stance rows otherwise hold the
+    foot while the human foot already rolls forward, and the tracking task makes up the lag in one or two frames after
+    the label ends (a twitch at lift-off). HOI pins it to 0 (``tasks/hoi/config.py``).
 """
 
 from __future__ import annotations
@@ -280,6 +285,11 @@ class ContactLockSpec:
     # configs use it together with the no-slip rows (no_slip_weight 200) and the plant rows.
     target_lock_frames: int = 0
     target_lock_settle: int = 3
+    # push-off speed gate of the stance weights (m/s; 0: off, the v0.1.9 behaviour): from a contact's slowest frame
+    # on, its weight falls (smoothstep) from 1 to 0 as the human foot's slower contact point speeds up from
+    # speed_thresh - speed_fade to speed_thresh, so a foot pushing off is let go as it starts to move instead of being
+    # held to the label's end and snapping after it (see LocomotionRetargeter.contact_gate)
+    speed_fade: float = 0.3
     no_slip_weight: float = 0.0
     no_slip_sigma: float = 0.01
     no_slip_points: int = 0
@@ -436,6 +446,7 @@ class LocomotionConfig:
                 blend_frames=int(cl.get("blend_frames", 3)), ramp_in_frames=int(cl.get("ramp_in_frames", 0)),
                 target_lock_frames=int(cl.get("target_lock_frames", 0)),
                 target_lock_settle=int(cl.get("target_lock_settle", 3)),
+                speed_fade=float(cl.get("speed_fade", 0.3)),
                 no_slip_weight=float(cl.get("no_slip_weight", 0.0)),
                 no_slip_sigma=float(cl.get("no_slip_sigma", 0.01)),
                 no_slip_points=int(cl.get("no_slip_points", 0)),
