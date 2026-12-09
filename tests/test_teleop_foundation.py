@@ -127,7 +127,9 @@ def test_domain_types_and_boundary_validation() -> None:
     with pytest.raises(ValueError, match="keypoints"):
         HandTeleopFrame(side="right")
 
-    cal = CalibrationData(leg_scale=0.95, upper_scale=0.95, floor_dz=0.04, spine_offset_robot=np.array([0.0, 0.0, 0.25]))
+    cal = CalibrationData(
+        leg_scale=0.95, upper_scale=0.95, floor_dz=0.04, spine_offset_robot=np.array([0.0, 0.0, 0.25])
+    )
     np.testing.assert_allclose(cal.params_vector(), [0.95, 0.95, 0.04])
 
     stats = LatencyStats.from_samples_ms([1.0, 2.0, 3.0, 4.0], compile_s=1.25)
@@ -177,8 +179,10 @@ def test_strict_causality_all_filters(split: int) -> None:
 
     quat_a = Rotation.random(n_steps * 3, random_state=rng).as_quat(scalar_first=True).reshape(n_steps, 3, 4)
     quat_b = quat_a.copy()
-    quat_b[split:] = Rotation.random((n_steps - split) * 3, random_state=rng).as_quat(scalar_first=True).reshape(
-        n_steps - split, 3, 4
+    quat_b[split:] = (
+        Rotation.random((n_steps - split) * 3, random_state=rng)
+        .as_quat(scalar_first=True)
+        .reshape(n_steps - split, 3, 4)
     )
 
     f_so3 = CausalSO3Filter(min_cutoff_hz=2.5, beta=0.25, d_cutoff_hz=1.0)
@@ -355,9 +359,7 @@ def test_locomotion_teleop_config_derivation_all_humanoids(robot: str, human_mod
 @pytest.mark.parametrize("robot", (*SHIPPED_DEXTEROUS_ROBOTS, "wuji_hand2"))
 @pytest.mark.parametrize("bimanual", [False, True])
 @pytest.mark.parametrize("input_mode", ["keypoints", "mano"])
-def test_dexterous_teleop_config_derivation_all_hands(
-    robot: str, bimanual: bool, input_mode: HandInputMode
-) -> None:
+def test_dexterous_teleop_config_derivation_all_hands(robot: str, bimanual: bool, input_mode: HandInputMode) -> None:
     side: HandSide = "left" if (not bimanual and input_mode == "mano") else "right"
     cfg = load_dexterous_teleop_config(
         robot,
@@ -428,8 +430,10 @@ def test_robust_filter_stages_are_strictly_causal_and_repeatable(split: int) -> 
     pos_b[split:] += rng.normal(scale=0.3, size=pos_b[split:].shape)
     quat_a = Rotation.random(n_steps * 3, random_state=rng).as_quat(scalar_first=True).reshape(n_steps, 3, 4)
     quat_b = quat_a.copy()
-    quat_b[split:] = Rotation.random((n_steps - split) * 3, random_state=rng).as_quat(scalar_first=True).reshape(
-        n_steps - split, 3, 4
+    quat_b[split:] = (
+        Rotation.random((n_steps - split) * 3, random_state=rng)
+        .as_quat(scalar_first=True)
+        .reshape(n_steps - split, 3, 4)
     )
     for name, stage in _robust_filter_stages().items():
         seq_a, seq_b = (quat_a, quat_b) if name == "so3_dz" else (pos_a, pos_b)
@@ -540,8 +544,8 @@ def test_kalman_filters_are_strictly_causal(split: int) -> None:
     pos_b[split:] = rng.normal(loc=0.5, scale=0.3, size=pos_b[split:].shape)
     quat_a = Rotation.random(n_steps * 4, random_state=rng).as_quat(scalar_first=True).reshape(n_steps, 4, 4)
     quat_b = quat_a.copy()
-    quat_b[split:] = Rotation.random((n_steps - split) * 4, random_state=rng).as_quat(scalar_first=True).reshape(
-        -1, 4, 4
+    quat_b[split:] = (
+        Rotation.random((n_steps - split) * 4, random_state=rng).as_quat(scalar_first=True).reshape(-1, 4, 4)
     )
 
     for make, seq_a, seq_b in (
@@ -645,9 +649,10 @@ def test_filter_options_are_off_by_default_and_presets_validate() -> None:
     assert dex.input_kp_deadzone_m is None and dex.wrist_rot_deadzone_rad is None and dex.input_kalman is None
     assert dex.vel_cap_wrist_rad_s == 25.0
 
-    assert loco.replace(**ROBUST_LOCOMOTION_INPUT_FILTER).input_pos_gate_m == ROBUST_LOCOMOTION_INPUT_FILTER[
-        "input_pos_gate_m"
-    ]
+    assert (
+        loco.replace(**ROBUST_LOCOMOTION_INPUT_FILTER).input_pos_gate_m
+        == ROBUST_LOCOMOTION_INPUT_FILTER["input_pos_gate_m"]
+    )
     assert loco.replace(**HYBRID_LOCOMOTION_INPUT_FILTER).input_kalman is not None
     assert dex.replace(**ROBUST_DEXTEROUS_INPUT_FILTER).input_kp_isotropic
     assert dex.replace(**HYBRID_DEXTEROUS_INPUT_FILTER).input_kalman == HAND_KEYPOINT_KALMAN

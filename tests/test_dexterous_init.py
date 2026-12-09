@@ -20,7 +20,11 @@ from extreme_motion_retargeting.tasks.dexterous.init import (
     robot_hand_sequence,
     robot_keypoints,
 )
-from extreme_motion_retargeting.tasks.dexterous.thumb_map import default_thumb_map, solve_thumb_lstsq, thumb_joint_indices
+from extreme_motion_retargeting.tasks.dexterous.thumb_map import (
+    default_thumb_map,
+    solve_thumb_lstsq,
+    thumb_joint_indices,
+)
 from extreme_motion_retargeting.human.hand import bone_directions_from_keypoints, palm_frames_from_keypoints
 from extreme_motion_retargeting.robots import RobotHand
 

@@ -18,13 +18,17 @@ from extreme_motion_retargeting.paths import DATA_DIR
 
 GRAB_PARTS = os.environ.get("EMR_GRAB_PARTS_DIR")
 GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.npz"
-NEEDS_DATA = pytest.mark.skipif(not (GRAB_PARTS and Path(GRAB_PARTS).is_dir() and GRAB.exists()),
-                                reason="needs the GRAB data and $EMR_GRAB_PARTS_DIR")
+NEEDS_DATA = pytest.mark.skipif(
+    not (GRAB_PARTS and Path(GRAB_PARTS).is_dir() and GRAB.exists()),
+    reason="needs the GRAB data and $EMR_GRAB_PARTS_DIR",
+)
 ARCTIC_PARTS = os.environ.get("EMR_ARCTIC_PARTS_DIR")
 ARCTIC_ROOT = Path(os.environ.get("EMR_ARCTIC_DIR") or (DATA_DIR / "raw_datasets" / "dexterous" / "arctic"))
 ARCTIC_SCISSORS = ARCTIC_ROOT / "raw_seqs" / "s01" / "scissors_use_02.smplx.npy"
-NEEDS_ARCTIC = pytest.mark.skipif(not (ARCTIC_PARTS and Path(ARCTIC_PARTS).is_dir() and ARCTIC_SCISSORS.exists()),
-                                  reason="needs the ARCTIC data and $EMR_ARCTIC_PARTS_DIR")
+NEEDS_ARCTIC = pytest.mark.skipif(
+    not (ARCTIC_PARTS and Path(ARCTIC_PARTS).is_dir() and ARCTIC_SCISSORS.exists()),
+    reason="needs the ARCTIC data and $EMR_ARCTIC_PARTS_DIR",
+)
 G1, H2 = "unitree_g1_sharpa_wave", "unitree_h2_sharpa_wave"
 CUP = "grab:s1/cup_drink_1@132-1018"
 SCISSORS = "arctic:s01/scissors_use_02@30-654"
@@ -144,7 +148,9 @@ def test_wrist_angles_read_the_wrist_chain():
     Q = HOIRobotConfig.load(H2).mount_transform("right")[:3, :3]
     rng = np.random.default_rng(4)
     R_elbow = Rotation.random(50, random_state=5).as_matrix()
-    r, p, y = rng.uniform(-2, 2, 50), rng.uniform(-1.4, 1.4, 50), rng.uniform(-2.5, 2.5, 50)
+    r = rng.uniform(-2, 2, 50)
+    p = rng.uniform(-1.4, 1.4, 50)
+    y = rng.uniform(-2.5, 2.5, 50)
     R_wrist = R_elbow @ np.stack([_rot(*v) for v in zip(r, p, y, strict=True)])  # x, y, z joints = XYZ Euler
     pitch, yaw = wrist_angles(R_wrist @ Q, R_elbow[:, :, 0], Q)
     np.testing.assert_allclose(pitch, p, atol=1e-9)
@@ -240,10 +246,15 @@ def test_wrist_rows_are_off_on_g1_and_change_nothing(clip):
     kp = on.retargeter  # and rows that are off leave the solve bit for bit
     inp = on._inputs_of(clip, "right")
     frames = np.arange(12)
-    data = kp.frame_data(inp["L"], inp["mesh"], inp["poses"], inp["parts"], inp["fps"], frames=frames,
-                         samples=inp["samples"])
-    rows = {"n": np.tile(np.eye(3)[[2, 2, 0, 1]], (12, 1, 1)), "b": np.zeros((12, 4)), "g": np.tile([1.0, 0, 0], (12, 1)),
-            "on": np.zeros((12, 4))}
+    data = kp.frame_data(
+        inp["L"], inp["mesh"], inp["poses"], inp["parts"], inp["fps"], frames=frames, samples=inp["samples"]
+    )
+    rows = {
+        "n": np.tile(np.eye(3)[[2, 2, 0, 1]], (12, 1, 1)),
+        "b": np.zeros((12, 4)),
+        "g": np.tile([1.0, 0, 0], (12, 1)),
+        "on": np.zeros((12, 4)),
+    }
     assert np.array_equal(kp.solve_frames(data)["q"], kp.solve_frames(data, wrist=rows)["q"])
 
 
@@ -334,8 +345,14 @@ def test_offline_dexterous_retarget_is_bit_identical(clip):
     stage = _stage(G1)
     inp = stage._inputs_of(clip, "right")
     base = InteractionMeshRetargeter(stage.solver.hand, InteractionMeshSettings())
-    tuned_st = replace(InteractionMeshSettings(), topology_stride=8, topology_span=12,
-                       topology_disp_tol=0.02, wrist_band=0.1, wrist_margin=0.01)
+    tuned_st = replace(
+        InteractionMeshSettings(),
+        topology_stride=8,
+        topology_span=12,
+        topology_disp_tol=0.02,
+        wrist_band=0.1,
+        wrist_margin=0.01,
+    )
     tuned = InteractionMeshRetargeter(stage.solver.hand, tuned_st)
     res_base = base.retarget(inp["L"], inp["mesh"], inp["poses"], inp["parts"], inp["fps"])
     res_tuned = tuned.retarget(inp["L"], inp["mesh"], inp["poses"], inp["parts"], inp["fps"])

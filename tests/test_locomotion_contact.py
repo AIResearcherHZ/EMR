@@ -169,3 +169,71 @@ def test_engine_with_body_points_and_capsules(g1):
 
     out = eng.retarget(synthetic_motion(20), bucket=32)
     assert np.isfinite(out.q).all() and out.meta["floor_body_point_links"] == list(eng.body_point_links)
+
+
+@needs_g1
+def test_self_collision_correction_step_closes_an_overlap_and_leaves_a_clear_pose(g1):
+    """``self_collision.correction_steps``: after a frame's IK steps, a pose whose capsules overlap past
+    ``correction_tol`` gets an extra step that holds the tracked links and lets the self-collision rows close the
+    overlap; a pose without an overlap is returned as it is (bit for bit)."""
+    import jax.numpy as jnp
+    from frax.ik.solver import SolverState
+
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from test_locomotion import synthetic_motion
+
+    cfg = LocomotionConfig.from_dict(json.loads(CONFIG.read_text(encoding="utf-8")))
+    assert (cfg.self_collision.correction_steps, cfg.self_collision.correction_tol) == (1, 5e-4)
+    eng = LocomotionRetargeter(g1, cfg, self_collision=True)
+    spec = eng._sc_correction
+    assert spec["steps"] == 1 and spec["dt"] == 1.0 / cfg.self_collision.gain and spec["caps"] is eng.sc_caps
+    robot = g1.robot
+
+    def h_min(q):
+        return float(eng.sc_caps.distances(robot.joint_to_world_transforms(jnp.asarray(q)))[0].min())
+
+    frame = {k: jnp.asarray(v[0]) for k, v in eng.frames(synthetic_motion(10)).items()}
+    state, _ = eng.retargeter.init(frame)
+    ref = eng.preprocess(frame)
+    q = np.array(robot.default_configuration, dtype=np.float64)
+    q[7 + list(robot.joint_names).index("left_hip_roll_joint") - robot.nv_floating] = -0.25  # left foot into the right
+    assert h_min(q) < -0.01
+    out = eng.retargeter.sc_correct_steps(SolverState(q=jnp.asarray(q), qp_warm_start=state.qp_warm_start), ref)
+    assert h_min(out.q) > -1e-3 and np.abs(np.asarray(out.q) - q).max() < 0.05
+    clear = eng.retargeter.sc_correct_steps(SolverState(q=state.q, qp_warm_start=state.qp_warm_start), ref)
+    assert h_min(state.q) > -5e-4 and np.array_equal(np.asarray(clear.q), np.asarray(state.q))
+    base = json.loads(CONFIG.read_text(encoding="utf-8"))
+    off = LocomotionConfig.from_dict({**base, "self_collision": {**base["self_collision"], "correction_steps": 0}})
+    assert LocomotionRetargeter(g1, off, self_collision=True)._sc_correction is None
+
+
+T1_URDF = paths.ASSETS_DIR / "robots/booster_t1/T1_29dof.urdf"
+CROSSOVER = paths.resolve_data_path("100style_soma/CrossOver_SW.npz")
+
+
+@pytest.mark.skipif(
+    not (T1_URDF.is_file() and CROSSOVER.is_file()), reason="Booster T1 assets or 100style_soma not found"
+)
+def test_booster_t1_side_cross_over_feet_do_not_overlap():
+    """Booster T1, 100STYLE CrossOver_SW (side steps crossing the feet): without the correction step the foot
+    capsules end frames deep inside each other (the CBF rows are linear in the pose); with it (the default) no capsule
+    pair overlaps past ``correction_tol`` (packed one-device solve)."""
+    import dataclasses
+
+    import jax
+
+    from extreme_motion_retargeting.human.soma import load_motion_npz
+    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    motion = load_motion_npz(CROSSOVER)
+    cfg = load_locomotion_config("soma", "booster_t1")
+    off = dataclasses.replace(cfg, self_collision=dataclasses.replace(cfg.self_collision, correction_steps=0))
+    h = {}
+    for name, c in (("on", cfg), ("off", off)):
+        eng = LocomotionRetargeter("booster_t1", c, human_model="soma")
+        q = eng.retarget(motion).q
+        fk = jax.vmap(lambda x, e=eng: e.sc_caps.distances(e.model.robot.joint_to_world_transforms(x))[0].min())
+        h[name] = np.asarray(fk(q))
+    assert h["off"].min() < -0.01
+    assert h["on"].min() > -cfg.self_collision.correction_tol - 2e-4

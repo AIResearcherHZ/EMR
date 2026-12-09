@@ -1,49 +1,8 @@
-"""Certified shortcuts for the exact mesh queries of contact extraction and Eq. 18.
-
-The GRAB contact rule (App. I) and Eq. 18 only need a few decisions per point: is the
-hand-object distance at most 4.5 mm, is the point inside the object, can it beat the frame's
-deepest penetration found so far. This module gives per-object structures that settle most
-of these decisions with *conservative* bounds and leaves every other point to the exact code,
-so the results equal the exact code's by construction (no approximation is ever returned):
-
-* :class:`SurfaceBounds`: bounds of the unsigned point-to-mesh distance. The mesh is
-  subdivided until every edge is at most ``edge`` (0.5 mm by default); its vertices lie on the
-  surface, so the distance ``d_s`` to the nearest one is an upper bound of the true distance,
-  and every surface point lies within ``cover = max_edge / sqrt(3)`` of a vertex, so
-  ``d_s - cover`` is a lower bound (the vertices are kept as float32 offsets; their rounding,
-  a few 1e-8 m, widens both bounds). A decision ``distance <= threshold`` is certified when the
-  upper bound is at most ``threshold - tol`` or the lower bound exceeds ``threshold + tol``
-  (``tol`` = :data:`DIST_TOL`, far above the rounding of either computation).
-
-* :class:`WindingCap`: the generalized winding number of an *open* mesh outside its bounding
-  box. The net boundary of the mesh (edges whose oriented uses do not cancel) is closed with a
-  fan of triangles ("cap") around one centre. Mesh minus cap has no boundary, so its winding
-  number is an integer, constant off the two surfaces and 0 outside the bounding box (which
-  is connected and reaches infinity). Outside the box the mesh's winding number therefore
-  equals the cap's, a sum over a few triangles instead of all faces; the decision ``> 0.5`` is
-  taken from the cap when it is at least :data:`WIND_TOL` from 0.5 (the two sums differ by
-  rounding only, ~1e-12) and from the exact sum otherwise.
-
-* :class:`ChainRegions`: the same identity inside the box. Mesh minus cap is a closed chain,
-  so its winding number ``n`` is an integer, constant on each connected region of space that
-  the two surfaces do not cross. The voxels whose cube the chain's surface meets form a band
-  (marked conservatively, as in :class:`extreme_motion_retargeting.geometry.mesh._WindingRegions`); each other region
-  gets ``n`` from a few exact sums (all samples must agree on the integer). A point in such a
-  region has winding number ``w_cap + n`` exactly; a point in the band is joined by a straight
-  segment to the centre of a nearby region voxel, and ``n`` changes by +-1 at every signed
-  crossing of the segment with a chain triangle (Moller-Trumbore in float64; any crossing
-  within 1e-6 of a triangle edge or of a segment end, or a near-parallel triangle, leaves the
-  point to the exact sum). The decision is taken when ``w_cap + n`` is at least
-  :data:`WIND_TOL` from 0.5.
-
-Structures are built once per mesh and cached in memory (per mesh object) and on disk under
-:func:`geometry_cache_dir` (keyed by a hash of the geometry and the parameters; meshes with at
-least :data:`DISK_MIN_FACES` faces only, so small test meshes never write to it). Set
-``EMR_CERTIFIED_GEOMETRY=0`` to run the plain exact code instead (for timing and checks).
-"""
+"""Certified shortcuts for the exact mesh queries of contact extraction and Eq. 18."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import math
 import os
@@ -52,17 +11,21 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import torch
 import trimesh
 from scipy.spatial import cKDTree
 
-CERTIFIED_VERSION = 2
-SAMPLE_EDGE = 5e-4  # m, edge length of the subdivided surface of SurfaceBounds
-DIST_TOL = 1e-7  # m, slack of every certified distance decision (rounding is ~1e-15 m)
-WIND_TOL = 1e-8  # winding-number slack of the cap decision
-DISK_MIN_FACES = 10_000
-GEOMETRY_CACHE_SUBDIR = "geometry"
-_ENV_SWITCH = "EMR_CERTIFIED_GEOMETRY"
-_ENV_CACHE = "EMR_GEOMETRY_CACHE"
+CERTIFIED_VERSION, DISK_MIN_FACES, CERT_MIN_FACES, LAZY_PAIRS = 3, 200, 64, 65_536
+SAMPLE_EDGE, DIST_TOL, WIND_TOL, SOUP_TIE_TOL, UPPER_GRID_PITCH = 5e-4, 1e-7, 1e-8, 0.005, 2e-3
+_CHAIN_MIN_PITCH, _CHAIN_MAX_CELLS, _CHAIN_MARGIN_VOXELS, _CHAIN_EDGE_FRACTION, _CHAIN_SAMPLES = (
+    2.5e-3,
+    1 << 20,
+    2,
+    0.25,
+    4,
+)
+GEOMETRY_CACHE_SUBDIR, _ENV_SWITCH, _ENV_CACHE = "geometry", "EMR_CERTIFIED_GEOMETRY", "EMR_GEOMETRY_CACHE"
+_MIRROR_VEC = np.array([-1.0, 1.0, 1.0], dtype=np.float64)
 
 
 def certified_enabled() -> bool:
@@ -71,108 +34,290 @@ def certified_enabled() -> bool:
 
 
 def geometry_cache_dir() -> Path | None:
-    """Disk cache of the per-mesh structures: ``$EMR_GEOMETRY_CACHE`` (``off`` disables), else
-    ``<CACHE_DIR>/geometry`` (:mod:`extreme_motion_retargeting.paths`)."""
-    value = os.environ.get(_ENV_CACHE)
-    if value is not None and value.strip().lower() in ("", "0", "off", "none", "false"):
-        return None
-    if value:
-        return Path(value)
+    """Disk cache of the per-mesh structures: ``$EMR_GEOMETRY_CACHE`` (``off`` disables), else ``<CACHE_DIR>/geometry``
+    (:mod:`extreme_motion_retargeting.paths`).
+    """
+    if (v := os.environ.get(_ENV_CACHE)) is not None:
+        return None if v.strip().lower() in ("", "0", "off", "none", "false") else Path(v)
     from extreme_motion_retargeting.paths import CACHE_DIR
 
     return CACHE_DIR / GEOMETRY_CACHE_SUBDIR
 
 
 def _cache_path(kind: str, key: str) -> Path | None:
-    base = geometry_cache_dir()
-    return None if base is None else base / f"{kind}_{key}.npz"
+    return None if (b := geometry_cache_dir()) is None else b / f"{kind}_{key}.npz"
 
 
 def load_cached(kind: str, key: str, num_faces: int) -> dict[str, np.ndarray] | None:
     """Arrays of a cached structure, or None (no cache, small mesh, missing or unreadable)."""
-    if num_faces < DISK_MIN_FACES:
+    if num_faces < DISK_MIN_FACES or (path := _cache_path(kind, key)) is None or not path.is_file():
         return None
-    path = _cache_path(kind, key)
-    if path is None or not path.is_file():
-        return None
-    try:
-        with np.load(path) as data:
-            return {k: data[k] for k in data.files}
-    except (OSError, ValueError, KeyError):
-        return None
+    with contextlib.suppress(OSError, ValueError, KeyError), np.load(path) as data:
+        return {k: data[k] for k in data.files}
+    return None
 
 
 def save_cached(kind: str, key: str, num_faces: int, arrays: dict[str, np.ndarray]) -> None:
     """Store a structure atomically (best effort: an unwritable cache only costs a rebuild)."""
-    if num_faces < DISK_MIN_FACES:
-        return
-    path = _cache_path(kind, key)
-    if path is None:
-        return
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + f".tmp{os.getpid()}.npz")
-        np.savez_compressed(tmp, **arrays)
-        os.replace(tmp, path)
-    except OSError:
-        pass
+    if num_faces >= DISK_MIN_FACES and (path := _cache_path(kind, key)) is not None:
+        with contextlib.suppress(OSError):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f"{path.name}.tmp{os.getpid()}.npz")
+            np.savez_compressed(tmp, **arrays)
+            os.replace(tmp, path)
 
 
 def geometry_key(vertices: np.ndarray, faces: np.ndarray, *params: Any) -> str:
     """Hash of a mesh and the certificate parameters (with the certificate format version), for cache file names."""
     h = hashlib.sha1(np.ascontiguousarray(vertices, dtype=np.float64).tobytes())
-    h.update(np.ascontiguousarray(faces, dtype=np.int64).tobytes())
-    h.update(repr((CERTIFIED_VERSION,) + params).encode())
+    h.update(np.ascontiguousarray(faces, dtype=np.int64).tobytes() + repr((CERTIFIED_VERSION,) + params).encode())
     return h.hexdigest()[:24]
 
 
-class SurfaceBounds:
-    """Conservative bounds of the unsigned distance from points to a triangle mesh.
+def _subdivide_large_tris(tri: np.ndarray, max_edge: float, max_splits: int = 3) -> np.ndarray:
+    for _ in range(max_splits):
+        if not (
+            big := np.max([np.linalg.norm(tri[:, (i + 1) % 3] - tri[:, i], axis=1) for i in range(3)], axis=0)
+            > max_edge
+        ).any():
+            break
+        keep, t = tri[~big], tri[big]
+        m01, m12, m20 = 0.5 * (t[:, 0] + t[:, 1]), 0.5 * (t[:, 1] + t[:, 2]), 0.5 * (t[:, 2] + t[:, 0])
+        sub = np.concatenate(
+            [
+                np.stack([t[:, 0], m01, m20], 1),
+                np.stack([m01, t[:, 1], m12], 1),
+                np.stack([m20, m12, t[:, 2]], 1),
+                np.stack([m01, m12, m20], 1),
+            ]
+        )
+        tri = np.concatenate([keep, sub], 0) if len(keep) else sub
+    return tri
 
-    Args:
-        samples: ``[N, 3]`` points within ``slack`` of the surface (vertices of the subdivided
-            mesh, stored as float32 offsets from ``origin``).
-        cover: every surface point lies within ``cover`` of an exact (unrounded) sample.
-        slack: largest distance between a stored sample and its exact position (rounding).
+
+def _moments(
+    tri: np.ndarray, n_vec: np.ndarray, cent: np.ndarray, starts: np.ndarray, counts: np.ndarray
+) -> tuple[np.ndarray, ...]:
+    owner, p_c = (
+        np.repeat(np.arange(len(starts), dtype=np.int64), counts),
+        np.add.reduceat(cent, starts, axis=0) / counts[:, None],
+    )
+    d, dc = tri - p_c[owner][:, None, :], cent - p_c[owner]
+    R_c, M0 = np.sqrt(np.maximum.reduceat((d * d).sum(-1).max(axis=1), starts)), np.add.reduceat(n_vec, starts, axis=0)
+    m1 = np.add.reduceat(dc[:, :, None] * n_vec[:, None, :], starts, axis=0)
+    Q6 = np.column_stack(
+        [
+            m1[:, 0, 0],
+            m1[:, 1, 1],
+            m1[:, 2, 2],
+            m1[:, 0, 1] + m1[:, 1, 0],
+            m1[:, 0, 2] + m1[:, 2, 0],
+            m1[:, 1, 2] + m1[:, 2, 1],
+        ]
+    )
+    m2 = np.add.reduceat(
+        ((9.0 * dc[:, :, None] * dc[:, None, :] + np.einsum("fmi,fmj->fij", d, d)) / 12.0)[:, :, :, None]
+        * n_vec[:, None, None, :],
+        starts,
+        axis=0,
+    )
+    V2 = 2.0 * np.einsum("ckmk->cm", m2) + np.einsum("ciim->cm", m2)
+    O10 = np.column_stack(
+        [
+            m2[:, 0, 0, 0],
+            m2[:, 1, 1, 1],
+            m2[:, 2, 2, 2],
+            m2[:, 0, 0, 1] + m2[:, 0, 1, 0] + m2[:, 1, 0, 0],
+            m2[:, 0, 0, 2] + m2[:, 0, 2, 0] + m2[:, 2, 0, 0],
+            m2[:, 1, 1, 0] + m2[:, 1, 0, 1] + m2[:, 0, 1, 1],
+            m2[:, 1, 1, 2] + m2[:, 1, 2, 1] + m2[:, 2, 1, 1],
+            m2[:, 2, 2, 0] + m2[:, 2, 0, 2] + m2[:, 0, 2, 2],
+            m2[:, 2, 2, 1] + m2[:, 2, 1, 2] + m2[:, 1, 2, 2],
+            m2[:, 0, 1, 2] + m2[:, 0, 2, 1] + m2[:, 1, 0, 2] + m2[:, 1, 2, 0] + m2[:, 2, 0, 1] + m2[:, 2, 1, 0],
+        ]
+    )
+    return p_c, R_c, M0, m1[:, 0, 0] + m1[:, 1, 1] + m1[:, 2, 2], Q6, V2, O10
+
+
+def _multipole_chunk(
+    q: torch.Tensor,
+    p_c: torch.Tensor,
+    th2: torch.Tensor,
+    M0: torch.Tensor,
+    trM1: torch.Tensor,
+    Q6: torch.Tensor,
+    V2: torch.Tensor,
+    O10: torch.Tensor,
+    starts: torch.Tensor,
+    counts: torch.Tensor,
+    tri_t: torch.Tensor,
+    flag_surface: bool = False,
+) -> torch.Tensor:
+    inv_4pi = 0.07957747154594767
+    rx, ry, rz = p_c[:, 0][None] - q[:, 0:1], p_c[:, 1][None] - q[:, 1:2], p_c[:, 2][None] - q[:, 2:3]
+    rx2, ry2, rz2 = rx * rx, ry * ry, rz * rz
+    r2 = rx2 + ry2 + rz2
+    far = r2 > th2[None]
+    inv_r = torch.where(far, torch.rsqrt(r2.clamp_min(1e-24)), torch.zeros_like(r2))
+    inv_r2 = inv_r * inv_r
+    inv_r3, inv_r5, inv_r7 = inv_r2 * inv_r, inv_r2 * inv_r2 * inv_r, inv_r2 * inv_r2 * inv_r2 * inv_r
+    t0 = (rx * M0[:, 0] + ry * M0[:, 1] + rz * M0[:, 2] + trM1) * inv_r3
+    t1 = (
+        -3.0
+        * (
+            rx2 * Q6[:, 0]
+            + ry2 * Q6[:, 1]
+            + rz2 * Q6[:, 2]
+            + rx * ry * Q6[:, 3]
+            + rx * rz * Q6[:, 4]
+            + ry * rz * Q6[:, 5]
+        )
+        - 1.5 * (rx * V2[:, 0] + ry * V2[:, 1] + rz * V2[:, 2])
+    ) * inv_r5
+    rM2 = (
+        rx2 * rx * O10[:, 0]
+        + ry2 * ry * O10[:, 1]
+        + rz2 * rz * O10[:, 2]
+        + rx2 * ry * O10[:, 3]
+        + rx2 * rz * O10[:, 4]
+        + ry2 * rx * O10[:, 5]
+        + ry2 * rz * O10[:, 6]
+        + rz2 * rx * O10[:, 7]
+        + rz2 * ry * O10[:, 8]
+        + rx * ry * rz * O10[:, 9]
+    )
+    w = (t0 + t1 + 7.5 * rM2 * inv_r7).sum(dim=1) * inv_4pi
+    if (near_idx := (~far).nonzero()).shape[0] > 0:
+        np_i, nc_i = near_idx[:, 0], near_idx[:, 1]
+        cnts = counts[nc_i]
+        p_rep = torch.repeat_interleave(np_i, cnts)
+        offs = torch.arange(int(cnts.sum()), dtype=torch.long) - torch.repeat_interleave(
+            torch.cumsum(cnts, 0) - cnts, cnts
+        )
+        t_sel, qp = tri_t[torch.repeat_interleave(starts[nc_i], cnts) + offs], q[p_rep]
+        a, b, c = t_sel[:, 0] - qp, t_sel[:, 1] - qp, t_sel[:, 2] - qp
+        la, lb, lc = a.norm(dim=-1), b.norm(dim=-1), c.norm(dim=-1)
+        num, den = (
+            (a * torch.linalg.cross(b, c, dim=-1)).sum(-1),
+            la * lb * lc + (a * b).sum(-1) * lc + (a * c).sum(-1) * lb + (b * c).sum(-1) * la,
+        )
+        ang = 2.0 * torch.atan2(num, den) * inv_4pi
+        if flag_surface:
+            cut = 1e-8 * (la * lb * lc) + 1e-30
+            ang = torch.where((num.abs() <= cut) & (den <= cut), float("nan"), ang)
+        w.index_add_(0, p_rep, ang)
+    return w
+
+
+class FastWindingSoup:
+    """Approximate generalized winding number of a triangle soup: a 2nd-order multipole (Barnes-Hut) sum over a grid of
+    face clusters, exact near the surface.
     """
+
+    def __init__(self, vertices: np.ndarray, faces: np.ndarray, grid_div: float = 20.0) -> None:
+        self.verts, self.faces = np.asarray(vertices, dtype=np.float64), np.asarray(faces, dtype=np.int64)
+        if not len(self.faces):
+            self.C = 0
+            return
+        tri, lo, hi = self.verts[self.faces], self.verts.min(axis=0), self.verts.max(axis=0)
+        rt0 = np.sqrt(((tri - tri.mean(axis=1)[:, None]) ** 2).sum(-1).max(axis=1))
+        pitch = max(max(float((hi - lo).max()), 1e-6) / float(grid_div), float(np.median(rt0)) * 2.0, 1e-4)
+        tri = _subdivide_large_tris(tri, max_edge=1.8 * pitch, max_splits=3)
+        n_vec, cent = 0.5 * np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), tri.mean(axis=1)
+        ijk, rt = (
+            np.maximum(0, np.floor((cent - lo) / pitch).astype(np.int64)),
+            np.sqrt(((tri - cent[:, None]) ** 2).sum(-1).max(axis=1)),
+        )
+        code = ((ijk[:, 0] * 2048 + ijk[:, 1]) * 2048 + ijk[:, 2]) * 2 + (rt > 1.6 * pitch).astype(np.int64)
+        order = np.argsort(code, kind="stable")
+        tri, n_vec, cent, s_code = np.ascontiguousarray(tri[order]), n_vec[order], cent[order], code[order]
+        starts = np.flatnonzero(np.r_[True, s_code[1:] != s_code[:-1]])
+        counts = np.diff(np.r_[starts, len(tri)])
+        p_c, self.R_c, M0, trM1, Q6, V2, O10 = _moments(tri, n_vec, cent, starts, counts)
+        self.C, self.starts, self.counts = (
+            len(starts),
+            torch.as_tensor(starts, dtype=torch.long),
+            torch.as_tensor(counts, dtype=torch.long),
+        )
+        self.tri_t, self.p_c, self.M0, self.trM1, self.Q6, self.V2, self.O10 = (
+            torch.as_tensor(x, dtype=torch.float64) for x in (tri, p_c, M0, trM1, Q6, V2, O10)
+        )
+
+    def _winding_raw(self, points: np.ndarray, beta: float = 2.2, flag_surface: bool = False) -> np.ndarray:
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        if not len(pts) or self.C == 0:
+            return np.zeros(len(pts), dtype=np.float64)
+        pts_t, th2, out = (
+            torch.as_tensor(np.ascontiguousarray(pts), dtype=torch.float64),
+            torch.as_tensor((float(beta) * self.R_c) ** 2, dtype=torch.float64),
+            torch.empty(len(pts), dtype=torch.float64),
+        )
+        for s in range(0, len(pts), 256):
+            out[s : s + 256] = _multipole_chunk(
+                pts_t[s : s + 256],
+                self.p_c,
+                th2,
+                self.M0,
+                self.trM1,
+                self.Q6,
+                self.V2,
+                self.O10,
+                self.starts,
+                self.counts,
+                self.tri_t,
+                flag_surface=flag_surface,
+            )
+        return out.numpy()
+
+    def winding(self, points: np.ndarray, beta: float = 2.2) -> np.ndarray:
+        """Winding number at ``points`` (far clusters by their multipole once more than ``beta`` cluster radii away)."""
+        return self._winding_raw(points, beta=beta, flag_surface=False)
+
+    def decide(self, points: np.ndarray, tol: float = SOUP_TIE_TOL, flag_surface: bool = False) -> np.ndarray:
+        """Per point: 1 inside, 0 outside, -1 undecided (winding within ``tol`` of 0.5)."""
+        w = self._winding_raw(points, flag_surface=flag_surface)
+        return np.where(np.isnan(w) | (np.abs(w - 0.5) <= tol), -1, np.where(w > 0.5, 1, 0)).astype(np.int8)
+
+    def inside(self, points: np.ndarray, tol: float = SOUP_TIE_TOL) -> np.ndarray:
+        """Inside test: :meth:`decide`, with the undecided points settled by the exact winding sum."""
+        from extreme_motion_retargeting.geometry.mesh import _winding_number_np
+
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        dec = self.decide(pts, tol=tol)
+        out = dec == 1
+        if len(todo := np.flatnonzero(dec < 0)):
+            out[todo] = _winding_number_np(pts[todo], self.verts, self.faces) > 0.5
+        return out
+
+
+class SurfaceBounds:
+    """Conservative bounds of the unsigned distance from points to a triangle mesh."""
 
     def __init__(self, samples: np.ndarray, cover: float, slack: float = 0.0) -> None:
         self.samples = np.asarray(samples, dtype=np.float64)
-        self.cover = float(cover)
-        self.slack = float(slack)
-        self.tree = cKDTree(self.samples)
+        self.cover, self.slack, self.tree = float(cover), float(slack), cKDTree(self.samples)
 
     @classmethod
     def build(cls, vertices: np.ndarray, faces: np.ndarray, edge: float = SAMPLE_EDGE) -> SurfaceBounds:
-        verts = np.asarray(vertices, dtype=np.float64)
-        faces = np.asarray(faces, dtype=np.int64)
         from extreme_motion_retargeting.geometry.mesh import surface_cover_set
 
-        # The cover radius uses the longest edge actually produced: any point of a triangle with
-        # edges <= e lies within e / sqrt(3) of one of its vertices (surface_cover_points). The
-        # points come a batch of faces at a time (subdividing a large mesh at once takes GBs);
-        # the bounds depend on the set of samples only, so repeated points are dropped.
-        exact, longest = surface_cover_set(verts, faces, max_edge=edge, max_iter=64)
+        exact, longest = surface_cover_set(
+            np.asarray(vertices, np.float64), np.asarray(faces, np.int64), max_edge=edge, max_iter=64
+        )
         exact = np.unique(exact, axis=0)
-        # Stored (and used) as float32 offsets from the box corner; the rounding enters the
-        # bounds through ``slack`` (a few 1e-8 m), so a cached copy behaves like a fresh one.
         origin = exact.min(axis=0)
         offsets = (exact - origin).astype(np.float32)
         rounded = origin + offsets.astype(np.float64)
-        slack = float(np.linalg.norm(rounded - exact, axis=1).max()) * (1.0 + 1e-6)
-        out = cls(rounded, longest / math.sqrt(3.0), slack)
+        out = cls(
+            rounded, longest / math.sqrt(3.0), float(np.linalg.norm(rounded - exact, axis=1).max()) * (1.0 + 1e-6)
+        )
         out._origin, out._offsets = origin, offsets
         return out
 
     def bounds(self, points: np.ndarray, reach: float | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """``(lower[P], upper[P])`` with ``lower <= distance <= upper`` (both padded by DIST_TOL).
-
-        With ``reach``, the sample search stops at that radius (much faster for points far from
-        the surface): points without a sample within ``reach`` get ``lower = reach - cover``
-        (still a valid lower bound) and ``upper = inf``.
-        """
+        """``(lower[P], upper[P])`` with ``lower <= distance <= upper`` (both padded by DIST_TOL)."""
         points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-        if len(points) == 0:
+        if not len(points):
             return np.zeros(0), np.zeros(0)
         pad = self.slack + DIST_TOL
         if reach is None:
@@ -180,394 +325,341 @@ class SurfaceBounds:
             return np.maximum(d - self.cover - pad, 0.0), d + pad
         d, _ = self.tree.query(points, distance_upper_bound=float(reach))
         far = ~np.isfinite(d)
-        lower = np.where(far, reach - self.cover - pad, d - self.cover - pad)
-        return np.maximum(lower, 0.0), np.where(far, np.inf, d + pad)
+        return np.maximum(np.where(far, reach - self.cover - pad, d - self.cover - pad), 0.0), np.where(
+            far, np.inf, d + pad
+        )
 
     def to_npz_dict(self) -> dict[str, np.ndarray]:
         origin = getattr(self, "_origin", self.samples.min(axis=0))
-        offsets = getattr(self, "_offsets", (self.samples - origin).astype(np.float32))
-        return {"origin": origin, "offsets": offsets, "cover": np.asarray(self.cover), "slack": np.asarray(self.slack)}
+        return {
+            "origin": origin,
+            "offsets": getattr(self, "_offsets", (self.samples - origin).astype(np.float32)),
+            "cover": np.asarray(self.cover),
+            "slack": np.asarray(self.slack),
+        }
 
     @classmethod
     def from_npz_dict(cls, data: dict[str, np.ndarray]) -> SurfaceBounds:
-        origin = np.asarray(data["origin"], dtype=np.float64)
-        offsets = np.asarray(data["offsets"], dtype=np.float32)
+        origin, offsets = np.asarray(data["origin"], dtype=np.float64), np.asarray(data["offsets"], dtype=np.float32)
         out = cls(origin + offsets.astype(np.float64), float(data["cover"]), float(data["slack"]))
         out._origin, out._offsets = origin, offsets
         return out
-
-
-_BOUNDS_CACHE: "weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[str, SurfaceBounds]]" = weakref.WeakKeyDictionary()
-
-
-def surface_bounds(mesh: trimesh.Trimesh, edge: float = SAMPLE_EDGE) -> SurfaceBounds:
-    """:class:`SurfaceBounds` of all faces of ``mesh`` (cached in memory and on disk)."""
-    verts = np.asarray(mesh.vertices, dtype=np.float64)
-    faces = np.asarray(mesh.faces, dtype=np.int64)
-    key = geometry_key(verts, faces, "surface_bounds", float(edge))
-    hit = _BOUNDS_CACHE.get(mesh)
-    if hit is not None and hit[0] == key:
-        return hit[1]
-    data = load_cached("surface_bounds", key, len(faces))
-    if data is not None:
-        sb = SurfaceBounds.from_npz_dict(data)
-    else:
-        sb = SurfaceBounds.build(verts, faces, edge)
-        save_cached("surface_bounds", key, len(faces), sb.to_npz_dict())
-    _BOUNDS_CACHE[mesh] = (key, sb)
-    return sb
 
 
 class WindingCap:
     """Fan cap of the net boundary of a triangle mesh (see the module docstring)."""
 
     def __init__(self, vertices: np.ndarray, faces: np.ndarray) -> None:
-        verts = np.asarray(vertices, dtype=np.float64)
-        faces = np.asarray(faces, dtype=np.int64)
+        verts, faces = np.asarray(vertices, dtype=np.float64), np.asarray(faces, dtype=np.int64)
         used = verts[np.unique(faces)] if len(faces) else verts[:0]
-        self.lower = used.min(axis=0) if len(used) else np.zeros(3)
-        self.upper = used.max(axis=0) if len(used) else np.zeros(3)
+        self.lower, self.upper = (used.min(axis=0), used.max(axis=0)) if len(used) else (np.zeros(3), np.zeros(3))
         e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-        key = np.sort(e, axis=1)
-        sign = np.where(e[:, 0] < e[:, 1], 1, -1)
-        uk, inv = np.unique(key, axis=0, return_inverse=True)
+        uk, inv = np.unique(np.sort(e, axis=1), axis=0, return_inverse=True)
         net = np.zeros(len(uk), dtype=np.int64)
-        np.add.at(net, inv.reshape(-1), sign)
+        np.add.at(net, inv.reshape(-1), np.where(e[:, 0] < e[:, 1], 1, -1))
         nz = np.flatnonzero(net)
-        # Directed boundary edges a -> b, repeated by |net|: i -> j where net > 0, j -> i where < 0.
         rep = np.abs(net[nz])
-        a = np.where(net[nz] > 0, uk[nz, 0], uk[nz, 1]).repeat(rep)
-        b = np.where(net[nz] > 0, uk[nz, 1], uk[nz, 0]).repeat(rep)
-        self.num_boundary_edges = int(len(a))
-        if len(a):
-            centre = verts[np.unique(np.concatenate([a, b]))].mean(axis=0)  # inside the bounding box
-            self.cap_vertices = np.concatenate([verts, centre[None]])
-            self.cap_faces = np.stack([np.full(len(a), len(verts)), a, b], axis=1)
-        else:
-            self.cap_vertices = np.zeros((0, 3))
-            self.cap_faces = np.zeros((0, 3), dtype=np.int64)
+        a, b = (
+            np.where(net[nz] > 0, uk[nz, 0], uk[nz, 1]).repeat(rep),
+            np.where(net[nz] > 0, uk[nz, 1], uk[nz, 0]).repeat(rep),
+        )
+        self.num_boundary_edges, self._soup = int(len(a)), None
+        self.cap_vertices, self.cap_faces = (
+            (
+                np.concatenate([verts, verts[np.unique(np.concatenate([a, b]))].mean(axis=0)[None]]),
+                np.stack([np.full(len(a), len(verts)), a, b], axis=1),
+            )
+            if len(a)
+            else (np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64))
+        )
 
     def outside_box(self, points: np.ndarray) -> np.ndarray:
         """Bool ``[P]``: strictly outside the bounding box of the mesh (and of the cap)."""
         points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
         return np.any((points < self.lower) | (points > self.upper), axis=1)
 
+    def winding_and_tol(self, points: np.ndarray) -> tuple[np.ndarray, float]:
+        """Winding number of the cap at ``points`` and its error bound: the exact sum for small caps, the multipole soup
+        otherwise.
+        """
+        from extreme_motion_retargeting.geometry.mesh import _winding_number_np
+
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        if not len(self.cap_faces):
+            return np.zeros(len(points)), WIND_TOL
+        if len(self.cap_faces) * len(points) < 200_000 or len(self.cap_faces) < 48:
+            return _winding_number_np(points, self.cap_vertices, self.cap_faces), WIND_TOL
+        if self._soup is None:
+            self._soup = FastWindingSoup(self.cap_vertices, self.cap_faces, grid_div=6)
+        return self._soup.winding(points), SOUP_TIE_TOL
+
     def decide(self, points: np.ndarray) -> np.ndarray:
         """``int8 [P]`` for points outside the box: 1 / 0 the exact sum's ``> 0.5``, -1 undecided."""
         from extreme_motion_retargeting.geometry.mesh import _winding_number_np
 
         points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-        if len(self.cap_faces) == 0:
+        if not len(self.cap_faces):
             return np.zeros(len(points), dtype=np.int8)
-        w = _winding_number_np(points, self.cap_vertices, self.cap_faces)
-        out = np.where(w > 0.5, 1, 0).astype(np.int8)
-        out[np.abs(w - 0.5) <= WIND_TOL] = -1
+        w, tol = self.winding_and_tol(points)
+        out, amb = np.where(w > 0.5, 1, 0).astype(np.int8), np.flatnonzero(np.abs(w - 0.5) <= tol)
+        if len(amb) and tol > WIND_TOL:
+            w_ex = _winding_number_np(points[amb], self.cap_vertices, self.cap_faces)
+            out[amb] = np.where(np.abs(w_ex - 0.5) <= WIND_TOL, -1, np.where(w_ex > 0.5, 1, 0)).astype(np.int8)
+        elif len(amb):
+            out[amb] = -1
         return out
-
-
-_CAP_CACHE: "weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[str, WindingCap]]" = weakref.WeakKeyDictionary()
-
-
-def winding_cap(mesh: trimesh.Trimesh) -> WindingCap:
-    """:class:`WindingCap` of ``mesh`` (cached in memory; cheap to build)."""
-    key = geometry_key(np.asarray(mesh.vertices), np.asarray(mesh.faces), "winding_cap")
-    hit = _CAP_CACHE.get(mesh)
-    if hit is not None and hit[0] == key:
-        return hit[1]
-    cap = WindingCap(mesh.vertices, mesh.faces)
-    _CAP_CACHE[mesh] = (key, cap)
-    return cap
-
-
-def exact_winding_inside(points: np.ndarray, mesh: trimesh.Trimesh, device: str = "cpu") -> np.ndarray:
-    """``winding_number(points) > 0.5`` of the exact per-face sum, with the
-    :class:`WindingCap` shortcut outside the bounding box and :class:`ChainRegions` inside it
-    (when certified geometry is enabled); points neither certifies get the exact sum."""
-    from extreme_motion_retargeting.geometry.mesh import _winding_number_np
-
-    points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    verts = np.asarray(mesh.vertices, dtype=np.float64)
-    faces = np.asarray(mesh.faces, dtype=np.int64)
-    out = np.zeros(len(points), dtype=bool)
-    todo = np.arange(len(points))
-    use = False
-    if certified_enabled() and len(points):
-        if len(faces) >= CERT_MIN_FACES:
-            use = True
-        else:
-            spent = _BRUTE_PAIRS.get(mesh, 0)
-            use = spent >= LAZY_PAIRS or _chain_ready(mesh, verts, faces)
-            if not use:
-                _BRUTE_PAIRS[mesh] = spent + len(points) * len(faces)
-    if use:
-        cap = winding_cap(mesh)
-        dec = np.full(len(points), -1, dtype=np.int8)
-        far = np.flatnonzero(cap.outside_box(points))
-        if len(far):
-            dec[far] = cap.decide(points[far])
-        inner = np.flatnonzero(dec < 0)
-        if len(inner) >= _CHAIN_MIN_POINTS:
-            dec[inner] = chain_regions(mesh).decide(points[inner], cap)
-        out = dec == 1
-        todo = np.flatnonzero(dec < 0)
-    if len(todo):
-        out[todo] = _winding_number_np(points[todo], verts, faces, device) > 0.5
-    return out
-
-
-# Grid of ChainRegions: same rule as extreme_motion_retargeting.geometry.mesh._WindingRegions.
-_CHAIN_MIN_PITCH = 1e-3
-_CHAIN_MAX_CELLS = 1 << 23
-_CHAIN_MARGIN_VOXELS = 2
-_CHAIN_EDGE_FRACTION = 0.25
-_CHAIN_SAMPLES = 4
-_CHAIN_SEARCH = 3  # voxels: how far a band point looks for a region voxel
-_CROSS_EPS = 1e-6
-_CHAIN_MIN_POINTS = 1  # use the chain regions for any number of points (built once per mesh)
-# Meshes with at least this many faces use the cap and chain regions from the first query
-# (every GRAB object has at least 30k faces). Smaller meshes (e.g. the robot's link meshes in
-# Eq. 15) first use the plain sum and switch once it has cost LAZY_PAIRS point-face pairs on
-# that mesh (about 2 s of sums on one core, the order of a chain grid's build time: 2-10 s for
-# the SHARPA link meshes), or at once when the mesh's grid is already at hand (in memory or in
-# the disk cache), so short queries never pay for a chain grid while long benches amortize it.
-CERT_MIN_FACES = 20000
-LAZY_PAIRS = 10_000_000
-_BRUTE_PAIRS: "weakref.WeakKeyDictionary[trimesh.Trimesh, int]" = weakref.WeakKeyDictionary()
 
 
 class ChainRegions:
     """Integer winding regions of mesh minus its boundary cap (see the module docstring)."""
 
-    def __init__(self, origin: np.ndarray, pitch: float, labels: np.ndarray, n: np.ndarray,
-                 chain_vertices: np.ndarray, chain_faces: np.ndarray) -> None:
-        self.origin = np.asarray(origin, dtype=np.float64)
-        self.pitch = float(pitch)
-        self.labels = np.asarray(labels, dtype=np.int32)
-        self.n = np.asarray(n, dtype=np.int64)  # per region; index 0 (band) and unknown = INT_MIN
-        self.chain_vertices = np.asarray(chain_vertices, dtype=np.float64)
-        self.chain_faces = np.asarray(chain_faces, dtype=np.int64)
-        tri = self.chain_vertices[self.chain_faces]
-        self._v0, self._e1, self._e2 = tri[:, 0], tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
-        self._tri_lo, self._tri_hi = tri.min(axis=1), tri.max(axis=1)
-        self._tree = None
-        off = np.stack(np.meshgrid(*[np.arange(-_CHAIN_SEARCH, _CHAIN_SEARCH + 1)] * 3, indexing="ij"), -1).reshape(-1, 3)
-        self._offsets = off[np.argsort(np.linalg.norm(off, axis=1), kind="stable")]
+    def __init__(
+        self,
+        origin: np.ndarray,
+        pitch: float,
+        labels: np.ndarray,
+        n: np.ndarray,
+        vertices: np.ndarray,
+        faces: np.ndarray,
+    ) -> None:
+        self.origin, self.pitch, self.labels, self.n = (
+            np.asarray(origin, dtype=np.float64),
+            float(pitch),
+            np.asarray(labels, dtype=np.int32),
+            np.asarray(n, dtype=np.int64),
+        )
+        self.vertices, self.faces, self._soup = (
+            np.asarray(vertices, dtype=np.float64),
+            np.asarray(faces, dtype=np.int64),
+            None,
+        )
 
     @classmethod
     def build(cls, mesh: trimesh.Trimesh, cap: WindingCap, stream: bool = True) -> ChainRegions:
         """``stream`` False collects all cover points before marking the band (the same band; tests)."""
         from scipy import ndimage
-
         from extreme_motion_retargeting.geometry.mesh import (
             SUBDIVIDE_FACE_BUDGET,
-            _winding_number_np,
             surface_cover_batches,
             surface_cover_set,
             uniform_subdivision_faces,
         )
 
-        verts = np.asarray(mesh.vertices, dtype=np.float64)
-        faces = np.asarray(mesh.faces, dtype=np.int64)
-        cv = cap.cap_vertices if len(cap.cap_faces) else verts
-        chain_f = np.concatenate([faces, cap.cap_faces[:, [0, 2, 1]]]) if len(cap.cap_faces) else faces
-        lo, hi = cv[np.unique(chain_f)].min(axis=0), cv[np.unique(chain_f)].max(axis=0)
-        ext = hi - lo
-        pitch = _CHAIN_MIN_PITCH
+        verts, faces = np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.int64)
+        cv, chain_f = (
+            (cap.cap_vertices, np.concatenate([faces, cap.cap_faces[:, [0, 2, 1]]]))
+            if len(cap.cap_faces)
+            else (verts, faces)
+        )
+        used_v = cv[np.unique(chain_f)] if len(chain_f) else cv[:1]
+        lo, ext, pitch = used_v.min(axis=0), used_v.max(axis=0) - used_v.min(axis=0), _CHAIN_MIN_PITCH
         while np.prod(np.ceil(ext / pitch) + 2 * _CHAIN_MARGIN_VOXELS + 1) > _CHAIN_MAX_CELLS:
             pitch *= 1.25
-        origin = lo - _CHAIN_MARGIN_VOXELS * pitch
-        shape = np.ceil(ext / pitch).astype(np.int64) + 2 * _CHAIN_MARGIN_VOXELS + 1
-        # Every surface point is within max_edge / sqrt(3) of a vertex of the subdivided chain:
-        # mark every voxel whose cube meets a ball of that radius around a vertex.
-        # (the points a batch of faces at a time: subdividing a large chain at once takes GBs)
-        max_edge = _CHAIN_EDGE_FRACTION * pitch
+        origin, shape, max_edge = (
+            lo - _CHAIN_MARGIN_VOXELS * pitch,
+            np.ceil(ext / pitch).astype(np.int64) + 2 * _CHAIN_MARGIN_VOXELS + 1,
+            _CHAIN_EDGE_FRACTION * pitch,
+        )
         if stream and uniform_subdivision_faces(cv, chain_f, max_edge) > SUBDIVIDE_FACE_BUDGET:
-            # The sampled branch of surface_cover_batches: every batch's edge is max_edge, so the
-            # radius is known up front and the band is marked a batch at a time (a mesh of long thin
-            # triangles, e.g. a HUMOTO board, gives 10^8+ points: GBs if collected first). Marking
-            # is a set union, so the band equals the one from the collected points.
-            edge = max_edge
-            batches = (sub_v[used] for sub_v, used, _ in surface_cover_batches(cv, chain_f, max_edge, max_iter=64))
+            edge, batches = (
+                max_edge,
+                (sub_v[used] for sub_v, used, _ in surface_cover_batches(cv, chain_f, max_edge, max_iter=64)),
+            )
         else:
-            points, edge = surface_cover_set(cv, chain_f, max_edge=max_edge, max_iter=64)
-            batches = iter([points])
-            del points
-        r = edge / math.sqrt(3.0) / pitch + 1e-9
-        band = np.zeros(tuple(shape), dtype=bool)
-        # r < 0.5 voxel, so the ball spans at most two voxels per axis: lo and hi cover it.
-        assert r < 0.5
-        for points in batches:
-            for k in range(0, len(points), 1 << 20):
-                rel = (points[k : k + (1 << 20)] - origin) / pitch
-                lo_i = np.clip(np.floor(rel - r + 0.5).astype(np.int64), 0, shape - 1)
-                hi_i = np.clip(np.floor(rel + r + 0.5).astype(np.int64), 0, shape - 1)
+            pts, edge = surface_cover_set(cv, chain_f, max_edge=max_edge, max_iter=64)
+            batches = iter([pts])
+        r, band = edge / math.sqrt(3.0) / pitch + 1e-9, np.zeros(tuple(shape), dtype=bool)
+        for pts in batches:
+            for k in range(0, len(pts), 1 << 20):
+                rel = (pts[k : k + (1 << 20)] - origin) / pitch
+                lo_i, hi_i = (
+                    np.clip(np.floor(rel - r + 0.5).astype(np.int64), 0, shape - 1),
+                    np.clip(np.floor(rel + r + 0.5).astype(np.int64), 0, shape - 1),
+                )
                 for dx in (lo_i[:, 0], hi_i[:, 0]):
                     for dy in (lo_i[:, 1], hi_i[:, 1]):
                         for dz in (lo_i[:, 2], hi_i[:, 2]):
                             band[dx, dy, dz] = True
-            del points
         labels, count = ndimage.label(~band)
-        n = np.full(count + 1, np.iinfo(np.int64).min, dtype=np.int64)
+        n, soup = np.full(count + 1, np.iinfo(np.int64).min, dtype=np.int64), FastWindingSoup(verts, faces)
         if count:
             flat = labels.reshape(-1)
             order = np.argsort(flat, kind="stable")
-            starts = np.searchsorted(flat[order], np.arange(count + 2))
-            rng = np.random.default_rng(0)
-            picks, owner = [], []
+            starts, rng, picks, owner = (
+                np.searchsorted(flat[order], np.arange(count + 2)),
+                np.random.default_rng(0),
+                [],
+                [],
+            )
             for k in range(1, count + 1):
                 members = order[starts[k] : starts[k + 1]]
                 take = members if len(members) <= _CHAIN_SAMPLES else rng.choice(members, _CHAIN_SAMPLES, replace=False)
                 picks.append(take)
                 owner.append(np.full(len(take), k))
-            picks, owner = np.concatenate(picks), np.concatenate(owner)
-            centres = origin + pitch * np.stack(np.unravel_index(picks, labels.shape), axis=1)
-            val = _winding_number_np(centres, verts, faces) - (
-                _winding_number_np(centres, cap.cap_vertices, cap.cap_faces) if len(cap.cap_faces) else 0.0)
-            k_int = np.rint(val).astype(np.int64)
-            good = np.abs(val - k_int) < 1e-2
+            picks_a, owner_a = np.concatenate(picks), np.concatenate(owner)
+            centres = origin + pitch * np.stack(np.unravel_index(picks_a, labels.shape), axis=1)
+            val = soup.winding(centres) - cap.winding_and_tol(centres)[0]
+            k_int, good = np.rint(val).astype(np.int64), np.abs(val - np.rint(val)) < 2e-2
             for k in range(1, count + 1):
-                sel = owner == k
+                sel = owner_a == k
                 if good[sel].all() and len(np.unique(k_int[sel])) == 1:
                     n[k] = k_int[sel][0]
-        return cls(origin, pitch, labels, n, cv, chain_f)
+        out = cls(origin, pitch, labels, n, verts, faces)
+        out._soup = soup
+        return out
 
     def to_npz_dict(self) -> dict[str, np.ndarray]:
-        return {"origin": self.origin, "pitch": np.asarray(self.pitch), "labels": self.labels, "n": self.n,
-                "chain_vertices": self.chain_vertices, "chain_faces": self.chain_faces}
+        return {
+            "origin": self.origin,
+            "pitch": np.asarray(self.pitch),
+            "labels": self.labels,
+            "n": self.n,
+            "vertices": self.vertices,
+            "faces": self.faces,
+        }
 
     @classmethod
     def from_npz_dict(cls, d: dict[str, np.ndarray]) -> ChainRegions:
-        return cls(d["origin"], float(d["pitch"]), d["labels"], d["n"], d["chain_vertices"], d["chain_faces"])
-
-    def _known(self, idx: np.ndarray) -> np.ndarray:
-        shape = np.asarray(self.labels.shape)
-        ok = np.all((idx >= 0) & (idx < shape), axis=1)
-        out = np.full(len(idx), np.iinfo(np.int64).min, dtype=np.int64)
-        if ok.any():
-            i = idx[ok]
-            out[ok] = self.n[self.labels[i[:, 0], i[:, 1], i[:, 2]]]
-        return out
-
-    def _crossings(self, start: np.ndarray, end: np.ndarray) -> tuple[int, bool]:
-        """Signed crossings of the segment ``start -> end`` with the chain: +1 where it enters a
-        triangle's back side (the winding number grows by one), -1 for the front side.
-
-        ``ok`` is False (the caller falls back to the exact sum) when a candidate triangle is
-        nearly parallel to the segment or the crossing test is within ``_CROSS_EPS`` of
-        deciding the other way (near an edge of the triangle or an end of the segment).
-        """
-        if self._tree is None:
-            self._tree = trimesh.Trimesh(self.chain_vertices, self.chain_faces, process=False).triangles_tree
-        lo = np.minimum(start, end) - 1e-9
-        hi = np.maximum(start, end) + 1e-9
-        cand = np.fromiter(self._tree.intersection(np.concatenate([lo, hi])), dtype=np.int64)
-        if len(cand) == 0:
-            return 0, True
-        d = end - start
-        v0, e1, e2 = self._v0[cand], self._e1[cand], self._e2[cand]
-        pvec = np.cross(d, e2)
-        det = np.einsum("ij,ij->i", e1, pvec)
-        scale = np.linalg.norm(d) * np.linalg.norm(e1, axis=1) * np.linalg.norm(e2, axis=1)
-        if (np.abs(det) <= _CROSS_EPS * scale).any():
-            return 0, False
-        tvec = start - v0
-        u = np.einsum("ij,ij->i", tvec, pvec) / det
-        qvec = np.cross(tvec, e1)
-        v = (qvec @ d) / det
-        t = np.einsum("ij,ij->i", e2, qvec) / det
-        w = 1.0 - u - v
-        e = _CROSS_EPS
-        miss = (u < -e) | (v < -e) | (w < -e) | (t < -e) | (t > 1.0 + e)
-        hit = (u > e) & (v > e) & (w > e) & (t > e) & (t < 1.0 - e)
-        if not np.all(miss | hit):
-            return 0, False
-        # det = e1 . (d x e2) = -d . (e1 x e2): det > 0 when the segment enters the back side.
-        return int(np.sum(np.sign(det[hit]))), True
+        return cls(d["origin"], float(d["pitch"]), d["labels"], d["n"], d["vertices"], d["faces"])
 
     def decide(self, points: np.ndarray, cap: WindingCap) -> np.ndarray:
         """``int8 [P]``: the exact sum's ``> 0.5`` for points the regions certify, else -1."""
-        from extreme_motion_retargeting.geometry.mesh import _winding_number_np
-
         points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
         out = np.full(len(points), -1, dtype=np.int8)
-        if len(points) == 0:
+        if not len(points):
             return out
-        idx = np.rint((points - self.origin) / self.pitch).astype(np.int64)
-        n = self._known(idx)
-        unknown = np.iinfo(np.int64).min
-        start = np.full((len(points), 3), np.nan)
-        base = np.full(len(points), unknown, dtype=np.int64)
-        need = np.flatnonzero(n == unknown)
-        for o in self._offsets[1:]:
-            if len(need) == 0:
-                break
-            nb = idx[need] + o
-            kn = self._known(nb)
-            got = kn != unknown
-            if got.any():
-                sel = need[got]
-                base[sel] = kn[got]
-                start[sel] = self.origin + self.pitch * nb[got]
-                need = need[~got]
-        val = np.full(len(points), np.nan)
-        direct = np.flatnonzero(n != unknown)
-        val[direct] = n[direct]
-        for i in np.flatnonzero((n == unknown) & (base != unknown)):
-            k, ok = self._crossings(start[i], points[i])
-            if ok:
-                val[i] = base[i] + k
-        have = np.flatnonzero(np.isfinite(val))
-        if len(have):
-            wcap = _winding_number_np(points[have], cap.cap_vertices, cap.cap_faces) if len(cap.cap_faces) else 0.0
-            w = wcap + val[have]
-            dec = np.where(w > 0.5, 1, 0).astype(np.int8)
-            dec[np.abs(w - 0.5) <= WIND_TOL] = -1
-            out[have] = dec
+        idx, shape, unknown = (
+            np.rint((points - self.origin) / self.pitch).astype(np.int64),
+            np.asarray(self.labels.shape),
+            np.iinfo(np.int64).min,
+        )
+        ok, n = np.all((idx >= 0) & (idx < shape), axis=1), np.full(len(idx), unknown, dtype=np.int64)
+        if ok.any():
+            n[ok] = self.n[self.labels[idx[ok, 0], idx[ok, 1], idx[ok, 2]]]
+        if len(direct := np.flatnonzero(n != unknown)):
+            wcap, tol = cap.winding_and_tol(points[direct])
+            w = wcap + n[direct]
+            out[direct] = np.where(np.abs(w - 0.5) <= tol, -1, np.where(w > 0.5, 1, 0)).astype(np.int8)
+        if len(band := np.flatnonzero(n == unknown)):
+            if self._soup is None:
+                self._soup = FastWindingSoup(self.vertices, self.faces)
+            out[band] = self._soup.decide(points[band], flag_surface=True)
         return out
 
 
-_CHAIN_CACHE: "weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[str, ChainRegions]]" = weakref.WeakKeyDictionary()
+class UpperGrid:
+    """Cell-wise upper bound of the distance to a triangle set over a box (Eq. 18 ordering)."""
+
+    def __init__(self, origin: np.ndarray, pitch: float, values: np.ndarray) -> None:
+        self.origin, self.pitch, self.values = (
+            np.asarray(origin, dtype=np.float64),
+            float(pitch),
+            np.asarray(values, dtype=np.float32),
+        )
+
+    @classmethod
+    def build(cls, upper_fn, lower: np.ndarray, upper: np.ndarray, pitch: float = UPPER_GRID_PITCH) -> UpperGrid:
+        lower, upper = np.asarray(lower, dtype=np.float64), np.asarray(upper, dtype=np.float64)
+        shape = np.maximum(np.ceil((upper - lower) / pitch).astype(np.int64), 1)
+        centres = lower + pitch * (
+            np.stack(np.meshgrid(*[np.arange(n) for n in shape], indexing="ij"), -1).reshape(-1, 3) + 0.5
+        )
+        val = np.asarray(upper_fn(centres), dtype=np.float64) + pitch * math.sqrt(3.0) / 2.0 + DIST_TOL
+        v32 = val.astype(np.float32)
+        return cls(
+            lower,
+            pitch,
+            np.where(v32.astype(np.float64) < val, np.nextafter(v32, np.float32(np.inf)), v32).reshape(tuple(shape)),
+        )
+
+    def __call__(self, points: np.ndarray) -> np.ndarray:
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        idx, shape = np.floor((points - self.origin) / self.pitch).astype(np.int64), np.asarray(self.values.shape)
+        idx = np.where(idx == shape, shape - 1, idx)
+        ok, out = np.all((idx >= 0) & (idx < shape), axis=1), np.full(len(points), np.inf)
+        out[ok] = self.values[idx[ok, 0], idx[ok, 1], idx[ok, 2]].astype(np.float64)
+        return out
+
+    def to_npz_dict(self) -> dict[str, np.ndarray]:
+        return {"origin": self.origin, "pitch": np.asarray(self.pitch), "values": self.values}
 
 
-# Chain grids of the meshes below DISK_MIN_FACES (not kept on disk) by geometry key, so equal
-# meshes loaded as separate objects (e.g. the four SHARPA MP links) share one build.
+_SOUP_CACHE: weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[str, FastWindingSoup]] = weakref.WeakKeyDictionary()
+_BOUNDS_CACHE: weakref.WeakKeyDictionary[trimesh.Trimesh, dict[float, tuple[str, SurfaceBounds]]] = (
+    weakref.WeakKeyDictionary()
+)
+_CAP_CACHE: weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[str, WindingCap]] = weakref.WeakKeyDictionary()
+_BRUTE_PAIRS: weakref.WeakKeyDictionary[trimesh.Trimesh, int] = weakref.WeakKeyDictionary()
+_CHAIN_CACHE: weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[str, ChainRegions]] = weakref.WeakKeyDictionary()
 _CHAIN_SMALL: dict[str, ChainRegions] = {}
-_CHAIN_KEYS: "weakref.WeakKeyDictionary[trimesh.Trimesh, str]" = weakref.WeakKeyDictionary()
+_CHAIN_KEYS: weakref.WeakKeyDictionary[trimesh.Trimesh, str] = weakref.WeakKeyDictionary()
+_UPPER_CACHE: weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[str, UpperGrid]] = weakref.WeakKeyDictionary()
+
+
+def fast_winding_soup(mesh: trimesh.Trimesh) -> FastWindingSoup:
+    """:class:`FastWindingSoup` of ``mesh`` (cached in memory per mesh)."""
+    verts, faces = np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.int64)
+    key = geometry_key(verts, faces, "fast_soup")
+    if (hit := _SOUP_CACHE.get(mesh)) is None or hit[0] != key:
+        hit = _SOUP_CACHE[mesh] = (key, FastWindingSoup(verts, faces))
+    return hit[1]
+
+
+def surface_bounds(mesh: trimesh.Trimesh, edge: float = SAMPLE_EDGE) -> SurfaceBounds:
+    """:class:`SurfaceBounds` of all faces of ``mesh`` (cached in memory and on disk)."""
+    edge_f, verts, faces = (
+        float(edge),
+        np.asarray(mesh.vertices, dtype=np.float64),
+        np.asarray(mesh.faces, dtype=np.int64),
+    )
+    key, per_mesh = geometry_key(verts, faces, "surface_bounds", edge_f), _BOUNDS_CACHE.setdefault(mesh, {})
+    if edge_f in per_mesh and per_mesh[edge_f][0] == key:
+        return per_mesh[edge_f][1]
+    if (data := load_cached("surface_bounds", key, len(faces))) is not None:
+        sb = SurfaceBounds.from_npz_dict(data)
+    elif (src := getattr(mesh, "_emr_mirror_of", None)) is not None:
+        src_sb = surface_bounds(src, edge_f)
+        sb = SurfaceBounds(src_sb.samples * _MIRROR_VEC, src_sb.cover, src_sb.slack)
+    else:
+        sb = SurfaceBounds.build(verts, faces, edge_f)
+        save_cached("surface_bounds", key, len(faces), sb.to_npz_dict())
+    per_mesh[edge_f] = (key, sb)
+    return sb
+
+
+def winding_cap(mesh: trimesh.Trimesh) -> WindingCap:
+    """:class:`WindingCap` of ``mesh`` (cached in memory; cheap to build)."""
+    key = geometry_key(np.asarray(mesh.vertices), np.asarray(mesh.faces), "winding_cap")
+    if (hit := _CAP_CACHE.get(mesh)) is None or hit[0] != key:
+        hit = _CAP_CACHE[mesh] = (key, WindingCap(mesh.vertices, mesh.faces))
+    return hit[1]
 
 
 def _chain_key(verts: np.ndarray, faces: np.ndarray) -> str:
-    return geometry_key(verts, faces, "chain_regions", _CHAIN_MIN_PITCH, _CHAIN_MAX_CELLS, _CHAIN_MARGIN_VOXELS,
-                        _CHAIN_EDGE_FRACTION, _CHAIN_SAMPLES)
+    return geometry_key(
+        verts, faces, "chain_regions", _CHAIN_MIN_PITCH, _CHAIN_MAX_CELLS, _CHAIN_MARGIN_VOXELS, _CHAIN_EDGE_FRACTION
+    )
 
 
 def _chain_ready(mesh: trimesh.Trimesh, verts: np.ndarray, faces: np.ndarray) -> bool:
-    """Whether :func:`chain_regions` of ``mesh`` needs no build (in memory or in the disk cache).
-    Only decides which exact path runs, never an answer."""
-    if mesh in _CHAIN_CACHE:
+    if mesh in _CHAIN_CACHE or ((src := getattr(mesh, "_emr_mirror_of", None)) is not None and src in _CHAIN_CACHE):
         return True
-    key = _CHAIN_KEYS.get(mesh)
-    if key is None:
-        key = _CHAIN_KEYS[mesh] = _chain_key(verts, faces)
-    if key in _CHAIN_SMALL:
-        return True
-    path = _cache_path("chain_regions", key) if len(faces) >= DISK_MIN_FACES else None
-    return path is not None and path.is_file()
+    key = _CHAIN_KEYS.get(mesh) or _CHAIN_KEYS.setdefault(mesh, _chain_key(verts, faces))
+    return key in _CHAIN_SMALL or (
+        len(faces) >= DISK_MIN_FACES and (path := _cache_path("chain_regions", key)) is not None and path.is_file()
+    )
 
 
 def chain_regions(mesh: trimesh.Trimesh) -> ChainRegions:
     """:class:`ChainRegions` of ``mesh`` (cached in memory and on disk)."""
     verts, faces = np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.int64)
     key = _chain_key(verts, faces)
-    hit = _CHAIN_CACHE.get(mesh)
-    if hit is not None and hit[0] == key:
+    if (hit := _CHAIN_CACHE.get(mesh)) is not None and hit[0] == key:
         return hit[1]
-    reg = _CHAIN_SMALL.get(key)
-    if reg is None:
+    if (reg := _CHAIN_SMALL.get(key)) is None:
         data = load_cached("chain_regions", key, len(faces))
-        if data is not None:
-            reg = ChainRegions.from_npz_dict(data)
-        else:
-            reg = ChainRegions.build(mesh, winding_cap(mesh))
+        reg = ChainRegions.from_npz_dict(data) if data is not None else ChainRegions.build(mesh, winding_cap(mesh))
+        if data is None:
             save_cached("chain_regions", key, len(faces), reg.to_npz_dict())
         if len(faces) < DISK_MIN_FACES:
             _CHAIN_SMALL[key] = reg
@@ -575,68 +667,56 @@ def chain_regions(mesh: trimesh.Trimesh) -> ChainRegions:
     return reg
 
 
-UPPER_GRID_PITCH = 2e-3  # m
-
-
-class UpperGrid:
-    """Cell-wise upper bound of the distance to a triangle set over a box (Eq. 18 ordering).
-
-    Cell ``i`` covers ``[origin + i h, origin + (i + 1) h]``; its value is an upper bound of the
-    distance from its centre ``c`` (the exact distance to some triangle) plus the half diagonal
-    ``h sqrt(3) / 2`` and :data:`DIST_TOL`, rounded up to float32, so it bounds the distance of
-    every point of the cell (the distance is 1-Lipschitz).
+def exact_winding_inside(points: np.ndarray, mesh: trimesh.Trimesh, device: str = "cpu") -> np.ndarray:
+    """``winding_number(points) > 0.5`` of the exact per-face sum, with the :class:`WindingCap` shortcut outside the
+    bounding box and :class:`ChainRegions` inside it (when certified geometry is enabled); points neither certifies get
+    the exact sum.
     """
+    from extreme_motion_retargeting.geometry.mesh import _winding_number_np
 
-    def __init__(self, origin: np.ndarray, pitch: float, values: np.ndarray) -> None:
-        self.origin = np.asarray(origin, dtype=np.float64)
-        self.pitch = float(pitch)
-        self.values = np.asarray(values, dtype=np.float32)
-
-    @classmethod
-    def build(cls, upper_fn, lower: np.ndarray, upper: np.ndarray, pitch: float = UPPER_GRID_PITCH) -> UpperGrid:
-        lower, upper = np.asarray(lower, dtype=np.float64), np.asarray(upper, dtype=np.float64)
-        shape = np.maximum(np.ceil((upper - lower) / pitch).astype(np.int64), 1)
-        centres = lower + pitch * (np.stack(np.meshgrid(*[np.arange(n) for n in shape], indexing="ij"), -1)
-                                   .reshape(-1, 3) + 0.5)
-        val = np.asarray(upper_fn(centres), dtype=np.float64) + pitch * math.sqrt(3.0) / 2.0 + DIST_TOL
-        v32 = val.astype(np.float32)
-        v32 = np.where(v32.astype(np.float64) < val, np.nextafter(v32, np.float32(np.inf)), v32)
-        return cls(lower, pitch, v32.reshape(tuple(shape)))
-
-    def __call__(self, points: np.ndarray) -> np.ndarray:
-        """Upper bound ``[P]`` for points inside the box (others: +inf)."""
-        points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-        idx = np.floor((points - self.origin) / self.pitch).astype(np.int64)
-        shape = np.asarray(self.values.shape)
-        # Points on the box's upper faces belong to the last cell.
-        idx = np.where(idx == shape, shape - 1, idx)
-        ok = np.all((idx >= 0) & (idx < shape), axis=1)
-        out = np.full(len(points), np.inf)
-        i = idx[ok]
-        out[ok] = self.values[i[:, 0], i[:, 1], i[:, 2]].astype(np.float64)
-        return out
-
-    def to_npz_dict(self) -> dict[str, np.ndarray]:
-        return {"origin": self.origin, "pitch": np.asarray(self.pitch), "values": self.values}
-
-
-_UPPER_CACHE: "weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[str, UpperGrid]]" = weakref.WeakKeyDictionary()
+    points, verts, faces = (
+        np.asarray(points, dtype=np.float64).reshape(-1, 3),
+        np.asarray(mesh.vertices, dtype=np.float64),
+        np.asarray(mesh.faces, dtype=np.int64),
+    )
+    if not len(points):
+        return np.zeros(0, dtype=bool)
+    use = False
+    if certified_enabled() and device == "cpu":
+        spent = _BRUTE_PAIRS.get(mesh, 0)
+        use = len(faces) >= CERT_MIN_FACES or spent >= LAZY_PAIRS or _chain_ready(mesh, verts, faces)
+        if not use:
+            _BRUTE_PAIRS[mesh] = spent + len(points) * len(faces)
+    if not use:
+        return _winding_number_np(points, verts, faces, device) > 0.5
+    target = src if (src := getattr(mesh, "_emr_mirror_of", None)) is not None else mesh
+    q = points * _MIRROR_VEC if target is not mesh else points
+    cap, dec = winding_cap(target), np.full(len(q), -1, dtype=np.int8)
+    if len(far := np.flatnonzero(cap.outside_box(q))):
+        dec[far] = cap.decide(q[far])
+    if len(inner := np.flatnonzero(dec < 0)):
+        dec[inner] = chain_regions(target).decide(q[inner], cap)
+    out = dec == 1
+    if len(todo := np.flatnonzero(dec < 0)):
+        out[todo] = _winding_number_np(points[todo], verts, faces, device) > 0.5
+    return out
 
 
 def upper_grid(mesh: trimesh.Trimesh, upper_fn, key_extra: str = "") -> UpperGrid:
-    """:class:`UpperGrid` over ``mesh.bounds`` built with ``upper_fn(points) -> upper bounds``
-    (cached in memory and on disk; ``key_extra`` names the triangle set ``upper_fn`` uses)."""
+    """:class:`UpperGrid` over ``mesh.bounds`` built with ``upper_fn(points) -> upper bounds`` (cached in memory and on
+    disk; ``key_extra`` names the triangle set ``upper_fn`` uses).
+    """
     verts, faces = np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.int64)
     key = geometry_key(verts, faces, "upper_grid", UPPER_GRID_PITCH, key_extra)
-    hit = _UPPER_CACHE.get(mesh)
-    if hit is not None and hit[0] == key:
+    if (hit := _UPPER_CACHE.get(mesh)) is not None and hit[0] == key:
         return hit[1]
     data = load_cached("upper_grid", key, len(faces))
-    if data is not None:
-        grid = UpperGrid(data["origin"], float(data["pitch"]), data["values"])
-    else:
-        lo, hi = mesh.bounds
-        grid = UpperGrid.build(upper_fn, lo, hi)
+    grid = (
+        UpperGrid(data["origin"], float(data["pitch"]), data["values"])
+        if data is not None
+        else UpperGrid.build(upper_fn, *mesh.bounds)
+    )
+    if data is None:
         save_cached("upper_grid", key, len(faces), grid.to_npz_dict())
     _UPPER_CACHE[mesh] = (key, grid)
     return grid
@@ -645,20 +725,22 @@ def upper_grid(mesh: trimesh.Trimesh, upper_fn, key_extra: str = "") -> UpperGri
 __all__ = [
     "CERTIFIED_VERSION",
     "DIST_TOL",
+    "FastWindingSoup",
     "SAMPLE_EDGE",
     "ChainRegions",
     "SurfaceBounds",
     "UpperGrid",
-    "upper_grid",
-    "chain_regions",
     "WIND_TOL",
     "WindingCap",
-    "exact_winding_inside",
-    "winding_cap",
     "certified_enabled",
+    "chain_regions",
+    "exact_winding_inside",
+    "fast_winding_soup",
     "geometry_cache_dir",
     "geometry_key",
     "load_cached",
     "save_cached",
     "surface_bounds",
+    "upper_grid",
+    "winding_cap",
 ]

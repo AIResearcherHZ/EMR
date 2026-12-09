@@ -25,8 +25,9 @@ needs besides the robot model:
     ``link_points`` (default true), a link for which the sphere set lists ``floor_points`` (feet,
     ``scripts/setup/fit_collision_spheres.py``: hull vertices that bound the true foot geometry from
     below) is kept above the floor by those points instead of its spheres. ``body_points`` (the registered
-    configs set it; off when absent or not ``enabled``) does the same for the other links: ``{"source": "config:robots/collision/
-    <robot>_floor_points.yml", "rows_per_link": 4}`` (``scripts/setup/fit_floor_points.py``: support points
+    configs set it; off when absent or not ``enabled``) does the same for the other links:
+    ``{"source": "config:robots/collision/<robot>_floor_points.yml", "rows_per_link": 4}``
+    (``scripts/setup/fit_floor_points.py``: support points
     of each link's render geometry, the evaluation geometry plus its visual meshes, e.g. G1's rubber hands);
     every link of the file is kept above the floor by its ``rows_per_link`` lowest points per step instead of
     its spheres.
@@ -50,8 +51,12 @@ needs besides the robot model:
     ``"capsules"`` (the registered configs' selection; needs ``capsules``, e.g.
     ``"config:robots/collision/unitree_g1_capsules.yml"``, ``scripts/setup/fit_collision_capsules.py``): one or
     two capsules per link instead of the spheres, the ``max_rows`` closest capsule pairs of the same link pairs
-    (closed-form segment distances); ``zero_pose_clearance`` works per capsule pair, ``pairs_per_link`` /
-    ``multi_links`` do not apply.
+    (closed-form segment distances); ``zero_pose_clearance`` works per capsule pair (a zero-pose overlap is kept
+    only for links whose spheres overlap there too; else the capsules may touch, not overlap), ``pairs_per_link`` /
+    ``multi_links`` do not apply. ``correction_steps`` (``"capsules"``, default 1; 0: off) / ``correction_tol``
+    (m, default 5e-4): extra IK steps after a frame's steps while a capsule pair still overlaps past ``tol`` (the
+    rows are linear in the pose, so a fast approach can end a frame inside the other capsule); the step holds the
+    tracked links where they are and integrates ``1 / gain``, so the rows close the overlap.
 ``smoothing``
     Zero-phase Gaussian smoothing (s) of the tracked human rotations / positions before the solve
     (offline only).
@@ -112,6 +117,7 @@ needs besides the robot model:
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 from dataclasses import dataclass, field
@@ -123,6 +129,7 @@ import numpy as np
 from extreme_motion_retargeting import paths
 
 POSITION_MODES: tuple[str, ...] = ("upper", "leg", "root")
+SELF_COLLISION_SELECTIONS: tuple[str, ...] = ("spheres", "links", "capsules")
 ChainPoint = str | tuple[str, ...]
 
 
@@ -141,6 +148,7 @@ class FrameSpec:
     position: str = "upper"
     rot_offset_wxyz: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
     human_rot: str | None = None
+    local_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     @property
     def rot_joint(self) -> str:
@@ -150,6 +158,11 @@ class FrameSpec:
         from scipy.spatial.transform import Rotation
 
         return Rotation.from_quat(np.asarray(self.rot_offset_wxyz, dtype=float), scalar_first=True).as_matrix()
+
+    def local_transform(self) -> np.ndarray:
+        tf = np.eye(4, dtype=np.float64)
+        tf[:3, 3] = self.local_offset
+        return tf
 
 
 @dataclass(frozen=True)
@@ -170,22 +183,10 @@ class ScalingSpec:
     robot_hip_center: tuple[str, ...] = ()
 
 
-def _body_points(bp: Any) -> dict[str, Any]:
-    """``FloorSpec`` fields of ``floor.constraint.body_points`` (None or ``enabled: false``: off)."""
-    if bp is None or not bp.get("enabled", True):
-        return {}
-    if not isinstance(bp.get("source"), str):
-        raise ValueError("floor.constraint.body_points needs a 'source' (e.g. "
-                         "'config:robots/collision/unitree_g1_floor_points.yml')")
-    rows = int(bp.get("rows_per_link", 4))
-    if rows < 1:
-        raise ValueError("floor.constraint.body_points.rows_per_link must be at least 1")
-    return {"body_points": bp["source"], "body_rows_per_link": rows}
-
-
 @dataclass(frozen=True)
 class FloorSpec:
     """Floor settings of a locomotion config (``floor``): the human ankles and the floor constraint."""
+
     human_ankles: tuple[str, ...] = ("left_ankle", "right_ankle")
     constraint: bool = True
     gain: float = 30.0
@@ -197,12 +198,10 @@ class FloorSpec:
     body_rows_per_link: int = 4  # floor rows per link: its lowest points each step
 
 
-SELF_COLLISION_SELECTIONS: tuple[str, ...] = ("spheres", "links", "capsules")
-
-
 @dataclass(frozen=True)
 class SelfCollisionSpec:
     """Self-collision settings of a locomotion config (``self_collision``)."""
+
     max_rows: int | None = 64
     gain: float = 30.0
     margin: float = 0.0
@@ -213,11 +212,19 @@ class SelfCollisionSpec:
     pairs_per_link: int = 1  # selection "links": closest sphere pairs kept per selected link pair
     multi_links: int | None = None  # ... for this many closest link pairs (None: all selected)
     capsules: str | None = None  # selection "capsules": source of the capsule YAML
+    # selection "capsules": up to correction_steps extra IK steps after a frame's steps while a capsule pair still
+    # overlaps by more than correction_tol (m, past its margin). The CBF rows are linear in the pose, so a fast
+    # approach can end a frame inside the other capsule although every IK step met its row; the extra step keeps the
+    # constraints and the stance terms, drops the tracking pull and integrates 1 / gain, so the rows close the overlap
+    # (0: off)
+    correction_steps: int = 1
+    correction_tol: float = 5e-4
 
 
 @dataclass(frozen=True)
 class SolverSpec:
     """Solver settings of a locomotion config (``solver``)."""
+
     solver_tol: float = 1e-5
     converge_max_iters: int = 300
     converge_tol: float = 1e-3
@@ -250,8 +257,10 @@ class ArmFramesSpec:
     """Upper-arm and forearm rotation targets from the bones and the elbow plane (``arm_frames``)."""
 
     enabled: bool = False
-    chains: tuple[tuple[str, str, str], ...] = (("left_shoulder", "left_elbow", "left_wrist"),
-                                                ("right_shoulder", "right_elbow", "right_wrist"))
+    chains: tuple[tuple[str, str, str], ...] = (
+        ("left_shoulder", "left_elbow", "left_wrist"),
+        ("right_shoulder", "right_elbow", "right_wrist"),
+    )
     forward: tuple[float, float, float] = (0.0, 0.0, 1.0)
     blend_deg: float = 20.0
 
@@ -268,6 +277,7 @@ class RestCalibrationSpec:
 @dataclass(frozen=True)
 class ContactLockSpec:
     """Foot contact lock settings of a locomotion config (``contact_lock``)."""
+
     enabled: bool = False
     ankles: tuple[str, ...] = ("left_ankle", "right_ankle")
     toes: tuple[str, ...] = ("left_foot", "right_foot")
@@ -288,6 +298,10 @@ class ContactLockSpec:
     # push-off speed gate of the stance weights (m/s; 0: off, the v0.1.9 behaviour): from a contact's slowest frame
     # on, its weight falls (smoothstep) from 1 to 0 as the human foot's slower contact point speeds up from
     # speed_thresh - speed_fade to speed_thresh, so a foot pushing off is let go as it starts to move instead of being
+    # held to the label's end and snapping after it (see LocomotionRetargeter.contact_gate). HOI pins it to 0.
+    # push-off speed gate of the stance weights (m/s; 0: off, the v0.1.9 behaviour): from a contact's slowest frame
+    # on, its weight falls (smoothstep) from 1 to 0 as the human foot's slower contact point speeds up from
+    # speed_thresh - speed_fade to speed_thresh, so a foot pushing off is let go as it starts to move instead of being
     # held to the label's end and snapping after it (see LocomotionRetargeter.contact_gate)
     speed_fade: float = 0.3
     no_slip_weight: float = 0.0
@@ -297,6 +311,19 @@ class ContactLockSpec:
     plant_gain: float | None = None
     plant_margin: float | None = None
     plant_sigma: float | None = None
+
+
+def _body_points(bp: Any) -> dict[str, Any]:
+    """``FloorSpec`` fields of ``floor.constraint.body_points`` (None or ``enabled: false``: off)."""
+    if bp is None or not bp.get("enabled", True):
+        return {}
+    msg = "floor.constraint.body_points needs a 'source' and rows_per_link >= 1"
+    if not isinstance(bp.get("source"), str):
+        raise ValueError(msg)
+    rows = int(bp.get("rows_per_link", 4))
+    if rows < 1:
+        raise ValueError(msg)
+    return {"body_points": bp["source"], "body_rows_per_link": rows}
 
 
 @dataclass(frozen=True)
@@ -327,140 +354,168 @@ class LocomotionConfig:
 
     @property
     def root_frame(self) -> int:
-        roots = [i for i, f in enumerate(self.frames) if f.position == "root"]
-        return roots[0]
+        return next(i for i, f in enumerate(self.frames) if f.position == "root")
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], path: str | None = None) -> LocomotionConfig:
         frames = tuple(
-            FrameSpec(robot=f["robot"], human=f["human"], pos_weight=float(f["pos_weight"]),
-                      rot_weight=float(f["rot_weight"]), position=f.get("position", "upper"),
-                      rot_offset_wxyz=tuple(float(x) for x in f.get("rot_offset_wxyz", (1, 0, 0, 0))),
-                      human_rot=f.get("human_rot"))
-            for f in data["frames"])
+            FrameSpec(
+                f["robot"],
+                f["human"],
+                float(f["pos_weight"]),
+                float(f["rot_weight"]),
+                f.get("position", "upper"),
+                tuple(float(x) for x in f.get("rot_offset_wxyz", (1, 0, 0, 0))),
+                f.get("human_rot"),
+            )
+            for f in data["frames"]
+        )
         for f in frames:
-            if f.position not in POSITION_MODES:
-                raise ValueError(f"frame {f.robot}: position must be one of {POSITION_MODES}")
-            if abs(np.linalg.norm(f.rot_offset_wxyz) - 1.0) > 1e-6:
-                raise ValueError(f"frame {f.robot}: rot_offset_wxyz is not a unit quaternion")
-        if sum(f.position == "root" for f in frames) != 1:
-            raise ValueError("exactly one frame must use position 'root' (the robot's root link)")
-        if len({f.robot for f in frames}) != len(frames):
-            raise ValueError("a robot link is tracked twice")
-
-        def chain(d: dict[str, Any]) -> ChainSpec:
-            return ChainSpec(tuple(tuple(_point(p) for p in c) for c in d["robot"]),
-                             tuple(tuple(_point(p) for p in c) for c in d["human"]))
-
+            if f.position not in POSITION_MODES or abs(np.linalg.norm(f.rot_offset_wxyz) - 1.0) > 1e-6:
+                raise ValueError(
+                    f"frame {f.robot}: position must be in {POSITION_MODES} and rot_offset_wxyz a unit quaternion"
+                )
+        if sum(f.position == "root" for f in frames) != 1 or len({f.robot for f in frames}) != len(frames):
+            raise ValueError("exactly one frame must use position 'root' and no robot link may be tracked twice")
         s = data.get("scaling", {})
-        if s.get("leg") is None or s.get("upper") is None:
-            raise ValueError("scaling needs 'leg' and 'upper' chains")
-        if not s.get("robot_hip_center"):
-            raise ValueError("scaling needs 'robot_hip_center'")
+        if s.get("leg") is None or s.get("upper") is None or not s.get("robot_hip_center"):
+            raise ValueError("scaling needs 'leg', 'upper' chains and 'robot_hip_center'")
         scaling = ScalingSpec(
-            leg=chain(s["leg"]), upper=chain(s["upper"]),
-            hip_center=tuple(s.get("hip_center", ("left_hip", "right_hip"))),
-            robot_hip_center=tuple(s["robot_hip_center"]))
-
+            *(
+                ChainSpec(
+                    tuple(tuple(_point(p) for p in c) for c in d["robot"]),
+                    tuple(tuple(_point(p) for p in c) for c in d["human"]),
+                )
+                for d in (s["leg"], s["upper"])
+            ),
+            tuple(s.get("hip_center", ("left_hip", "right_hip"))),
+            tuple(s["robot_hip_center"]),
+        )
         fl = data.get("floor", {})
-        con = fl.get("constraint", {})
+        con = data.get("floor", {}).get("constraint", {})
         floor = FloorSpec(
-            human_ankles=tuple(fl.get("human_ankles", ("left_ankle", "right_ankle"))),
-            constraint=bool(con.get("enabled", True)), gain=float(con.get("gain", data.get("gain", 30.0))),
-            margin=float(con.get("margin", 0.0)), max_rows=con.get("max_rows"),
-            link_points=bool(con.get("link_points", True)), point_max_rows=con.get("point_max_rows"),
-            **_body_points(con.get("body_points")))
+            tuple(fl.get("human_ankles", ("left_ankle", "right_ankle"))),
+            bool(con.get("enabled", True)),
+            float(con.get("gain", data.get("gain", 30.0))),
+            float(con.get("margin", 0.0)),
+            con.get("max_rows"),
+            bool(con.get("link_points", True)),
+            con.get("point_max_rows"),
+            **_body_points(con.get("body_points")),
+        )
 
-        if data.get("self_collision", {}).get("selection", "spheres") not in SELF_COLLISION_SELECTIONS:
-            raise ValueError(f"self_collision selection must be one of {SELF_COLLISION_SELECTIONS}")
-        if data.get("self_collision", {}).get("zero_pose_clearance") and \
-                data["self_collision"].get("selection", "spheres") not in ("links", "capsules"):
-            raise ValueError("self_collision zero_pose_clearance needs selection 'links' or 'capsules'")
-        if data.get("self_collision", {}).get("selection") == "capsules" and \
-                not isinstance(data["self_collision"].get("capsules"), str):
-            raise ValueError("self_collision selection 'capsules' needs a 'capsules' source")
-        if float(data.get("contact_lock", {}).get("no_slip_sigma", 0.01)) <= 0:
-            raise ValueError("contact_lock no_slip_sigma must be > 0")
-        if int(data.get("solver", {}).get("steps_per_frame", 1)) < 1:
-            raise ValueError("solver steps_per_frame must be >= 1")
-        lim = data.get("joint_limits", {})
-        damp = data.get("damping", {})
         sc = data.get("self_collision", {})
-        sm = data.get("smoothing", {})
-        so = data.get("solver", {})
         cl = data.get("contact_lock", {})
+        so = data.get("solver", {})
         af = data.get("arm_frames", {})
-        if any(len(c) != 3 for c in af.get("chains", ())):
-            raise ValueError("arm_frames chains are [shoulder, elbow, wrist] triples")
-        if not 0.0 < float(af.get("blend_deg", 20.0)) < 90.0:
-            raise ValueError("arm_frames blend_deg must be in (0, 90)")
         rc = data.get("rest_calibration", {})
-        rc_bones = {}
+        sel = sc.get("selection", "spheres")
+        for bad, msg in (
+            (
+                sel not in SELF_COLLISION_SELECTIONS,
+                f"self_collision selection must be one of {SELF_COLLISION_SELECTIONS}",
+            ),
+            (
+                bool(sc.get("zero_pose_clearance")) and sel not in ("links", "capsules"),
+                "self_collision zero_pose_clearance needs selection 'links' or 'capsules'",
+            ),
+            (
+                sel == "capsules" and not isinstance(sc.get("capsules"), str),
+                "self_collision selection 'capsules' needs a 'capsules' source",
+            ),
+            (float(cl.get("no_slip_sigma", 0.01)) <= 0, "contact_lock no_slip_sigma must be > 0"),
+            (int(so.get("steps_per_frame", 1)) < 1, "solver steps_per_frame must be >= 1"),
+            (any(len(c) != 3 for c in af.get("chains", ())), "arm_frames chains are [shoulder, elbow, wrist] triples"),
+            (not 0.0 < float(af.get("blend_deg", 20.0)) < 90.0, "arm_frames blend_deg must be in (0, 90)"),
+        ):
+            if bad:
+                raise ValueError(msg)
+
+        rc_bones: dict[str, tuple[str, tuple[float, float, float]]] = {}
         for joint, spec in rc.get("bones", {}).items():
             if len(spec) != 2 or len(spec[1]) != 3 or not np.linalg.norm(spec[1]) > 0:
                 raise ValueError(f"rest_calibration bone {joint!r} is [elbow, [x, y, z]]")
             rc_bones[str(joint)] = (str(spec[0]), tuple(float(x) for x in spec[1]))
         if rc.get("enabled", False):
-            arms = {str(c[0]): str(c[1]) for c in af.get("chains", ArmFramesSpec.chains)}
             if not af.get("enabled", False):
                 raise ValueError("rest_calibration needs arm_frames")
-            for joint, (child, _) in rc_bones.items():
-                if arms.get(joint) != child:
-                    raise ValueError(f"rest_calibration bone {joint!r}: not the [shoulder, elbow] of an arm_frames "
-                                     "chain")
+            arms = {str(c[0]): str(c[1]) for c in af.get("chains", ArmFramesSpec.chains)}
+            if any(arms.get(j) != ch for j, (ch, _) in rc_bones.items()):
+                raise ValueError("rest_calibration bone is not the [shoulder, elbow] of an arm_frames chain")
+
+        lim = data.get("joint_limits", {})
+        damp = data.get("damping", {})
+        sm = data.get("smoothing", {})
+        cl_ints = {
+            "min_frames",
+            "blend_frames",
+            "ramp_in_frames",
+            "target_lock_frames",
+            "target_lock_settle",
+            "no_slip_points",
+        }
+        cl_kw = {
+            k: (
+                bool(cl[k])
+                if k == "enabled"
+                else tuple(cl[k])
+                if k in ("ankles", "toes")
+                else int(cl[k])
+                if k in cl_ints
+                else (None if cl.get(k) is None else float(cl[k]))
+                if (k.startswith("plant_") and k != "plant_weight")
+                else float(cl[k])
+            )
+            for k in cl
+            if k in ContactLockSpec.__dataclass_fields__
+        }
         return cls(
-            name=data.get("name", Path(path).stem if path else "locomotion"), human_model=data["human_model"],
-            robot=data["robot"], frames=frames, scaling=scaling, floor=floor, gain=float(data.get("gain", 30.0)),
-            joint_limit_gain=float(lim.get("gain", 10.0)),
-            joint_limit_overrides={k: (float(v[0]), float(v[1])) for k, v in lim.get("overrides", {}).items()},
-            joint_velocity_overrides={k: float(v) for k, v in lim.get("velocity_overrides", {}).items()},
-            damping=float(damp.get("default", 10.0)),
-            damping_groups={k: (tuple(v["joints"]), float(v["value"])) for k, v in damp.get("groups", {}).items()},
-            self_collision=SelfCollisionSpec(max_rows=sc.get("max_rows", 64), gain=float(sc.get("gain", 30.0)),
-                                             margin=float(sc.get("margin", 0.0)),
-                                             selection=sc.get("selection", "spheres"),
-                                             extra_pairs=tuple((str(a), str(b)) for a, b in sc.get("extra_pairs", [])),
-                                             zero_pose_clearance=bool(sc.get("zero_pose_clearance", False)),
-                                             penalty=None if sc.get("penalty") is None else float(sc["penalty"]),
-                                             pairs_per_link=int(sc.get("pairs_per_link", 1)),
-                                             multi_links=None if sc.get("multi_links") is None
-                                             else int(sc["multi_links"]), capsules=sc.get("capsules")),
-            sigma_rot=float(sm.get("sigma_rot", 0.0)), sigma_pos=float(sm.get("sigma_pos", 0.0)),
-            solver=SolverSpec(solver_tol=float(so.get("solver_tol", 1e-5)),
-                              converge_max_iters=int(so.get("converge_max_iters", 300)),
-                              converge_tol=float(so.get("converge_tol", 1e-3)), bucket=int(so.get("bucket", 1024)),
-                              steps_per_frame=int(so.get("steps_per_frame", 1)),
-                              root_smooth_weight=float(so.get("root_smooth_weight", 0.0)),
-                              sca_smooth_weight=float(so.get("sca_smooth_weight", 0.0)),
-                              sca_smooth_near=float(so.get("sca_smooth_near", 0.01)),
-                              sca_smooth_decay=float(so.get("sca_smooth_decay", 0.85)),
-                              cap_smooth_weight=float(so.get("cap_smooth_weight", 0.0)),
-                              cap_smooth_root_weight=float(so.get("cap_smooth_root_weight", 0.0)),
-                              cap_smooth_near=float(so.get("cap_smooth_near", 0.9)),
-                              cap_smooth_decay=float(so.get("cap_smooth_decay", 0.85))),
-            contact_lock=ContactLockSpec(
-                enabled=bool(cl.get("enabled", False)), ankles=tuple(cl.get("ankles", ("left_ankle", "right_ankle"))),
-                toes=tuple(cl.get("toes", ("left_foot", "right_foot"))),
-                height_margin=float(cl.get("height_margin", 0.03)), speed_thresh=float(cl.get("speed_thresh", 0.3)),
-                floor_percentile=float(cl.get("floor_percentile", 5.0)), min_frames=int(cl.get("min_frames", 3)),
-                blend_frames=int(cl.get("blend_frames", 3)), ramp_in_frames=int(cl.get("ramp_in_frames", 0)),
-                target_lock_frames=int(cl.get("target_lock_frames", 0)),
-                target_lock_settle=int(cl.get("target_lock_settle", 3)),
-                speed_fade=float(cl.get("speed_fade", 0.3)),
-                no_slip_weight=float(cl.get("no_slip_weight", 0.0)),
-                no_slip_sigma=float(cl.get("no_slip_sigma", 0.01)),
-                no_slip_points=int(cl.get("no_slip_points", 0)),
-                plant_weight=float(cl.get("plant_weight", 0.0)),
-                plant_gain=None if cl.get("plant_gain") is None else float(cl["plant_gain"]),
-                plant_margin=None if cl.get("plant_margin") is None else float(cl["plant_margin"]),
-                plant_sigma=None if cl.get("plant_sigma") is None else float(cl["plant_sigma"])),
-            arm_frames=ArmFramesSpec(
-                enabled=bool(af.get("enabled", False)),
-                chains=tuple(tuple(str(j) for j in c) for c in af.get("chains", ArmFramesSpec.chains)),
-                forward=tuple(float(x) for x in af.get("forward", ArmFramesSpec.forward)),
-                blend_deg=float(af.get("blend_deg", 20.0))),
-            rest_calibration=RestCalibrationSpec(enabled=bool(rc.get("enabled", False)), bones=rc_bones),
-            description=data.get("description", ""), path=path)
+            data.get("name", Path(path).stem if path else "locomotion"),
+            data["human_model"],
+            data["robot"],
+            frames,
+            scaling,
+            floor,
+            float(data.get("gain", 30.0)),
+            float(lim.get("gain", 10.0)),
+            {k: (float(v[0]), float(v[1])) for k, v in lim.get("overrides", {}).items()},
+            {k: float(v) for k, v in lim.get("velocity_overrides", {}).items()},
+            float(damp.get("default", 10.0)),
+            {k: (tuple(v["joints"]), float(v["value"])) for k, v in damp.get("groups", {}).items()},
+            SelfCollisionSpec(
+                sc.get("max_rows", 64),
+                float(sc.get("gain", 30.0)),
+                float(sc.get("margin", 0.0)),
+                sel,
+                tuple((str(a), str(b)) for a, b in sc.get("extra_pairs", [])),
+                bool(sc.get("zero_pose_clearance", False)),
+                None if sc.get("penalty") is None else float(sc["penalty"]),
+                int(sc.get("pairs_per_link", 1)),
+                None if sc.get("multi_links") is None else int(sc["multi_links"]),
+                sc.get("capsules"),
+                int(sc.get("correction_steps", SelfCollisionSpec.correction_steps)),
+                float(sc.get("correction_tol", SelfCollisionSpec.correction_tol)),
+            ),
+            float(sm.get("sigma_rot", 0.0)),
+            float(sm.get("sigma_pos", 0.0)),
+            SolverSpec(
+                **{
+                    k: (int(so[k]) if k in ("converge_max_iters", "bucket", "steps_per_frame") else float(so[k]))
+                    for k in so
+                    if k in SolverSpec.__dataclass_fields__
+                }
+            ),
+            ContactLockSpec(**cl_kw),
+            ArmFramesSpec(
+                bool(af.get("enabled", False)),
+                tuple(tuple(str(j) for j in c) for c in af.get("chains", ArmFramesSpec.chains)),
+                tuple(float(x) for x in af.get("forward", ArmFramesSpec.forward)),
+                float(af.get("blend_deg", 20.0)),
+            ),
+            RestCalibrationSpec(bool(rc.get("enabled", False)), rc_bones),
+            data.get("description", ""),
+            path,
+        )
 
 
 def resolve_locomotion_config(config: str | os.PathLike[str], robot: str | None = None) -> Path:
@@ -471,9 +526,8 @@ def resolve_locomotion_config(config: str | os.PathLike[str], robot: str | None 
 
     if robot is not None:
         return params.task_config_path("locomotion", str(config), robot)
-    path = Path(config)
-    if not path.is_absolute() and not path.exists():
-        path = paths.CONFIG_DIR / path
+    p = Path(config)
+    path = paths.CONFIG_DIR / p if (not p.is_absolute() and not p.exists()) else p
     if not path.is_file():
         raise FileNotFoundError(f"locomotion config not found: {paths.show_path(path)}")
     return path
@@ -482,14 +536,10 @@ def resolve_locomotion_config(config: str | os.PathLike[str], robot: str | None 
 def apply_joint_map(data: dict[str, Any], joint_map: dict[str, str]) -> dict[str, Any]:
     """A copy of a raw config dict with its human joint names renamed by ``joint_map`` (names not in
     the map are kept)."""
-    import copy
-
     out = copy.deepcopy(data)
 
     def ren(x: Any) -> Any:
-        if isinstance(x, list):
-            return [ren(v) for v in x]
-        return joint_map.get(x, x) if isinstance(x, str) else x
+        return [ren(v) for v in x] if isinstance(x, list) else (joint_map.get(x, x) if isinstance(x, str) else x)
 
     for f in out.get("frames", []):
         f["human"] = ren(f["human"])
@@ -504,8 +554,10 @@ def apply_joint_map(data: dict[str, Any], joint_map: dict[str, str]) -> dict[str
     fl = out.setdefault("floor", {})
     fl["human_ankles"] = ren(list(fl.get("human_ankles", FloorSpec.human_ankles)))
     cl = out.setdefault("contact_lock", {})
-    cl["ankles"] = ren(list(cl.get("ankles", ContactLockSpec.ankles)))
-    cl["toes"] = ren(list(cl.get("toes", ContactLockSpec.toes)))
+    cl["ankles"], cl["toes"] = (
+        ren(list(cl.get("ankles", ContactLockSpec.ankles))),
+        ren(list(cl.get("toes", ContactLockSpec.toes))),
+    )
     af = out.setdefault("arm_frames", {})
     af["chains"] = [ren(list(c)) for c in af.get("chains", ArmFramesSpec.chains)]
     rc = out.get("rest_calibration")
@@ -524,11 +576,9 @@ def resolve_config_dict(data: dict[str, Any], _depth: int = 0) -> dict[str, Any]
     if not base_path.is_file():
         raise FileNotFoundError(f"base config not found: {data['base']}")
     base = resolve_config_dict(json.loads(base_path.read_text(encoding="utf-8")), _depth + 1)
-    joint_map = data.get("joint_map", {})
-    out = apply_joint_map(base, joint_map) if joint_map else dict(base)
-    for k, v in data.items():
-        if k not in ("base", "joint_map"):
-            out[k] = v
+    jm = data.get("joint_map", {})
+    out = apply_joint_map(base, jm) if jm else dict(base)
+    out.update({k: v for k, v in data.items() if k not in ("base", "joint_map")})
     out["base"] = data["base"]
     return out
 
@@ -536,9 +586,11 @@ def resolve_config_dict(data: dict[str, Any], _depth: int = 0) -> dict[str, Any]
 def load_locomotion_config(config: str | os.PathLike[str], robot: str | None = None) -> LocomotionConfig:
     """Parse a locomotion config: ``load_locomotion_config("smplx", "unitree_g1")`` or a path."""
     path = resolve_locomotion_config(config, robot)
-    resolved = path.resolve()
-    rel = resolved.relative_to(paths.CONFIG_DIR.resolve()).as_posix() \
-        if resolved.is_relative_to(paths.CONFIG_DIR.resolve()) else path.name
+    rel = (
+        path.resolve().relative_to(paths.CONFIG_DIR.resolve()).as_posix()
+        if path.resolve().is_relative_to(paths.CONFIG_DIR.resolve())
+        else path.name
+    )
     return LocomotionConfig.from_dict(resolve_config_dict(json.loads(path.read_text(encoding="utf-8"))), rel)
 
 

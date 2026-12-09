@@ -65,8 +65,12 @@ def test_booster_t1_config_parses():
 
 
 def test_booster_t1_config_files_hold_no_absolute_paths():
-    files = [params.ROBOTS[ROBOT].config_path, *COLLISION_FILES,
-             params.task_config_path("locomotion", "smplx", ROBOT), params.task_config_path("locomotion", "soma", ROBOT)]
+    files = [
+        params.ROBOTS[ROBOT].config_path,
+        *COLLISION_FILES,
+        params.task_config_path("locomotion", "smplx", ROBOT),
+        params.task_config_path("locomotion", "soma", ROBOT),
+    ]
     for f in files:
         text = f.read_text(encoding="utf-8")
         assert "/home/" not in text and "/tmp/" not in text and "/mnt/" not in text and ":\\" not in text, f

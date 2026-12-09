@@ -9,4 +9,4 @@ robots, human models and task configs and their status.
 Importing the package is cheap: subpackages (and JAX / torch) are loaded on use.
 """
 
-__version__ = "0.1.9.2"
+__version__ = "0.2.0"

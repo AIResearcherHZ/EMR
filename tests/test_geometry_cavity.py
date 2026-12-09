@@ -82,6 +82,31 @@ def test_npz_roundtrip_and_posed_penetration(cup_solid: FilledSolid, tmp_path: P
     assert pen[0] > 0.034 and pen[1] == 0.0
 
 
+def test_a_stale_cavity_fill_cache_entry_is_rebuilt(cup: trimesh.Trimesh, cup_solid: FilledSolid,
+                                                     tmp_path: Path) -> None:
+    """0.2.0 development builds sampled shells more coarsely than 0.1.9 (cavity depths moved by up to 0.4 mm) and
+    wrote version-2 entries: the version must be past 2, and an entry of another version is never reused."""
+    from extreme_motion_retargeting.eval import grab_bench
+    from extreme_motion_retargeting.geometry.cavity import CAVITY_FILL_VERSION
+
+    assert CAVITY_FILL_VERSION >= 3
+    stale = cup_solid.to_npz_dict()
+    stale["version"] = np.asarray(CAVITY_FILL_VERSION - 1)
+    np.savez(tmp_path / "stale.npz", **stale)
+    with np.load(tmp_path / "stale.npz") as data, pytest.raises(ValueError, match="stale"):
+        FilledSolid.from_npz_dict(data)
+    # scoring_solid: a stale file under the current key is replaced by a fresh fill
+    grab_bench._SOLID_MEMO.clear()
+    grab_bench.scoring_solid(cup, tmp_path, label="cup")
+    (path,) = (tmp_path / grab_bench.SOLID_CACHE_SUBDIR).glob("cup_*.npz")
+    np.savez(path.with_suffix(""), **stale)
+    grab_bench._SOLID_MEMO.clear()
+    solid = grab_bench.scoring_solid(cup, tmp_path, label="cup")
+    np.testing.assert_array_equal(solid.filled, cup_solid.filled)
+    with np.load(path) as data:
+        assert int(data["version"]) == CAVITY_FILL_VERSION
+
+
 def test_evaluate_trajectory_scores_the_filled_solid(cup: trimesh.Trimesh, cup_solid: FilledSolid) -> None:
     from extreme_motion_retargeting.robots import RobotHand
 
@@ -104,12 +129,25 @@ def test_evaluate_trajectory_scores_the_filled_solid(cup: trimesh.Trimesh, cup_s
         evaluate_trajectory(robot, q, anchors, penetration_solid=cup_solid)
 
 
+def test_cavity_fill_keeps_the_uniform_subdivision(monkeypatch, cup: trimesh.Trimesh) -> None:
+    """The shell sampling of the cavity fill does not follow geometry.mesh's budget (lowered to 1.5M triangles in
+    0.2.0): with that budget at 0 the shell is still the uniform-subdivision one, as in 0.1.9."""
+    from extreme_motion_retargeting.geometry import cavity as C
+    from extreme_motion_retargeting.geometry import mesh as M
+
+    lo, ref = C._shell_solid(cup, 2e-3)  # 2 mm voxels: the paths still differ (~300 voxels), 4x faster
+    monkeypatch.setattr(M, "SUBDIVIDE_FACE_BUDGET", 0)
+    lo2, occ = C._shell_solid(cup, 2e-3)
+    np.testing.assert_array_equal(lo2, lo)
+    np.testing.assert_array_equal(occ, ref)
+
+
 def test_cavity_fill_grid_sampling_path(monkeypatch, cup: trimesh.Trimesh, cup_solid: FilledSolid) -> None:
     """The bounded sampling path (forced) rasterizes the same closed shell: the cup still gets
     filled, to within a voxel of the uniform-subdivision solid."""
-    from extreme_motion_retargeting.geometry import mesh as M
+    from extreme_motion_retargeting.geometry import cavity as C
 
-    monkeypatch.setattr(M, "SUBDIVIDE_FACE_BUDGET", 0)
+    monkeypatch.setattr(C, "CAVITY_SUBDIVIDE_BUDGET", 0)
     grid = cavity_fill(cup)
     assert grid.cavity_ratio > 1.0
     centre = np.zeros((1, 3))

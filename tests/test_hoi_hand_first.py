@@ -50,9 +50,14 @@ def _box_clip(T=40):
     P = pose_matrix(t, R)
     part = SimpleNamespace(name="object", vertices=v, poses=P)
     table = np.array([[x, y, z] for x in (-0.3, 0.3) for y in (-0.3, 0.3) for z in (-0.005, 0.0)])
-    return SimpleNamespace(num_frames=T, object_poses=P, parts=[part], part_poses=lambda: P[:, None],
-                           table_vertices=table, table_poses=pose_matrix(np.tile([0.4, 0.1, 0.90], (T, 1)),
-                                                                         np.tile(np.eye(3), (T, 1, 1))))
+    return SimpleNamespace(
+        num_frames=T,
+        object_poses=P,
+        parts=[part],
+        part_poses=lambda: P[:, None],
+        table_vertices=table,
+        table_poses=pose_matrix(np.tile([0.4, 0.1, 0.90], (T, 1)), np.tile(np.eye(3), (T, 1, 1))),
+    )
 
 
 def test_place_object_maps_the_lowest_point():
@@ -63,14 +68,21 @@ def test_place_object_maps_the_lowest_point():
     scene = SceneMap(0.8, (0.0, 0.0, -0.05))
     delta = place_object(clip, scene)
     O = moved(clip.object_poses, delta)
-    robot = SimpleNamespace(num_frames=clip.num_frames, object_poses=O,
-                            parts=[SimpleNamespace(name="object", vertices=clip.parts[0].vertices, poses=O)])
+    robot = SimpleNamespace(
+        num_frames=clip.num_frames,
+        object_poses=O,
+        parts=[SimpleNamespace(name="object", vertices=clip.parts[0].vertices, poses=O)],
+    )
     # a box sunk 4 mm into the table is lifted onto it (0.5 mm above), the others are not moved by it
     sunk = _box_clip()
     sunk.object_poses[:20, 2, 3] -= 0.004
     d2 = place_object(sunk, scene)
-    low2 = lowest_points(SimpleNamespace(num_frames=sunk.num_frames, parts=[SimpleNamespace(
-        vertices=sunk.parts[0].vertices, poses=moved(sunk.object_poses, d2))]))
+    low2 = lowest_points(
+        SimpleNamespace(
+            num_frames=sunk.num_frames,
+            parts=[SimpleNamespace(vertices=sunk.parts[0].vertices, poses=moved(sunk.object_poses, d2))],
+        )
+    )
     np.testing.assert_allclose(low2[:20], 0.8 * 0.90 - 0.05 + 5e-4, atol=1e-9)
     np.testing.assert_allclose(d2[20:], delta[20:], atol=1e-12)
     # the lowest point and the horizontal centre follow the scene map, the orientation is kept
@@ -108,6 +120,7 @@ def test_smooth_off_contact_keeps_contact_frames():
     c[20:35] = True
     out = smooth_off_contact(P, c, 4, 6.0, 6.0)
     np.testing.assert_allclose(out[20:35], P[20:35], atol=1e-12)  # contact frames keep the floating palm
+
     def acc(X):
         return np.linalg.norm(np.diff(X[:, :3, 3], 2, axis=0), axis=1)
 
@@ -151,8 +164,8 @@ def test_hand_first_on_grab_clip():
     fingers = set(hand_joints("unitree_g1_sharpa_wave", "right")) | set(hand_joints("unitree_g1_sharpa_wave", "left"))
     body = [i for i, n in enumerate(names) if n not in fingers]
     assert len(body) == 29
-    acc = np.diff(res.q[:, 7:][:, body], 2, axis=0) * clip.fps ** 2
-    assert np.sqrt(np.mean(acc ** 2)) < 2.5
+    acc = np.diff(res.q[:, 7:][:, body], 2, axis=0) * clip.fps**2
+    assert np.sqrt(np.mean(acc**2)) < 2.5
     assert res.meta["scene_map"]["scale"] == pytest.approx(m.robot_leg / human_leg(clip.body))
     # the feet start at the human's stance (s x human ankles): the first frame's convergence runs without
     # the contact lock (init_contact_lock False), which held them at the default stance (6-16 cm off)
@@ -160,7 +173,10 @@ def test_hand_first_on_grab_clip():
 
     s = res.meta["scene_map"]["scale"]
     feet = [m.body.model.link_joint_index(f"{sd}_ankle_roll_link") for sd in ("left", "right")]
-    ankle = np.asarray(jax.vmap(lambda x: m.body.robot.joint_to_world_transforms(x)[np.asarray(feet), :3, 3])(res.q[:5]))
+    nq = m.body.robot.nq
+    ankle = np.asarray(
+        jax.vmap(lambda x: m.body.robot.joint_to_world_transforms(x)[np.asarray(feet), :3, 3])(res.q[:5, :nq])
+    )
     human = s * np.stack([clip.body.positions[:5, clip.body.index(f"{sd}_ankle")] for sd in ("left", "right")], 1)
     assert np.linalg.norm(ankle[..., :2] - human[..., :2], axis=-1).max() < 0.03
     # the fingers are the floating solution's (inside the joint limits)
@@ -169,74 +185,49 @@ def test_hand_first_on_grab_clip():
         np.testing.assert_allclose(res.q[:, 7 + i], np.clip(floating["right"][:, 6 + k], lo[i], hi[i]), atol=1e-9)
 
 
-def test_slotted_self_collision_matches_dense():
-    """The selected link pairs as run-time data (slots, size-grouped dense blocks) give the same closest
-    sphere pair and distance per link pair, in the same order, as the padded dense blocks of those pairs
-    (the narrow phase relies on the order), followed by neutral rows for the unused slots; selections with
-    the same slot counts share one constraint (and so its programs)."""
-    import copy
+def test_cached_sphere_table_matches_direct_build(tmp_path, monkeypatch):
+    from extreme_motion_retargeting import array_cache
+    from extreme_motion_retargeting.tasks.hoi import body_solver
+    from extreme_motion_retargeting.tasks.hoi.config import load_body_config
+    from extreme_motion_retargeting.tasks.locomotion import LocomotionRetargeter
 
-    import jax
-    import jax.numpy as jnp
-
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
-    from extreme_motion_retargeting.tasks.hoi.body_stage import SC_BIG_SLOTS, SC_FAR, SC_SLOT_SIZES, SC_SMALL_SLOTS, BodyStage
-
-    b = BodyStage("unitree_g1_sharpa_wave", dict(DEFAULTS))
-    robot = b.robot
-    rng = np.random.default_rng(3)
-    pairs = len(b.sc.blocks["a"])
-    for count in (9, 11, 13):  # 9, 11 and 13 pairs: slot counts with unused slots
-        mask = np.zeros(pairs, bool)
-        mask[rng.choice(pairs, count, replace=False)] = True
-        slotted, key, tables = b._sc_slots(mask)
-        slots = sum(n for _, _, n in key)
-        # at most the smallest slot count of each group (pairs of small and of big links)
-        assert all(n in SC_SLOT_SIZES for _, _, n in key) and count <= slots <= SC_SMALL_SLOTS[0] + SC_BIG_SLOTS[0]
-        assert int(tables["valid"].sum()) == count and sorted(tables["inverse"]) == list(range(slots))
-        rows = slots if b.sc_max_rows is None else min(slots, int(b.sc_max_rows))  # the nearest pairs' rows
-        assert b._sc_slots(mask)[0] is slotted and slotted.num_rows == rows
-        dense = copy.copy(b.sc)
-        dense.blocks = {k: np.asarray(v)[mask] for k, v in b.sc.blocks.items()}
-        tb = jax.tree.map(jnp.asarray, tables)
-        q = np.asarray(robot.default_configuration, dtype=np.float64).copy()
-        q[7:] += 0.3 * rng.standard_normal(robot.nq - 7)
-        tfs = robot.joint_to_world_transforms(jnp.asarray(q))
-        h1, i1, _ = dense.closest_per_link_pair(tfs)
-        h2, i2, _ = slotted.closest_per_link_pair(tfs, tb)
-        np.testing.assert_allclose(np.asarray(h2)[:count], np.asarray(h1), atol=1e-12)
-        np.testing.assert_array_equal(np.asarray(i2)[:count], np.asarray(i1))
-        assert np.all(np.isinf(np.asarray(h2)[count:]))
-        G2, hr = (np.asarray(x) for x in slotted.rows(jnp.asarray(q), {"sc": tb}))
-        assert G2.shape == (rows, robot.nv)
-        assert not G2[count:].any() and np.all(hr[count:] == slotted.gain * SC_FAR)
-
-
-def test_head_push_separates_convex_hulls():
-    """The head barrier's push (separating axes of both hulls, closed form): a 10 cm cube head at the
-    torso origin and a 4 cm box whose face crosses the head's +x face; the push along +x is the
-    overlap plus the clearance, a box already clear is not moved, a box whose face (not a vertex)
-    covers the head's edge is caught too."""
-    from scipy.spatial import ConvexHull
-
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-    from extreme_motion_retargeting.tasks.hoi.scene import pose_matrix
-
-    m = HOIPipeline.__new__(HOIPipeline)
-    m.config = dict(DEFAULTS, head_clearance_m=0.005)
-    cube = np.array([[x, y, z] for x in (-0.05, 0.05) for y in (-0.05, 0.05) for z in (-0.05, 0.05)])
-    m._head = {"planes": ConvexHull(cube).equations, "points": cube, "center": np.zeros(3)}
-    v = 0.02 * np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
-    big = np.array([[x, y, z] for x in (-0.02, 0.02) for y in (-0.2, 0.2) for z in (-0.2, 0.2)])  # a plate
-    T = 3
-    x = np.array([0.06, 0.10, 0.06])  # box centre x: 1 cm into the head, 3 cm clear, plate 1 cm in
-    clip = SimpleNamespace(parts=[SimpleNamespace(vertices=v)])
-    Tt = np.tile(np.eye(4), (T, 1, 1))
-    Hr = np.zeros((T, 3))
-    P = pose_matrix(np.c_[x, np.zeros(T), np.zeros(T)], np.tile(np.eye(3), (T, 1, 1)))[:, None]
-    push = m.head_push(clip, Tt, Hr, P, P[:, 0, :3, 3], np.ones(T, bool))
-    np.testing.assert_allclose(push[:2], [0.015, 0.0], atol=1e-9)
-    clip2 = SimpleNamespace(parts=[SimpleNamespace(vertices=big)])  # no plate vertex is inside the head
-    push2 = m.head_push(clip2, Tt, Hr, P, P[:, 0, :3, 3], np.ones(T, bool))
-    np.testing.assert_allclose(push2[2], 0.015, atol=1e-9)
+    s = body_solver.BodySolver("unitree_g1_sharpa_wave", {})
+    hoi_loco = LocomotionRetargeter(
+        "unitree_g1_sharpa_wave", config=load_body_config(s.cfg["body_config"]), self_collision=True
+    )
+    direct = body_solver.build_sphere_table(
+        s.model,
+        hoi_loco,
+        s.hoi_cfg,
+        s.loco.config,
+        s._hand_size(),
+        32,
+        float(s.cfg["sc_hand_hand_margin_m"]),
+        float(s.cfg["object_margin_m"]),
+        head=s.head,
+        torso_joint=s.torso_joint,
+        hand_body_buffer=float(s.cfg["hand_body_buffer_m"]),
+    )
+    monkeypatch.setattr(array_cache, "array_cache_dir", lambda: tmp_path / "derived")
+    body_solver._SPHERE_TABLE_MEMO.clear()
+    for _ in range(2):
+        body_solver._SPHERE_TABLE_MEMO.clear()
+        cached = body_solver.cached_sphere_table(
+            "unitree_g1_sharpa_wave",
+            s.cfg["body_config"],
+            s.model,
+            s.hoi_cfg,
+            s.loco.config,
+            s._hand_size(),
+            32,
+            float(s.cfg["sc_hand_hand_margin_m"]),
+            float(s.cfg["object_margin_m"]),
+            head=s.head,
+            torso_joint=s.torso_joint,
+            hand_body_buffer=float(s.cfg["hand_body_buffer_m"]),
+        )
+        np.testing.assert_array_equal(cached.body_frame, direct.body_frame)
+        np.testing.assert_allclose(cached.body_local, direct.body_local, rtol=0, atol=0)
+        np.testing.assert_allclose(cached.extra, direct.extra, rtol=0, atol=0)
+        np.testing.assert_array_equal(cached.ca, direct.ca)
+        np.testing.assert_array_equal(cached.cb, direct.cb)

@@ -63,7 +63,9 @@ def test_smoothed_object_frame_drops_tracking_noise_but_keeps_the_motion():
     true_p = np.c_[0.2 * np.sin(1.5 * t), 0.05 * t, np.zeros(T)]
     noise = Rotation.from_rotvec(rng.normal(0, np.radians(3), (T, 3)))
     R = (true_r * noise).as_matrix()
-    R[[30, 31, 70]] = (true_r[[30, 31, 70]] * Rotation.from_rotvec([[1.3, 0, 0], [1.2, 0.1, 0], [0, 2.5, 0]])).as_matrix()
+    R[[30, 31, 70]] = (
+        true_r[[30, 31, 70]] * Rotation.from_rotvec([[1.3, 0, 0], [1.2, 0.1, 0], [0, 2.5, 0]])
+    ).as_matrix()
     p = true_p + rng.normal(0, 0.0005, (T, 3))
     Rs, ps, frac = smooth_pose(R, p, 9)
     err = np.degrees((Rotation.from_matrix(Rs) * true_r.inv()).magnitude())
@@ -85,13 +87,17 @@ def test_smoothed_object_frame_drops_tracking_noise_but_keeps_the_motion():
     q[:, 3:6] = (true_r * Rotation.from_rotvec([0.1, 0.2, 0.3])).as_rotvec()
     raw = savgol_trajectory(q, 15, 3, frame=(R, p))
     smooth = savgol_trajectory(q, 15, 3, frame=(Rs, ps))
-    jump = lambda a: np.abs(np.diff(a[:, :3], 2, axis=0)).max()  # noqa: E731
+
+    def jump(a):
+        return np.abs(np.diff(a[:, :3], 2, axis=0)).max()
+
     assert jump(smooth) < 0.2 * jump(raw)
     assert np.abs(smooth[:, :3] - q[:, :3]).max() < 4e-3  # and it stays on the (true) object
     # a fast real swing of a held object (a hammer strike): the hand moves with it. The world test alone takes
     # the strike for jumps; with the hand as reference only the object's own jumps go
-    swing = Rotation.from_rotvec(np.c_[np.zeros(T), 1.2 * np.sign(np.sin(3 * t)) * np.abs(np.sin(3 * t)) ** 0.2,
-                                       np.zeros(T)])
+    swing = Rotation.from_rotvec(
+        np.c_[np.zeros(T), 1.2 * np.sign(np.sin(3 * t)) * np.abs(np.sin(3 * t)) ** 0.2, np.zeros(T)]
+    )
     Rk = (swing * Rotation.from_rotvec(rng.normal(0, np.radians(0.3), (T, 3)))).as_matrix()
     Rk[50] = (swing[50] * Rotation.from_rotvec([1.4, 0, 0])).as_matrix()  # one jump of the tracked pose
     pk = np.zeros((T, 3))
@@ -113,13 +119,21 @@ def test_contact_blend_uses_the_object_frame_only_near_contact():
 
     T = 80
     rng = np.random.default_rng(2)
-    qa = np.c_[rng.normal(0, 0.01, (T, 3)), Rotation.from_rotvec(rng.normal(0, 0.2, (T, 3))).as_rotvec(), np.ones((T, 4))]
-    qb = np.c_[rng.normal(0, 0.01, (T, 3)), Rotation.from_rotvec(rng.normal(0, 0.2, (T, 3))).as_rotvec(), np.zeros((T, 4))]
+    qa = np.c_[
+        rng.normal(0, 0.01, (T, 3)), Rotation.from_rotvec(rng.normal(0, 0.2, (T, 3))).as_rotvec(), np.ones((T, 4))
+    ]
+    qb = np.c_[
+        rng.normal(0, 0.01, (T, 3)), Rotation.from_rotvec(rng.normal(0, 0.2, (T, 3))).as_rotvec(), np.zeros((T, 4))
+    ]
     held = np.zeros(T, bool)
     held[30:40] = True
     out = contact_blend(qa, qb, held, 9)
-    same = lambda a, b: np.allclose(a[:, :3], b[:, :3]) and np.allclose(  # noqa: E731
-        (Rotation.from_rotvec(a[:, 3:6]).inv() * Rotation.from_rotvec(b[:, 3:6])).magnitude(), 0, atol=1e-9)
+
+    def same(a, b):
+        return np.allclose(a[:, :3], b[:, :3]) and np.allclose(
+            (Rotation.from_rotvec(a[:, 3:6]).inv() * Rotation.from_rotvec(b[:, 3:6])).magnitude(), 0, atol=1e-9
+        )
+
     assert same(out[30:40], qa[30:40]) and same(out[:15], qb[:15]) and same(out[60:], qb[60:])
     assert np.array_equal(out[:, 6:], qa[:, 6:])  # the joints are the object-frame filter's
     assert same(contact_blend(qa, qb, np.zeros(T, bool), 9), qb)
@@ -182,8 +196,13 @@ def test_clamp_anchor_depth_moves_only_the_deep_anchors(sphere_grid, tmp_path):
     c = np.zeros((T, len(depth), 3))
     c[..., 0] = RADIUS - depth
     c += poses[:, None, :3, 3]
-    anchors = ContactAnchors(region_names=list(REGIONS[: len(depth)]), c=c, d=np.tile([-1.0, 0, 0], (T, len(depth), 1)),
-                             F=np.ones((T, len(depth))), active=np.ones((T, len(depth)), bool))
+    anchors = ContactAnchors(
+        region_names=list(REGIONS[: len(depth)]),
+        c=c,
+        d=np.tile([-1.0, 0, 0], (T, len(depth), 1)),
+        F=np.ones((T, len(depth))),
+        active=np.ones((T, len(depth)), bool),
+    )
     out, report = clamp_anchor_depth(anchors, mesh, poses, 0.002, cache_dir=tmp_path)
     sd = anchor_signed_distance(out, mesh, poses, cache_dir=tmp_path)
     assert np.abs(sd[:, 0] + 0.002).max() < 3e-4  # the deep anchor now lies 2 mm inside
@@ -199,8 +218,13 @@ def test_clamp_anchor_depth_band(tmp_path):
     depth = np.array([0.006, 0.0032, 0.002, 0.0002, -0.001, -0.004])  # inside: > 0
     c = np.zeros((1, len(depth), 3))
     c[..., 0] = RADIUS - depth
-    anchors = ContactAnchors(region_names=list(REGIONS[: len(depth)]), c=c, d=np.tile([-1.0, 0, 0], (1, len(depth), 1)),
-                             F=np.ones((1, len(depth))), active=np.ones((1, len(depth)), bool))
+    anchors = ContactAnchors(
+        region_names=list(REGIONS[: len(depth)]),
+        c=c,
+        d=np.tile([-1.0, 0, 0], (1, len(depth), 1)),
+        F=np.ones((1, len(depth))),
+        active=np.ones((1, len(depth)), bool),
+    )
     out, report = clamp_anchor_depth(anchors, mesh, poses, 0.001, cache_dir=tmp_path, min_depth_m=0.0005, pull_m=0.0015)
     got = -anchor_signed_distance(out, mesh, poses, cache_dir=tmp_path)[0]
     # 6, 3.2 and 2 mm -> the bound 1 mm; 0.2 mm -> 0.5 mm; 1 mm above the surface -> 0.5 mm deep
@@ -232,8 +256,13 @@ def test_grid_sampling_matches_the_torch_sampler(sphere_grid):
     ref = sphere_grid.torch_sampler(torch.float64)(torch.as_tensor(pts)).numpy()
     values = jnp.asarray(SP.pad_grid(np.asarray(sphere_grid.values)))
     assert values.shape == (96, 96, 96)  # a 71^3 grid in the smallest cube
-    got = SP.sample_grid(values, jnp.asarray(np.asarray(sphere_grid.values.shape, np.float64)),
-                         jnp.asarray(sphere_grid.origin), sphere_grid.spacing, jnp.asarray(pts))
+    got = SP.sample_grid(
+        values,
+        jnp.asarray(np.asarray(sphere_grid.values.shape, np.float64)),
+        jnp.asarray(sphere_grid.origin),
+        sphere_grid.spacing,
+        jnp.asarray(pts),
+    )
     np.testing.assert_allclose(np.asarray(got), ref, atol=1e-7)
     exact = np.linalg.norm(pts, axis=1) - RADIUS
     near = np.abs(exact) < 0.025  # the grid signs only the band around the surface (its build margin)
@@ -261,8 +290,13 @@ def test_surface_polish_brings_a_pressed_hand_out(sphere_grid, monotone):
     direction = (lowest - S.mean(0)) / np.linalg.norm(lowest - S.mean(0))
     poses[:, :3, 3] = lowest + direction * (RADIUS - 0.004)
     F = len(robot.pad_links)
-    fr = {"active": np.zeros((2, F)), "c": np.zeros((2, F, 3)), "alpha": np.zeros((2, F)), "psi": np.zeros((2, F, 3)),
-          "rho": np.ones((2, F))}
+    fr = {
+        "active": np.zeros((2, F)),
+        "c": np.zeros((2, F, 3)),
+        "alpha": np.zeros((2, F)),
+        "psi": np.zeros((2, F, 3)),
+        "rho": np.ones((2, F)),
+    }
     fn = SP.make_polish(fx.fm, st)
     out, info = SP.surface_polish(fn, q, fr, sphere_grid, poses)
     assert info["depth_mm_max_before"] > 3.0
@@ -305,8 +339,13 @@ def pressed_sharpa(depth_m: float = 0.004):
     direction = (lowest - S.mean(0)) / np.linalg.norm(lowest - S.mean(0))
     poses[:, :3, 3] = lowest + direction * (RADIUS - depth_m)
     F = len(robot.pad_links)
-    fr = {"active": np.zeros((2, F)), "c": np.zeros((2, F, 3)), "alpha": np.zeros((2, F)), "psi": np.zeros((2, F, 3)),
-          "rho": np.ones((2, F))}
+    fr = {
+        "active": np.zeros((2, F)),
+        "c": np.zeros((2, F, 3)),
+        "alpha": np.zeros((2, F)),
+        "psi": np.zeros((2, F, 3)),
+        "rho": np.ones((2, F)),
+    }
     return robot, q, poses, fr
 
 
@@ -362,8 +401,9 @@ def test_two_body_polish_measures_the_deeper_body(sphere_grid):
 DEX5_URDF = ASSETS_DIR / "robots" / "unitree_dex5_emr" / "Dex5-URDF-R" / "dex5_right_emr.urdf"
 
 
-@pytest.mark.skipif(not DEX5_URDF.is_file(),
-                    reason="needs the generated Dex5-1 hand (untracked): run scripts/setup/derive_dex5.py")
+@pytest.mark.skipif(
+    not DEX5_URDF.is_file(), reason="needs the generated Dex5-1 hand (untracked): run scripts/setup/derive_dex5.py"
+)
 def test_surface_polish_with_joints_at_their_limits(sphere_grid):
     """Fully extended fingers pressed into a sphere from the palmar side: the way out through the
     joints is closed by their limits, so the wrist has to move (a step solved without the limits
@@ -393,8 +433,13 @@ def test_surface_polish_with_joints_at_their_limits(sphere_grid):
     poses = np.repeat(np.eye(4)[None], 2, 0)
     poses[:, :3, 3] = touch + palmar * (RADIUS - 0.004)  # 4 mm of the pad inside the sphere
     F = len(robot.pad_links)
-    fr = {"active": np.zeros((2, F)), "c": np.zeros((2, F, 3)), "alpha": np.zeros((2, F)), "psi": np.zeros((2, F, 3)),
-          "rho": np.ones((2, F))}
+    fr = {
+        "active": np.zeros((2, F)),
+        "c": np.zeros((2, F, 3)),
+        "alpha": np.zeros((2, F)),
+        "psi": np.zeros((2, F, 3)),
+        "rho": np.ones((2, F)),
+    }
     out, info = SP.surface_polish(SP.make_polish(fx.fm, st), q, fr, sphere_grid, poses)
     assert info["depth_mm_max_before"] > 3.0
     assert info["depth_mm_max_after"] < st.surface_tol_mm + 0.5
@@ -411,7 +456,12 @@ def open_cup(radius: float = 0.04, height: float = 0.1) -> trimesh.Trimesh:
 def test_cavity_plug_fills_an_open_cup_and_leaves_the_hand_free():
     from extreme_motion_retargeting.geometry.cavity import cavity_fill, hand_free_solid
     from extreme_motion_retargeting.tasks.dexterous.object_parts import (
-        PLUG_TOL_M, ConvexPartsObject, cavity_plug_parts, plug_signed_distance, points_in_object_frame)
+        PLUG_TOL_M,
+        ConvexPartsObject,
+        cavity_plug_parts,
+        plug_signed_distance,
+        points_in_object_frame,
+    )
 
     mesh = open_cup()
     filled = cavity_fill(mesh)
@@ -429,7 +479,9 @@ def test_cavity_plug_fills_an_open_cup_and_leaves_the_hand_free():
     assert float(plug.penetration(middle, 0)) > 0.02  # the middle of the cup is now solid
     assert float(plug.penetration(torch.as_tensor(outside[0, :2]), 0).max()) == 0.0
     # the same region as a signed distance: the solid's own depth inside, a distance away outside
-    sd = plug_signed_distance(solid, 0.0, np.array([[0.0, 0.0, 0.0], [0.036, 0.0, 0.01], [0.0, 0.0, 0.07], [0.3, 0.0, 0.0]]))
+    sd = plug_signed_distance(
+        solid, 0.0, np.array([[0.0, 0.0, 0.0], [0.036, 0.0, 0.01], [0.0, 0.0, 0.07], [0.3, 0.0, 0.0]])
+    )
     assert sd[0] < -0.03 and abs(sd[1] + 0.003) < 0.0015 and abs(sd[2] - 0.02) < 0.003 and abs(sd[3] - 0.26) < 0.004
     np.testing.assert_allclose(-sd[:2], solid.depth(np.array([[0.0, 0.0, 0.0], [0.036, 0.0, 0.01]])), atol=1e-4)
     # a finger hooked over the rim, its back 12 mm from the wall: the air around it is a pocket
@@ -443,13 +495,17 @@ def test_cavity_plug_fills_an_open_cup_and_leaves_the_hand_free():
     plug2 = ConvexPartsObject(parts2, poses)
     assert float(plug2.penetration(torch.as_tensor(pts[:2]), 0).max()) == 0.0
     # still solid away from the pocket, and no crack between the plug's parts
-    probe = torch.as_tensor([[0.0, 0.0, 0.0], [0.0, 0.0, -0.02], [-0.02, 0.0, 0.02], [0.0, -0.02, 0.01]], dtype=torch.float64)
+    probe = torch.as_tensor(
+        [[0.0, 0.0, 0.0], [0.0, 0.0, -0.02], [-0.02, 0.0, 0.02], [0.0, -0.02, 0.01]], dtype=torch.float64
+    )
     assert float(plug2.penetration(probe, 0).min()) > 0.004
     assert cavity_plug_parts(solid, 1.0)[0] == []  # nothing is that deep
 
 
 def test_sdf_grid_union_takes_the_nearer_solid(sphere_grid):
-    other = lambda pts: np.linalg.norm(pts - np.array([0.05, 0.0, 0.0]), axis=1) - 0.02  # noqa: E731
+    def other(pts):
+        return np.linalg.norm(pts - np.array([0.05, 0.0, 0.0]), axis=1) - 0.02
+
     both = sphere_grid.union(other)
     pts = np.array([[0.05, 0.0, 0.0], [0.0, 0.0, 0.03], [0.0, 0.06, 0.0]])
     a = sphere_grid.torch_sampler(torch.float64)(torch.as_tensor(pts)).numpy()
@@ -472,7 +528,9 @@ def test_surface_preset_needs_the_clip_pipeline():
         fx.retarget(None, None)
     assert FS.FraxRetargeter(robot, SolverConfig(), variant="fast").pipeline_steps() == []
     pipe = DexterousPipeline(robot)
-    assert pipe.needs_keypoints(["surface"]) and pipe.needs_keypoints([KEYPOINTS]) and not pipe.needs_keypoints(["fast"])
+    assert (
+        pipe.needs_keypoints(["surface"]) and pipe.needs_keypoints([KEYPOINTS]) and not pipe.needs_keypoints(["fast"])
+    )
     for names in (["surface"], ["fast", KEYPOINTS]):
         with pytest.raises(ValueError, match="convex parts"):
             pipe.run_clip(None, names, None)
@@ -487,7 +545,9 @@ def test_strict_surface_preset_lowers_the_hard_test_floor():
     strict = FS.FraxRetargeter(robot, SolverConfig(), variant="surface_strict")
     assert strict.config.delta_max_mm == 1.0 and strict.settings.surface_tol_mm == 0.0
     assert strict.pipeline_steps() == FS.FraxRetargeter(robot, SolverConfig(), variant="surface").pipeline_steps()
-    assert FS.FraxRetargeter(robot, SolverConfig(), variant="surface").config.delta_max_mm == SolverConfig().delta_max_mm
+    assert (
+        FS.FraxRetargeter(robot, SolverConfig(), variant="surface").config.delta_max_mm == SolverConfig().delta_max_mm
+    )
     from extreme_motion_retargeting import params
     from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
 
@@ -540,12 +600,13 @@ def test_info_smooth_keeps_the_stiff_directions_and_smooths_the_rest():
     w = np.array([10.0, 10.0, 10.0, 10.0])
     base = np.sin(np.linspace(0, 3, T))[:, None] * np.ones(n)
     delta = base + 0.2 * rng.standard_normal((T, n))
-    H = np.repeat(np.diag(w ** 2)[None], T, 0)
+    H = np.repeat(np.diag(w**2)[None], T, 0)
     H[:, 0, 0] *= 1e6  # coordinate 0 is pinned down by stiff rows on every frame
     pol = np.ones(T, bool)
     assert np.array_equal(info_smooth(delta, H, pol, w, 0.0), delta)
     x = info_smooth(delta, H, pol, w, 1e3)
     assert np.abs(x[:, 0] - delta[:, 0]).max() < 1e-2  # the stiff coordinate keeps each frame's value
+
     def acc(y):
         return np.sqrt((np.diff(y, 2, 0) ** 2).mean())
 
@@ -580,9 +641,19 @@ def test_surface_preset_is_one_rule_for_every_object():
         task = load_task_config(CONFIG_DIR / "dexterous" / f"mano_to_{robot}.json")
         for name, ref in (("surface", surface), ("surface_strict", strict)):
             st = task.frax[name]
-            for f in ("surface_smooth", "surface_smooth_bodies", "anchor_band_bodies", "anchor_max_depth_mm",
-                      "anchor_min_depth_mm", "anchor_pull_mm", "filter_frame", "filter_frame_window",
-                      "filter_frame_follow", "surface_wt", "surface_wt_bodies"):
+            for f in (
+                "surface_smooth",
+                "surface_smooth_bodies",
+                "anchor_band_bodies",
+                "anchor_max_depth_mm",
+                "anchor_min_depth_mm",
+                "anchor_pull_mm",
+                "filter_frame",
+                "filter_frame_window",
+                "filter_frame_follow",
+                "surface_wt",
+                "surface_wt_bodies",
+            ):
                 assert getattr(st, f) == getattr(ref, f), (robot, name, f)
 
 
@@ -604,6 +675,11 @@ def test_hoi_floating_hands_filter_the_wrist_in_the_raw_object_pose(hand):
     task = load_task_config(params.task_config_path("dexterous", "mano", hand))
     assert task.frax["surface"].filter_frame_window == 9 and task.frax["surface"].filter_frame_follow
     for name, st in task.frax.items():
-        want = dataclasses.replace(st, filter_frame_window=0, filter_frame_follow=False, surface_wt=40.0,
-                                   surface_wt_bodies=-1.0) if name == "surface" else st
+        want = (
+            dataclasses.replace(
+                st, filter_frame_window=0, filter_frame_follow=False, surface_wt=40.0, surface_wt_bodies=-1.0
+            )
+            if name == "surface"
+            else st
+        )
         assert fs.task.frax[name] == want, (hand, name)

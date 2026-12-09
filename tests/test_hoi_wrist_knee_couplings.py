@@ -16,11 +16,14 @@ from scipy.spatial.transform import Rotation
 
 from extreme_motion_retargeting.paths import ASSETS_DIR
 
-G1, H2, RP1 = "unitree_g1_sharpa_wave", "unitree_h2_sharpa_wave", "roboparty_rp1_rp_hand"
+G1 = "unitree_g1_sharpa_wave"
+H2 = "unitree_h2_sharpa_wave"
+RP1 = "roboparty_rp1_rp_hand"
 HAVE_G1 = (ASSETS_DIR / "robots" / "unitree_g1" / "g1_29dof_rev_1_0.urdf").is_file()
 HAVE_H2 = (ASSETS_DIR / "robots" / "unitree_h2" / "H2.urdf").is_file()
 HAVE_RP1 = (ASSETS_DIR / "robots" / "roboparty_rp1" / "urdf" / "rp1.urdf").is_file() and (
-    ASSETS_DIR / "robots" / "rp_hand_emr").is_dir()
+    ASSETS_DIR / "robots" / "rp_hand_emr"
+).is_dir()
 NEEDS_RP1 = pytest.mark.skipif(not HAVE_RP1, reason="fetch the RP1 and RP Hand assets (scripts/setup/fetch_assets.py)")
 NEEDS_G1_H2 = pytest.mark.skipif(not (HAVE_G1 and HAVE_H2), reason="fetch the G1 and H2 assets")
 GRAB_PARTS = os.environ.get("EMR_GRAB_PARTS_DIR")
@@ -36,8 +39,10 @@ def _chain_forearm(cfg, side, q):
     return R.T @ np.array([1.0, 0.0, 0.0])
 
 
-@pytest.mark.parametrize("robot", [pytest.param(G1, marks=NEEDS_G1_H2), pytest.param(H2, marks=NEEDS_G1_H2),
-                                   pytest.param(RP1, marks=NEEDS_RP1)])
+@pytest.mark.parametrize(
+    "robot",
+    [pytest.param(G1, marks=NEEDS_G1_H2), pytest.param(H2, marks=NEEDS_G1_H2), pytest.param(RP1, marks=NEEDS_RP1)],
+)
 def test_wrist_chain_frame_reads_the_second_and_third_joint(robot):
     """``frame a = (cos q3 cos q2, -sin q3 cos q2, sin q2)`` for any wrist angles, both sides; G1 / H2 are the
     identity (their limits as before), RP1 turns roll, yaw, pitch."""
@@ -78,7 +83,7 @@ def test_rp1_wrist_angles_and_rows_follow_its_chain():
         n, b, on = wrist_row_planes(ch.limits)
         a = f @ ch.frame.T
         lim = ch.limits
-        inside = ((qs[:, 1] >= lim[1, 0]) & (qs[:, 1] <= lim[1, 1]) & (qs[:, 2] >= lim[2, 0]) & (qs[:, 2] <= lim[2, 1]))
+        inside = (qs[:, 1] >= lim[1, 0]) & (qs[:, 1] <= lim[1, 1]) & (qs[:, 2] >= lim[2, 0]) & (qs[:, 2] <= lim[2, 1])
         held = np.all(a @ n[on].T <= b[on] + 1e-12, axis=1)
         assert np.array_equal(held, inside)
 
@@ -88,8 +93,12 @@ def test_forearm_links_reach_the_elbow():
     from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
 
     cfg = HOIRobotConfig.load(RP1)
-    assert cfg.forearm_links("left") == ("left_wrist_pitch_link", "left_wrist_yaw_link", "left_wrist_roll_link",
-                                         "left_elbow_link")
+    assert cfg.forearm_links("left") == (
+        "left_wrist_pitch_link",
+        "left_wrist_yaw_link",
+        "left_wrist_roll_link",
+        "left_elbow_link",
+    )
 
 
 def _knee_body(flex_deg: float, T: int = 4) -> SimpleNamespace:
@@ -103,14 +112,15 @@ def _knee_body(flex_deg: float, T: int = 4) -> SimpleNamespace:
         P[:, names.index(f"{sd}_knee")] = knee
         P[:, names.index(f"{sd}_ankle")] = knee + 0.4 * np.array([0.0, -np.sin(f), -np.cos(f)])
     idx = {n: i for i, n in enumerate(names)}
-    return SimpleNamespace(positions=P, rotations=np.tile(np.eye(3), (T, len(names), 1, 1)), num_frames=T,
-                           index=lambda n: idx[n])
+    return SimpleNamespace(
+        positions=P, rotations=np.tile(np.eye(3), (T, len(names), 1, 1)), num_frames=T, index=lambda n: idx[n]
+    )
 
 
 def test_knee_target_follows_the_joint_sign():
     """A knee whose range lies below zero (RP1's left knee, axis -y: [-2.83, 0.06]) gets the negated flexion; a
     G1 / H2 / RP1-right knee keeps the flexion and its clip."""
-    from extreme_motion_retargeting.tasks.hoi.leg_rows import human_knee_flexion
+    from extreme_motion_retargeting.tasks.hoi.posture_rows import human_knee_flexion
 
     body = _knee_body(40.0)
     q_min, q_max = np.array([-2.83, -0.06]), np.array([0.06, 2.83])  # RP1: left, right
@@ -142,8 +152,9 @@ def test_merge_q_fills_the_coupled_followers():
     fingers = np.random.default_rng(2).uniform(0.0, 1.0, (T, 2, 2))
     q = merge_q(np.zeros((T, 8)), body_names, fingers, hand_names, joint_names, name, followers)
     for k, side in enumerate(("right", "left")):
-        np.testing.assert_allclose(q[:, 7 + joint_names.index(name("c", side))], follower_value((0.1, 0.5, 0.25),
-                                                                                               fingers[:, k, 1]))
+        np.testing.assert_allclose(
+            q[:, 7 + joint_names.index(name("c", side))], follower_value((0.1, 0.5, 0.25), fingers[:, k, 1])
+        )
     with pytest.raises(ValueError):
         merge_q(np.zeros((T, 8)), body_names, fingers, hand_names, joint_names, name)  # followers left out
 
@@ -192,7 +203,7 @@ def test_rp1_hand_spheres_are_the_robots():
             fr = owner[fingers_only]
             p = np.einsum("nij,nj->ni", tfs[fr, :3, :3], local[fingers_only]) + tfs[fr, :3, 3]
             want = (p - W[:3, 3]) @ W[:3, :3]
-            mine = ours[t, k, :counts[s], :3]
+            mine = ours[t, k, : counts[s], :3]
             assert np.linalg.norm(want[:, None] - mine[None], axis=-1).min(1).max() < 1e-9
 
 

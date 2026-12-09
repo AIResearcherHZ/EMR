@@ -493,6 +493,35 @@ def test_certified_paths_match_plain_on_mixed_triangle_sizes(monkeypatch):
     assert (pen_plain > 0).sum() > T // 2
 
 
+def test_lazy_penetration_orders_by_the_cached_grid_bound(monkeypatch):
+    """The certified Eq. 18 maximum visits samples by the cached per-object grid bound (0.1.9's ordering; the exact
+    per-sample bound it replaced cost ~2x the scoring time) and still equals the plain full scan, on an open mesh."""
+    from extreme_motion_retargeting.eval import penetration_per_frame
+    from extreme_motion_retargeting.geometry import certified
+
+    monkeypatch.setenv("EMR_GEOMETRY_CACHE", "off")
+    cup = trimesh.creation.cylinder(radius=0.03, height=0.08, sections=24)
+    keep = cup.face_normals[:, 2] < 0.9  # drop the top cap: an open cup
+    mesh = trimesh.Trimesh(cup.vertices, cup.faces[keep], process=False)
+    rng = np.random.default_rng(7)
+    T, ns = 12, 200
+    pts = rng.uniform(-0.04, 0.04, size=(T, ns, 3))
+    poses = np.stack([np.eye(4)] * T)
+    monkeypatch.setenv("EMR_CERTIFIED_GEOMETRY", "0")
+    pen_plain = penetration_per_frame(pts, mesh, poses)
+    monkeypatch.setenv("EMR_CERTIFIED_GEOMETRY", "1")
+    calls = []
+    real = certified.upper_grid
+
+    def spy(mesh, upper_fn, key_extra=""):
+        calls.append(key_extra)
+        return real(mesh, upper_fn, key_extra)
+
+    monkeypatch.setattr(certified, "upper_grid", spy)
+    np.testing.assert_array_equal(penetration_per_frame(pts, mesh, poses), pen_plain)
+    assert calls == ["mesh_query_k1"]
+
+
 def test_no_anchor_clip(hand):
     q = np.repeat(_q(hand), 3, axis=0)
     R = len(REGIONS)

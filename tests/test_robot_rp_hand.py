@@ -23,12 +23,19 @@ from extreme_motion_retargeting.robots.config import FUSED_SEGMENTS, FingerConfi
 
 RIGHT_URDF = ASSETS_DIR / "robots" / "rp_hand_emr" / "DH116S-R000-A1" / "rp_hand_right_emr.urdf"
 VENDOR = ASSETS_DIR / "robots" / "rp_hand"
-FOLLOWERS = {"finger13": "finger12", "finger22": "finger21", "finger32": "finger31", "finger42": "finger41",
-             "finger52": "finger51"}
+FOLLOWERS = {
+    "finger13": "finger12",
+    "finger22": "finger21",
+    "finger32": "finger31",
+    "finger42": "finger41",
+    "finger52": "finger51",
+}
 
 pytestmark = pytest.mark.skipif(
     not RIGHT_URDF.is_file(),
-    reason="fetch and derive the RP Hand (scripts/setup/fetch_assets.py --groups rp_hand; scripts/setup/derive_rp_hand.py)")
+    reason="fetch and derive the RP Hand (scripts/setup/fetch_assets.py --groups rp_hand; "
+    "scripts/setup/derive_rp_hand.py)",
+)
 
 
 @pytest.fixture(scope="module")
@@ -43,8 +50,10 @@ def _theta(robot: RobotHand, n: int, seed: int) -> np.ndarray:
 
 def _vendor_polycoef(side: str) -> dict[str, tuple[str, np.ndarray]]:
     root = ET.parse(VENDOR / f"DH116S-{side}000-A1" / "mjcf" / f"DH116S-{side}000-A1.xml").getroot()
-    return {e.get("joint1"): (e.get("joint2"), np.asarray(e.get("polycoef").split(), float))
-            for e in root.find("equality").findall("joint")}
+    return {
+        e.get("joint1"): (e.get("joint2"), np.asarray(e.get("polycoef").split(), float))
+        for e in root.find("equality").findall("joint")
+    }
 
 
 # ----------------------------------------------------------------------------- config and coupling
@@ -95,8 +104,9 @@ def test_coupling_is_the_vendor_mjcf():
         np.testing.assert_array_equal(np.asarray(elem.get("polycoef").split(), float), coef)
         # the vendor's degree formula: y_deg = C0 + C1 x_deg + C2 x_deg^2 (C2 = polycoef[2] * pi / 180)
         x = np.radians(40.0)
-        assert c.value(x) == pytest.approx(np.radians(np.degrees(coef[0]) + coef[1] * 40.0
-                                                      + coef[2] * np.pi / 180.0 * 40.0**2), abs=1e-12)
+        assert c.value(x) == pytest.approx(
+            np.radians(np.degrees(coef[0]) + coef[1] * 40.0 + coef[2] * np.pi / 180.0 * 40.0**2), abs=1e-12
+        )
 
 
 def test_follower_limits_bound_the_sources(robot):
@@ -299,8 +309,9 @@ def test_registry_and_task_config():
     rp = load_task_config(params.task_config_path("dexterous", "mano", "rp_hand"))
     dex5 = load_task_config(params.task_config_path("dexterous", "mano", "unitree_dex5"))
     thumb = paths.CONFIG_DIR / params.THUMB_MAPS[("mano", "rp_hand")]
-    assert rp.objective == dex5.objective.replace(init_thumb_map=thumb.relative_to(paths.REPO_ROOT).as_posix(),
-                                                  m_self_mm=2.5)
+    assert rp.objective == dex5.objective.replace(
+        init_thumb_map=thumb.relative_to(paths.REPO_ROOT).as_posix(), m_self_mm=2.5
+    )
     assert rp.frax == dex5.frax and rp.default_variant == dex5.default_variant
     m = ThumbAffineMap.load(thumb)
     assert m.joint_names == ["finger11", "finger12"] and m.A.shape == (2, 12)

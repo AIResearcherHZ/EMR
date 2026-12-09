@@ -1,12 +1,4 @@
-"""Batched URDF forward kinematics in torch.
-
-The URDF is parsed once (with ``yourdfpy``, meshes are not loaded) into fixed joint
-tensors; :meth:`KinematicTree.forward` then evaluates all link poses for a batch of joint
-configurations with one vectorized local-transform computation and one matrix product per
-joint. Supports revolute, continuous, prismatic and fixed joints, URDF mimic joints, and passive
-joints coupled to an actuated one by a polynomial (``coupling``, e.g. a vendor MJCF's
-``equality/joint``), which replaces the joint's URDF mimic.
-"""
+"""Batched URDF forward kinematics in torch."""
 
 from __future__ import annotations
 
@@ -25,15 +17,30 @@ from extreme_motion_retargeting.geometry.rotations import axis_angle_to_matrix, 
 _ACTUATED_TYPES = ("revolute", "continuous", "prismatic")
 
 
+def aa_to_matrix_np(v: np.ndarray) -> np.ndarray:
+    """Rotation matrices of axis-angle vectors ``(..., 3)`` (Rodrigues, with a series near zero)."""
+    v = np.asarray(v, np.float64)
+    th2 = np.sum(v * v, axis=-1)
+    small = th2 < 1e-16
+    th = np.sqrt(np.where(small, 1.0, th2))
+    s, c = (
+        np.where(small, 1.0 - th2 / 6.0, np.sin(th) / th),
+        np.where(small, 0.5 - th2 / 24.0, (1.0 - np.cos(th)) / np.where(small, 1.0, th2)),
+    )
+    vx, vy, vz, z = v[..., 0], v[..., 1], v[..., 2], np.zeros_like(v[..., 0])
+    K = np.stack([np.stack([z, -vz, vy], -1), np.stack([vz, z, -vx], -1), np.stack([-vy, vx, z], -1)], -2)
+    return np.eye(3) + s[..., None, None] * K + c[..., None, None] * (K @ K)
+
+
 @dataclass(frozen=True)
 class GeometrySpec:
     """One visual or collision element of a link (link-frame ``origin``)."""
 
-    kind: str  # "mesh", "box", "cylinder" or "sphere"
-    origin: np.ndarray  # [4, 4]
+    kind: str
+    origin: np.ndarray
     mesh_path: Path | None = None
     scale: np.ndarray = field(default_factory=lambda: np.ones(3))
-    size: tuple[float, ...] = ()  # box extents, (radius, length) or (radius,)
+    size: tuple[float, ...] = ()
 
     def load(self) -> trimesh.Trimesh:
         """Return the geometry as a mesh in the link frame."""
@@ -61,32 +68,21 @@ class JointSpec:
     type: str
     parent: str
     child: str
-    origin: np.ndarray  # [4, 4]
-    axis: np.ndarray  # [3], unit
+    origin: np.ndarray
+    axis: np.ndarray
     lower: float
     upper: float
-    mimic: tuple[str, float, float] | None = None  # (source joint, multiplier, offset)
-    # (source joint, polycoef): value = sum_k polycoef[k] * source**k; set instead of ``mimic``
+    mimic: tuple[str, float, float] | None = None
     coupling: tuple[str, tuple[float, ...]] | None = None
 
 
 def resolve_mesh_uri(uri: str, urdf_dir: Path) -> Path:
-    """Resolve a URDF mesh URI against the URDF's directory.
-
-    ``package://<pkg>/<rel>`` resolves to ``urdf_dir/<rel>`` (the package root is taken to be
-    the URDF folder, which is how robot description packages ship their meshes), with a
-    fallback to ``urdf_dir/meshes/<basename>``; ``file://`` and relative paths resolve
-    against ``urdf_dir``.
-    """
+    """Resolve a URDF mesh URI against the URDF's directory."""
     if uri.startswith("package://"):
         rel = Path(uri[len("package://") :])
         rel = Path(*rel.parts[1:]) if len(rel.parts) > 1 else rel
-    elif uri.startswith("file://"):
-        rel = Path(uri[len("file://") :])
     else:
-        rel = Path(uri)
-    # ASSUMPTION: package roots are not resolved through ROS; the package root is the URDF
-    # folder, with a flat urdf_dir/meshes/<basename> fallback.
+        rel = Path(uri[len("file://") :] if uri.startswith("file://") else uri)
     for candidate in (urdf_dir / rel, urdf_dir / "meshes" / rel.name):
         if candidate.is_file():
             return candidate
@@ -96,11 +92,16 @@ def resolve_mesh_uri(uri: str, urdf_dir: Path) -> Path:
 def _geometry_specs(elements: list, urdf_dir: Path) -> list[GeometrySpec]:
     specs = []
     for el in elements:
-        origin = np.eye(4) if el.origin is None else np.asarray(el.origin, dtype=np.float64)
-        g = el.geometry
+        origin, g = (np.eye(4) if el.origin is None else np.asarray(el.origin, np.float64)), el.geometry
         if g.mesh is not None:
-            scale = np.ones(3) if g.mesh.scale is None else np.broadcast_to(np.asarray(g.mesh.scale, float), 3).copy()
-            specs.append(GeometrySpec("mesh", origin, resolve_mesh_uri(g.mesh.filename, urdf_dir), scale))
+            specs.append(
+                GeometrySpec(
+                    "mesh",
+                    origin,
+                    resolve_mesh_uri(g.mesh.filename, urdf_dir),
+                    np.ones(3) if g.mesh.scale is None else np.broadcast_to(np.asarray(g.mesh.scale, float), 3).copy(),
+                )
+            )
         elif g.box is not None:
             specs.append(GeometrySpec("box", origin, size=tuple(float(s) for s in g.box.size)))
         elif g.cylinder is not None:
@@ -110,22 +111,31 @@ def _geometry_specs(elements: list, urdf_dir: Path) -> list[GeometrySpec]:
     return specs
 
 
-class KinematicTree(torch.nn.Module):
-    """Forward kinematics of a URDF tree.
+def _follower_limited(
+    coef: np.ndarray, lo: float, hi: float, f_lo: float, f_hi: float, name: str
+) -> tuple[float, float]:
+    if not (np.isfinite(f_lo) or np.isfinite(f_hi)):
+        return lo, hi
+    if not (np.isfinite(lo) and np.isfinite(hi)):
+        raise NotImplementedError(f"{name}: a limited follower needs a limited source")
+    p = lambda x: np.polynomial.polynomial.polyval(x, coef)  # noqa: E731
+    if not np.all(np.diff(p(np.linspace(lo, hi, 1001))) > 0.0):
+        raise NotImplementedError(f"{name}: the coupling polynomial must increase over its source's range")
+    if p(hi) < f_lo or p(lo) > f_hi:
+        raise ValueError(f"{name}: the follower never reaches its range")
 
-    Attributes:
-        joint_names: actuated (non-fixed, non-mimic, uncoupled) joints in URDF order; the columns
-            of ``theta`` in :meth:`forward`.
-        lower, upper: ``[N]`` joint limits (``-inf / inf`` for continuous joints). A source of a
-            polynomial coupling is limited further so that its follower stays within its own
-            limits (MuJoCo limits both joints); ``declared_lower / declared_upper`` keep the URDF's.
-        link_names: all links, root first, in a parent-before-child order; the link axis of
-            the output of :meth:`forward`.
-        link_index: link name -> position in ``link_names``.
-        joints: all joints (``JointSpec``) in parent-before-child order.
-        collision, visual: link name -> list of ``GeometrySpec``.
-        root_link, base_link: the URDF root and the link whose frame is the output frame.
-    """
+    def solve(target: float) -> float:
+        a, b = lo, hi
+        for _ in range(200):
+            m = 0.5 * (a + b)
+            a, b = (m, b) if p(m) < target else (a, m)
+        return 0.5 * (a + b)
+
+    return float(solve(f_lo) if p(lo) < f_lo else lo), float(solve(f_hi) if p(hi) > f_hi else hi)
+
+
+class KinematicTree(torch.nn.Module):
+    """Forward kinematics of a URDF tree."""
 
     lower: torch.Tensor
     upper: torch.Tensor
@@ -140,29 +150,26 @@ class KinematicTree(torch.nn.Module):
         dtype: torch.dtype = torch.float32,
     ) -> None:
         super().__init__()
-        self.root_link = root_link
-        self.base_link = base_link or root_link
-        self.collision = collision
-        self.visual = visual
-
+        self.root_link, self.base_link, self.collision, self.visual = (
+            root_link,
+            (base_link or root_link),
+            collision,
+            visual,
+        )
         children: dict[str, list[JointSpec]] = {}
         for j in joints:
             children.setdefault(j.parent, []).append(j)
-        # Breadth-first from the root: parents precede children, siblings keep URDF order.
-        self.joints: list[JointSpec] = []
-        frontier = [root_link]
+        self.joints, frontier = [], [root_link]
         while frontier:
             level = [j for link in frontier for j in children.get(link, [])]
             self.joints.extend(level)
             frontier = [j.child for j in level]
         if len(self.joints) != len(joints):
             raise ValueError("URDF joints do not form a single tree rooted at " + root_link)
-
         self.link_names = [root_link] + [j.child for j in self.joints]
         self.link_index = {name: i for i, name in enumerate(self.link_names)}
         if self.base_link not in self.link_index:
             raise KeyError(f"base link {self.base_link!r} not in the URDF")
-
         actuated = [j for j in joints if j.type in _ACTUATED_TYPES and j.mimic is None and j.coupling is None]
         self.joint_names = [j.name for j in actuated]
         self.joint_index = {name: i for i, name in enumerate(self.joint_names)}
@@ -174,87 +181,123 @@ class KinematicTree(torch.nn.Module):
         for j in self.joints:
             if j.type == "fixed":
                 src.append(0), mult.append(0.0), offs.append(0.0), kind.append(0)
-                continue
-            if j.coupling is not None:  # value set by the polynomial in joint_values
-                src.append(self.joint_index[j.coupling[0]]), mult.append(0.0), offs.append(0.0)
-            elif j.mimic is None:
-                src.append(self.joint_index[j.name]), mult.append(1.0), offs.append(0.0)
             else:
-                src.append(self.joint_index[j.mimic[0]]), mult.append(j.mimic[1]), offs.append(j.mimic[2])
-            kind.append(2 if j.type == "prismatic" else 1)
+                s, m, o = (
+                    (self.joint_index[j.coupling[0]], 0.0, 0.0)
+                    if j.coupling is not None
+                    else (
+                        (self.joint_index[j.name], 1.0, 0.0)
+                        if j.mimic is None
+                        else (self.joint_index[j.mimic[0]], j.mimic[1], j.mimic[2])
+                    )
+                )
+                src.append(s), mult.append(m), offs.append(o), kind.append(2 if j.type == "prismatic" else 1)
         coupled = [(k, j) for k, j in enumerate(self.joints) if j.coupling is not None]
-        self._poly_rows = [k for k, _ in coupled]  # positions in self.joints (empty: no polynomial)
-        coef = np.zeros((len(coupled), 5))
+        self._poly_rows, coef = [k for k, _ in coupled], np.zeros((len(coupled), 5))
         for i, (_, j) in enumerate(coupled):
             coef[i, : len(j.coupling[1])] = j.coupling[1]
-        lower = np.asarray([j.lower for j in actuated], np.float64)
-        upper = np.asarray([j.upper for j in actuated], np.float64)
+        lower, upper = (
+            np.asarray([j.lower for j in actuated], np.float64),
+            np.asarray([j.upper for j in actuated], np.float64),
+        )
         self.declared_lower, self.declared_upper = lower.copy(), upper.copy()
         for i, (_, j) in enumerate(coupled):
             s = self.joint_index[j.coupling[0]]
             lower[s], upper[s] = _follower_limited(coef[i], lower[s], upper[s], j.lower, j.upper, j.name)
-        self.register_buffer("_origin", torch.as_tensor(np.stack([j.origin for j in self.joints]), dtype=dtype))
-        self.register_buffer("_axis", torch.as_tensor(np.stack([j.axis for j in self.joints]), dtype=dtype))
-        self.register_buffer("_src", torch.as_tensor(src, dtype=torch.long))
-        self.register_buffer("_mult", torch.as_tensor(mult, dtype=dtype))
-        self.register_buffer("_offset", torch.as_tensor(offs, dtype=dtype))
-        self.register_buffer("_kind", torch.as_tensor(kind, dtype=torch.long))
-        self.register_buffer("_parent", torch.as_tensor([self.link_index[j.parent] for j in self.joints]))
-        self.register_buffer("lower", torch.as_tensor(lower, dtype=dtype))
-        self.register_buffer("upper", torch.as_tensor(upper, dtype=dtype))
-        self.register_buffer("_poly_row", torch.as_tensor(self._poly_rows, dtype=torch.long))
-        self.register_buffer("_poly_src", torch.as_tensor([self.joint_index[j.coupling[0]] for _, j in coupled],
-                                                          dtype=torch.long))
-        self.register_buffer("_poly_coef", torch.as_tensor(coef, dtype=dtype))
+        for j in self.joints:  # a linear <mimic> follower bounds its source as well (MuJoCo limits both joints)
+            if j.mimic is not None and j.type != "fixed" and j.mimic[1] != 0.0:
+                s, (m, o) = self.joint_index[j.mimic[0]], j.mimic[1:]
+                a, b = sorted(((j.lower - o) / m, (j.upper - o) / m))
+                lower[s], upper[s] = max(lower[s], a), min(upper[s], b)
+                if lower[s] > upper[s]:
+                    raise ValueError(f"{j.name}: the follower never reaches its range")
+
+        self._origin_np, self._axis_np = (
+            np.stack([np.asarray(j.origin, np.float64) for j in self.joints]),
+            np.stack([np.asarray(j.axis, np.float64) for j in self.joints]),
+        )
+        self._src_np, self._mult_np, self._offset_np, self._kind_np = (
+            np.asarray(src, np.int64),
+            np.asarray(mult, np.float64),
+            np.asarray(offs, np.float64),
+            np.asarray(kind, np.int64),
+        )
+        self._parent_list, self._poly_src_np, self._poly_coef_np = (
+            [self.link_index[j.parent] for j in self.joints],
+            np.asarray([self.joint_index[j.coupling[0]] for _, j in coupled], np.int64),
+            coef,
+        )
+        for bname, arr, bdt in (
+            ("_origin", self._origin_np, dtype),
+            ("_axis", self._axis_np, dtype),
+            ("_src", self._src_np, torch.long),
+            ("_mult", self._mult_np, dtype),
+            ("_offset", self._offset_np, dtype),
+            ("_kind", self._kind_np, torch.long),
+            ("_parent", self._parent_list, torch.long),
+            ("lower", lower, dtype),
+            ("upper", upper, dtype),
+            ("_poly_row", self._poly_rows, torch.long),
+            ("_poly_src", self._poly_src_np, torch.long),
+            ("_poly_coef", coef, dtype),
+        ):
+            self.register_buffer(bname, torch.as_tensor(arr, dtype=bdt))
 
     @classmethod
     def from_urdf(
-        cls, path: str | Path, base_link: str | None = None, dtype: torch.dtype = torch.float32,
+        cls,
+        path: str | Path,
+        base_link: str | None = None,
+        dtype: torch.dtype = torch.float32,
         coupling: Mapping[str, Any] | None = None,
     ) -> "KinematicTree":
-        """Parse ``path`` (meshes resolved next to the URDF, see :func:`resolve_mesh_uri`).
-
-        ``coupling``: {joint: object with ``source`` and ``polycoef``} (``RobotConfig.joint_coupling``);
-        each named joint follows its source by the polynomial instead of its URDF ``<mimic>``.
-        """
-        coupling = dict(coupling or {})
-        path = Path(path)
-        urdf = yourdfpy.URDF.load(
+        """Parse ``path`` (meshes resolved next to the URDF, see :func:`resolve_mesh_uri`)."""
+        coupling, path = dict(coupling or {}), Path(path)
+        robot = yourdfpy.URDF.load(
             str(path), load_meshes=False, build_scene_graph=False, build_collision_scene_graph=False
-        )
-        robot = urdf.robot
+        ).robot
         joints = []
         for j in robot.joints:
-            origin = np.eye(4) if j.origin is None else np.asarray(j.origin, dtype=np.float64)
-            axis = np.array([1.0, 0.0, 0.0]) if j.axis is None else np.asarray(j.axis, dtype=np.float64)
-            norm = np.linalg.norm(axis)
-            axis = axis / norm if norm > 0 else axis
-            if j.type == "continuous" or j.limit is None:
-                lower, upper = -np.inf, np.inf
-            else:
-                lower, upper = float(j.limit.lower), float(j.limit.upper)
-            mimic = None
-            if j.mimic is not None:
-                mult = 1.0 if j.mimic.multiplier is None else float(j.mimic.multiplier)
-                offset = 0.0 if j.mimic.offset is None else float(j.mimic.offset)
-                mimic = (j.mimic.joint, mult, offset)
-            poly = None
+            origin, axis = (
+                (np.eye(4) if j.origin is None else np.asarray(j.origin, np.float64)),
+                (np.array([1.0, 0.0, 0.0]) if j.axis is None else np.asarray(j.axis, np.float64)),
+            )
+            axis = axis / norm if (norm := np.linalg.norm(axis)) > 0 else axis
+            lower, upper = (
+                (-np.inf, np.inf)
+                if (j.type == "continuous" or j.limit is None)
+                else (float(j.limit.lower), float(j.limit.upper))
+            )
+            mimic, poly = (
+                (
+                    None
+                    if j.mimic is None
+                    else (
+                        j.mimic.joint,
+                        1.0 if j.mimic.multiplier is None else float(j.mimic.multiplier),
+                        0.0 if j.mimic.offset is None else float(j.mimic.offset),
+                    )
+                ),
+                None,
+            )
             if j.name in coupling:
-                c = coupling.pop(j.name)
                 if j.type not in _ACTUATED_TYPES:
                     raise ValueError(f"coupled joint {j.name!r} is {j.type}")
+                c = coupling.pop(j.name)
                 mimic, poly = None, (str(c.source), tuple(float(v) for v in c.polycoef))
             joints.append(JointSpec(j.name, j.type, j.parent, j.child, origin, axis, lower, upper, mimic, poly))
         if coupling:
             raise KeyError(f"coupled joints not in the URDF: {sorted(coupling)}")
-        child_links = {j.child for j in joints}
-        roots = [l.name for l in robot.links if l.name not in child_links]
-        if len(roots) != 1:
+        if len(roots := [l.name for l in robot.links if l.name not in {j.child for j in joints}]) != 1:
             raise ValueError(f"expected one root link, found {roots}")
-        urdf_dir = path.parent
-        collision = {l.name: _geometry_specs(l.collisions, urdf_dir) for l in robot.links}
-        visual = {l.name: _geometry_specs(l.visuals, urdf_dir) for l in robot.links}
-        return cls(joints, roots[0], collision, visual, base_link=base_link, dtype=dtype)
+        return cls(
+            joints,
+            roots[0],
+            {l.name: _geometry_specs(l.collisions, path.parent) for l in robot.links},
+            {l.name: _geometry_specs(l.visuals, path.parent) for l in robot.links},
+            base_link=base_link,
+            dtype=dtype,
+        )
 
     @property
     def num_joints(self) -> int:
@@ -264,9 +307,8 @@ class KinematicTree(torch.nn.Module):
         """Per-joint (all joints in ``self.joints`` order) values ``[B, J]``, mimic and coupling resolved."""
         q = theta[:, self._src] * self._mult + self._offset
         if self._poly_rows:
-            x = theta[:, self._poly_src]
-            val = self._poly_coef[:, -1].expand_as(x)
-            for k in range(self._poly_coef.shape[1] - 2, -1, -1):  # Horner
+            x, val = theta[:, self._poly_src], self._poly_coef[:, -1].expand(theta.shape[0], len(self._poly_rows))
+            for k in range(self._poly_coef.shape[1] - 2, -1, -1):
                 val = val * x + self._poly_coef[:, k]
             q = q.index_copy(1, self._poly_row, val)
         return q
@@ -274,68 +316,53 @@ class KinematicTree(torch.nn.Module):
     def local_transforms(self, theta: torch.Tensor) -> torch.Tensor:
         """Parent-to-child transforms ``[B, J, 4, 4]`` of every joint."""
         qj = self.joint_values(theta)
-        B, J = qj.shape
-        revolute = (self._kind == 1).to(qj.dtype)
-        prismatic = (self._kind == 2).to(qj.dtype)
-        motion = torch.zeros(B, J, 4, 4, dtype=qj.dtype, device=qj.device)
-        motion[..., :3, :3] = axis_angle_to_matrix(self._axis * (qj * revolute)[..., None])
-        motion[..., :3, 3] = self._axis * (qj * prismatic)[..., None]
-        motion[..., 3, 3] = 1.0
+        motion = torch.zeros(*qj.shape, 4, 4, dtype=qj.dtype, device=qj.device)
+        motion[..., :3, :3] = axis_angle_to_matrix(self._axis * (qj * (self._kind == 1).to(qj.dtype))[..., None])
+        motion[..., :3, 3], motion[..., 3, 3] = self._axis * (qj * (self._kind == 2).to(qj.dtype))[..., None], 1.0
         return self._origin @ motion
 
     def forward(self, theta: torch.Tensor, base_T: torch.Tensor | None = None) -> torch.Tensor:
-        """Link poses ``[B, L, 4, 4]`` in the frame given by ``base_T``.
-
-        Args:
-            theta: ``[B, N]`` actuated joint values (``joint_names`` order).
-            base_T: optional ``[B, 4, 4]`` (or ``[4, 4]``) world pose of ``base_link``;
-                identity if omitted, i.e. poses are expressed in the ``base_link`` frame.
-        """
-        local = self.local_transforms(theta)
-        B = theta.shape[0]
-        eye = torch.eye(4, dtype=theta.dtype, device=theta.device).expand(B, 4, 4)
-        poses = [eye]
-        parent = self._parent.tolist()
-        for k in range(local.shape[1]):
-            poses.append(poses[parent[k]] @ local[:, k])
+        """Link poses ``[B, L, 4, 4]`` in the frame given by ``base_T``."""
+        local, B = self.local_transforms(theta), theta.shape[0]
+        poses = [torch.eye(4, dtype=theta.dtype, device=theta.device).expand(B, 4, 4)]
+        for k, p in enumerate(self._parent_list):
+            poses.append(poses[p] @ local[:, k])
         out = torch.stack(poses, dim=1)
         if self.base_link != self.root_link:
             out = invert_transform(out[:, self.link_index[self.base_link]])[:, None] @ out
-        if base_T is not None:
-            out = base_T.expand(B, 4, 4)[:, None] @ out
-        return out
+        return base_T.expand(B, 4, 4)[:, None] @ out if base_T is not None else out
 
     def forward_dict(self, theta: torch.Tensor, base_T: torch.Tensor | None = None) -> dict[str, torch.Tensor]:
         """Same as :meth:`forward` but as ``{link name: [B, 4, 4]}``."""
         out = self.forward(theta, base_T)
         return {name: out[:, i] for i, name in enumerate(self.link_names)}
 
+    def forward_numpy(self, theta: np.ndarray, base_T: np.ndarray | None = None) -> np.ndarray:
+        """NumPy :meth:`forward`: link poses ``(B, L, 4, 4)`` for actuated angles ``theta`` ``(B, A)`` and an optional
+        base transform.
+        """
+        th = np.asarray(theta, np.float64)
+        q = th[:, self._src_np] * self._mult_np + self._offset_np
+        if self._poly_rows:
+            x = th[:, self._poly_src_np]
+            val = np.broadcast_to(self._poly_coef_np[:, -1], x.shape).copy()
+            for k in range(self._poly_coef_np.shape[1] - 2, -1, -1):
+                val = val * x + self._poly_coef_np[:, k]
+            q[:, self._poly_rows] = val
+        B, J = q.shape
+        motion = np.zeros((B, J, 4, 4), np.float64)
+        motion[..., :3, :3] = aa_to_matrix_np(self._axis_np * (q * (self._kind_np == 1))[..., None])
+        motion[..., :3, 3], motion[..., 3, 3] = self._axis_np * (q * (self._kind_np == 2))[..., None], 1.0
+        local, poses = self._origin_np @ motion, [np.broadcast_to(np.eye(4), (B, 4, 4)).copy()]
+        for k, p in enumerate(self._parent_list):
+            poses.append(poses[p] @ local[:, k])
+        out = np.stack(poses, axis=1)
+        if self.base_link != self.root_link:
+            Tb = out[:, self.link_index[self.base_link]]
+            RbT, inv = np.swapaxes(Tb[:, :3, :3], -1, -2), np.zeros((B, 4, 4), np.float64)
+            inv[:, :3, :3], inv[:, :3, 3], inv[:, 3, 3] = RbT, -np.einsum("bij,bj->bi", RbT, Tb[:, :3, 3]), 1.0
+            out = inv[:, None] @ out
+        return np.broadcast_to(np.asarray(base_T, np.float64), (B, 4, 4))[:, None] @ out if base_T is not None else out
 
-def _follower_limited(coef: np.ndarray, lo: float, hi: float, f_lo: float, f_hi: float,
-                      name: str) -> tuple[float, float]:
-    """The part of a source's range ``[lo, hi]`` where its polynomial follower stays within
-    ``[f_lo, f_hi]``; needs the polynomial increasing on ``[lo, hi]``."""
-    if not (np.isfinite(f_lo) or np.isfinite(f_hi)):
-        return lo, hi
-    if not (np.isfinite(lo) and np.isfinite(hi)):
-        raise NotImplementedError(f"{name}: a limited follower needs a limited source")
-    p = lambda x: np.polynomial.polynomial.polyval(x, coef)  # noqa: E731
-    grid = np.linspace(lo, hi, 1001)
-    if not np.all(np.diff(p(grid)) > 0.0):
-        raise NotImplementedError(f"{name}: the coupling polynomial must increase over its source's range")
 
-    def solve(target: float) -> float:
-        a, b = lo, hi
-        for _ in range(200):
-            m = 0.5 * (a + b)
-            a, b = (m, b) if p(m) < target else (a, m)
-        return 0.5 * (a + b)
-
-    if p(hi) < f_lo or p(lo) > f_hi:
-        raise ValueError(f"{name}: the follower never reaches its range")
-    new_lo = solve(f_lo) if p(lo) < f_lo else lo
-    new_hi = solve(f_hi) if p(hi) > f_hi else hi
-    return float(new_lo), float(new_hi)
-
-
-__all__ = ["GeometrySpec", "JointSpec", "KinematicTree", "resolve_mesh_uri"]
+__all__ = ["GeometrySpec", "JointSpec", "KinematicTree", "aa_to_matrix_np", "resolve_mesh_uri"]

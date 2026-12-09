@@ -74,7 +74,10 @@ def test_chain_matches_fk_and_jacobian(robot):
         np.testing.assert_allclose(d.ravel(), x[t], atol=1e-12)
         eps = 1e-6
         fd = np.stack(
-            [(chain.directions(th[t] + eps * e)[0] - chain.directions(th[t] - eps * e)[0]) / (2 * eps) for e in np.eye(5)],
+            [
+                (chain.directions(th[t] + eps * e)[0] - chain.directions(th[t] - eps * e)[0]) / (2 * eps)
+                for e in np.eye(5)
+            ],
             axis=-1,
         )
         np.testing.assert_allclose(J, fd, atol=1e-8)

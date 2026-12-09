@@ -27,9 +27,12 @@ def make_hand(poses: np.ndarray) -> HumanHandSequence:
     kp = np.einsum("tij,kj->tki", poses[:, :3, :3], _REST) + poses[:, None, :3, 3]
     T = len(poses)
     return HumanHandSequence(
-        keypoints=kp, vertices=kp[:, [4, 8, 12, 16, 20]], faces=np.zeros((0, 3), dtype=np.int64),
+        keypoints=kp,
+        vertices=kp[:, [4, 8, 12, 16, 20]],
+        faces=np.zeros((0, 3), dtype=np.int64),
         vertex_normals=np.tile([0.0, 0.0, -1.0], (T, 5, 1)),
-        vertex_region=np.asarray([region_index(distal_region(f)) for f in range(5)]), fps=30.0,
+        vertex_region=np.asarray([region_index(distal_region(f)) for f in range(5)]),
+        fps=30.0,
         tip_apex_vertex=np.arange(5),
     )
 
@@ -73,8 +76,9 @@ def test_pseudo_object_is_rigid_with_the_wrist():
     regions = ["thumb_distal", "index_distal", "middle_distal", "ring_distal"]
     anchors = anchors_on_cube(hand, [0.12, 0.0, -0.02], 0.01, regions)
     obj = PseudoObject.from_anchors(hand, anchors)
-    np.testing.assert_allclose(np.sort(obj.hull.vertices, axis=0), np.sort(cube_points([0.12, 0, -0.02], 0.01), axis=0),
-                               atol=1e-12)
+    np.testing.assert_allclose(
+        np.sort(obj.hull.vertices, axis=0), np.sort(cube_points([0.12, 0, -0.02], 0.01), axis=0), atol=1e-12
+    )
     # A point at the cube centre, 1 cm deep, is 1 cm deep at every frame; outside points are 0.
     for t in range(6):
         R, o = hand.palm_frame(t)
@@ -105,8 +109,9 @@ def test_empty_pseudo_object_gives_zero_depth():
     hand = make_hand(poses)
     names = list(REGIONS)
     T = 3
-    anchors = ContactAnchors(names, np.zeros((T, 18, 3)), np.zeros((T, 18, 3)), np.zeros((T, 18)),
-                             np.zeros((T, 18), bool))
+    anchors = ContactAnchors(
+        names, np.zeros((T, 18, 3)), np.zeros((T, 18, 3)), np.zeros((T, 18)), np.zeros((T, 18), bool)
+    )
     obj = PseudoObject.from_anchors(hand, anchors)
     assert obj.is_empty
     pts = torch.randn(2, 10, 3, dtype=torch.float64)
@@ -164,8 +169,9 @@ def test_mesh_sdf_overlapping_watertight_shells():
     assert mesh.is_watertight and mesh.body_count == 2
     sdf = MeshObjectSDF(mesh, voxel=0.0015, device="cpu")
     assert sdf.mesh is mesh and sdf.surface_mesh.body_count == 1
-    pts = torch.tensor([[0.01, 0.0, 0.0], [0.005, 0.0, 0.003], [-0.015, 0.0, 0.0], [0.05, 0.0, 0.0]],
-                       dtype=torch.float64)
+    pts = torch.tensor(
+        [[0.01, 0.0, 0.0], [0.005, 0.0, 0.003], [-0.015, 0.0, 0.0], [0.05, 0.0, 0.0]], dtype=torch.float64
+    )
     depth = sdf.penetration(pts, 0).numpy()
     # Union depths 20, 17 and 5 mm. Deep nodes on the medial ridge interpolate between
     # faces (below one voxel); the shallow point is exact.

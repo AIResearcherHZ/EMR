@@ -36,21 +36,31 @@ from extreme_motion_retargeting.robots.config import FUSED_SEGMENTS, SEGMENTS
 LONG = ("index", "middle", "ring", "pinky")
 HANDS = {
     "linker_hand_l20": {
-        "model": "l20", "n": 16, "palm": ("base_link", "hand_base_link"), "prefix": ("", ""),
+        "model": "l20",
+        "n": 16,
+        "palm": ("base_link", "hand_base_link"),
+        "prefix": ("", ""),
         "followers": {**{f"{f}_dip": (f"{f}_pip", 0.8917) for f in LONG}, "thumb_dip": ("thumb_mcp", 1.1619)},
         "thumb": ["thumb_cmc_yaw", "thumb_cmc_roll", "thumb_cmc_pitch", "thumb_mcp"],
         "negated": tuple(f"{f}_mcp_roll" for f in LONG),
     },
     "linker_hand_o6": {
-        "model": "o6", "n": 6, "palm": ("rh_hand_base_link", "lh_hand_base_link"), "prefix": ("rh_", "lh_"),
-        "followers": {**{f"rh_{f}_dip": (f"rh_{f}_mcp_pitch", 0.89) for f in LONG},
-                      "rh_thumb_ip": ("rh_thumb_cmc_pitch", 1.86)},
+        "model": "o6",
+        "n": 6,
+        "palm": ("rh_hand_base_link", "lh_hand_base_link"),
+        "prefix": ("rh_", "lh_"),
+        "followers": {
+            **{f"rh_{f}_dip": (f"rh_{f}_mcp_pitch", 0.89) for f in LONG},
+            "rh_thumb_ip": ("rh_thumb_cmc_pitch", 1.86),
+        },
         "thumb": ["rh_thumb_cmc_yaw", "rh_thumb_cmc_pitch"],
         "negated": (),
     },
 }
-REASON = ("fetch and derive the Linker Hands (scripts/setup/fetch_assets.py --groups linker_hand_l20 linker_hand_o6; "
-          "scripts/setup/derive_linker_hand.py)")
+REASON = (
+    "fetch and derive the Linker Hands (scripts/setup/fetch_assets.py --groups linker_hand_l20 linker_hand_o6; "
+    "scripts/setup/derive_linker_hand.py)"
+)
 
 
 def _urdf(name: str, side: str) -> Path:
@@ -58,8 +68,10 @@ def _urdf(name: str, side: str) -> Path:
     return ASSETS_DIR / "robots" / f"{name}_emr" / side / f"linkerhand_{m}_{side}_emr.urdf"
 
 
-@pytest.fixture(params=[pytest.param(n, marks=pytest.mark.skipif(not _urdf(n, "right").is_file(), reason=REASON))
-                        for n in HANDS], scope="module")
+@pytest.fixture(
+    params=[pytest.param(n, marks=pytest.mark.skipif(not _urdf(n, "right").is_file(), reason=REASON)) for n in HANDS],
+    scope="module",
+)
 def name(request) -> str:
     return request.param
 
@@ -131,7 +143,7 @@ def test_left_vendor_hand_is_the_mirrored_right_hand(name):
     pr, pl = spec["prefix"]
 
     def left(n: str) -> str:
-        return pl + n[len(pr):] if pr else n
+        return pl + n[len(pr) :] if pr else n
 
     assert set(names) == set(_robot(name).joint_names)
     lo = np.array([R.joint_map[j].limit.lower for j in names])
@@ -320,8 +332,9 @@ def test_registry_and_task_config(name):
     cfg = load_task_config(params.task_config_path("dexterous", "mano", name))
     dex5 = load_task_config(params.task_config_path("dexterous", "mano", "unitree_dex5"))
     thumb = paths.CONFIG_DIR / params.THUMB_MAPS[("mano", name)]
-    assert cfg.objective == dex5.objective.replace(init_thumb_map=thumb.relative_to(paths.REPO_ROOT).as_posix(),
-                                                   m_self_mm={"linker_hand_o6": 3.5}.get(name))
+    assert cfg.objective == dex5.objective.replace(
+        init_thumb_map=thumb.relative_to(paths.REPO_ROOT).as_posix(), m_self_mm={"linker_hand_o6": 3.5}.get(name)
+    )
     assert cfg.frax == dex5.frax and cfg.default_variant == dex5.default_variant
     m = ThumbAffineMap.load(thumb)
     assert m.joint_names == HANDS[name]["thumb"] and m.A.shape == (len(HANDS[name]["thumb"]), 12)
@@ -334,8 +347,13 @@ def test_registry_and_task_config(name):
 # ----------------------------------------------------------------------------- teleoperation
 
 
-def _pinch_frames(finger: int, side: str = "right", n: int = 24, hold: int = 6,
-                  offset: tuple[float, float, float] = (0.18, -0.05, 0.25)) -> list:
+def _pinch_frames(
+    finger: int,
+    side: str = "right",
+    n: int = 24,
+    hold: int = 6,
+    offset: tuple[float, float, float] = (0.18, -0.05, 0.25),
+) -> list:
     """Keypoints of a synthetic hand closing a thumb-finger pinch (2 mm apart) while the wrist wobbles."""
     from scipy.optimize import minimize
 
@@ -352,8 +370,9 @@ def _pinch_frames(finger: int, side: str = "right", n: int = 24, hold: int = 6,
         return float(1e5 * np.sum((kp[tip] - kp[4] - [0.0, 0.0, 0.002]) ** 2) + 0.05 * np.sum(x**2))
 
     bounds = [(-0.7, 0.9), (-0.4, 0.9), (-0.2, 1.2), (-0.2, 1.2), (0.0, 1.4), (-0.35, 0.35), (0.0, 1.6), (0.0, 1.4)]
-    x = minimize(objective, np.radians([24.0, 5.0, 12.0, 8.0, 38.0, 6.0, 45.0, 28.0]), method="L-BFGS-B",
-                 bounds=bounds).x
+    x = minimize(
+        objective, np.radians([24.0, 5.0, 12.0, 8.0, 38.0, 6.0, 45.0, 28.0]), method="L-BFGS-B", bounds=bounds
+    ).x
     closed = np.zeros((5, 4))
     closed[0], closed[finger] = x[:4], x[4:]
     opened = np.zeros((5, 4))
@@ -391,8 +410,12 @@ def test_teleop_pinch_mirror_and_two_hands(name):
 
     right = _pinch_frames(1, n=14, hold=4, offset=(0.22, -0.04, 0.25))
     left = [HandTeleopFrame(side="left", keypoints=f.keypoints @ MIRROR_X, timestamp=f.timestamp) for f in right]
-    r_out = DexterousTeleopRetargeter(name, side="right", sqp_iters=3, first_frame_iters=10).retarget_stream(right, dt=1 / 60)
-    l_out = DexterousTeleopRetargeter(name, side="left", sqp_iters=3, first_frame_iters=10).retarget_stream(left, dt=1 / 60)
+    r_out = DexterousTeleopRetargeter(name, side="right", sqp_iters=3, first_frame_iters=10).retarget_stream(
+        right, dt=1 / 60
+    )
+    l_out = DexterousTeleopRetargeter(name, side="left", sqp_iters=3, first_frame_iters=10).retarget_stream(
+        left, dt=1 / 60
+    )
     for rr, rl in zip(r_out, l_out, strict=True):
         np.testing.assert_allclose(rl.fingertip_pos @ MIRROR_X, rr.fingertip_pos, atol=1e-6)
 
@@ -403,16 +426,32 @@ def test_teleop_pinch_mirror_and_two_hands(name):
     two = []
     for t, x in enumerate(np.linspace(0.16, 0.015, 16)):
         kr = kp_rest @ rot.T + [x, 0.0, 0.25]
-        two.append({"right": HandTeleopFrame(side="right", keypoints=kr, timestamp=t / 60),
-                    "left": HandTeleopFrame(side="left", keypoints=kr @ MIRROR_X, timestamp=t / 60)})
-    bi = DexterousTeleopRetargeter(name, bimanual=True, sqp_iters=4, first_frame_iters=10).retarget_stream(two, dt=1 / 60)
+        two.append(
+            {
+                "right": HandTeleopFrame(side="right", keypoints=kr, timestamp=t / 60),
+                "left": HandTeleopFrame(side="left", keypoints=kr @ MIRROR_X, timestamp=t / 60),
+            }
+        )
+    bi = DexterousTeleopRetargeter(name, bimanual=True, sqp_iters=4, first_frame_iters=10).retarget_stream(
+        two, dt=1 / 60
+    )
     assert all(r.hand_gap_mm is not None and r.hand_gap_mm > -1.0 for r in bi)
 
     ep = make_episode("tripod_sphere", seed=0)
     mano = DexterousTeleopRetargeter(name, input_mode="mano", sqp_iters=4, first_frame_iters=12)
-    res = mano.retarget_stream([HandTeleopFrame(side="right", keypoints=ep.hand.keypoints[t], vertices=ep.hand.vertices[t],
-                                                vertex_normals=ep.hand.vertex_normals[t], timestamp=t / 60.0)
-                                for t in range(20, 36)], dt=1 / 60)
+    res = mano.retarget_stream(
+        [
+            HandTeleopFrame(
+                side="right",
+                keypoints=ep.hand.keypoints[t],
+                vertices=ep.hand.vertices[t],
+                vertex_normals=ep.hand.vertex_normals[t],
+                timestamp=t / 60.0,
+            )
+            for t in range(20, 36)
+        ],
+        dt=1 / 60,
+    )
     assert np.all(np.isfinite(res[-1].q)) and res[-1].pinch_error_m < 0.005
 
 
@@ -425,9 +464,13 @@ def _grab_ok() -> bool:
         from extreme_motion_retargeting.human.mano import resolve_mano_path
 
         parts = os.environ.get("EMR_GRAB_PARTS_DIR")
-        return bool(parts) and (Path(parts) / "mug").is_dir() and (Path(parts) / "binoculars").is_dir() and \
-            (resolve_grab_root(None) / "s1" / "binoculars_see_1.npz").is_file() and \
-            resolve_mano_path(None).with_name("MANO_LEFT.pkl").is_file()
+        return (
+            bool(parts)
+            and (Path(parts) / "mug").is_dir()
+            and (Path(parts) / "binoculars").is_dir()
+            and (resolve_grab_root(None) / "s1" / "binoculars_see_1.npz").is_file()
+            and resolve_mano_path(None).with_name("MANO_LEFT.pkl").is_file()
+        )
     except Exception:
         return False
 
@@ -437,21 +480,33 @@ def _grab_ok() -> bool:
 PEN_MAX_MM = 15.0
 
 
-@pytest.mark.skipif(not _grab_ok(), reason="needs GRAB s1, MANO (right and left) and the GRAB convex parts "
-                                           "($EMR_GRAB_PARTS_DIR)")
+@pytest.mark.skipif(
+    not _grab_ok(), reason="needs GRAB s1, MANO (right and left) and the GRAB convex parts ($EMR_GRAB_PARTS_DIR)"
+)
 def test_grab_retargeting_one_and_two_hands(name, tmp_path):
     """scripts/retarget/dexterous.py on GRAB (first 24 frames): Hand mesh + Object mesh and Keypoints + Object
     mesh on one hand (s1/mug_pass_1) and on two hands (s1/binoculars_see_1); joints within limits (Keypoints +
     Object mesh: within 0.02 rad), App. G contact established, penetration bounded, both hands stored."""
     from extreme_motion_retargeting.eval.metrics import ClipMetrics
 
-    spec = importlib.util.spec_from_file_location("emr_linker_retarget", paths.REPO_ROOT / "scripts" / "retarget" /
-                                                  "dexterous.py")
+    spec = importlib.util.spec_from_file_location(
+        "emr_linker_retarget", paths.REPO_ROOT / "scripts" / "retarget" / "dexterous.py"
+    )
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     methods = ["contact_surface", "interaction_mesh"]
-    common = ["--robot", name, "--methods", *methods, "--max-frames", "24", "--object-parts",
-              os.environ["EMR_GRAB_PARTS_DIR"], "--out-dir", str(tmp_path)]
+    common = [
+        "--robot",
+        name,
+        "--methods",
+        *methods,
+        "--max-frames",
+        "24",
+        "--object-parts",
+        os.environ["EMR_GRAB_PARTS_DIR"],
+        "--out-dir",
+        str(tmp_path),
+    ]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         script.main([*common, "--clips", "s1/mug_pass_1", "--tag", "_one"])

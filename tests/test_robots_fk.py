@@ -48,7 +48,9 @@ def test_fk_matches_yourdfpy(tree: KinematicTree, reference: yourdfpy.URDF) -> N
 
 def test_fk_float32_and_base_transform(tree: KinematicTree) -> None:
     theta = torch.rand(5, tree.num_joints, dtype=torch.float64) * (tree.upper - tree.lower) + tree.lower
-    base = make_transform(axis_angle_to_matrix(torch.randn(5, 3, dtype=torch.float64)), torch.randn(5, 3, dtype=torch.float64))
+    base = make_transform(
+        axis_angle_to_matrix(torch.randn(5, 3, dtype=torch.float64)), torch.randn(5, 3, dtype=torch.float64)
+    )
     ref = tree(theta)
     assert torch.allclose(tree(theta, base), base[:, None] @ ref, atol=1e-12)
     tree32 = KinematicTree.from_urdf(URDF)  # float32 default
@@ -63,7 +65,9 @@ def test_base_link_reexpresses_poses(tree: KinematicTree) -> None:
     full = tree(theta)
     rel = torch.linalg.inv(full[:, tree.link_index["right_index_PP"]])[:, None] @ full
     assert torch.allclose(sub(theta), rel, atol=1e-12)
-    assert torch.allclose(sub(theta)[:, sub.link_index["right_index_PP"]], torch.eye(4, dtype=torch.float64).expand(3, 4, 4), atol=1e-12)
+    assert torch.allclose(
+        sub(theta)[:, sub.link_index["right_index_PP"]], torch.eye(4, dtype=torch.float64).expand(3, 4, 4), atol=1e-12
+    )
 
 
 def test_fk_is_differentiable(tree: KinematicTree) -> None:

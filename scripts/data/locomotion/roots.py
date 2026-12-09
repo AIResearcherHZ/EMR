@@ -1,22 +1,4 @@
-"""Roots and sibling loading for the locomotion dataset converters.
-
-The converters run in third-party environments (SOMA-X, lafan_to_smplx) that do not have EMR
-installed, so the roots are resolved here, the same way as ``extreme_motion_retargeting.paths``:
-
-==================  ======================  ===============================================
-root                environment variable    default
-==================  ======================  ===============================================
-data                ``EMR_DATA_DIR``        ``<repo>/data``
-third-party code    ``EMR_THIRD_PARTY_DIR`` ``<repo>/third_party``
-==================  ======================  ===============================================
-
-Raw datasets are read from ``<data>/raw_datasets/locomotion/<dataset>/``, conversions are written to
-``<data>/datasets/locomotion/<set>/``, body models come from ``<data>/body_models/``. Paths stored in
-outputs are relative to the data root (:func:`rel`).
-
-Sibling scripts are loaded by file path (:func:`load_sibling`), since script names repeat across the
-``scripts/`` folders.
-"""
+"""Roots and sibling loading for the locomotion dataset converters."""
 
 from __future__ import annotations
 
@@ -31,29 +13,36 @@ REPO_ROOT = HERE.parents[2]
 
 
 def _root(env: str, default: Path) -> Path:
-    value = os.environ.get(env)
-    if not value:
+    if not (v := os.environ.get(env)):
         return default
-    p = Path(value).expanduser()
-    return p if p.is_absolute() else REPO_ROOT / p
+    return p if (p := Path(v).expanduser()).is_absolute() else REPO_ROOT / p
 
 
-DATA_ROOT = _root("EMR_DATA_DIR", REPO_ROOT / "data")
-THIRD_PARTY = _root("EMR_THIRD_PARTY_DIR", REPO_ROOT / "third_party")
-RAW_DIR = DATA_ROOT / "raw_datasets" / "locomotion"
-DATASETS_DIR = DATA_ROOT / "datasets" / "locomotion"
-BODY_MODELS_DIR = DATA_ROOT / "body_models"
+DATA_ROOT, THIRD_PARTY = (
+    _root("EMR_DATA_DIR", REPO_ROOT / "data"),
+    _root("EMR_THIRD_PARTY_DIR", REPO_ROOT / "third_party"),
+)
+RAW_DIR, DATASETS_DIR, BODY_MODELS_DIR = (
+    DATA_ROOT / "raw_datasets" / "locomotion",
+    DATA_ROOT / "datasets" / "locomotion",
+    DATA_ROOT / "body_models",
+)
 
 
 def rel(path: str | os.PathLike[str]) -> str:
-    """``path`` relative to the data root (else to the repository; else its file name only), for storing
-    in outputs: never an absolute path."""
-    p = Path(os.path.abspath(path))  # not resolved: raw datasets are links to other storage
-    for root in (DATA_ROOT, REPO_ROOT):
-        for r in (Path(os.path.abspath(root)), root.resolve()):
-            if p.is_relative_to(r):
-                return p.relative_to(r).as_posix()
-    return p.name
+    """``path`` relative to the data root (else to the repository; else its file name only), for storing in outputs:
+    never an absolute path.
+    """
+    p = Path(os.path.abspath(path))
+    return next(
+        (
+            p.relative_to(r).as_posix()
+            for root in (DATA_ROOT, REPO_ROOT)
+            for r in (Path(os.path.abspath(root)), root.resolve())
+            if p.is_relative_to(r)
+        ),
+        p.name,
+    )
 
 
 def load_sibling(name: str) -> ModuleType:
@@ -61,9 +50,8 @@ def load_sibling(name: str) -> ModuleType:
     key = f"emr_data_locomotion_{name}"
     if key not in sys.modules:
         spec = importlib.util.spec_from_file_location(key, HERE / f"{name}.py")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[key] = module
-        spec.loader.exec_module(module)
+        sys.modules[key] = mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
     return sys.modules[key]
 
 

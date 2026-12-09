@@ -82,7 +82,9 @@ def test_retarget_hoi_on_one_core_under_windows(monkeypatch, tmp_path, in_proces
 
     monkeypatch.setattr(cli, "expand_clips", lambda items: clip_entries(1))
     monkeypatch.setattr(hoi_clips, "load_hoi_clip", lambda entry, **kw: SimpleNamespace(num_frames=10, meta={}))
-    monkeypatch.setattr(hoi_task, "HOIRetargeter", lambda robot, config, method: SimpleNamespace(retarget=lambda clip: Result()))
+    monkeypatch.setattr(
+        hoi_task, "HOIRetargeter", lambda robot, config, method: SimpleNamespace(retarget=lambda clip: Result())
+    )
     as_windows(monkeypatch)
     monkeypatch.setattr(_platform, "_windows_peak_working_set", lambda: peak_bytes)
 
@@ -167,7 +169,9 @@ def test_hoi_compare_worker_commands(monkeypatch, tmp_path, hoi_compare, started
 
 def test_hoi_compare_on_one_core_under_windows(monkeypatch, tmp_path, hoi_compare, started):
     rendered = []
-    monkeypatch.setattr(hoi_compare, "render_clip", lambda clip_id, name, runs, out_dir, args: rendered.append(name) or "ok")
+    monkeypatch.setattr(
+        hoi_compare, "render_clip", lambda clip_id, name, runs, out_dir, args: rendered.append(name) or "ok"
+    )
     as_windows(monkeypatch)
     assert hoi_compare.main(["--clips", "small", "--run", "a=x", "--out", str(tmp_path), "--cores", "1"]) == 0
     assert rendered == ["c0", "c1", "c2"] and started == []
@@ -264,7 +268,10 @@ def test_run_dirs_resolve_against_the_repository_or_the_outputs_root(monkeypatch
     monkeypatch.setattr(module, "REPO_ROOT", repo)
     monkeypatch.setattr(module, "OUTPUTS_DIR", outputs)
     assert module.resolve_dir("grab_to_robot_hand/grab_runs") == outputs / "grab_to_robot_hand" / "grab_runs"
-    assert module.resolve_dir("outputs/grab_to_robot_hand/grab_runs") == repo / "outputs" / "grab_to_robot_hand" / "grab_runs"
+    assert (
+        module.resolve_dir("outputs/grab_to_robot_hand/grab_runs")
+        == repo / "outputs" / "grab_to_robot_hand" / "grab_runs"
+    )
     assert module.resolve_dir(tmp_path / "abs") == tmp_path / "abs"
 
 
@@ -303,7 +310,9 @@ def pinned_hand(monkeypatch, fetch):
     urdf = fetch.ASSETS_DIR / "robots" / "sharpa_wave" / "right_sharpa_wave.urdf"
     urdf.parent.mkdir(parents=True)
     urdf.write_text("<robot/>", encoding="utf-8")
-    monkeypatch.setitem(fetch.CHECKSUMS, "sharpa_wave", {"robots/sharpa_wave/right_sharpa_wave.urdf": fetch.sha256(urdf)})
+    monkeypatch.setitem(
+        fetch.CHECKSUMS, "sharpa_wave", {"robots/sharpa_wave/right_sharpa_wave.urdf": fetch.sha256(urdf)}
+    )
     return urdf
 
 
@@ -338,7 +347,10 @@ def link_from(fetch, capsys, root: Path, *extra: str) -> str:
 
 def test_link_from_makes_a_relative_symlink(capsys, fetch, local_assets):
     dst = fetch.ASSETS_DIR / "robots" / "sharpa_wave"
-    assert link_from(fetch, capsys, local_assets) == "  symlink robots/sharpa_wave -> ../../other/assets/robots/sharpa_wave"
+    assert (
+        link_from(fetch, capsys, local_assets)
+        == "  symlink robots/sharpa_wave -> ../../other/assets/robots/sharpa_wave"
+    )
     assert os.readlink(dst) == os.path.join("..", "..", "other", "assets", "robots", "sharpa_wave")
     assert (dst / "right_sharpa_wave.urdf").is_file()
     assert link_from(fetch, capsys, local_assets) == "  kept robots/sharpa_wave (exists; --force replaces it)"
@@ -475,6 +487,31 @@ def test_download_limx_oli_checks_out_three_folders_and_derives_a_relative_urdf(
     (dst / "urdf" / "HU_D04_01.urdf").write_text('<robot name="HU_D04_01"/>', encoding="utf-8")
     with pytest.raises(RuntimeError, match="package://HU_D04_description/"):
         fetch.derive_limx_oli_urdf(dst)
+
+
+def test_download_unitree_checks_out_the_licence(monkeypatch, capsys, fetch):
+    """A sparse checkout (git's default non-cone mode) holds only the paths it names: LICENSE must be one of them."""
+    sparse = []
+
+    def run(cmd, cwd=None):
+        if cmd[1:3] == ["sparse-checkout", "set"]:
+            sparse.extend(cmd[3:])
+        elif cmd[1] == "checkout":
+            for rel in sparse:
+                if rel == "LICENSE":
+                    (Path(cwd) / rel).write_text("BSD-3-Clause", encoding="utf-8")
+                else:
+                    (Path(cwd) / rel).mkdir(parents=True)
+                    (Path(cwd) / rel / "robot.urdf").write_text("<robot/>", encoding="utf-8")
+        return ""
+
+    monkeypatch.setattr(fetch, "run", run)
+    fetch.download_unitree(fetch.ASSETS_DIR, force=False)
+    assert "LICENSE" in sparse
+    for d in fetch.GROUPS["unitree_ros"].items:
+        assert (fetch.ASSETS_DIR / d / "robot.urdf").is_file()
+        assert (fetch.ASSETS_DIR / d / "LICENSE").read_text(encoding="utf-8") == "BSD-3-Clause"
+    assert capsys.readouterr().out.count("  fetched robots/unitree_") == 3
 
 
 def test_force_download_removes_a_junction_not_its_target(monkeypatch, tmp_path, fetch):

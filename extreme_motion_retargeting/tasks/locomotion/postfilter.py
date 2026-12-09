@@ -44,8 +44,9 @@ def _envelope(need: np.ndarray, sigma: float) -> np.ndarray:
     """A smooth upper envelope of ``need`` ``[T]``: never smaller than it. The Gaussian reaches as far as
     the maximum does, so at every frame it averages values that are at least the need of that frame."""
     radius = int(np.ceil(3 * sigma))
-    return gaussian_filter1d(maximum_filter1d(need, size=2 * radius + 1, mode="nearest"), sigma, mode="nearest",
-                             radius=radius)
+    return gaussian_filter1d(
+        maximum_filter1d(need, size=2 * radius + 1, mode="nearest"), sigma, mode="nearest", radius=radius
+    )
 
 
 def _blend(solved: np.ndarray, smoothed: np.ndarray, weight: np.ndarray) -> np.ndarray:
@@ -60,11 +61,17 @@ def _blend(solved: np.ndarray, smoothed: np.ndarray, weight: np.ndarray) -> np.n
     return out
 
 
-def smooth_trajectory(q: np.ndarray, lower: np.ndarray, upper: np.ndarray, lowest: FrameFn | None = None,
-                      self_distance: FrameFn | None = None, max_step: np.ndarray | None = None,
-                      window: int = DEFAULT_WINDOW,
-                      order: int = DEFAULT_ORDER, envelope_sigma: float = DEFAULT_ENVELOPE_SIGMA,
-                      ) -> tuple[np.ndarray, dict[str, Any]]:
+def smooth_trajectory(
+    q: np.ndarray,
+    lower: np.ndarray,
+    upper: np.ndarray,
+    lowest: FrameFn | None = None,
+    self_distance: FrameFn | None = None,
+    max_step: np.ndarray | None = None,
+    window: int = DEFAULT_WINDOW,
+    order: int = DEFAULT_ORDER,
+    envelope_sigma: float = DEFAULT_ENVELOPE_SIGMA,
+) -> tuple[np.ndarray, dict[str, Any]]:
     """Smooth a trajectory ``q`` ``[T, 7 + n]`` (base position, base wxyz quaternion, joints).
 
     Args:
@@ -126,8 +133,11 @@ def smooth_trajectory(q: np.ndarray, lower: np.ndarray, upper: np.ndarray, lowes
             allowed[todo] = np.minimum(np.asarray(self_distance(solved[todo]), dtype=np.float64), 0.0)
         return cand[d[d < -GUARD_TOL] < allowed[cand] - GUARD_TOL]
 
-    step_cap = None if max_step is None else np.maximum(np.abs(np.diff(solved[:, 7:], axis=0)),
-                                                        np.asarray(max_step, dtype=np.float64)) + GUARD_TOL
+    step_cap = (
+        None
+        if max_step is None
+        else np.maximum(np.abs(np.diff(solved[:, 7:], axis=0)), np.asarray(max_step, dtype=np.float64)) + GUARD_TOL
+    )
 
     def speeding(poses: np.ndarray) -> np.ndarray:
         """The frames on either side of a joint step larger than the solved step and than the limit."""
@@ -136,7 +146,8 @@ def smooth_trajectory(q: np.ndarray, lower: np.ndarray, upper: np.ndarray, lowes
         over = np.flatnonzero((np.abs(np.diff(poses[:, 7:], axis=0)) > step_cap).any(axis=1))
         return np.union1d(over, over + 1)
 
-    bad_c, bad_s = colliding(np.arange(len(q)), smoothed), speeding(smoothed)
+    bad_c = colliding(np.arange(len(q)), smoothed)
+    bad_s = speeding(smoothed)
     guard = {"self_collision_frames_filtered": int(len(bad_c)), "speed_limit_frames_filtered": int(len(bad_s))}
     bad = np.union1d(bad_c, bad_s)
     keep = np.zeros(len(q), dtype=bool)
@@ -165,12 +176,22 @@ def smooth_trajectory(q: np.ndarray, lower: np.ndarray, upper: np.ndarray, lowes
             lift = _envelope(need, envelope_sigma)
             out[:, 2] += lift
         below = float(np.maximum(0.0, floor - (z + lift)).max())  # the lift moves every point by the same height
-    stats = {**settings, "frames": int(len(q)), "skipped": False, "floor_lift": lowest is not None,
-             "self_collision_guard": self_distance is not None, "speed_guard": max_step is not None,
-             "joint_change_rms_deg": float(np.degrees(np.sqrt(np.mean((out[:, 7:] - q[:, 7:]) ** 2)))) if q.shape[1] > 7 else 0.0,
-             "joint_change_max_deg": float(np.degrees(np.abs(out[:, 7:] - q[:, 7:]).max())) if q.shape[1] > 7 else 0.0,
-             "root_change_max_mm": float(1e3 * np.linalg.norm(out[:, :3] - q[:, :3], axis=1).max()),
-             "lift_max_mm": float(1e3 * lift.max()), "below_solved_max_mm": 1e3 * below, **guard}
+    stats = {
+        **settings,
+        "frames": int(len(q)),
+        "skipped": False,
+        "floor_lift": lowest is not None,
+        "self_collision_guard": self_distance is not None,
+        "speed_guard": max_step is not None,
+        "joint_change_rms_deg": float(np.degrees(np.sqrt(np.mean((out[:, 7:] - q[:, 7:]) ** 2))))
+        if q.shape[1] > 7
+        else 0.0,
+        "joint_change_max_deg": float(np.degrees(np.abs(out[:, 7:] - q[:, 7:]).max())) if q.shape[1] > 7 else 0.0,
+        "root_change_max_mm": float(1e3 * np.linalg.norm(out[:, :3] - q[:, :3], axis=1).max()),
+        "lift_max_mm": float(1e3 * lift.max()),
+        "below_solved_max_mm": 1e3 * below,
+        **guard,
+    }
     out[:, 3:7] *= sign[:, None]
     return out, stats
 

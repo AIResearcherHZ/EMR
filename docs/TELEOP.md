@@ -24,6 +24,7 @@ Each compiles its fixed-shape `jax.jit` kernels in `warmup()` and does not recom
 | Dexterous | `unitree_dex5` | 20 | One hand or two hands, `LEFT_NEGATED_JOINTS` handled automatically |
 | Dexterous | `linker_hand_l20` | 16 (+5 mimic) | LinkerBot Linker Hand L20, one hand or two hands |
 | Dexterous | `linker_hand_o6` | 6 (+5 mimic) | LinkerBot Linker Hand O6, one hand or two hands |
+| Dexterous | `brainco_revo2` | 6 (+5 mimic) | BrainCo Revo2, one hand or two hands |
 
 Wuji Hand 2.2 (`wuji_hand2`) and RoboParty RP Hand (`rp_hand`) are offline only in 0.1.x: the offline
 dexterous retargeter (`scripts/retarget/dexterous.py`) supports them, and they have 21-keypoint specs
@@ -101,6 +102,9 @@ with that share of the joint speed bound.
 | `input_pos_min_cutoff_hz`, `input_pos_beta` | `1.8` Hz, `25.0` | One-Euro filter on tracked positions. |
 | `input_rot_min_cutoff_hz`, `input_rot_beta` | `1.8` Hz, `10.0` | One-Euro filter on tracked rotations. |
 | `input_d_cutoff_hz` | `10.0` Hz | Cutoff of the One-Euro speed estimate. |
+| `input_foot_rot_min_cutoff_hz`, `input_foot_rot_beta` | `4.0` Hz, `0.0` | Own One-Euro SO(3) filter on the two foot trackers' orientation, so a toe that flattens or lifts within a frame or two does not flick the robot foot. RoboParty RP1 keeps the general filter (`LOCOMOTION_FOOT_ROT_CUTOFF_HZ`); `None` turns it off. |
+| `root_z_weight_scale` | `1.0` | Multiplies the pelvis position weight along the vertical only. 5 halves the knee dips of overhead reaches in the sparse modes but adds jerk in fast moves. |
+| `hip_gimbal_margin_deg` | `10.0` ° | The hip roll keeps this far from the roll where the hip pitch and yaw axes line up (±90° on G1, ±60° on H2, ±65° on LimX Oli), so a fast side kick cannot leave the leg on its twisted solution. `None` gives the full joint range. |
 | `input_pos_isotropic`, `input_pos_gate_m`, `input_pos_deadzone_m`, `input_rot_deadzone_rad` | off / `None` | Opt-in robust-filter upgrades for noisy trackers (see `ROBUST_LOCOMOTION_INPUT_FILTER`). |
 | `input_kalman` | `None` | Opt-in adaptive SE(3) Kalman filter (`SE3KalmanParams()`), replacing One-Euro and the rotation gate; combines with soft deadzones in `HYBRID_LOCOMOTION_INPUT_FILTER`. |
 

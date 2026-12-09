@@ -278,7 +278,9 @@ def synthetic_motion(t: int = 40, speed: float = 0.02, swing: float = 0.35, squa
 
 def _as_soma(motion: HumanMotion) -> HumanMotion:
     """The same subject with the SOMA joint names of the SOMA config's ``joint_map``."""
-    joint_map = json.loads(params.task_config_path("locomotion", "soma", ROBOT).read_text(encoding="utf-8"))["joint_map"]
+    joint_map = json.loads(params.task_config_path("locomotion", "soma", ROBOT).read_text(encoding="utf-8"))[
+        "joint_map"
+    ]
     return HumanMotion("soma", motion.fps, [joint_map.get(n, n) for n in motion.joint_names], motion.parents,
                        motion.positions, motion.rotations, motion.rest_positions, motion.rest_up,
                        motion.rest_ground, motion.floor_z, dict(motion.meta))

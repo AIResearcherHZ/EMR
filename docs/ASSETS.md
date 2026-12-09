@@ -28,6 +28,8 @@ Every asset is pinned to an upstream commit. Paths below are relative to the ass
 | `robots/linker_hand_l20_emr/` | Linker Hand L20 URDFs derived for EMR (`{right,left}/linkerhand_l20_{right,left}_emr.urdf`): fixed fingertip links `<finger>_tip`, a wrist link `wrist_site` fixed 34 mm up the palm link's forearm stub (the human wrist keypoint; the vendor root sits at the stub's base), watertight convex-hull collision meshes (`collision/`; the palm as a union of 5 mm `z` slab hulls); kinematics, limits and mimic laws unchanged; `meshes/` links to the vendor meshes | `scripts/setup/derive_linker_hand.py --models l20` from `robots/linker_hand_l20/` | (derived) | Apache-2.0 | dexterous task (`linker_hand_l20`), teleoperation, tests |
 | `robots/linker_hand_o6/` | LinkerBot Linker Hand O6 right and left hands (`right/linkerhand_o6_right.urdf`, `left/linkerhand_o6_left.urdf`, GLB visual and OBJ collision meshes; 6 active revolute joints + 5 linear `<mimic>` joints per hand), LICENSE | same, `O6` | `49f26021b0a91ff5c33150df22970c07bb548672` | Apache-2.0 | source of `robots/linker_hand_o6_emr/` |
 | `robots/linker_hand_o6_emr/` | Linker Hand O6 URDFs derived for EMR (`{right,left}/linkerhand_o6_{right,left}_emr.urdf`): fixed fingertip links `{rh,lh}_<finger>_tip`, DIP links `{rh,lh}_<finger>_dip_site` and thumb IP link `{rh,lh}_thumb_ip_site` (21-keypoint consumers), watertight convex-hull collision meshes of the visual meshes (`collision/`; palm slab union); kinematics, limits and mimic laws unchanged; `meshes/` links to the vendor meshes | `scripts/setup/derive_linker_hand.py --models o6` from `robots/linker_hand_o6/` | (derived) | Apache-2.0 | dexterous task (`linker_hand_o6`), teleoperation, tests |
+| `robots/brainco_revo2/` | BrainCo Revo2 right and left hands (`urdf/revo2_{right,left}_hand.urdf`, the STL meshes they reference; 6 active revolute joints + 5 linear `<mimic>` joints + 5 fixed tactile pad links `<side>_<finger>_touch_link` per hand), LICENSE | [BrainCoTech/revo2_description](https://github.com/BrainCoTech/revo2_description) | `92cc697c7fa691db59404ce52344f3969a5ef7a6` | Apache-2.0 | source of `robots/brainco_revo2_emr/` |
+| `robots/brainco_revo2_emr/` | Revo2 URDFs derived for EMR (`revo2_{right,left}_hand_emr.urdf`): relative mesh paths, DIP links `<side>_<finger>_dip_site` and thumb IP link `<side>_thumb_ip_site` (21-keypoint consumers), watertight convex collision shells of every mesh a link names (`collision/`; the vendor's thenar cover and thumb shell are visual meshes only; the palm as a union of 5 mm `z` slab hulls); kinematics, limits, mimic laws and the vendor fingertip frames `<side>_<finger>_tip_link` unchanged; `meshes/` links to the vendor meshes | `scripts/setup/derive_revo2.py` from `robots/brainco_revo2/` | (derived) | Apache-2.0 | dexterous task (`brainco_revo2`), teleoperation, tests |
 
 The SHARPA Wave URDF is used unmodified; only the meshes it references are kept. Every downloaded
 folder gets a `SOURCE.txt` with the source, commit and licence. A folder linked with `--link-from` gets
@@ -82,9 +84,9 @@ fails) and a file is copied. Groups already present are kept (`--force` replaces
 
 ### Checksums
 
-`--check` verifies the SHA-256 of every vendor model file EMR reads, in every requested group (all 16 by
+`--check` verifies the SHA-256 of every vendor model file EMR reads, in every requested group (all 17 by
 default): the URDF and MJCF files the robot configs name (solver, evaluation and collision-fitting models)
-and the vendor files the derive scripts read, 31 files in all (`CHECKSUMS` in `fetch_assets.py`; each
+and the vendor files the derive scripts read, 33 files in all (`CHECKSUMS` in `fetch_assets.py`; each
 digest equals the upstream file at the pinned commit). It prints one line per file (`ok`,
 `CHECKSUM MISMATCH` or `missing`) and exits 1 unless every file matches; a requested group without pinned
 checksums fails as well. Derived files (the `*_emr.urdf` copies written by `fetch_assets.py`, the `*_emr/`
@@ -108,7 +110,7 @@ mkdir -p ../emr-assets-0.1
 for f in *.tar.zst; do zstd -dc "$f" | tar -xf - -C ../emr-assets-0.1; done   # robots/<folder>/ per group
 uv run python scripts/setup/fetch_assets.py --link-from ../emr-assets-0.1 --no-download --check
 uv run python scripts/setup/derive_dex5.py && uv run python scripts/setup/derive_rp_hand.py \
-    && uv run python scripts/setup/derive_linker_hand.py
+    && uv run python scripts/setup/derive_linker_hand.py && uv run python scripts/setup/derive_revo2.py
 ```
 
 `--check` must print `ok` for every file and exit 0. The links point into the unpacked folder, so keep
@@ -150,6 +152,9 @@ declared patch release (with the same file hashes when upstream merely moved).
 | `robots/linker_hand_l20.json`, `robots/linker_hand_o6.json` | Linker Hand L20 / O6 configs: finger chains on the derived URDFs (O6: two-segment fingers, `FUSED_SEGMENTS`), semantic map, URDF mimic laws as the couplings (O6: equal to the vendor MJCF's), the L20 hand centre on `wrist_site`, the O6 thumb metacarpal out of the palm test | hand-written |
 | `dexterous/mano_to_linker_hand_l20.json`, `dexterous/mano_to_linker_hand_o6.json` | the Dex5-1 objective and frax settings (2 mm hard-test floor in `surface_strict`) with each hand's thumb map | copied from `mano_to_unitree_dex5.json` with the robot's thumb map |
 | `dexterous/thumb_maps/linker_hand_l20_grab_s1.json`, `dexterous/thumb_maps/linker_hand_o6_grab_s1.json` | the same fit for the Linker Hand L20 (held-out error 3.9 deg mean) and O6 (2.1 deg) | `scripts/setup/fit_thumb_map.py --robot linker_hand_<l20,o6> --hand-template subject --out ...` |
+| `robots/brainco_revo2.json` | BrainCo Revo2 config: two-segment fingers (`FUSED_SEGMENTS`) on the derived URDF, semantic map, URDF mimic laws as the couplings (the middle / ring / pinky MCP ranges end where their PIP followers reach their limits), distal pads with their tactile pad links, the thumb's middle link out of the palm test | hand-written |
+| `dexterous/mano_to_brainco_revo2.json` | the Linker Hand O6 objective and frax settings with the Revo2 thumb map and a 1 mm finger-finger self margin (`m_self_mm`: adjacent fingers flexing together come within 1.5 mm of each other and their shells never touch) | copied from `mano_to_linker_hand_o6.json` with the robot's thumb map and `m_self_mm` |
+| `dexterous/thumb_maps/brainco_revo2_grab_s1.json` | the same fit for the BrainCo Revo2 (held-out error 3.6 deg mean) | `scripts/setup/fit_thumb_map.py --robot brainco_revo2 --exclude-manifest extreme_motion_retargeting/configs/datasets/grab_manifest.json --hand-template subject --out ...` |
 | `datasets/grab_manifest.json` | the 100 GRAB evaluation clips | `datasets.grab.build_manifest` (rule `select_clips`: right-hand contact >= 1 s, round-robin over objects in SHA-1 order) |
 | `datasets/grab_dev22.json` | a 22-clip subset of the GRAB 100 evaluation manifest for quick comparisons (`scripts/eval/compare_dexterous_runs.py --subset`) | fixed list |
 

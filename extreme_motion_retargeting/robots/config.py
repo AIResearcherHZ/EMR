@@ -109,9 +109,9 @@ class GeometryParams:
     apex_distal_fraction: float = 2.0 / 3.0
     apex_plateau_tol: float = 0.001
     belly_radius: float = 0.003
-    # ASSUMPTION: the palmar centerline (psi_f of Eq. 2) follows the outermost front-facing
-    # pad samples (along the palmar direction) within 3 mm of the plane spanned by the long axis and the palmar direction, in 3 mm
-    # axial bins, and is stored as a polyline of `centerline_nodes` nodes uniform in u.
+    # ASSUMPTION: the palmar centerline (psi_f of Eq. 2) follows the outermost front-facing pad samples (along the
+    # palmar direction) within 3 mm of the plane spanned by the long axis and the palmar direction, in 3 mm axial
+    # bins, and is stored as a polyline of `centerline_nodes` nodes uniform in u.
     centerline_band: float = 0.003
     centerline_nodes: int = 17
     # ASSUMPTION: capsule radius = 95th percentile of the lateral half-width of the link's
@@ -208,8 +208,10 @@ class RobotConfig:
             palm_test_segments=tuple(data.get("palm_test_segments", ("middle", "distal"))),
             palm_test_exclude=tuple(data.get("palm_test_exclude", ())),
             palm_hull_max_planes=data.get("palm_hull_max_planes"),
-            joint_coupling={name: JointCoupling(c["source"], tuple(float(v) for v in c["polycoef"]))
-                            for name, c in data.get("joint_coupling", {}).items()},
+            joint_coupling={
+                name: JointCoupling(c["source"], tuple(float(v) for v in c["polycoef"]))
+                for name, c in data.get("joint_coupling", {}).items()
+            },
             geometry=GeometryParams(**geom),
             description=data.get("description", ""),
             notes=tuple(data.get("notes", ())),

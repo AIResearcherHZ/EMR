@@ -176,7 +176,9 @@ def test_format_config_json_roundtrip():
 
 
 A3_URDF = paths.ASSETS_DIR / "robots/agibot_a3/urdf/model.urdf"
-needs_a3 = pytest.mark.skipif(not A3_URDF.is_file(), reason="AgiBot A3 assets not fetched (scripts/setup/fetch_assets.py)")
+needs_a3 = pytest.mark.skipif(
+    not A3_URDF.is_file(), reason="AgiBot A3 assets not fetched (scripts/setup/fetch_assets.py)"
+)
 
 
 def test_agibot_a3_config_parses():
@@ -221,5 +223,11 @@ def test_agibot_a3_joints_follow_the_urdf_and_t_pose():
     tfs_t = np.asarray(model.robot.joint_to_world_transforms(q))
     for f in loc_cfg.frames:
         target = SMPLX_TO_WORLD @ f.rot_offset_matrix()
-        ang = float(np.degrees(np.linalg.norm(Rotation.from_matrix(target.T @ tfs_t[model.link_joint_index(f.robot), :3, :3]).as_rotvec())))
+        ang = float(
+            np.degrees(
+                np.linalg.norm(
+                    Rotation.from_matrix(target.T @ tfs_t[model.link_joint_index(f.robot), :3, :3]).as_rotvec()
+                )
+            )
+        )
         assert ang < 0.05, f.robot

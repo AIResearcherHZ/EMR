@@ -27,12 +27,13 @@ EMR retargets human motion to robots, kinematically, for three tasks:
   AgiBot Expedition A3, Booster K1, Booster T1, RoboParty RP1, LimX Dynamics Oli, Fourier N1, EngineAI PM01,
   EngineAI T800).
 - **Dexterous manipulation**: a human hand holding an object to a robot hand (SHARPA Wave, Unitree Dex5-1,
-  Wuji Hand 2.2, RoboParty RP Hand, LinkerBot Linker Hand L20, Linker Hand O6).
+  Wuji Hand 2.2, RoboParty RP Hand, LinkerBot Linker Hand L20, Linker Hand O6, BrainCo Revo2).
 - **Whole-body human-object interaction (HOI)**: whole-body motion with an object to a humanoid with a
   robot hand on each wrist.
 
 ## News
 
+- **2026-12-09**: v0.2.0: faster solvers & evaluators (3-40x), BrainCo Revo2 & `--window-repair`.
 - **2026-12-08**: v0.1.9.2: jitter fixes on by default for locomotion, teleoperation, dexterous hands and HOI.
 - **2026-12-08**: v0.1.9.1: opt-in smoothed locomotion output (`--smooth-output`) for playback & demo videos.
 - **2026-12-07**: v0.1.9: 0.1.x stable release — smoother motion/teleop, symmetric capsules & RP1 HOI.
@@ -53,7 +54,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 |---|---|
 | Human models | SOMA (default for locomotion), SMPL-X with hands, MANO |
 | Humanoids | Unitree G1 (29 DoF), Unitree H2 (31 DoF), X-Humanoid Tien Kung 3.0 (31 DoF), AgiBot Lingxi X2 Ultra (31 DoF), AgiBot Expedition A3 (31 DoF), Booster K1 (22 DoF), Booster T1 (29 DoF), RoboParty RP1 (28 DoF), LimX Dynamics Oli (31 DoF), Fourier N1 (23 DoF), EngineAI PM01 Edu (24 DoF), EngineAI T800 (25 DoF) |
-| Robot hands | SHARPA Wave (22 DoF), Unitree Dex5-1 (20 DoF), Wuji Hand 2.2 (20 DoF), RoboParty RP Hand (DH116S, 6 actuated + 5 coupled), LinkerBot Linker Hand L20 (16 actuated + 5 coupled), Linker Hand O6 (6 actuated + 5 coupled) |
+| Robot hands | SHARPA Wave (22 DoF), Unitree Dex5-1 (20 DoF), Wuji Hand 2.2 (20 DoF), RoboParty RP Hand (DH116S, 6 actuated + 5 coupled), LinkerBot Linker Hand L20 (16 actuated + 5 coupled), Linker Hand O6 (6 actuated + 5 coupled), BrainCo Revo2 (6 actuated + 5 coupled) |
 | Humanoids with hands (HOI) | G1 or H2 with SHARPA Wave or Dex5-1 hands, RoboParty RP1 with RP Hand |
 
 The RoboParty RP1, RP Hand and EngineAI PM01 Edu / T800 models have no licence from their upstream
@@ -71,6 +72,7 @@ uv run python scripts/setup/fetch_assets.py --check   # robot models into assets
 uv run python scripts/setup/derive_dex5.py            # Dex5-1 hand model with fingertip frames
 uv run python scripts/setup/derive_rp_hand.py         # RP Hand model with fingertip frames & hulls
 uv run python scripts/setup/derive_linker_hand.py     # Linker Hand L20 / O6 models with fingertip frames & hulls
+uv run python scripts/setup/derive_revo2.py           # BrainCo Revo2 models with keypoint sites & hulls
 ```
 
 EMR runs on Linux (x86_64, arm64), macOS on Apple Silicon and Windows x86_64. torch is the CUDA 12.8
@@ -96,6 +98,11 @@ uv run python scripts/retarget/hoi.py --robot unitree_g1_sharpa_wave \
 Self-collision avoidance is on by default for locomotion. The paper's main locomotion tables run EMR
 with `--no-self-collision`; the runs with self-collision avoidance are its ablation.
 
+**Reproducing the paper.** `0.2.0` rewrites the solvers for speed (including faster dexterous
+approximations and the unified HOI body solver), so its outputs differ slightly from the tables in
+[arXiv 2612.03948](https://arxiv.org/abs/2612.03948). To reproduce the paper's tables, use
+`v0.1.9.2` (the `release/0.1` branch).
+
 Every task's commands (retargeting, evaluation, videos), its methods and the Python API:
 [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
@@ -103,7 +110,7 @@ Every task's commands (retargeting, evaluation, videos), its methods and the Pyt
 
 Causal, frame-by-frame retargeters for all twelve humanoids (`full` body poses, `five_point` with or without a
 pelvis position, or pure `four_point` hands + feet only) and for the SHARPA Wave, Unitree Dex5-1, Linker Hand L20,
-and Linker Hand O6 hands (object-mesh-free 21 keypoints or MANO hand input, one or two hands with self and
+Linker Hand O6 and BrainCo Revo2 hands (object-mesh-free 21 keypoints or MANO hand input, one or two hands with self and
 hand-to-hand collision avoidance). Wuji Hand 2.2 and RP Hand are offline only (no streaming teleoperation in 0.1.x). On one CPU core a Unitree G1 step on LAFAN1 takes 1.6-2.1 ms (p50); a hand
 step takes 1.7-1.8 ms single-hand and 3.5-3.7 ms bimanual.
 

@@ -17,8 +17,9 @@ arm is not straight (SMPL-X) still counts its rest pose as a straight arm, as th
 offsets assume. Near a straight arm the plane is undefined and the axis blends into the one implied
 by the human shoulder rotation (fully at a straight arm, not at all beyond ``blend_deg`` of bend). The
 plane normal is taken on that axis' side (the elbow bends one way) and fades into it between 60 and
-90 deg apart, where the side is ambiguous; the shoulder twist is thus corrected by up to 60 deg. Both frames are relative to the rest
-frame (rest bone and hinge axis ``bone x forward``), so the rest pose keeps identity rotations. The
+90 deg apart, where the side is ambiguous; the shoulder twist is thus corrected by up to 60 deg. Both
+frames are relative to the rest frame (rest bone and hinge axis ``bone x forward``), so the rest pose
+keeps identity rotations. The
 hand keeps the human wrist rotation; the pronation the human put into the elbow reaches the robot's
 wrist through it.
 """
@@ -26,25 +27,34 @@ wrist through it.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 
 
-def _unit(v: np.ndarray, axis: int = -1) -> np.ndarray:
-    return v / np.maximum(np.linalg.norm(v, axis=axis, keepdims=True), 1e-12)
+def _unit(v: Any, xp: Any = np) -> Any:
+    return v / xp.maximum(xp.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
-def _frame(a: np.ndarray, n: np.ndarray) -> np.ndarray:
+def _frame(a: Any, n: Any, xp: Any = np) -> Any:
     """Rotation matrices ``[..., 3, 3]`` with columns ``a``, ``n``, ``a x n`` (``n`` orthogonalised)."""
-    a = _unit(a)
-    n = _unit(n - np.sum(n * a, axis=-1, keepdims=True) * a)
-    return np.stack([a, n, np.cross(a, n)], axis=-1)
+    a = _unit(a, xp)
+    n = _unit(n - xp.sum(n * a, axis=-1, keepdims=True) * a, xp)
+    return xp.stack([a, n, xp.cross(a, n)], axis=-1)
 
 
-def bone_arm_rotations(rotations: np.ndarray, positions: np.ndarray, chain: Sequence[int],
-                       forward: Sequence[float] = (0.0, 0.0, 1.0),
-                       blend_deg: float = 20.0,
-                       reference: Sequence[float] | None = None) -> tuple[np.ndarray, np.ndarray]:
+def bone_arm_rotations(
+    rotations: Any,
+    positions: Any,
+    chain: Sequence[int],
+    forward: Sequence[float] = (0.0, 0.0, 1.0),
+    blend_deg: float = 20.0,
+    reference: Sequence[float] | None = None,
+    *,
+    rest_d0: Any | None = None,
+    rest_d0f: Any | None = None,
+    xp: Any = np,
+) -> tuple[Any, Any]:
     """Upper-arm and forearm rotations ``[T, 3, 3]`` (world, same convention as ``rotations``).
 
     Args:
@@ -62,35 +72,55 @@ def bone_arm_rotations(rotations: np.ndarray, positions: np.ndarray, chain: Sequ
             rest forearm bone (elbow -> wrist) carried by the elbow rotation: a rest pose whose arm
             hangs below level or is bent (SMPL-X) then maps onto the robot as the pose it is. For a
             rest arm straight along ``reference`` (SOMA) both choices agree.
+        rest_d0, rest_d0f: the rest upper-arm / forearm bone directions in the shoulder / elbow
+            frame (streaming teleop passes the calibrated ones); None: the median over the frames.
+        xp: the array module (``numpy`` or ``jax.numpy``).
+
+    A single frame (``rotations [J, 3, 3]``, ``positions [J, 3]``) gives ``[3, 3]`` rotations.
     """
     s, e, w = chain
-    rs, re = rotations[:, s], rotations[:, e]
+    single = rotations.ndim == 3
+    rot = rotations[None] if single else rotations
+    pos = positions[None] if single else positions
+    rs = rot[:, s]
+    re = rot[:, e]
+    fwd = xp.asarray(forward, dtype=rot.dtype)
     # rest upper-arm bone in the shoulder joint's frame (constant for a rigid skeleton; median against noise)
-    d0 = _unit(np.median(np.einsum("tji,tj->ti", rs, positions[:, e] - positions[:, s]), axis=0))
-    n0 = _unit(np.cross(d0, np.asarray(forward, dtype=float)))
-    u = np.einsum("tij,j->ti", rs, d0)  # upper-arm direction
+    d0 = _unit(
+        xp.median(xp.einsum("tji,tj->ti", rs, pos[:, e] - pos[:, s]), axis=0)
+        if rest_d0 is None
+        else xp.asarray(rest_d0, dtype=rot.dtype),
+        xp,
+    )
+    n0 = _unit(xp.cross(d0, fwd), xp)
+    u = xp.einsum("tij,j->ti", rs, d0)  # upper-arm direction
     if reference is None:
-        rest = _frame(d0, n0)
-        v = np.einsum("tij,j->ti", re, d0)  # forearm direction (rest upper-arm bone carried by the elbow rotation)
+        rest = _frame(d0, n0, xp)
+        v = xp.einsum("tij,j->ti", re, d0)  # forearm direction (rest upper-arm bone carried by the elbow rotation)
     else:
-        ref = _unit(np.asarray(reference, dtype=float))
-        rest = _frame(ref, np.cross(ref, np.asarray(forward, dtype=float)))
-        d0f = _unit(np.median(np.einsum("tji,tj->ti", re, positions[:, w] - positions[:, e]), axis=0))
-        v = np.einsum("tij,j->ti", re, d0f)  # forearm direction (rest forearm bone carried by the elbow rotation)
-    own = np.einsum("tij,j->ti", rs, n0)  # the hinge axis the human shoulder rotation implies
-    plane = np.cross(u, v)  # |plane| = sin(elbow bend)
+        ref = _unit(xp.asarray(reference, dtype=rot.dtype), xp)
+        d0f = _unit(
+            xp.median(xp.einsum("tji,tj->ti", re, pos[:, w] - pos[:, e]), axis=0)
+            if rest_d0f is None
+            else xp.asarray(rest_d0f, dtype=rot.dtype),
+            xp,
+        )
+        rest = _frame(ref, xp.cross(ref, fwd), xp)
+        v = xp.einsum("tij,j->ti", re, d0f)  # forearm direction (rest forearm bone carried by the elbow rotation)
+    own = xp.einsum("tij,j->ti", rs, n0)  # the hinge axis the human shoulder rotation implies
+    plane = xp.cross(u, v)  # |plane| = sin(elbow bend)
+    up = _unit(plane, xp)
+    k = float(np.sin(np.radians(blend_deg)))
     # the elbow bends one way only: use the plane normal on the side of the shoulder's own axis. Where the two are
     # close to perpendicular that side is ambiguous (a sign flip would turn the upper arm by 180 deg), so between
     # 60 and 90 deg apart the normal fades into the shoulder's own axis
-    c = np.sum(_unit(plane) * own, axis=-1, keepdims=True)
-    trust = np.clip(np.abs(c) / 0.5, 0.0, 1.0)
-    plane = np.linalg.norm(plane, axis=-1, keepdims=True) * (trust * np.sign(c) * _unit(plane) + (1.0 - trust) * own)
-    k = np.sin(np.radians(blend_deg))
-    w = k * np.clip(1.0 - np.linalg.norm(plane, axis=-1, keepdims=True) / k, 0.0, 1.0) ** 2
-    hinge = plane + w * own
-    r_upper = _frame(u, hinge) @ rest.T
-    r_fore = _frame(v, hinge) @ rest.T
-    return r_upper, r_fore
+    c = xp.sum(up * own, axis=-1, keepdims=True)
+    trust = xp.clip(xp.abs(c) / 0.5, 0.0, 1.0)
+    plane = xp.linalg.norm(plane, axis=-1, keepdims=True) * (trust * xp.sign(c) * up + (1.0 - trust) * own)
+    hinge = plane + (k * xp.clip(1.0 - xp.linalg.norm(plane, axis=-1, keepdims=True) / k, 0.0, 1.0) ** 2) * own
+    ru = _frame(u, hinge, xp) @ rest.T
+    rf = _frame(v, hinge, xp) @ rest.T
+    return (ru[0], rf[0]) if single else (ru, rf)
 
 
 __all__ = ["bone_arm_rotations"]

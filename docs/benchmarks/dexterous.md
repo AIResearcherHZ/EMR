@@ -10,6 +10,10 @@ Scope: kinematic retargeting only. There is no physics simulation and no reinfor
 grasp stability and task success are out of scope; "contact" is interaction geometry. Objects are
 always used at their real size.
 
+> **Reproducing the paper.** `0.2.0` uses faster approximations in the dexterous solver, so its
+> numbers differ slightly from the paper tables; use `v0.1.9.2` (`release/0.1`) to reproduce the
+> paper exactly.
+
 In the repository: the dataset loaders (`extreme_motion_retargeting/datasets/`), the clip lists
 (`extreme_motion_retargeting/configs/datasets/`), the retargeting entry point
 (`scripts/retarget/dexterous.py`), the contact anchors (`extreme_motion_retargeting/contact/`), the

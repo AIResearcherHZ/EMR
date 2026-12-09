@@ -2,6 +2,111 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.2.0] - 2026-12-09
+
+The speed release. The solvers, evaluators and loaders were rewritten for speed and the code was cut back, with the
+same robots, datasets, CLIs, Python API and `.npz` output schema as `0.1.9.2` (the `0.1.x` contract tests pass).
+Every `0.1.9.1` / `0.1.9.2` fix is included. The `0.1.x` line stays on `release/0.1` (tag `v0.1.9.2`).
+
+### Faster
+
+Measured on one CPU core against `0.1.9` (warm cache; solve time only unless stated):
+
+| what | 0.1.9 | 0.2.0 | speed-up |
+|---|---:|---:|---:|
+| Locomotion, Unitree G1, LAFAN1 walk1 (7,840 frames) | 1,196 FPS | 4,352 FPS | 3.6x |
+| Locomotion, Unitree G1, 12 short BONES-SEED clips (663 frames, start-up included) | 68 FPS | 2,768 FPS | 41x |
+| Locomotion evaluation (`scripts/eval/locomotion.py`, walk1) | 2,153 FPS | 20,851 FPS | 9.7x |
+| Teleop, Unitree G1 `five_point`, one `step()` (p50) | 1.32 ms | 0.44 ms | 3.0x |
+| Dexterous, SHARPA Wave, Keypoints + Object mesh / Hand mesh + Object mesh (GRAB mug) | 735 / 118 FPS | 941 / 200 FPS | 1.3x / 1.7x |
+| Dexterous, Wuji Hand 2.2, Hand mesh + Object mesh (GRAB mug) | 41 FPS | 94 FPS | 2.3x |
+| Object distance grid (`ObjectSDFGrid`, GRAB mug, 61k faces) | 9.2 s | 0.55 s | 17x |
+| HOI `hand_first`, G1 + SHARPA Wave: retarget / retarget + evaluation | 159 / 12.5 FPS | 590 / 107 FPS | 3.7x / 8.5x |
+| `scripts/retarget/dexterous.py --help` (CLI start-up) | 1.09 s | 0.03 s | 37x |
+
+Dexterous solve speed against `0.1.9.2` on the GRAB / OakInk2 / ARCTIC small batch: Hand mesh + Object mesh
+1.1-3.2x (3.7-6x on ARCTIC), Keypoints + Object mesh 1.2-4x.
+
+### Added
+
+- **BrainCo Revo2 hand** (`brainco_revo2`, 6 actuated joints): every offline dexterous mode, one or both hands, and
+  streaming teleop. Assets: `scripts/setup/fetch_assets.py --groups brainco_revo2`, then
+  `scripts/setup/derive_revo2.py`. On the GRAB / OakInk2 / ARCTIC small batch its Hand mesh + Object mesh contact is
+  in the band of the other hands, with no finger self-penetration and the lowest jitter. In Keypoints + Object mesh
+  its Contact@2/P3 is low (4-9 %): six joints cannot put the fingers on the human keypoints, so use Hand mesh +
+  Object mesh for contact. No HOI combination yet.
+- **Locomotion: window repair of one-frame pops (opt-in, `--window-repair`)**. The per-frame solver cannot see ahead,
+  so when a constraint switches on between two frames (crossed feet meeting, a joint reaching its speed cap or its
+  limit) a link can jump 100-350 mm in one frame. The repair finds these pops and re-solves a 21-frame window around
+  each one as one small problem with the solver's own costs plus acceleration and jerk, and with joint limits, joint
+  speed, floor and self-collision held at every frame. A window is kept only if nothing gets worse and it is
+  smoother; all other frames are unchanged. On the 10 % validation splits (206 clips per robot): large pops **-57 to
+  -80 %** on Booster T1 / K1, AgiBot X2, Unitree H2 / G1 and LimX Oli, visible events -3 to -13 %, no evaluation
+  metric worse. It costs 18-61 % of the solve time (most on T1, X2, Oli), reported apart from the solve
+  (`summary["window_repair"]`). In Python: `extreme_motion_retargeting.tasks.locomotion.window_repair`.
+- **Locomotion: self-collision correction step** (`self_collision.correction_steps`, default 1; `correction_tol`
+  0.5 mm). After a frame's IK steps, a capsule pair still overlapping past the tolerance gets one hold-in-place IK
+  step that closes it (the linear collision rows can end a fast crossing inside the other capsule). Booster T1
+  crossed feet: real self-collision **1.76 % → 0.14 %** of frames on the small batch (100STYLE CrossOver_SW
+  33.7 % → 0), worst 12.4 → 1.6 mm on the 10 % splits; about +3-5 % solve time. `correction_steps: 0` turns it off.
+- **Teleop (locomotion): hip gimbal margin** (`hip_gimbal_margin_deg`, default 10). The hip roll keeps 10° away from
+  the roll where the hip pitch and yaw axes line up (±90° on G1, ±60° on H2, ±65° on LimX Oli), so a fast side
+  kick no longer leaves a leg on its twisted solution (fight clips: 360 twisted frames → 0; walking bit-identical;
+  latency unchanged). `None` gives the full joint range.
+
+### Changed
+
+- **Robots: tighter self-collision capsules.** AgiBot X2 feet 10 mm shorter at toe and heel (they bulged 20-35 mm
+  past the feet and held crossing feet apart): large jitter events **-34 %** on the 10 % splits, real
+  self-collision unchanged. LimX Oli capsules refitted so wrists, hands, hips and head cover their meshes to within
+  2 mm, feet 10 mm shorter: the wrist / hip penetration in `four_point` teleop goes from 8.3 % of walking frames to
+  0 and offline self-penetration falls 81 %. A capsule pair that overlaps at the zero pose keeps that overlap as its
+  allowed minimum only where the links' collision spheres also overlap (Oli wrist / hip: 7.1 mm → 0).
+- **Dexterous: three speed approximations, so solves differ slightly from `0.1.9.2`.** The Delaunay topology of
+  Keypoints + Object mesh is rebuilt every 4th frame unless a point moves 15 mm (`topo_stride` 4, `topo_disp_tol`
+  0.015; `InteractionMeshSettings(topo_stride=1, topo_disp_tol=0.0)` restores the former topology); collision
+  candidates are reused within a frame's iterations; the object distance grid is built approximately. With the first
+  two undone, Keypoints + Object mesh is bit-identical to `0.1.9.2`. Contact and tracking metrics are unchanged
+  within run-to-run spread; Hand mesh + Object mesh mean penetration is **0.03-0.11 mm higher** (maximum
+  penetration and frames deeper than 5 mm are not worse).
+- **Rendering**: `RobotRenderer` renders without 2x supersampling by default (`ssaa=1`, faster; robot edges are
+  less smooth). `RobotRenderer(..., ssaa=2)` gives the `0.1.9` look.
+- **HOI**: one 36-DoF body solver serves every method; the 80-DoF body stage (`tasks/hoi/body_stage.py`) and its
+  helper modules (`elbow_rows`, `leg_rows`, `head_still`, `head_fit`, `head_avoidance`, `held_object`) are gone. The
+  `0.1.9.2` HOI jitter defaults are carried over to it (`stance_lock_frames` 8, `smooth_w_limit_deg` 30, `rest_ramp`
+  `"smooth"` / 8 frames, `projection_median` 3, also for `two_stage`); `hand_first_fast` keeps the former settings.
+- **Code**: docstrings, comments and `--help` text for every module, class, function and CLI flag; lines of at most
+  120 characters (ruff `E501` is now checked). Package and scripts: 60k lines (65k in `0.1.9`).
+
+### Fixed
+
+- Locomotion: the one-device offline solve (new in this release) built its no-slip rows with the wrong sign of the
+  rotational term, which pulled stance feet slightly the wrong way (+4-9 % visible jitter at contact changes). It now
+  matches the multi-device path and `0.1.9.2`. Teleop's opt-in `causal_stance_lock` shared the bug.
+- Assets: `scripts/setup/fetch_assets.py` checks out the Unitree `LICENSE` with the meshes (the sparse checkout
+  crashed).
+- Geometry: the cavity fill builds exactly the `0.1.9` solids again (mug and frying-pan cavity depths equal
+  `0.1.9.2`); the cache version is 3, so development caches are rebuilt.
+- HOI evaluation: cache keys hash the whole mesh (vertices and faces), so two meshes with equal vertices but different
+  faces no longer share cached geometry.
+
+### Removed (migration from 0.1.x)
+
+- **HOI `finger_mode` `track` / `joint`** (the `hand_first` ablation rows). Only `frozen` remains; asking for the
+  others raises an error that points to `v0.1.9.2`. Use the `0.1.x` line for those ablations.
+- **HOI settings the 0.2 body solver does not read.** 61 `hand_first` settings of the 80-DoF body stage (the
+  `head_*`, `joint_*`, `topo_*`, `sc_*` and `smooth_head_*` groups, `smooth_elbow_extra_iters`,
+  `smooth_elbow_start_iter`, `smooth_elbow_bind_scale`, `floor_point_rows`, `pass1_steps`, `pass2_warm`,
+  `track_gated`, `track_w_finger` and others) and 2 `two_stage` settings (`floor_rows_safe_m`, `sc_select_m`).
+  Passing one raises `KeyError` naming it; drop it from your overrides. `smooth_elbow_hold_iters` (default 1) now
+  reaches the body solver.
+- Development benchmarks `scripts/tools/body_solver_bench.py` and `scripts/tools/hand_stage_bench.py`.
+
+### Notes
+
+- Tests that need object convex parts read `EMR_GRAB_PARTS_DIR` / `EMR_ARCTIC_PARTS_DIR` and skip when they are unset
+  (see `docs/INSTALL.md`).
+
 ## [0.1.9.2] - 2026-12-08
 
 Patch release on the `0.1.x` line: jitter fixes from a check of every robot configuration. Each one is on by default

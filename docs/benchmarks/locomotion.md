@@ -6,6 +6,10 @@ datasets, conversions and splits, how EMR is run and scored, the metrics and the
 [baselines.md](baselines.md#locomotion); roots, data layout and the result format in
 [README.md](README.md).
 
+> **Reproducing the paper.** `0.2.0` uses the rewritten single-shape locomotion solver and default
+> jitter/self-collision fixes, so its numbers differ slightly from the paper tables; use `v0.1.9.2`
+> (`release/0.1`) to reproduce the paper exactly.
+
 In the repository: the dataset converters (`scripts/data/locomotion/`), the splits
 (`extreme_motion_retargeting/configs/benchmarks/`), the retargeting entry point
 (`scripts/retarget/locomotion.py`), the metrics (`extreme_motion_retargeting/eval/locomotion.py`)

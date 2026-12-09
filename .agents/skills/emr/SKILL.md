@@ -1,6 +1,6 @@
 ---
 name: emr
-description: Help a user install, run, understand and extend EMR (Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands), a CPU-only toolkit that retargets human motion to robots - SOMA / SMPL-X body motion to Unitree G1 / H2, Tien Kung 3.0, AgiBot X2 / A3, Booster K1 / T1, RoboParty RP1, LimX Oli, Fourier N1 and EngineAI PM01 / T800 humanoids (locomotion), MANO hands holding objects to SHARPA Wave / Unitree Dex5-1 / Wuji Hand 2.2 / RoboParty RP Hand / Linker Hand L20 / O6 hands (dexterous), whole-body human-object interaction to humanoids with hands (HOI), and causal streaming teleoperation of all twelve humanoids and four of the hands. Use for any task in this repository - setting it up, preparing GRAB / ARCTIC / OakInk2 / LAFAN1 / 100STYLE / HUMOTO data, retargeting their own motions, evaluating or visualising results, reading the code, or adding a robot, dataset or setting.
+description: Help a user install, run, understand and extend EMR (Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands), a CPU-only toolkit that retargets human motion to robots - SOMA / SMPL-X body motion to Unitree G1 / H2, Tien Kung 3.0, AgiBot X2 / A3, Booster K1 / T1, RoboParty RP1, LimX Oli, Fourier N1 and EngineAI PM01 / T800 humanoids (locomotion), MANO hands holding objects to SHARPA Wave / Unitree Dex5-1 / Wuji Hand 2.2 / RoboParty RP Hand / Linker Hand L20 / O6 / BrainCo Revo2 hands (dexterous), whole-body human-object interaction to humanoids with hands (HOI), and causal streaming teleoperation of all twelve humanoids and five of the hands. Use for any task in this repository - setting it up, preparing GRAB / ARCTIC / OakInk2 / LAFAN1 / 100STYLE / HUMOTO data, retargeting their own motions, evaluating or visualising results, reading the code, or adding a robot, dataset or setting.
 ---
 
 # EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands
@@ -11,10 +11,10 @@ optimization runs on frax (JAX kinematics, QPs solved by ElastiQP) on the CPU in
 | Task | Human input | Robots (`--robot`) | Script |
 |---|---|---|---|
 | Locomotion | SOMA or SMPL-X body motion, one `.npz` per clip | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1`, `booster_t1`, `roboparty_rp1`, `limx_oli`, `fourier_n1`, `engineai_pm01`, `engineai_t800` | `scripts/retarget/locomotion.py` |
-| Dexterous | MANO hand + object mesh and poses: GRAB, ARCTIC, OakInk2; one or two hands | `sharpa_wave`, `unitree_dex5`, `wuji_hand2`, `rp_hand`, `linker_hand_l20`, `linker_hand_o6` | `scripts/retarget/dexterous.py` |
+| Dexterous | MANO hand + object mesh and poses: GRAB, ARCTIC, OakInk2; one or two hands | `sharpa_wave`, `unitree_dex5`, `wuji_hand2`, `rp_hand`, `linker_hand_l20`, `linker_hand_o6`, `brainco_revo2` | `scripts/retarget/dexterous.py` |
 | HOI | SMPL-X body + both MANO hands + object: GRAB, ARCTIC, HUMOTO | `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave`, `unitree_h2_dex5`, `roboparty_rp1_rp_hand` | `scripts/retarget/hoi.py` |
 | Teleop (locomotion) | Causal frame-by-frame `FullBodyFrame`, `FivePointFrame`, or `FourPointFrame` | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1`, `booster_t1`, `roboparty_rp1`, `limx_oli`, `fourier_n1`, `engineai_pm01`, `engineai_t800` (`SHIPPED_LOCOMOTION_ROBOTS`) | `scripts/teleop/locomotion.py` |
-| Teleop (dexterous) | Causal frame-by-frame object-mesh-free 21 keypoints or MANO hand, single-hand or bimanual | `sharpa_wave`, `unitree_dex5`, `linker_hand_l20`, `linker_hand_o6` (`SHIPPED_DEXTEROUS_ROBOTS`) | `scripts/teleop/dexterous.py` |
+| Teleop (dexterous) | Causal frame-by-frame object-mesh-free 21 keypoints or MANO hand, single-hand or bimanual | `sharpa_wave`, `unitree_dex5`, `linker_hand_l20`, `linker_hand_o6`, `brainco_revo2` (`SHIPPED_DEXTEROUS_ROBOTS`) | `scripts/teleop/dexterous.py` |
 
 ## How to help
 
@@ -62,8 +62,7 @@ flag.
   `hoi.py --set key=value` (keys: the fields of `HOIConfig` in `tasks/hoi/config.py`), `dexterous.py --frax-set
   KEY=VALUE` (fields of `FraxSettings` in `tasks/dexterous/config.py`) and `--methods`,
   `locomotion.py --config <json>` (a copy of `configs/locomotion/<human>_to_<robot>.json`) and
-  `--no-self-collision` (self-collision avoidance is on by default); `--smooth-output` filters the solved
-  motion for playback (off by default, the solve is unchanged).
+  `--no-self-collision` (self-collision avoidance is on by default).
 - **Dexterous methods**: `contact_surface` (Hand mesh + Object mesh, the main mode),
   `contact_surface_strict` (no penetration band), `interaction_mesh` (Keypoints + Object mesh),
   `contact_frax` (Hand mesh only, no object geometry). **HOI methods**: `hand_first` (the default),

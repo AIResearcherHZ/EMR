@@ -16,7 +16,8 @@ ROBOT = "unitree_g1_sharpa_wave"
 pytestmark = pytest.mark.skipif(
     not (ASSETS_DIR / "robots" / "unitree_g1" / "g1_29dof_rev_1_0.xml").is_file()
     or not (ASSETS_DIR / "robots" / "sharpa_wave" / "right_sharpa_wave.urdf").is_file(),
-    reason="fetch the G1 and SHARPA Wave assets (scripts/setup/fetch_assets.py)")
+    reason="fetch the G1 and SHARPA Wave assets (scripts/setup/fetch_assets.py)",
+)
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +64,7 @@ def test_frax_matches_mujoco(models):
         pos = rng.normal(size=3)
         T = np.asarray(hm.robot.joint_to_world_transforms(np.r_[pos, quat, qj]))
         d.qpos[:] = m.qpos0
-        d.qpos[a:a + 3], d.qpos[a + 3:a + 7] = pos, quat
+        d.qpos[a : a + 3], d.qpos[a + 3 : a + 7] = pos, quat
         for n, v in zip(names, qj, strict=True):
             d.qpos[m.jnt_qposadr[m.joint(n).id]] = v
         mujoco.mj_kinematics(m, d)
@@ -104,6 +105,7 @@ def test_left_hand_is_the_mirrored_right_hand(models):
         r, lft = T[hm.link_joint_index(link)], T[hm.link_joint_index("left_" + link[6:])]
         np.testing.assert_allclose(lft[:3, 3], W @ r[:3, 3], atol=5e-5, err_msg=link)  # G1 is symmetric to 1e-5 m
         np.testing.assert_allclose(lft[:3, :3], W @ r[:3, :3] @ M, atol=1e-6, err_msg=link)
+
     # the mirrored meshes: the left palm's collision vertices are the right ones reflected
     def verts(b):
         out = []
@@ -111,7 +113,7 @@ def test_left_hand_is_the_mirrored_right_hand(models):
             if m.geom_bodyid[g] != b or not m.geom_contype[g] or m.geom_dataid[g] < 0:
                 continue
             mid = m.geom_dataid[g]
-            v = m.mesh_vert[m.mesh_vertadr[mid]:m.mesh_vertadr[mid] + m.mesh_vertnum[mid]]
+            v = m.mesh_vert[m.mesh_vertadr[mid] : m.mesh_vertadr[mid] + m.mesh_vertnum[mid]]
             out.append(d.geom_xpos[g] + v @ d.geom_xmat[g].reshape(3, 3).T)
         return np.unique(np.round(np.concatenate(out), 4), axis=0)
 
@@ -121,6 +123,7 @@ def test_left_hand_is_the_mirrored_right_hand(models):
 
     assert cKDTree(vl).query(vr)[0].max() < 2e-4 and cKDTree(vr).query(vl)[0].max() < 2e-4
 
+
 def test_sphere_set_loads():
     pytest.importorskip("yaml")
     from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid
@@ -128,7 +131,9 @@ def test_sphere_set_loads():
     cfg = HumanoidConfig.load(ROBOT)
     pairs = cfg.pairs_for()
     hand_body = [p for p in pairs if any("index" in x or "thumb" in x for x in p)]
-    hand_hand = [p for p in pairs if any(x.startswith("left_index") for x in p) and any(x.startswith("right_") for x in p)]
+    hand_hand = [
+        p for p in pairs if any(x.startswith("left_index") for x in p) and any(x.startswith("right_") for x in p)
+    ]
     assert len(pairs) > 374 and hand_body and hand_hand
     hm = load_humanoid(ROBOT)
     assert hm.spheres == "fitted" and len(hm.sphere_links()) > 700

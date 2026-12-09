@@ -13,8 +13,8 @@ only ([INSTALL.md](INSTALL.md#platform-differences)).
 uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder or .npz> --devices 4
 # self-collision avoidance is on by default; turn it off (about 25-40 % more frames per second, most on one thread)
 uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <clip.npz> --no-self-collision
-# smooth the output for playback and demo videos (off by default; see below)
-uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder or .npz> --smooth-output
+# repair one-frame pops, then smooth the output, for playback and demo videos (both off by default; see below)
+uv run python scripts/retarget/locomotion.py --robot booster_t1 --motion <folder or .npz> --window-repair --smooth-output
 # render a result next to the human skeleton
 uv run python scripts/visualize/locomotion.py --result <run folder>/<clip>.npz --human --out <video.mp4>
 # evaluate runs against their human motions
@@ -35,12 +35,20 @@ SOMA files are recognised by content; SMPL-X files are AMASS-style `.npz`. Each 
 robot's base pose and joint positions per frame (`q`: base position, base wxyz quaternion, the joints
 in `joint_names` order).
 
+`--window-repair` (off by default) removes most of the one-frame pops that the per-frame solve cannot avoid: when
+a constraint switches on between two frames (crossed feet meeting, a joint reaching its speed cap or its limit), a
+link can jump 100-350 mm in one frame. The repair re-solves a 21-frame window around each pop as one problem, with
+joint limits, joint speed, floor and self-collision held at every frame, and keeps the window only if nothing gets
+worse and it is smoother; all other frames are unchanged. On the 10 % validation splits it removes 57-80 % of the
+large pops (most help on Booster T1, AgiBot X2 and LimX Oli, which cross their feet most) and costs 18-61 % of the
+solve time, reported apart from the solve (`summary.json`: `window_repair`).
+
 `--smooth-output` (off by default) filters each solved trajectory before it is written, for playback and
 demo videos, where one-frame jerks at foot contact changes show at close range. It is a Savitzky-Golay
 filter of `--smooth-window` frames (default 9: 0.3 s at 30 fps; choose the window for your frame rate) on
-the joints and the root, after the solve. The joints stay within their limits, the robot's lowest floor
-point is no lower than in the solved motion, and frames where the filter would bring two links closer
-than allowed or move a joint faster than its speed limit keep the solved pose. Without the flag the output
+the joints and the root, after the solve (and after `--window-repair`). The joints stay within their limits, the
+robot's lowest floor point is no lower than in the solved motion, and frames where the filter would bring two links
+closer than allowed or move a joint faster than its speed limit keep the solved pose. Without the flag the output
 is the solved trajectory, unchanged. The filter trades a little accuracy for smoothness
 (on LAFAN1 across the twelve humanoids: joint jerk 12-43 % lower, limb direction error at most 0.07° higher,
 foot slide 0.3-1.3 cm/s higher), takes about as long as the solve, and is not counted in the solve time; the result
@@ -88,9 +96,9 @@ videos to `videos/grab_to_robot_hand` under the outputs root; both scripts exit 
 is missing or a clip fails.
 
 `--robot` is one of `sharpa_wave` (default), `unitree_dex5`, `wuji_hand2`, `rp_hand` (RoboParty RP Hand),
-`linker_hand_l20` and `linker_hand_o6` (LinkerBot Linker Hand L20 / O6). The RP Hand and Linker Hand models are
-derived once after fetching the assets (`scripts/setup/derive_rp_hand.py`, `scripts/setup/derive_linker_hand.py`,
-see [INSTALL.md](INSTALL.md#robot-models)).
+`linker_hand_l20`, `linker_hand_o6` (LinkerBot Linker Hand L20 / O6) and `brainco_revo2` (BrainCo Revo2). The RP Hand,
+Linker Hand and Revo2 models are derived once after fetching the assets (`scripts/setup/derive_rp_hand.py`,
+`scripts/setup/derive_linker_hand.py`, `scripts/setup/derive_revo2.py`, see [INSTALL.md](INSTALL.md#robot-models)).
 
 `--fast-prep` (off by default) reuses the per-object preparation across the clips of one process:
 the object's rasterized shell and distance transform, its distance grid and the device copy of it,

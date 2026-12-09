@@ -132,8 +132,16 @@ def test_bidirectional_rows_jacobian_matches_jvp():
         v = jnp.asarray(rng.standard_normal(hm.nv) * 1e-3)
         _, dphi = jax.jvp(
             lambda eps, v=v: bidirectional_rows(
-                fm, hc, hm.robot.integrate(x0, eps * v, 1.0), Rp_j, tp_j, pok_j, *statics,
-                n_pairs=8, rows_per_dir=4, max_rows=64
+                fm,
+                hc,
+                hm.robot.integrate(x0, eps * v, 1.0),
+                Rp_j,
+                tp_j,
+                pok_j,
+                *statics,
+                n_pairs=8,
+                rows_per_dir=4,
+                max_rows=64,
             )[0],
             (0.0,),
             (1.0,),
@@ -188,3 +196,46 @@ def test_exit_planes_skip_internal_seams(tmp_path, monkeypatch):
     assert h_all[0, 0] == seam and h_out[0, 0] != seam and outer[0, h_out[0, 0]]
     assert h_out[0, 1] == h_all[0, 1]  # the nearest facet is an outer one anyway
     np.testing.assert_array_equal(np.asarray(exit_planes(V, jnp.zeros((1, 6), bool))), h_all)
+
+
+def test_fast_path_primitives_match_references():
+    import elastiqp.jax as eqp
+    import torch
+    from extreme_motion_retargeting.contact.anchor_depth import _eval_grid_np
+    from extreme_motion_retargeting.human.penetration_fix import ObjectSDFGrid
+    from extreme_motion_retargeting.tasks.dexterous import surface_polish as SP
+
+    rng = np.random.default_rng(7)
+    A = rng.standard_normal((12, 8))
+    H = jnp.asarray(A.T @ A + 0.5 * np.eye(8))
+    c = jnp.asarray(rng.standard_normal(8))
+    lo, hi = jnp.full(8, -0.2), jnp.full(8, 0.2)
+    xb, ok = M.solve_box_kkt(H, c, lo, hi, 1e-9)
+    if bool(ok):
+        ref = eqp.solve(H, c, jnp.vstack([jnp.eye(8), -jnp.eye(8)]), jnp.concatenate([hi, -lo]), eps_abs=1e-10).x
+        np.testing.assert_allclose(np.asarray(xb), np.asarray(ref), atol=1e-7)
+
+    vals = rng.standard_normal((7, 9, 11)).astype(np.float32)
+    grid = ObjectSDFGrid(origin=np.array([-0.1, -0.2, 0.05]), spacing=0.01, values=vals)
+    pts = rng.uniform([-0.08, -0.18, 0.07], [-0.05, -0.14, 0.12], size=(16, 3))
+    flat_args = SP.grid_args(grid)
+    s_1d = np.asarray(SP.sample_grid(*flat_args, jnp.asarray(pts)))
+    s_3d = np.asarray(SP.sample_grid(jnp.asarray(vals), flat_args[1], flat_args[2], flat_args[3], jnp.asarray(pts)))
+    np.testing.assert_allclose(s_1d, s_3d, atol=1e-7)
+    s_np, g_np = _eval_grid_np(grid, pts, with_grad=True)
+    np.testing.assert_allclose(s_np, s_3d, atol=1e-6)
+    eps = 1e-6
+    fd = np.stack(
+        [
+            (_eval_grid_np(grid, pts + eps * np.eye(3)[k])[0] - _eval_grid_np(grid, pts - eps * np.eye(3)[k])[0])
+            / (2 * eps)
+            for k in range(3)
+        ],
+        -1,
+    )
+    np.testing.assert_allclose(g_np, fd, atol=1e-4)
+
+    robot = RobotHand.from_config("wuji_hand2", dtype=torch.float64)
+    q = rng.uniform(-0.1, 0.1, size=(5, robot.dof))
+    q[:, 6:] = np.clip(q[:, 6:], robot.q_lower.numpy(), robot.q_upper.numpy())
+    np.testing.assert_allclose(robot.link_poses_np(q), robot.link_poses(torch.as_tensor(q)).numpy(), atol=1e-12)

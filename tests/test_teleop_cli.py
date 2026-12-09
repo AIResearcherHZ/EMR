@@ -335,7 +335,18 @@ def test_cli_pipeline_output_contract_with_stub_retargeters(tmp_path: Path, monk
 
     loco_dir = tmp_path / "stub_loco"
     rc = loco_cli.main(
-        ["--synthetic", "--robot", "unitree_g1", "--mode", "five_point", "--omit-root-pos", "--max-frames", "8", "--out-dir", str(loco_dir)]
+        [
+            "--synthetic",
+            "--robot",
+            "unitree_g1",
+            "--mode",
+            "five_point",
+            "--omit-root-pos",
+            "--max-frames",
+            "8",
+            "--out-dir",
+            str(loco_dir),
+        ]
     )
     assert rc == 0
     loco_loaded = LocomotionResult.load(loco_dir / "synthetic.npz")

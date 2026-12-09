@@ -149,7 +149,9 @@ def test_nonnegative_lsq_matches_bvls() -> None:
 def test_synthetic_balance_is_optimal() -> None:
     """On a synthetic episode the balanced forces solve the stated problem exactly (dense BVLS)."""
     ep = make_episode("lateral_pinch_box", seed=0, contact_mode="binary")
-    active = postprocess_activity(region_activity(ep.hand, ep.weights), ep.hand.fps, PostprocessConfig.for_source("video"))
+    active = postprocess_activity(
+        region_activity(ep.hand, ep.weights), ep.hand.fps, PostprocessConfig.for_source("video")
+    )
     raw = extract_anchors(ep.hand, ep.weights, active=active)
     cfg = BalanceConfig(center_iterations=1)
     out = balance_forces(raw, config=cfg)

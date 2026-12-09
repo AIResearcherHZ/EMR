@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 
 from extreme_motion_retargeting import params
 from extreme_motion_retargeting.tasks.dexterous.config import TaskConfig, load_task_config
@@ -22,6 +21,7 @@ if TYPE_CHECKING:
     from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
 
 FrameRole = Literal["root", "chest", "left_hand", "right_hand", "left_foot", "right_foot", "limb"]
+_F4 = ("index", "middle", "ring", "pinky")
 
 
 @dataclass(frozen=True)
@@ -39,55 +39,48 @@ class HandKeypointSpec:
 
 HAND_KEYPOINT_SPECS: dict[str, HandKeypointSpec] = {
     "sharpa_wave": HandKeypointSpec(
-        links=(
+        (
             "right_hand_C_MC",
             "right_thumb_MC",
             "right_thumb_MCP_VL",
             "right_thumb_DP",
             "right_thumb_fingertip",
-            *(
-                link
-                for f in ("index", "middle", "ring", "pinky")
-                for link in (f"right_{f}_PP", f"right_{f}_MP", f"right_{f}_DP", f"right_{f}_fingertip")
-            ),
+            *(lk for f in _F4 for lk in (f"right_{f}_PP", f"right_{f}_MP", f"right_{f}_DP", f"right_{f}_fingertip")),
         ),
-        palm_links=("right_index_MCP_VL", "right_middle_MCP_VL"),
-        collision_excluded=(
-            "right_thumb_CMC_VL",
-            *(f"right_{f}_MCP_VL" for f in ("index", "middle", "ring", "pinky")),
-        ),
+        ("right_index_MCP_VL", "right_middle_MCP_VL"),
+        ("right_thumb_CMC_VL", *(f"right_{f}_MCP_VL" for f in _F4)),
     ),
     "unitree_dex5": HandKeypointSpec(
-        links=(
+        (
             "base_link00",
             "Link_12R",
             "Link_13R",
             "Link_14R",
             "thumb_tip_R",
             *(
-                link
-                for k, f in zip((2, 3, 4, 5), ("index", "middle", "ring", "pinky"), strict=True)
-                for link in (f"Link_{k}2R", f"Link_{k}3R", f"Link_{k}4R", f"{f}_tip_R")
+                lk
+                for k, f in zip((2, 3, 4, 5), _F4, strict=True)
+                for lk in (f"Link_{k}2R", f"Link_{k}3R", f"Link_{k}4R", f"{f}_tip_R")
             ),
         ),
-        palm_links=("Link_22R", "Link_32R"),
-        collision_excluded=("Link_11R", *(f"Link_{k}1R" for k in (2, 3, 4, 5))),
+        ("Link_22R", "Link_32R"),
+        ("Link_11R", *(f"Link_{k}1R" for k in (2, 3, 4, 5))),
     ),
     "wuji_hand2": HandKeypointSpec(
-        links=(
+        (
             "r_mount",
             "r_thumb_proximal_abd",
             "r_thumb_middle",
             "r_thumb_distal",
             "r_thumb_tip",
             *(
-                link
+                lk
                 for f in ("index_finger", "middle_finger", "ring_finger", "pinky")
-                for link in (f"r_{f}_proximal_abd", f"r_{f}_middle", f"r_{f}_distal", f"r_{f}_tip")
+                for lk in (f"r_{f}_proximal_abd", f"r_{f}_middle", f"r_{f}_distal", f"r_{f}_tip")
             ),
         ),
-        palm_links=("r_index_finger_proximal", "r_middle_finger_proximal"),
-        collision_excluded=(
+        ("r_index_finger_proximal", "r_middle_finger_proximal"),
+        (
             "r_thumb_proximal",
             "r_index_finger_proximal",
             "r_middle_finger_proximal",
@@ -96,59 +89,64 @@ HAND_KEYPOINT_SPECS: dict[str, HandKeypointSpec] = {
         ),
     ),
     "rp_hand": HandKeypointSpec(
-        links=(
+        (
             "base_link",
             "finger11_link",
             "finger12_link",
             "finger13_link",
             "thumb_tip_R",
             *(
-                link
-                for k, f in zip((2, 3, 4, 5), ("index", "middle", "ring", "pinky"), strict=True)
-                for link in (f"finger{k}1_link", f"finger{k}2_link", f"{f}_dip_R", f"{f}_tip_R")
+                lk
+                for k, f in zip((2, 3, 4, 5), _F4, strict=True)
+                for lk in (f"finger{k}1_link", f"finger{k}2_link", f"{f}_dip_R", f"{f}_tip_R")
             ),
         ),
-        palm_links=("finger21_link", "finger31_link"),
-        collision_excluded=(),
+        ("finger21_link", "finger31_link"),
     ),
     "linker_hand_l20": HandKeypointSpec(
-        links=(
+        (
             "wrist_site",
             "thumb_metacarpals",
             "thumb_proximal",
             "thumb_distal",
             "thumb_tip",
-            *(
-                link
-                for f in ("index", "middle", "ring", "pinky")
-                for link in (f"{f}_proximal", f"{f}_middle", f"{f}_distal", f"{f}_tip")
-            ),
+            *(lk for f in _F4 for lk in (f"{f}_proximal", f"{f}_middle", f"{f}_distal", f"{f}_tip")),
         ),
-        palm_links=("index_proximal", "middle_proximal"),
-        collision_excluded=(
-            "thumb_metacarpals_base1",
-            "thumb_metacarpals_base2",
-            *(f"{f}_metacarpals" for f in ("index", "middle", "ring", "pinky")),
-        ),
+        ("index_proximal", "middle_proximal"),
+        ("thumb_metacarpals_base1", "thumb_metacarpals_base2", *(f"{f}_metacarpals" for f in _F4)),
     ),
     "linker_hand_o6": HandKeypointSpec(
-        links=(
+        (
             "rh_hand_base_link",
             "rh_thumb_metacarpals",
             "rh_thumb_distal",
             "rh_thumb_ip_site",
             "rh_thumb_tip",
+            *(lk for f in _F4 for lk in (f"rh_{f}_proximal", f"rh_{f}_distal", f"rh_{f}_dip_site", f"rh_{f}_tip")),
+        ),
+        ("rh_index_proximal", "rh_middle_proximal"),
+    ),
+    "brainco_revo2": HandKeypointSpec(
+        (
+            "right_base_link",
+            "right_thumb_proximal_link",
+            "right_thumb_distal_link",
+            "right_thumb_ip_site",
+            "right_thumb_tip_link",
             *(
-                link
-                for f in ("index", "middle", "ring", "pinky")
-                for link in (f"rh_{f}_proximal", f"rh_{f}_distal", f"rh_{f}_dip_site", f"rh_{f}_tip")
+                lk
+                for f in _F4
+                for lk in (
+                    f"right_{f}_proximal_link",
+                    f"right_{f}_distal_link",
+                    f"right_{f}_dip_site",
+                    f"right_{f}_tip_link",
+                )
             ),
         ),
-        palm_links=("rh_index_proximal", "rh_middle_proximal"),
-        collision_excluded=(),
+        ("right_index_proximal_link", "right_middle_proximal_link"),
     ),
 }
-
 SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
     "unitree_g1",
     "unitree_h2",
@@ -163,52 +161,57 @@ SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
     "engineai_pm01",
     "engineai_t800",
 )
-
 LOCOMOTION_SUBSTEPS: dict[str, int] = {"booster_t1": 6, "booster_k1": 6}
-"""QP substeps per frame of the humanoids that need more than the default 3. Booster T1 and K1 use the trunk as their
-root (no waist pitch / roll), so their hips also take the human lower spine's turn against the pelvis and reach their
-speed limit in fast turns; each substep's floor rows are linear in the joint step, and with 3 substeps a turning T1 foot
-corner went up to 4.2 mm below the floor on 4 of 7347 frames of LAFAN1 ``fight1_subject2`` (6 substeps: -0.1 mm at
-most, p50 step latency 2.1 -> 2.8 ms). K1 has the same trunk-root legs."""
-
 LOCOMOTION_FOOT_ROT_CUTOFF_HZ: dict[str, float | None] = {"roboparty_rp1": None}
 """Foot orientation filter cutoff (``input_foot_rot_min_cutoff_hz``) of the humanoids that differ from the default
 4 Hz; None turns the filter off. RoboParty RP1 keeps it off: in ``five_point`` / ``four_point`` the lagging foot
 orientation straightened its knees by about 15 deg in walking (limb error 8.7 -> 11.9 deg at 4 Hz)."""
-
 SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
     "sharpa_wave",
     "unitree_dex5",
     "linker_hand_l20",
     "linker_hand_o6",
+    "brainco_revo2",
 )
-
-_CHEST_JOINTS = frozenset({"spine1", "spine2", "spine3", "Spine1", "Spine2", "Chest"})
-_LEFT_HAND_JOINTS = frozenset({"left_wrist", "LeftHand"})
-_RIGHT_HAND_JOINTS = frozenset({"right_wrist", "RightHand"})
-_LEFT_FOOT_JOINTS = frozenset({"left_ankle", "left_foot", "LeftFoot", "LeftToeBase"})
-_RIGHT_FOOT_JOINTS = frozenset({"right_ankle", "right_foot", "RightFoot", "RightToeBase"})
+_ROLE_JOINTS: tuple[tuple[FrameRole, frozenset[str]], ...] = (
+    ("left_hand", frozenset({"left_wrist", "LeftHand"})),
+    ("right_hand", frozenset({"right_wrist", "RightHand"})),
+    ("left_foot", frozenset({"left_ankle", "left_foot", "LeftFoot", "LeftToeBase"})),
+    ("right_foot", frozenset({"right_ankle", "right_foot", "RightFoot", "RightToeBase"})),
+    ("chest", frozenset({"spine1", "spine2", "spine3", "Spine1", "Spine2", "Chest"})),
+)
 _LEG_LIMB_JOINTS = frozenset(
     {"left_hip", "right_hip", "left_knee", "right_knee", "LeftLeg", "RightLeg", "LeftShin", "RightShin"}
+)
+_REFRAME_KEYS = frozenset(
+    {
+        "mode",
+        "ee_pos_weight",
+        "ee_rot_weight",
+        "foot_pos_weight",
+        "root_pos_weight",
+        "root_rot_weight",
+        "chest_rot_weight",
+        "limb_rot_weight_scale",
+        "leg_limb_rot_weight_scale",
+    }
 )
 
 
 def classify_frame_role(frame: FrameSpec) -> FrameRole:
     """The role of a frame task in teleoperation: root, left / right hand, left / right foot, chest or limb."""
-    if frame.position == "root":
-        return "root"
-    joints = (frame.human, frame.rot_joint)
-    if any(j in _LEFT_HAND_JOINTS for j in joints):
-        return "left_hand"
-    if any(j in _RIGHT_HAND_JOINTS for j in joints):
-        return "right_hand"
-    if any(j in _LEFT_FOOT_JOINTS for j in joints):
-        return "left_foot"
-    if any(j in _RIGHT_FOOT_JOINTS for j in joints):
-        return "right_foot"
-    if any(j in _CHEST_JOINTS for j in joints):
-        return "chest"
-    return "limb"
+    return (
+        "root"
+        if frame.position == "root"
+        else next((r for r, ns in _ROLE_JOINTS if frame.human in ns or frame.rot_joint in ns), "limb")
+    )
+
+
+def _check_dz(obj: Any, *names: str) -> None:
+    for nm in names:
+        dz = getattr(obj, nm)
+        if dz is not None and not (len(dz) == 2 and 0.0 <= dz[0] < dz[1] < math.inf):
+            raise ValueError(f"{nm} must be None or (inner, outer) with 0 <= inner < outer")
 
 
 @dataclass(frozen=True)
@@ -226,24 +229,18 @@ class TeleopFrameSpec:
     local_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     def __post_init__(self) -> None:
-        if self.pos_weight < 0.0 or self.rot_weight < 0.0:
-            raise ValueError(f"frame {self.robot}: weights must be >= 0")
-        if abs(np.linalg.norm(self.rot_offset_wxyz) - 1.0) > 1e-6:
-            raise ValueError(f"frame {self.robot}: rot_offset_wxyz must be unit length")
-        if len(self.local_offset) != 3 or not np.all(np.isfinite(self.local_offset)):
-            raise ValueError(f"frame {self.robot}: local_offset must be 3 finite floats")
+        if (
+            self.pos_weight < 0.0
+            or self.rot_weight < 0.0
+            or abs(np.linalg.norm(self.rot_offset_wxyz) - 1.0) > 1e-6
+            or len(self.local_offset) != 3
+            or not np.all(np.isfinite(self.local_offset))
+        ):
+            raise ValueError(f"frame {self.robot}: invalid weights, rot_offset_wxyz, or local_offset")
 
-    @property
-    def rot_joint(self) -> str:
-        return self.human_rot if self.human_rot is not None else self.human
-
-    def rot_offset_matrix(self) -> np.ndarray:
-        return Rotation.from_quat(np.asarray(self.rot_offset_wxyz, dtype=np.float64), scalar_first=True).as_matrix()
-
-    def local_transform(self) -> np.ndarray:
-        tf = np.eye(4, dtype=np.float64)
-        tf[:3, 3] = self.local_offset
-        return tf
+    rot_joint = FrameSpec.rot_joint
+    rot_offset_matrix = FrameSpec.rot_offset_matrix
+    local_transform = FrameSpec.local_transform
 
 
 def _derive_teleop_frames(
@@ -260,17 +257,14 @@ def _derive_teleop_frames(
     limb_rot_weight_scale: float,
     leg_limb_rot_weight_scale: float,
 ) -> tuple[TeleopFrameSpec, ...]:
-    derived: list[TeleopFrameSpec] = []
-    by_link_rot_offset = {f.robot: f.rot_offset_wxyz for f in base.frames}
+    derived = []
+    by_link_rot = {f.robot: f.rot_offset_wxyz for f in base.frames}
     has_hand = {"left_hand": False, "right_hand": False}
-
     for f in base.frames:
         role = classify_frame_role(f)
         if role in has_hand:
             has_hand[role] = True
-        if mode == "five_point" and role == "limb":
-            continue
-        if mode == "four_point" and role in ("limb", "chest"):
+        if (mode == "five_point" and role == "limb") or (mode == "four_point" and role in ("limb", "chest")):
             continue
         if role == "root":
             pw = max(f.pos_weight, ee_pos_weight) if root_pos_weight is None else root_pos_weight
@@ -282,50 +276,43 @@ def _derive_teleop_frames(
             pw = ee_pos_weight if f.pos_weight > 0.0 else 0.0
             rw = ee_rot_weight if f.rot_weight > 0.0 else 0.0
         elif role in ("left_foot", "right_foot"):
-            if foot_pos_weight is None:
-                # full mode tracks the thighs and shins too: feet at twice the hands' weight, so those orientation
-                # targets bend the knees without pulling the feet off their targets
-                fpw = max((2.0 if mode == "full" else 1.0) * ee_pos_weight, f.pos_weight)
-            else:
-                fpw = foot_pos_weight
+            # full mode tracks the thighs and shins too: feet at twice the hands' weight, so those orientation
+            # targets bend the knees without pulling the feet off their targets
+            fpw = (
+                max((2.0 if mode == "full" else 1.0) * ee_pos_weight, f.pos_weight)
+                if foot_pos_weight is None
+                else foot_pos_weight
+            )
             pw = fpw if f.pos_weight > 0.0 else 0.0
             rw = ee_rot_weight if f.rot_weight > 0.0 else 0.0
         else:
-            is_leg_limb = f.human in _LEG_LIMB_JOINTS or f.rot_joint in _LEG_LIMB_JOINTS
-            scale = leg_limb_rot_weight_scale if is_leg_limb else limb_rot_weight_scale
-            pw = f.pos_weight * scale
-            rw = f.rot_weight * scale
-        derived.append(
-            TeleopFrameSpec(
-                robot=f.robot,
-                human=f.human,
-                pos_weight=float(pw),
-                rot_weight=float(rw),
-                role=role,
-                position=f.position,
-                rot_offset_wxyz=f.rot_offset_wxyz,
-                human_rot=f.human_rot,
+            sc = (
+                leg_limb_rot_weight_scale
+                if (f.human in _LEG_LIMB_JOINTS or f.rot_joint in _LEG_LIMB_JOINTS)
+                else limb_rot_weight_scale
             )
+            pw = f.pos_weight * sc
+            rw = f.rot_weight * sc
+        derived.append(
+            TeleopFrameSpec(f.robot, f.human, float(pw), float(rw), role, f.position, f.rot_offset_wxyz, f.human_rot)
         )
-
     hand_human = {
         "left_hand": "LeftHand" if base.human_model == "soma" else "left_wrist",
         "right_hand": "RightHand" if base.human_model == "soma" else "right_wrist",
     }
-    for side_role in ("left_hand", "right_hand"):
-        if not has_hand[side_role]:
-            ee = robot_cfg.end_effectors[side_role]
+    for sr in ("left_hand", "right_hand"):
+        if not has_hand[sr]:
+            ee = robot_cfg.end_effectors[sr]
             link = robot_cfg.joint_to_child[ee.parent_joint]
-            rot_off = by_link_rot_offset.get(link, (1.0, 0.0, 0.0, 0.0))
             derived.append(
                 TeleopFrameSpec(
-                    robot=link,
-                    human=hand_human[side_role],
-                    pos_weight=float(ee_pos_weight),
-                    rot_weight=0.0,
-                    role=side_role,
-                    position="upper",
-                    rot_offset_wxyz=rot_off,
+                    link,
+                    hand_human[sr],
+                    float(ee_pos_weight),
+                    0.0,
+                    sr,
+                    "upper",
+                    by_link_rot.get(link, (1.0, 0.0, 0.0, 0.0)),
                     local_offset=ee.offset,
                 )
             )
@@ -374,7 +361,15 @@ class LocomotionTeleopConfig:
 
     Pelvis height: ``root_z_weight_scale`` (default 1) multiplies the pelvis position weight along the vertical only.
     5 holds the pelvis at its target when the hands pull the torso up (overhead reaches), which halves the knee
-    dips that follow on a straight stance leg, but adds large joint jerks in fast fight / dance moves (opt-in)."""
+    dips that follow on a straight stance leg, but adds large joint jerks in fast fight / dance moves (opt-in).
+
+    Hip gimbal: each leg's three hip joints form a gimbal whose first and third axes line up at one value of the
+    middle joint (hip roll: +-90 deg on Unitree G1, -60 deg on the right leg of Unitree H2, whose hip yaw axis is
+    tilted). Past that value the hip is on its other, twisted branch: the same foot pose with hip pitch and yaw turned
+    by about 180 deg. A fast side kick can carry the leg there, and the step-by-step solve then stays twisted until
+    the leg comes down. ``hip_gimbal_margin_deg`` (default 10) keeps the middle hip joint that far on the near side
+    of its singular value (a narrower joint range in teleop only); None: the full joint range, the earlier
+    behaviour."""
 
     robot: str
     mode: TeleopMode
@@ -428,56 +423,61 @@ class LocomotionTeleopConfig:
     input_foot_rot_min_cutoff_hz: float | None = 4.0
     input_foot_rot_beta: float = 0.0
     root_z_weight_scale: float = 1.0
+    hip_gimbal_margin_deg: float | None = 10.0
 
     def __post_init__(self) -> None:
-        if self.mode not in ("full", "five_point", "four_point"):
-            raise ValueError(f"mode must be 'full', 'five_point', or 'four_point', got {self.mode!r}")
-        if self.fps <= 0.0 or not math.isfinite(self.fps):
-            raise ValueError("fps must be finite and > 0")
-        if not 0.0 < self.max_step_dt < math.inf:
-            raise ValueError("max_step_dt must be finite and > 0")
-        if self.gain is not None and (self.gain <= 0.0 or not math.isfinite(self.gain)):
-            raise ValueError("gain must be None or finite and > 0")
-        if self.substeps < 1:
-            raise ValueError("substeps must be >= 1")
-        if self.ee_pos_weight <= 0.0 or self.ee_rot_weight < 0.0:
-            raise ValueError("ee_pos_weight must be > 0 and ee_rot_weight >= 0")
-        if self.ee_pos_tol_m <= 0.0 or self.ee_rot_tol_deg <= 0.0:
-            raise ValueError("EE tolerances must be > 0")
-        if self.posture_weight < 0.0 or self.posture_gain < 0.0:
-            raise ValueError("posture_weight and posture_gain must be >= 0")
-        if self.limb_rot_weight_scale < 0.0 or self.leg_limb_rot_weight_scale < 0.0:
-            raise ValueError("limb_rot_weight_scale and leg_limb_rot_weight_scale must be >= 0")
-        if self.joint_accel_weight < 0.0 or self.root_accel_weight < 0.0 or self.output_vel_limit_scale <= 0.0:
-            raise ValueError("joint_accel_weight and root_accel_weight must be >= 0 and output_vel_limit_scale > 0")
-        if self.joint_accel_limit is not None and not self.joint_accel_limit > 0.0:
-            raise ValueError("joint_accel_limit must be None or > 0")
-        if self.joint_accel_penalty <= 0.0:
-            raise ValueError("joint_accel_penalty must be > 0")
-        if self.self_collision_margin is not None and not self.self_collision_margin >= 0.0:
-            raise ValueError("self_collision_margin must be None or >= 0")
-        if (self.input_rot_gate_rad is not None and not self.input_rot_gate_rad > 0.0) or self.input_gate_hold_s < 0.0:
-            raise ValueError("input_rot_gate_rad must be None or > 0 and input_gate_hold_s >= 0")
-        if (self.input_pos_gate_m is not None and not self.input_pos_gate_m > 0.0) or self.input_pos_gate_hold_s < 0.0:
-            raise ValueError("input_pos_gate_m must be None or > 0 and input_pos_gate_hold_s >= 0")
-        if self.input_pos_gate_speed_gain < 0.0:
-            raise ValueError("input_pos_gate_speed_gain must be >= 0")
+        if (
+            self.mode not in ("full", "five_point", "four_point")
+            or not (0.0 < self.fps < math.inf)
+            or not (0.0 < self.max_step_dt < math.inf)
+            or (self.gain is not None and not (0.0 < self.gain < math.inf))
+        ):
+            raise ValueError("invalid mode, fps, max_step_dt, or gain")
+        if (
+            self.substeps < 1
+            or min(
+                self.ee_pos_weight,
+                self.ee_pos_tol_m,
+                self.ee_rot_tol_deg,
+                self.output_vel_limit_scale,
+                self.joint_accel_penalty,
+            )
+            <= 0.0
+            or min(
+                self.ee_rot_weight,
+                self.posture_weight,
+                self.posture_gain,
+                self.limb_rot_weight_scale,
+                self.leg_limb_rot_weight_scale,
+                self.joint_accel_weight,
+                self.root_accel_weight,
+                self.input_gate_hold_s,
+                self.input_pos_gate_hold_s,
+                self.input_pos_gate_speed_gain,
+            )
+            < 0.0
+        ):
+            raise ValueError("invalid substeps, weights, tolerances, or scales")
+        if (
+            (self.joint_accel_limit is not None and not self.joint_accel_limit > 0.0)
+            or (self.self_collision_margin is not None and not self.self_collision_margin >= 0.0)
+            or (self.input_rot_gate_rad is not None and not self.input_rot_gate_rad > 0.0)
+            or (self.input_pos_gate_m is not None and not self.input_pos_gate_m > 0.0)
+        ):
+            raise ValueError("invalid optional limit, margin, or gate threshold")
         if self.input_foot_rot_min_cutoff_hz is not None and not 0.0 < self.input_foot_rot_min_cutoff_hz < math.inf:
             raise ValueError("input_foot_rot_min_cutoff_hz must be None or finite and > 0")
         if not 0.0 <= self.input_foot_rot_beta < math.inf:
             raise ValueError("input_foot_rot_beta must be finite and >= 0")
         if not 0.0 < self.root_z_weight_scale < math.inf:
             raise ValueError("root_z_weight_scale must be finite and > 0")
-        for name in ("input_pos_deadzone_m", "input_rot_deadzone_rad"):
-            dz = getattr(self, name)
-            if dz is not None and not (len(dz) == 2 and 0.0 <= dz[0] < dz[1] < math.inf):
-                raise ValueError(f"{name} must be None or (inner, outer) with 0 <= inner < outer")
-        if sum(f.role == "root" for f in self.frames) != 1:
-            raise ValueError("exactly one frame must have role 'root'")
-        roles = {f.role for f in self.frames}
-        missing = {"left_hand", "right_hand", "left_foot", "right_foot"} - roles
-        if missing:
-            raise ValueError(f"{self.robot}: teleop config missing EE roles {sorted(missing)}")
+        if self.hip_gimbal_margin_deg is not None and not 0.0 <= self.hip_gimbal_margin_deg < 90.0:
+            raise ValueError("hip_gimbal_margin_deg must be None or in [0, 90)")
+        _check_dz(self, "input_pos_deadzone_m", "input_rot_deadzone_rad")
+        if sum(f.role == "root" for f in self.frames) != 1 or (
+            {"left_hand", "right_hand", "left_foot", "right_foot"} - {f.role for f in self.frames}
+        ):
+            raise ValueError(f"{self.robot}: teleop config requires one root frame and all four EE roles")
 
     @property
     def root_frame_index(self) -> int:
@@ -487,34 +487,17 @@ class LocomotionTeleopConfig:
         return tuple(f for f in self.frames if f.role == role)
 
     def replace(self, **changes: Any) -> LocomotionTeleopConfig:
-        reframe_keys = {
-            "mode",
-            "ee_pos_weight",
-            "ee_rot_weight",
-            "foot_pos_weight",
-            "root_pos_weight",
-            "root_rot_weight",
-            "chest_rot_weight",
-            "limb_rot_weight_scale",
-            "leg_limb_rot_weight_scale",
-        }
-        updated = dataclasses.replace(self, **changes)
-        if "frames" not in changes and (reframe_keys & set(changes)):
-            frames = _derive_teleop_frames(
-                updated.base_config,
-                updated.robot_config,
-                mode=updated.mode,
-                ee_pos_weight=updated.ee_pos_weight,
-                ee_rot_weight=updated.ee_rot_weight,
-                foot_pos_weight=updated.foot_pos_weight,
-                root_pos_weight=updated.root_pos_weight,
-                root_rot_weight=updated.root_rot_weight,
-                chest_rot_weight=updated.chest_rot_weight,
-                limb_rot_weight_scale=updated.limb_rot_weight_scale,
-                leg_limb_rot_weight_scale=updated.leg_limb_rot_weight_scale,
+        u = dataclasses.replace(self, **changes)
+        return (
+            dataclasses.replace(
+                u,
+                frames=_derive_teleop_frames(
+                    u.base_config, u.robot_config, **{k: getattr(u, k) for k in _REFRAME_KEYS}
+                ),
             )
-            updated = dataclasses.replace(updated, frames=frames)
-        return updated
+            if ("frames" not in changes and (_REFRAME_KEYS & set(changes)))
+            else u
+        )
 
     @classmethod
     def from_robot(
@@ -541,48 +524,39 @@ class LocomotionTeleopConfig:
         not given: the robot's entry in :data:`LOCOMOTION_FOOT_ROT_CUTOFF_HZ`, else 4 Hz."""
         from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
 
-        robot_cfg = HumanoidConfig.load(robot)
-        if substeps is None:
-            substeps = LOCOMOTION_SUBSTEPS.get(robot_cfg.name, 3)
+        rcfg = HumanoidConfig.load(robot)
         if "input_foot_rot_min_cutoff_hz" not in kwargs:
-            kwargs["input_foot_rot_min_cutoff_hz"] = LOCOMOTION_FOOT_ROT_CUTOFF_HZ.get(robot_cfg.name, 4.0)
-        if locomotion_config is None:
-            base = load_locomotion_config(human_model, robot_cfg.name)
-        elif isinstance(locomotion_config, LocomotionConfig):
-            base = locomotion_config
-        else:
-            base = load_locomotion_config(locomotion_config)
-        frames = _derive_teleop_frames(
-            base,
-            robot_cfg,
-            mode=mode,
-            ee_pos_weight=ee_pos_weight,
-            ee_rot_weight=ee_rot_weight,
-            foot_pos_weight=foot_pos_weight,
-            root_pos_weight=root_pos_weight,
-            root_rot_weight=root_rot_weight,
-            chest_rot_weight=chest_rot_weight,
-            limb_rot_weight_scale=limb_rot_weight_scale,
-            leg_limb_rot_weight_scale=leg_limb_rot_weight_scale,
+            kwargs["input_foot_rot_min_cutoff_hz"] = LOCOMOTION_FOOT_ROT_CUTOFF_HZ.get(rcfg.name, 4.0)
+        base = (
+            load_locomotion_config(human_model, rcfg.name)
+            if locomotion_config is None
+            else (
+                locomotion_config
+                if isinstance(locomotion_config, LocomotionConfig)
+                else load_locomotion_config(locomotion_config)
+            )
         )
+        fkw = {
+            "mode": mode,
+            "ee_pos_weight": ee_pos_weight,
+            "ee_rot_weight": ee_rot_weight,
+            "foot_pos_weight": foot_pos_weight,
+            "root_pos_weight": root_pos_weight,
+            "root_rot_weight": root_rot_weight,
+            "chest_rot_weight": chest_rot_weight,
+            "limb_rot_weight_scale": limb_rot_weight_scale,
+            "leg_limb_rot_weight_scale": leg_limb_rot_weight_scale,
+        }
         return cls(
-            robot=robot_cfg.name,
-            mode=mode,
+            robot=rcfg.name,
             human_model=base.human_model,
             base_config=base,
-            robot_config=robot_cfg,
-            frames=frames,
+            robot_config=rcfg,
+            frames=_derive_teleop_frames(base, rcfg, **fkw),
             fps=fps,
             gain=gain,
-            substeps=substeps,
-            ee_pos_weight=ee_pos_weight,
-            ee_rot_weight=ee_rot_weight,
-            foot_pos_weight=foot_pos_weight,
-            root_pos_weight=root_pos_weight,
-            root_rot_weight=root_rot_weight,
-            chest_rot_weight=chest_rot_weight,
-            limb_rot_weight_scale=limb_rot_weight_scale,
-            leg_limb_rot_weight_scale=leg_limb_rot_weight_scale,
+            substeps=LOCOMOTION_SUBSTEPS.get(rcfg.name, 3) if substeps is None else substeps,
+            **fkw,
             **kwargs,
         )
 
@@ -648,28 +622,28 @@ class DexterousTeleopConfig:
     acc_cap_theta_rad_s2: float | None = 120.0
 
     def __post_init__(self) -> None:
-        if self.side not in ("right", "left"):
-            raise ValueError(f"side must be 'right' or 'left', got {self.side!r}")
-        if self.input_mode not in ("keypoints", "mano"):
-            raise ValueError(f"input_mode must be 'keypoints' or 'mano', got {self.input_mode!r}")
-        if self.fps <= 0.0 or not math.isfinite(self.fps):
-            raise ValueError("fps must be finite and > 0")
-        if self.sqp_iters < 1 or self.first_frame_iters < 1:
-            raise ValueError("sqp_iters and first_frame_iters must be >= 1")
-        if self.pinch_activate_m <= 0.0:
-            raise ValueError("pinch_activate_m must be > 0")
-        if not (0.0 < self.vel_cap_theta_rad_s < math.inf) or not (0.0 < self.vel_cap_wrist_m_s < math.inf):
-            raise ValueError("vel_cap_theta_rad_s and vel_cap_wrist_m_s must be finite and > 0")
-        if self.vel_cap_wrist_rad_s is not None and not (0.0 < self.vel_cap_wrist_rad_s < math.inf):
-            raise ValueError("vel_cap_wrist_rad_s must be None or finite and > 0")
-        if (self.input_kp_gate_m is not None and not self.input_kp_gate_m > 0.0) or self.input_kp_gate_hold_s < 0.0:
-            raise ValueError("input_kp_gate_m must be None or > 0 and input_kp_gate_hold_s >= 0")
-        if self.input_kp_gate_speed_gain < 0.0:
-            raise ValueError("input_kp_gate_speed_gain must be >= 0")
-        for name in ("input_kp_deadzone_m", "wrist_rot_deadzone_rad"):
-            dz = getattr(self, name)
-            if dz is not None and not (len(dz) == 2 and 0.0 <= dz[0] < dz[1] < math.inf):
-                raise ValueError(f"{name} must be None or (inner, outer) with 0 <= inner < outer")
+        if (
+            self.side not in ("right", "left")
+            or self.input_mode not in ("keypoints", "mano")
+            or not (0.0 < self.fps < math.inf)
+            or self.sqp_iters < 1
+            or self.first_frame_iters < 1
+            or self.pinch_activate_m <= 0.0
+        ):
+            raise ValueError("invalid side, input_mode, fps, sqp_iters, first_frame_iters, or pinch_activate_m")
+        if (
+            not (0.0 < self.vel_cap_theta_rad_s < math.inf)
+            or not (0.0 < self.vel_cap_wrist_m_s < math.inf)
+            or (self.vel_cap_wrist_rad_s is not None and not (0.0 < self.vel_cap_wrist_rad_s < math.inf))
+        ):
+            raise ValueError("invalid velocity caps")
+        if (
+            (self.input_kp_gate_m is not None and not self.input_kp_gate_m > 0.0)
+            or self.input_kp_gate_hold_s < 0.0
+            or self.input_kp_gate_speed_gain < 0.0
+        ):
+            raise ValueError("invalid input_kp_gate settings")
+        _check_dz(self, "input_kp_deadzone_m", "wrist_rot_deadzone_rad")
 
     @property
     def thumb_map_path(self) -> str | None:
@@ -689,27 +663,27 @@ class DexterousTeleopConfig:
         task_config: TaskConfig | str | Path | None = None,
         **kwargs: Any,
     ) -> DexterousTeleopConfig:
+        """``substeps`` None: the robot's entry in :data:`LOCOMOTION_SUBSTEPS`, else 3. ``input_foot_rot_min_cutoff_hz``
+        not given: the robot's entry in :data:`LOCOMOTION_FOOT_ROT_CUTOFF_HZ`, else 4 Hz."""
         from extreme_motion_retargeting.robots.config import RobotConfig
 
         rcfg = RobotConfig.load(robot)
-        if task_config is None:
-            tcfg = load_task_config(params.task_config_path("dexterous", "mano", rcfg.name))
-        elif isinstance(task_config, TaskConfig):
-            tcfg = task_config
-        else:
-            tcfg = load_task_config(task_config)
+        tcfg = (
+            load_task_config(params.task_config_path("dexterous", "mano", rcfg.name))
+            if task_config is None
+            else (task_config if isinstance(task_config, TaskConfig) else load_task_config(task_config))
+        )
         if rcfg.name not in HAND_KEYPOINT_SPECS:
             raise KeyError(f"no 21-keypoint map registered for hand {rcfg.name!r}")
-        kmap = HAND_KEYPOINT_SPECS[rcfg.name]
         obj = tcfg.objective
         return cls(
-            robot=rcfg.name,
-            robot_config=rcfg,
-            task_config=tcfg,
-            keypoint_map=kmap,
-            side=side,
-            bimanual=bimanual,
-            input_mode=input_mode,
+            rcfg.name,
+            rcfg,
+            tcfg,
+            HAND_KEYPOINT_SPECS[rcfg.name],
+            side,
+            bimanual,
+            input_mode,
             self_collision_weight=float(kwargs.pop("self_collision_weight", obj.w_self)),
             self_clearance_mm=float(kwargs.pop("self_clearance_mm", min(obj.m_mm, 5.0))),
             **kwargs,
@@ -725,17 +699,11 @@ ROBUST_LOCOMOTION_INPUT_FILTER: dict[str, Any] = {
     "input_pos_deadzone_m": (0.001, 0.003),
     "input_rot_deadzone_rad": (math.radians(0.25), math.radians(0.75)),
 }
-"""Robust locomotion input filter (isotropic One-Euro + position spike gate + soft deadzone), as
-:class:`LocomotionTeleopConfig` overrides."""
-
 HYBRID_LOCOMOTION_INPUT_FILTER: dict[str, Any] = {
     "input_kalman": SE3KalmanParams(),
     "input_pos_deadzone_m": (0.001, 0.003),
     "input_rot_deadzone_rad": (math.radians(0.25), math.radians(0.75)),
 }
-"""Hybrid locomotion input filter: the adaptive SE(3) Kalman filter (low lag + Mahalanobis/flip joint gating)
-paired with the robust filter's soft deadzones to suppress stationary micro-tremor."""
-
 ROBUST_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {
     "input_kp_isotropic": True,
     "input_kp_palm_local": True,
@@ -744,46 +712,9 @@ ROBUST_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {
     "wrist_rot_min_cutoff_hz": 20.0,
     "input_kp_gate_m": 0.025,
 }
-"""Robust dexterous input filter (isotropic One-Euro + palm-local keypoints + fingertip spike gate), as
-:class:`DexterousTeleopConfig` overrides."""
-
-HYBRID_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {
-    "input_kalman": HAND_KEYPOINT_KALMAN,
-    "input_kp_palm_local": True,
-}
-"""Hybrid dexterous input filter: the adaptive Kalman filter (``HAND_KEYPOINT_KALMAN``) paired with the robust
-filter's palm-local keypoint filtering so wrist turns never pass through the finger filter."""
-
-
-def load_locomotion_teleop_config(
-    robot: str = "unitree_g1",
-    *,
-    mode: TeleopMode = "full",
-    human_model: str = "smplx",
-    **kwargs: Any,
-) -> LocomotionTeleopConfig:
-    """Shorthand for :meth:`LocomotionTeleopConfig.from_robot`."""
-    return LocomotionTeleopConfig.from_robot(robot, mode=mode, human_model=human_model, **kwargs)
-
-
-def load_dexterous_teleop_config(
-    robot: str = "sharpa_wave",
-    *,
-    side: HandSide = "right",
-    bimanual: bool = False,
-    input_mode: HandInputMode = "keypoints",
-    **kwargs: Any,
-) -> DexterousTeleopConfig:
-    """Shorthand for :meth:`DexterousTeleopConfig.from_robot`."""
-    return DexterousTeleopConfig.from_robot(
-        robot,
-        side=side,
-        bimanual=bimanual,
-        input_mode=input_mode,
-        **kwargs,
-    )
-
-
+HYBRID_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {"input_kalman": HAND_KEYPOINT_KALMAN, "input_kp_palm_local": True}
+load_locomotion_teleop_config = LocomotionTeleopConfig.from_robot
+load_dexterous_teleop_config = DexterousTeleopConfig.from_robot
 __all__ = [
     "DexterousTeleopConfig",
     "FrameRole",
@@ -791,6 +722,8 @@ __all__ = [
     "HYBRID_DEXTEROUS_INPUT_FILTER",
     "HYBRID_LOCOMOTION_INPUT_FILTER",
     "HandKeypointSpec",
+    "LOCOMOTION_FOOT_ROT_CUTOFF_HZ",
+    "LOCOMOTION_SUBSTEPS",
     "LocomotionTeleopConfig",
     "ROBUST_DEXTEROUS_INPUT_FILTER",
     "ROBUST_LOCOMOTION_INPUT_FILTER",

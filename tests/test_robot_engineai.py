@@ -25,15 +25,31 @@ from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_huma
 COMMIT = "c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e"
 ROBOTS = {
     "engineai_pm01": {
-        "folder": "robots/engineai_pm01", "vendor": "urdf/serial_pm01_edu.urdf", "urdf": "urdf/serial_pm01_edu_emr.urdf",
-        "dof": 24, "head": ("J23_HEAD_YAW",), "torso": "LINK_TORSO_YAW", "waist": "J12_WAIST_YAW",
-        "ankle_drop": 0.0463, "upper_arm_out_deg": 3.6, "forearm_fwd_deg": 7.8, "sole_mm": 1.04,
+        "folder": "robots/engineai_pm01",
+        "vendor": "urdf/serial_pm01_edu.urdf",
+        "urdf": "urdf/serial_pm01_edu_emr.urdf",
+        "dof": 24,
+        "head": ("J23_HEAD_YAW",),
+        "torso": "LINK_TORSO_YAW",
+        "waist": "J12_WAIST_YAW",
+        "ankle_drop": 0.0463,
+        "upper_arm_out_deg": 3.6,
+        "forearm_fwd_deg": 7.8,
+        "sole_mm": 1.04,
         "forearm_t_pose_deg": 0.05,
     },
     "engineai_t800": {
-        "folder": "robots/engineai_t800", "vendor": "urdf/serial_t800.urdf", "urdf": "urdf/serial_t800_emr.urdf",
-        "dof": 25, "head": ("J23_HEAD_PITCH", "J24_HEAD_YAW"), "torso": "LINK_WAIST_YAW", "waist": "J12_TORSO_YAW",
-        "ankle_drop": 0.0665, "upper_arm_out_deg": 4.1, "forearm_fwd_deg": 5.9, "sole_mm": 1.02,
+        "folder": "robots/engineai_t800",
+        "vendor": "urdf/serial_t800.urdf",
+        "urdf": "urdf/serial_t800_emr.urdf",
+        "dof": 25,
+        "head": ("J23_HEAD_PITCH", "J24_HEAD_YAW"),
+        "torso": "LINK_WAIST_YAW",
+        "waist": "J12_TORSO_YAW",
+        "ankle_drop": 0.0665,
+        "upper_arm_out_deg": 4.1,
+        "forearm_fwd_deg": 5.9,
+        "sole_mm": 1.02,
         "forearm_t_pose_deg": 0.65,  # the forearm line splays 0.6 deg more than the upper arm (4.7 vs 4.1 deg)
     },
 }
@@ -210,7 +226,9 @@ def test_derived_urdf_keeps_the_vendor_kinematics(robot):
         assert d.find("parent").get("link") == j.find("parent").get("link")
         assert d.find("child").get("link") == j.find("child").get("link")
     root = ET.parse(_urdf(robot)).getroot()
-    assert not [m for m in root.iter("mesh") if m.get("filename").startswith("package://") or ".dae" in m.get("filename")]
+    assert not [
+        m for m in root.iter("mesh") if m.get("filename").startswith("package://") or ".dae" in m.get("filename")
+    ]
     for link in root.iter("link"):
         vis = [v.find("geometry/mesh").get("filename") for v in link.findall("visual")]
         col = [c.find("geometry/mesh").get("filename") for c in link.findall("collision")]
@@ -223,7 +241,9 @@ def test_derived_urdf_keeps_the_vendor_kinematics(robot):
 def test_joints_and_limits_follow_the_urdf(robot):
     _needs_assets(robot)
     cfg = HumanoidConfig.load(robot)
-    urdf = {n: j.find("child").get("link") for n, j in _urdf_joints(_urdf(robot)).items() if j.get("type") == "revolute"}
+    urdf = {
+        n: j.find("child").get("link") for n, j in _urdf_joints(_urdf(robot)).items() if j.get("type") == "revolute"
+    }
     assert cfg.joint_to_child == urdf
     limits = _urdf_limits(robot)
     loc = json.loads(params.task_config_path("locomotion", "smplx", robot).read_text(encoding="utf-8"))["joint_limits"]

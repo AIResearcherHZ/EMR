@@ -37,32 +37,35 @@ def canonical_rotation(spec: str | None) -> np.ndarray:
     """A rotation in the canonical frame from a spec like ``"z-90"`` or ``"z-90,y-90"``
     (intrinsic, applied left to right; ``None`` / ``""`` for identity)."""
     rot = np.eye(3)
-    if not spec:
-        return rot
-    for term in spec.split(","):
-        term = term.strip()
-        axis, angle = term[0], float(term[1:])
-        rot = rot @ Rotation.from_euler(axis, angle, degrees=True).as_matrix()
+    for term in spec.split(",") if spec else ():
+        t = term.strip()
+        rot = rot @ Rotation.from_euler(t[0], float(t[1:]), degrees=True).as_matrix()
     return rot
 
 
-def matching_offset(human_global: np.ndarray, robot_link: np.ndarray,
-                    canonical_to_world: np.ndarray = SMPLX_TO_WORLD) -> np.ndarray:
+def matching_offset(
+    human_global: np.ndarray, robot_link: np.ndarray, canonical_to_world: np.ndarray = SMPLX_TO_WORLD
+) -> np.ndarray:
     """``R_offset = G^T C^T R_link`` (see the module docstring)."""
     return np.asarray(human_global).T @ np.asarray(canonical_to_world).T @ np.asarray(robot_link)
 
 
-def matching_offsets_wxyz(robot_links: Mapping[str, np.ndarray], human_pose: Mapping[str, str | None],
-                          canonical_to_world: np.ndarray = SMPLX_TO_WORLD) -> dict[str, list[float]]:
+def matching_offsets_wxyz(
+    robot_links: Mapping[str, np.ndarray],
+    human_pose: Mapping[str, str | None],
+    canonical_to_world: np.ndarray = SMPLX_TO_WORLD,
+) -> dict[str, list[float]]:
     """wxyz offset per robot link, from the robot's zero-pose link rotations and the canonical
     rotation spec of the matching human pose per link (see :func:`canonical_rotation`)."""
-    out = {}
-    for link, rot in robot_links.items():
-        off = matching_offset(canonical_rotation(human_pose.get(link)), rot, canonical_to_world)
-        q = Rotation.from_matrix(off).as_quat(scalar_first=True)
-        q = q if q[0] >= 0 else -q
-        out[link] = [float(x) for x in q]
-    return out
+    return {
+        link: [float(x) for x in (q if q[0] >= 0 else -q)]
+        for link, rot in robot_links.items()
+        for q in (
+            Rotation.from_matrix(
+                matching_offset(canonical_rotation(human_pose.get(link)), rot, canonical_to_world)
+            ).as_quat(scalar_first=True),
+        )
+    }
 
 
 __all__ = ["SMPLX_TO_WORLD", "canonical_rotation", "matching_offset", "matching_offsets_wxyz"]

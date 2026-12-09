@@ -8,7 +8,12 @@ import pytest
 import torch
 import trimesh
 from extreme_motion_retargeting.geometry.mesh import point_mesh_distance
-from extreme_motion_retargeting.geometry.rotations import axis_angle_to_matrix, invert_transform, make_transform, transform_points
+from extreme_motion_retargeting.geometry.rotations import (
+    axis_angle_to_matrix,
+    invert_transform,
+    make_transform,
+    transform_points,
+)
 from extreme_motion_retargeting.robots import FINGERS, SEGMENTS, RobotConfig, RobotHand
 from extreme_motion_retargeting.robots.pad_geometry import HandGeometry, cache_key
 
@@ -21,7 +26,9 @@ def hand() -> RobotHand:
     return RobotHand.from_config("sharpa_wave", dtype=DT)
 
 
-def _q(hand: RobotHand, theta: torch.Tensor, t: torch.Tensor | None = None, omega: torch.Tensor | None = None) -> torch.Tensor:
+def _q(
+    hand: RobotHand, theta: torch.Tensor, t: torch.Tensor | None = None, omega: torch.Tensor | None = None
+) -> torch.Tensor:
     B = theta.shape[0]
     t = torch.zeros(B, 3, dtype=DT) if t is None else t
     omega = torch.zeros(B, 3, dtype=DT) if omega is None else omega
@@ -169,7 +176,9 @@ def test_palmar_directions_face_the_palm(hand: RobotHand, fraction: float) -> No
         for seg in SEGMENTS:
             link = spec.segment_links[seg]
             f = hand.pad_index[link]
-            centre = (poses[0, hand.link_index[link], :3, :3] @ hand.pad_points_local[f][hand.pad_valid[f]].mean(0)) + poses[0, hand.link_index[link], :3, 3]
+            centre = (
+                poses[0, hand.link_index[link], :3, :3] @ hand.pad_points_local[f][hand.pad_valid[f]].mean(0)
+            ) + poses[0, hand.link_index[link], :3, 3]
             to_palm = target[0] - centre
             assert (palmar[f] @ to_palm) > 0, (finger, seg, fraction)
 
@@ -317,7 +326,9 @@ def test_palm_finger_gaps_match_brute_force(hand: RobotHand) -> None:
     """Regression: the gap is the exact hull distance of the link surface, not of a thin capsule."""
     theta = torch.stack([_flexed(hand, fr) for fr in (0.0, 0.85, 1.0)])
     g = torch.Generator().manual_seed(1)
-    theta = hand.clamp_theta(torch.cat((theta, theta[1:2] + 0.1 * torch.randn(1, hand.n_joints, generator=g, dtype=DT))))
+    theta = hand.clamp_theta(
+        torch.cat((theta, theta[1:2] + 0.1 * torch.randn(1, hand.n_joints, generator=g, dtype=DT)))
+    )
     poses = hand.link_poses(_q(hand, theta))
     rel = invert_transform(poses[:, hand.palm_link_index])[:, None] @ poses[:, hand.palm_test_link_index]
     pts = transform_points(rel, hand.palm_test_points_local)
@@ -442,7 +453,9 @@ def test_gpu_matches_cpu(hand: RobotHand) -> None:
     assert poses_gpu.device.type == "cuda" and poses_gpu.shape == poses_cpu.shape
     assert torch.allclose(poses_gpu.double().cpu(), poses_cpu, atol=1e-5)
     assert torch.allclose(gpu.apex_world(poses_gpu).double().cpu(), hand.apex_world(poses_cpu), atol=1e-5)
-    assert torch.allclose(gpu.self_collision_gaps(poses_gpu).double().cpu(), hand.self_collision_gaps(poses_cpu), atol=1e-5)
+    assert torch.allclose(
+        gpu.self_collision_gaps(poses_gpu).double().cpu(), hand.self_collision_gaps(poses_cpu), atol=1e-5
+    )
     assert torch.allclose(gpu.palm_finger_gaps(poses_gpu).double().cpu(), hand.palm_finger_gaps(poses_cpu), atol=1e-4)
     assert gpu.hand_surface_world(poses_gpu).shape == (64, hand.hand_surface_local.shape[0], 3)
 

@@ -113,7 +113,6 @@ def test_savgol_is_zero_phase_and_chart_continuous():
     np.testing.assert_allclose(short, q[:4])
 
 
-
 def test_object_weight():
     cfg = SolverConfig()
     assert cfg.object_weight("pseudo") == 3.5 and cfg.object_weight("mesh") == 14.0
@@ -144,8 +143,11 @@ def test_finger_margin_is_feasible_at_rest(name):
     rh = RobotHand.from_config(name, dtype=torch.float64)
     with torch.no_grad():
         gaps = rh.self_collision_gaps(rh.link_poses(torch.zeros(1, rh.dof, dtype=torch.float64)))[0].numpy() * 1e3
-    adjacent = [k for k, fp in enumerate(rh.finger_pairs)  # gaps: one per finger pair
-                if set(fp) in ({"index", "middle"}, {"middle", "ring"}, {"ring", "pinky"})]
+    adjacent = [
+        k
+        for k, fp in enumerate(rh.finger_pairs)  # gaps: one per finger pair
+        if set(fp) in ({"index", "middle"}, {"middle", "ring"}, {"ring", "pinky"})
+    ]
     rest = min(float(gaps[k]) for k in adjacent)
     assert obj.self_margin_mm < rest - 0.4, (name, obj.self_margin_mm, rest)
 

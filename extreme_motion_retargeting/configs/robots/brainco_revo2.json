@@ -1,0 +1,169 @@
+{
+ "name": "brainco_revo2",
+ "description": "BrainCo Revo2 right hand, 6 actuated DoF + 5 linear mimic joints: thumb rotation right_thumb_metacarpal_joint (opposition about the palm's long axis) and flexion right_thumb_proximal_joint (the thumb's distal link follows it by 1.0945); each finger an MCP flexion right_<finger>_proximal_joint driving its distal link (right_<finger>_distal_joint, 1.131 to 1.271 x; one rigid link from the PIP to the fingertip, no abduction); a tactile pad right_<finger>_touch_link on every distal link. Semantic map of App. D / Fig. 10: thumb regions one-to-one; each finger's middle and distal regions on its fused distal link; palm, upper palm and pinky base on the palm body.",
+ "urdf": "robots/brainco_revo2_emr/revo2_right_hand_emr.urdf",
+ "side": "right",
+ "palm_link": "right_base_link",
+ "flexion_sign": 1.0,
+ "fingers": {
+  "thumb": {
+   "segment_links": {
+    "proximal": "right_thumb_metacarpal_link",
+    "middle": "right_thumb_proximal_link",
+    "distal": "right_thumb_distal_link"
+   },
+   "tip_frame": "right_thumb_tip_link",
+   "joints": [
+    "right_thumb_metacarpal_joint",
+    "right_thumb_proximal_joint",
+    "right_thumb_distal_joint"
+   ],
+   "flexion_joints": [
+    "right_thumb_metacarpal_joint",
+    "right_thumb_proximal_joint",
+    "right_thumb_distal_joint"
+   ],
+   "abduction_joints": []
+  },
+  "index": {
+   "segment_links": {
+    "proximal": "right_index_proximal_link",
+    "distal": "right_index_distal_link"
+   },
+   "tip_frame": "right_index_tip_link",
+   "joints": [
+    "right_index_proximal_joint",
+    "right_index_distal_joint"
+   ],
+   "flexion_joints": [
+    "right_index_proximal_joint",
+    "right_index_distal_joint"
+   ],
+   "abduction_joints": []
+  },
+  "middle": {
+   "segment_links": {
+    "proximal": "right_middle_proximal_link",
+    "distal": "right_middle_distal_link"
+   },
+   "tip_frame": "right_middle_tip_link",
+   "joints": [
+    "right_middle_proximal_joint",
+    "right_middle_distal_joint"
+   ],
+   "flexion_joints": [
+    "right_middle_proximal_joint",
+    "right_middle_distal_joint"
+   ],
+   "abduction_joints": []
+  },
+  "ring": {
+   "segment_links": {
+    "proximal": "right_ring_proximal_link",
+    "distal": "right_ring_distal_link"
+   },
+   "tip_frame": "right_ring_tip_link",
+   "joints": [
+    "right_ring_proximal_joint",
+    "right_ring_distal_joint"
+   ],
+   "flexion_joints": [
+    "right_ring_proximal_joint",
+    "right_ring_distal_joint"
+   ],
+   "abduction_joints": []
+  },
+  "pinky": {
+   "segment_links": {
+    "proximal": "right_pinky_proximal_link",
+    "distal": "right_pinky_distal_link"
+   },
+   "tip_frame": "right_pinky_tip_link",
+   "joints": [
+    "right_pinky_proximal_joint",
+    "right_pinky_distal_joint"
+   ],
+   "flexion_joints": [
+    "right_pinky_proximal_joint",
+    "right_pinky_distal_joint"
+   ],
+   "abduction_joints": []
+  }
+ },
+ "semantic_map": {
+  "thumb_proximal": "right_thumb_metacarpal_link",
+  "thumb_middle": "right_thumb_proximal_link",
+  "thumb_distal": "right_thumb_distal_link",
+  "index_proximal": "right_index_proximal_link",
+  "index_middle": "right_index_distal_link",
+  "index_distal": "right_index_distal_link",
+  "middle_proximal": "right_middle_proximal_link",
+  "middle_middle": "right_middle_distal_link",
+  "middle_distal": "right_middle_distal_link",
+  "ring_proximal": "right_ring_proximal_link",
+  "ring_middle": "right_ring_distal_link",
+  "ring_distal": "right_ring_distal_link",
+  "pinky_proximal": "right_pinky_proximal_link",
+  "pinky_middle": "right_pinky_distal_link",
+  "pinky_distal": "right_pinky_distal_link",
+  "palm": "right_base_link",
+  "upper_palm": "right_base_link",
+  "pinky_base": "right_base_link"
+ },
+ "pad_geometry": {
+  "right_thumb_distal_link": [
+   "right_thumb_distal_link",
+   "right_thumb_touch_link"
+  ],
+  "right_index_distal_link": [
+   "right_index_distal_link",
+   "right_index_touch_link"
+  ],
+  "right_middle_distal_link": [
+   "right_middle_distal_link",
+   "right_middle_touch_link"
+  ],
+  "right_ring_distal_link": [
+   "right_ring_distal_link",
+   "right_ring_touch_link"
+  ],
+  "right_pinky_distal_link": [
+   "right_pinky_distal_link",
+   "right_pinky_touch_link"
+  ]
+ },
+ "palm_group_links": [
+  "right_base_link"
+ ],
+ "palm_keypoint_links": {
+  "hand_centre": "right_base_link",
+  "index_knuckle": "right_index_proximal_link",
+  "middle_knuckle": "right_middle_proximal_link",
+  "pinky_knuckle": "right_pinky_proximal_link"
+ },
+ "capsule_segments": [
+  "proximal",
+  "middle",
+  "distal"
+ ],
+ "palm_test_segments": [
+  "middle",
+  "distal"
+ ],
+ "palm_test_exclude": [
+  "right_thumb_proximal_link"
+ ],
+ "palm_hull_max_planes": 512,
+ "notes": [
+  "URDF: BrainCoTech/revo2_description urdf/revo2_right_hand.urdf with DIP links right_<finger>_dip_site (index..pinky) and the thumb IP link right_thumb_ip_site, and watertight convex collision shells of every mesh a link names (the thenar cover and the thumb's outer shell are visual meshes only in the vendor URDF; the palm as a union of 5 mm z-slab hulls), written by scripts/setup/derive_revo2.py; kinematics, limits, mimic laws and the vendor fingertip frames right_<finger>_tip_link unchanged.",
+  "Couplings: the URDF's linear <mimic> joints (right_<finger>_distal_joint = 1.131 / 1.267 / 1.252 / 1.271 x right_<finger>_proximal_joint for index / middle / ring / pinky, right_thumb_distal_joint = 1.0945 x right_thumb_proximal_joint, offsets 0, identical on both hands), so theta holds the 6 actuated joints and no joint_coupling is needed. The middle, ring and pinky followers reach their 1.69297 rad limit before the MCP reaches 1.41 rad, so their MCP ranges end at 1.3362 / 1.3522 / 1.3320 rad (KinematicTree bounds a mimic source by its followers' ranges, as MuJoCo does); index and thumb followers cover their sources' ranges.",
+  "Segments: each finger lists two segments (FUSED_SEGMENTS): proximal right_<finger>_proximal_link (MCP -> PIP, 32 / 37 / 35 / 29 mm) and distal right_<finger>_distal_link (PIP -> fingertip, the human middle and distal phalanges as one rigid link); its flexion joints are the MCP and the vendor's right_<finger>_distal_joint (the PIP, a mimic follower mapped to the MCP). The thumb's proximal / middle / distal are right_thumb_metacarpal_link (the rotation housing on the palm, 14.2 mm), right_thumb_proximal_link (flexion joint -> IP joint, 52 mm) and right_thumb_distal_link.",
+  "flexion_sign = +1: the palm faces the base frame's +x, the fingers point along +z and every finger joint turns about +y, so positive angles flex toward the palm. At theta = 0 the thumb lies sideways along +y; right_thumb_metacarpal_joint turns it about the palm's long axis into opposition (its first flexion joint, like the O6's rh_thumb_cmc_yaw) and right_thumb_proximal_joint flexes it. No finger has an abduction joint, so Eq. 6 has no term.",
+  "ASSUMPTION: palm_keypoint_links: the palm body's origin (the wrist mount) is the hand centre; the knuckles are the origins of the MCP flexion frames right_<finger>_proximal_link.",
+  "Many-to-one maps: <finger>_middle and <finger>_distal both map to the fused distal link, and palm, upper_palm and pinky_base to the palm body; their anchors merge per frame (RobotHand.merge_region_anchors).",
+  "palm_test_exclude: the thumb's middle link right_thumb_proximal_link runs along the side of the palm housing from its flexion joint; with its outer shell its collision shell lies up to 16.6 mm inside the palm hull at rest, so the palm-finger hard test (m = 6 mm) would reject every pose; it is left out of that test like the O6's rh_thumb_metacarpals (the thumb's distal link stays in). Its contact with the palm is still a collision term (Eq. 12).",
+  "pad_geometry: every distal link's pad is its convex shell together with the vendor's tactile pad link right_<finger>_touch_link (fixed to the distal link, its shell 4.0 to 4.9 mm proud of the distal shell). The vendor fingertip frames lie on the surface (index on it, middle / ring / pinky 0.2 mm inside, the thumb's on its tactile pad) and are used as tip frames.",
+  "Left hand: the vendor's left Revo2 (revo2_left_hand.urdf, left_ links) is the right one reflected across the base y axis with the same joint angles to 0.021 mm for the four fingers; its thumb chain sits 1.4 mm away from the mirrored one (the thumb metacarpal joint origin differs), and its middle and ring distal frames are turned 0.127 rad about y with compensating fingertip origins (the same fingertips). EMR drives the left hand as the mirrored right one.",
+  "palm_hull_max_planes = 512: the palm-finger test uses an outer approximation of the palm hull (4,996 facets -> 512 planes, each offset to the farthest hull vertex, so it contains the hull; within 10 mm of the hull its plane distances are at most 1.8 mm short, p99 0.8 mm), which makes the test much cheaper."
+ ]
+}

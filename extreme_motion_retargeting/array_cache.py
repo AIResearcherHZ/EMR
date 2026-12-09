@@ -1,13 +1,4 @@
-"""Disk cache of derived tables: ``<CACHE_DIR>/derived/<kind>_<key>.npz``.
-
-For arrays that depend only on files and settings (a robot's rest-pose frames, a hand's pad shape
-operators), take longer to rebuild than to read and are rebuilt by every process. The key
-(:func:`array_key`) is a hash of everything the table is built from, the source code of its builder
-included, so an edit of the builder or of an input gives a new file; a stored table is read back bit
-for bit (``np.savez``, no compression, no conversion).
-
-``EMR_ARRAY_CACHE=0`` turns the cache off: every table is rebuilt and nothing is read or written.
-"""
+"""Disk cache of derived tables: ``<CACHE_DIR>/derived/<kind>_<key>.npz``."""
 
 from __future__ import annotations
 
@@ -21,8 +12,7 @@ from typing import Any
 
 import numpy as np
 
-ARRAY_CACHE_ENV = "EMR_ARRAY_CACHE"
-ARRAY_CACHE_SUBDIR = "derived"
+ARRAY_CACHE_ENV, ARRAY_CACHE_SUBDIR = "EMR_ARRAY_CACHE", "derived"
 
 
 def array_cache_dir() -> Path | None:
@@ -35,18 +25,14 @@ def array_cache_dir() -> Path | None:
 
 
 def _feed(h: Any, part: Any) -> None:
-    """One key part into the hash, with its type, so that parts of different kinds never collide."""
     if isinstance(part, np.ndarray):
         a = np.ascontiguousarray(part)
-        h.update(f"<array {a.dtype.str} {a.shape}>".encode())
-        h.update(a.tobytes())
+        h.update(f"<array {a.dtype.str} {a.shape}>".encode() + a.tobytes())
     elif isinstance(part, (bytes, bytearray)):
-        h.update(f"<bytes {len(part)}>".encode())
-        h.update(part)
-    elif isinstance(part, Path):  # a file: its content, never its location
+        h.update(f"<bytes {len(part)}>".encode() + part)
+    elif isinstance(part, Path):
         data = part.read_bytes()
-        h.update(f"<file {len(data)}>".encode())
-        h.update(data)
+        h.update(f"<file {len(data)}>".encode() + data)
     elif isinstance(part, dict):
         h.update(f"<dict {len(part)}>".encode())
         for k in sorted(part, key=repr):
@@ -56,13 +42,12 @@ def _feed(h: Any, part: Any) -> None:
         h.update(f"<seq {len(part)}>".encode())
         for p in part:
             _feed(h, p)
-    elif callable(part):  # a builder: its source code
+    elif callable(part):
         try:
             src = inspect.getsource(part)
         except (OSError, TypeError):
             src = f"{getattr(part, '__module__', '')}.{getattr(part, '__qualname__', repr(part))}"
-        h.update(f"<code {len(src)}>".encode())
-        h.update(src.encode())
+        h.update(f"<code {len(src)}>".encode() + src.encode())
     elif isinstance(part, (str, int, float, bool, type(None), np.generic)):
         h.update(f"<{type(part).__name__} {part!r}>".encode())
     else:
@@ -70,8 +55,9 @@ def _feed(h: Any, part: Any) -> None:
 
 
 def array_key(*parts: Any) -> str:
-    """Hash of the key parts: arrays (dtype, shape, bytes), ``Path`` (the file's content), functions
-    (their source code), strings / numbers / None, and tuples / lists / dicts of those."""
+    """Hash of the key parts: arrays (dtype, shape, bytes), ``Path`` (the file's content), functions (their source
+    code), strings / numbers / None, and tuples / lists / dicts of those.
+    """
     h = hashlib.sha1()
     for p in parts:
         _feed(h, p)
@@ -79,10 +65,10 @@ def array_key(*parts: Any) -> str:
 
 
 def cached_arrays(kind: str, key: str, build: Callable[[], dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
-    """The arrays of ``build()``, from ``<kind>_<key>.npz`` when that file exists; otherwise built and
-    stored (atomically, best effort: an unwritable or unreadable cache only costs a rebuild)."""
-    base = array_cache_dir()
-    if base is None:
+    """The arrays of ``build()``, from ``<kind>_<key>.npz`` when that file exists; otherwise built and stored
+    (atomically, best effort: an unwritable or unreadable cache only costs a rebuild).
+    """
+    if (base := array_cache_dir()) is None:
         return build()
     path = base / f"{kind}_{key}.npz"
     if path.is_file():

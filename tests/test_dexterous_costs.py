@@ -56,14 +56,26 @@ def scene(robot):
     return q, hand, anchors, pads
 
 
-def make_targets(robot, cfg, scene, t=1, *, q_prev=None, prev_s=None, prev_active=None, object_fn=None,
-                 w_obj=3.5, style=True):
+def make_targets(
+    robot, cfg, scene, t=1, *, q_prev=None, prev_s=None, prev_active=None, object_fn=None, w_obj=3.5, style=True
+):
     q, hand, _, pads = scene
     return FrameTargets.build(
-        robot, cfg, c=pads["c"][t], d=pads["d"][t], force=pads["force"][t], active=pads["active"][t],
-        u=pads["u"][t], prev_s_local=prev_s, prev_active=prev_active,
-        apex_h=hand.palmar_apex(t) if style else None, normal_h=hand.pad_normals(t),
-        axis_h=hand.region_axes(t)[:15], q_prev=q_prev, object_fn=object_fn, w_obj=w_obj,
+        robot,
+        cfg,
+        c=pads["c"][t],
+        d=pads["d"][t],
+        force=pads["force"][t],
+        active=pads["active"][t],
+        u=pads["u"][t],
+        prev_s_local=prev_s,
+        prev_active=prev_active,
+        apex_h=hand.palmar_apex(t) if style else None,
+        normal_h=hand.pad_normals(t),
+        axis_h=hand.region_axes(t)[:15],
+        q_prev=q_prev,
+        object_fn=object_fn,
+        w_obj=w_obj,
     )
 
 
@@ -131,7 +143,9 @@ def _bruteforce_selection(robot, q, targets, alpha):
     pts = robot.pad_points_world(poses, targets.pads)  # [B, A, S, 3]
     links = robot.pad_link_index[targets.pads]
     psi = robot._to_world(poses, links, targets.psi_local)  # [B, A, 3]
-    score = ((pts - targets.c[None, :, None]) ** 2).sum(-1) + alpha[None, :, None] * ((pts - psi[:, :, None]) ** 2).sum(-1)
+    score = ((pts - targets.c[None, :, None]) ** 2).sum(-1) + alpha[None, :, None] * ((pts - psi[:, :, None]) ** 2).sum(
+        -1
+    )
     score = score.masked_fill(~robot.pad_valid[targets.pads][None], float("inf"))
     return score.argmin(-1)
 
@@ -315,8 +329,9 @@ def test_penetration_barrier_and_hard_rejection(robot, scene):
     terms = evaluate_costs(robot, qt(robot, q[1]), deep, cfg)
     assert terms.max_penetration_mm.item() > 3.0
     assert terms.rejected.item() and terms.violation.item() > 0
-    w_ratio = evaluate_costs(robot, qt(robot, q[1]), make_targets(robot, cfg, scene, object_fn=_sphere_fn(center, 0.015),
-                                                                  w_obj=14.0), cfg)
+    w_ratio = evaluate_costs(
+        robot, qt(robot, q[1]), make_targets(robot, cfg, scene, object_fn=_sphere_fn(center, 0.015), w_obj=14.0), cfg
+    )
     assert w_ratio.collision_obj.item() == pytest.approx(terms.collision_obj.item() * (14.0 / 3.5) ** 2, rel=1e-9)
 
 
@@ -346,8 +361,9 @@ def test_self_collision_margin(robot, scene):
 def test_no_active_anchors(robot, scene):
     cfg = SolverConfig()
     q, hand, _, pads = scene
-    targets = FrameTargets.build(robot, cfg, c=pads["c"][0], d=pads["d"][0], force=pads["force"][0],
-                                 active=np.zeros(len(robot.pad_links), bool))
+    targets = FrameTargets.build(
+        robot, cfg, c=pads["c"][0], d=pads["d"][0], force=pads["force"][0], active=np.zeros(len(robot.pad_links), bool)
+    )
     terms = evaluate_costs(robot, qt(robot, q[0]), targets, cfg)
     assert terms.contact.item() == 0.0 and terms.s_star_world.shape == (1, 0, 3)
 
@@ -372,8 +388,9 @@ def test_gpu_cpu_agreement(robot, scene):
     out = {}
     for name, r in (("cpu", robot), ("gpu", gpu)):
         c = torch.as_tensor(center, dtype=r.dtype, device=r.device)
-        tg = make_targets(r, cfg, scene, q_prev=q[0], prev_s=prev_s, prev_active=prev_active,
-                          object_fn=_sphere_fn(c, 0.009))
+        tg = make_targets(
+            r, cfg, scene, q_prev=q[0], prev_s=prev_s, prev_active=prev_active, object_fn=_sphere_fn(c, 0.009)
+        )
         out[name] = evaluate_costs(r, qb.to(r.device, r.dtype), tg, cfg)
     for k in ("reach", "cone", "anti_slip", "style", "smooth", "collision_self", "collision_obj", "total"):
         a, b = getattr(out["cpu"], k), getattr(out["gpu"], k).double().cpu()

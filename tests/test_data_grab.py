@@ -1,4 +1,5 @@
-"""Tests for the GRAB loader (extreme_motion_retargeting.datasets.grab) and the GRAB bench (extreme_motion_retargeting.eval.grab_bench).
+"""Tests for the GRAB loader (extreme_motion_retargeting.datasets.grab) and the GRAB bench
+(extreme_motion_retargeting.eval.grab_bench).
 
 Unit tests write tiny GRAB-format sequences (nested dicts pickled into ``.npz``, as in the
 official release) to ``tmp_path`` and use a MANO-like stand-in built from the synthetic hand,
@@ -696,7 +697,11 @@ def test_real_per_frame_hull_leaves_the_human_hand_shallower(tmp_path: Path) -> 
     holds the demonstrating hand deep inside it, the per-frame hull much less, and every per-frame
     hull is thick enough for the 3 mm hard test to act (inradius >= delta_max)."""
     from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-    from extreme_motion_retargeting.tasks.dexterous.pseudo_object import LocalPseudoObject, PseudoObject, build_pseudo_object
+    from extreme_motion_retargeting.tasks.dexterous.pseudo_object import (
+        LocalPseudoObject,
+        PseudoObject,
+        build_pseudo_object,
+    )
 
     seq = "s1/cup_pour_1.npz"
     if not (Path(os.environ[GRAB_DIR_ENV]) / seq).is_file():

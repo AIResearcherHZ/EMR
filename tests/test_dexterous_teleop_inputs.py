@@ -17,8 +17,9 @@ from extreme_motion_retargeting.tasks.teleop.dexterous import DexterousTeleopRet
 
 
 def _cli():
-    spec = importlib.util.spec_from_file_location("emr_teleop_dexterous_cli",
-                                                  paths.REPO_ROOT / "scripts" / "teleop" / "dexterous.py")
+    spec = importlib.util.spec_from_file_location(
+        "emr_teleop_dexterous_cli", paths.REPO_ROOT / "scripts" / "teleop" / "dexterous.py"
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -26,10 +27,18 @@ def _cli():
 
 def _episode(T: int = 4, mirrored: bool = False) -> SimpleNamespace:
     rng = np.random.default_rng(0)
-    hand = SimpleNamespace(keypoints=rng.normal(size=(T, 21, 3)) * 0.05, vertices=np.zeros((T, 778, 3)),
-                           vertex_normals=np.zeros((T, 778, 3)), fps=30.0)
-    mano = {"adapter": None, "global_orient": rng.normal(size=(T, 3)), "hand_pose": rng.normal(size=(T, 45)),
-            "transl": rng.normal(size=(T, 3))}
+    hand = SimpleNamespace(
+        keypoints=rng.normal(size=(T, 21, 3)) * 0.05,
+        vertices=np.zeros((T, 778, 3)),
+        vertex_normals=np.zeros((T, 778, 3)),
+        fps=30.0,
+    )
+    mano = {
+        "adapter": None,
+        "global_orient": rng.normal(size=(T, 3)),
+        "hand_pose": rng.normal(size=(T, 45)),
+        "transl": rng.normal(size=(T, 3)),
+    }
     return SimpleNamespace(hand=hand, mano_inputs=mano, meta={"mirrored": "x" if mirrored else None})
 
 
@@ -60,8 +69,9 @@ def test_cli_input_mode_picks_what_a_dataset_frame_carries():
     np.testing.assert_array_equal(kp[2].keypoints, ep.hand.keypoints[2])
     mano = cli._episode_to_frames(ep, side="right", input_mode="mano")
     assert all(f.keypoints is None and f.vertices is None and f.mano_pose.shape == (48,) for f in mano)
-    np.testing.assert_array_equal(mano[1].mano_pose, np.r_[ep.mano_inputs["global_orient"][1],
-                                                           ep.mano_inputs["hand_pose"][1]])
+    np.testing.assert_array_equal(
+        mano[1].mano_pose, np.r_[ep.mano_inputs["global_orient"][1], ep.mano_inputs["hand_pose"][1]]
+    )
     np.testing.assert_array_equal(mano[1].mano_trans, ep.mano_inputs["transl"][1])
     # a left hand loaded mirrored has MANO parameters of the mirrored scene only: its world keypoints
     left = cli._episode_to_frames(_episode(mirrored=True), side="left", input_mode="mano")
@@ -81,8 +91,17 @@ def test_cli_finds_oakink2_clips_in_the_manifest(monkeypatch):
         return _episode()
 
     monkeypatch.setattr(oak, "load_oakink2_clip", fake_load)
-    args = SimpleNamespace(dataset="oakink2", clip="s01_O001_7415df22_1352_assemble", bimanual=False, side="right",
-                           input_mode="keypoints", fps=None, dataset_root=None, mano_dir=None, max_frames=None)
+    args = SimpleNamespace(
+        dataset="oakink2",
+        clip="s01_O001_7415df22_1352_assemble",
+        bimanual=False,
+        side="right",
+        input_mode="keypoints",
+        fps=None,
+        dataset_root=None,
+        mano_dir=None,
+        max_frames=None,
+    )
     items, fps, label = cli._load_dataset_stream(args)
     assert seen["clip"]["id"] == args.clip and len(items) == 4 and label.startswith("oakink2_")
     args.clip = "no_such_clip"

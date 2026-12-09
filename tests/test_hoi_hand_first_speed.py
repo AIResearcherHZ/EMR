@@ -1,6 +1,3 @@
-"""The speed paths of the HOI method hand_first: the NumPy helpers that replaced dense / sparse sums give
-the numbers of what they replaced, and the capped floor rows fall back to every row when they must."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -10,7 +7,7 @@ import pytest
 def test_band_assembly_matches_dense():
     from scipy.linalg import solveh_banded
 
-    from extreme_motion_retargeting.tasks.hoi.body_stage import _Band
+    from extreme_motion_retargeting.tasks.hoi.body_solver import _Band
 
     rng = np.random.default_rng(0)
     T, n = 7, 5
@@ -18,13 +15,13 @@ def test_band_assembly_matches_dense():
     Hd = rng.normal(size=(T, n, n))
     Hd = Hd @ Hd.transpose(0, 2, 1) + 10.0 * np.eye(n)
     Hn = 0.1 * rng.normal(size=(T - 1, n, n))
-    acc = 0.3 * rng.random(T - 2)  # frames t and t + 2 coupled on the diagonal only
+    acc = 0.3 * rng.random(T - 2)
     dense = np.zeros((T * n, T * n))
     for t in range(T):
-        dense[t * n:(t + 1) * n, t * n:(t + 1) * n] = Hd[t]
+        dense[t * n : (t + 1) * n, t * n : (t + 1) * n] = Hd[t]
     for t in range(T - 1):
-        dense[t * n:(t + 1) * n, (t + 1) * n:(t + 2) * n] = Hn[t]
-        dense[(t + 1) * n:(t + 2) * n, t * n:(t + 1) * n] = Hn[t].T
+        dense[t * n : (t + 1) * n, (t + 1) * n : (t + 2) * n] = Hn[t]
+        dense[(t + 1) * n : (t + 2) * n, t * n : (t + 1) * n] = Hn[t].T
     static = np.zeros((band.u + 1, T * n))
     for t in range(T - 2):
         for i in range(n):
@@ -37,14 +34,16 @@ def test_band_assembly_matches_dense():
 
 
 def test_row_sums_match_einsum():
-    from extreme_motion_retargeting.tasks.hoi.body_stage import _active_rows, _normal
+    from extreme_motion_retargeting.tasks.hoi.body_solver import _active_rows, _normal
 
     rng = np.random.default_rng(1)
-    T, P, n = 6, 9, 4
+    T = 6
+    P = 9
+    n = 4
     J = rng.normal(size=(T, P, n))
     r = rng.normal(size=(T, P))
     on = rng.random((T, P)) < 0.3
-    on[2] = False  # a frame without rows
+    on[2] = False
     H, g = _active_rows(J, on, 7.0, r)
     np.testing.assert_allclose(H, np.einsum("tpi,tp,tpj->tij", J, on * 7.0, J), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(g, np.einsum("tpi,tp,tp->ti", J, on * 7.0, r), rtol=1e-12, atol=1e-12)
@@ -78,46 +77,20 @@ def test_lowest_point_from_hull_points():
 @pytest.fixture(scope="module")
 def stage():
     pytest.importorskip("frax")
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
-    from extreme_motion_retargeting.tasks.hoi.body_stage import BodyStage
+    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
 
     try:
-        return BodyStage("unitree_g1_sharpa_wave", {**DEFAULTS})
-    except FileNotFoundError as exc:  # robot assets not fetched
+        return BodySolver("unitree_g1_sharpa_wave", {})
+    except FileNotFoundError as exc:
         pytest.skip(str(exc))
 
 
 def test_reduced_rows(stage):
-    """The QP of the per-frame passes: no joint-limit row of a frozen joint, the capped floor rows, and
-    the same floor constraint with every row for the fallback."""
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
-
-    limits, floor = stage.base_constraints[0], stage.base_constraints[1]
+    limits = stage.hard[0]
     assert limits.num_rows == 2 * (len(stage.active) - 6)
-    assert floor.num_rows == DEFAULTS["floor_sphere_rows"]
-    assert stage.full_constraints[1].num_rows == len(stage.full_constraints[1].sphere_idxs) > floor.num_rows
-    assert not stage.full_rows
-
-
-def test_floor_gap_of_standing_and_low_robot(stage):
-    """The row-cap check: standing, the first sphere without a floor row is far above the floor; with
-    the robot lowered so that many spheres are near it, the cap is not safe."""
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
-
-    safe = DEFAULTS["floor_rows_safe_m"]
-    joints, points = stage.loco.floor_point_joints, stage.loco.floor_points
-    q = np.asarray(stage.robot.default_configuration, dtype=np.float64)[None].copy()
-    tfs, _ = stage._transforms(q)
-    q[0, 2] -= (np.einsum("pj,pj->p", tfs[0, joints, 2, :3], points) + tfs[0, joints, 2, 3]).min()  # the soles on the floor
-    tfs, _ = stage._transforms(q)
-    assert stage.floor_gap(tfs) > safe
-    q[0, 2] -= 0.6  # sunk to the hips: more spheres than rows at the floor
-    tfs, _ = stage._transforms(q)
-    assert stage.floor_gap(tfs) < safe
 
 
 def test_rest_pose_tables_from_the_cache_are_the_computed_ones(stage, tmp_path, monkeypatch):
-    """The rest-pose frames and self-collision distances read from the disk cache equal frax's own."""
     from extreme_motion_retargeting import array_cache
 
     model = stage.model
@@ -125,9 +98,9 @@ def test_rest_pose_tables_from_the_cache_are_the_computed_ones(stage, tmp_path, 
     q0 = np.asarray(robot.default_configuration)
     frames = np.asarray(robot.joint_to_world_transforms(q0))
     distances = np.asarray(robot.self_collision_distances(q0))
-    assert model.zero_pose_transforms().tobytes() == frames.tobytes()  # the table the stage was built with
-    monkeypatch.setattr(array_cache, "array_cache_dir", lambda: tmp_path / "derived")  # an empty cache
-    for _ in range(2):  # built and stored, then read
+    assert model.zero_pose_transforms().tobytes() == frames.tobytes()
+    monkeypatch.setattr(array_cache, "array_cache_dir", lambda: tmp_path / "derived")
+    for _ in range(2):
         model._zero_tfs = None
         assert model.zero_pose_transforms().tobytes() == frames.tobytes()
         assert model.zero_pose_sc_distances().tobytes() == distances.tobytes()

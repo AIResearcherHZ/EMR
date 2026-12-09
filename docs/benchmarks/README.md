@@ -4,6 +4,11 @@ How EMR is compared with other retargeting methods. Each benchmark document give
 sources, licences, conversion), the clip lists, the exact commands to run EMR and score it, the
 metrics and the speed protocol. The results are reported in the paper.
 
+> **Reproducing the paper.** The tables in [arXiv 2612.03948](https://arxiv.org/abs/2612.03948)
+> were produced on the `0.1.x` solver line. `0.2.0` rewrites the solvers for speed (faster dexterous
+> approximations and the unified 36-DoF HOI body solver), so its numbers differ slightly from the
+> paper; check out `v0.1.9.2` (the `release/0.1` branch) to reproduce the paper's tables.
+
 - **[Locomotion](locomotion.md)**: whole-body human motion (SOMA or SMPL-X) to the Unitree G1 and H2,
   on LAFAN1 (Unitree-40), 100STYLE (bench800) and BONES-SEED (bench1200); scored on tracking, floor
   contact (penetration, floating, sliding), self-penetration, joint jumps, smoothness and speed.

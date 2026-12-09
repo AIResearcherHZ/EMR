@@ -3,35 +3,66 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
 from extreme_motion_retargeting.tasks.teleop.types import Pose, normalize_quat_wxyz
 
 
+def _alpha_xp(fc: Any, dt: Any) -> Any:
+    r = 2.0 * math.pi * fc * dt
+    return r / (1.0 + r)
+
+
+def _check_pos(name: str, val: float) -> None:
+    if not (0.0 < val < math.inf):
+        raise ValueError(f"{name} must be finite and > 0, got {val}")
+
+
+def _check_deadzone(deadzone: tuple[float, float] | None, name: str) -> tuple[float, float] | None:
+    if deadzone is None:
+        return None
+    inner = float(deadzone[0])
+    outer = float(deadzone[1])
+    if not (0.0 <= inner < outer < math.inf):
+        raise ValueError(f"{name} must be (inner, outer) with 0 <= inner < outer < inf, got {deadzone}")
+    return inner, outer
+
+
+def _check_arr(x: Any, ref: np.ndarray | None = None, *, min_ndim: int = 0) -> np.ndarray:
+    arr = np.asarray(x, dtype=np.float64)
+    if arr.ndim < min_ndim or not np.all(np.isfinite(arr)) or (ref is not None and arr.shape != ref.shape):
+        raise ValueError("input array must be finite with valid shape")
+    return arr
+
+
 def lowpass_alpha(cutoff_hz: np.ndarray | float, dt: float) -> np.ndarray | float:
     """Discrete first-order RC smoothing factor in (0, 1) from cutoff frequency (Hz) and step dt (s)."""
-    if dt <= 0.0 or not math.isfinite(dt):
-        raise ValueError(f"dt must be finite and > 0, got {dt}")
-    fc = np.asarray(cutoff_hz, dtype=np.float64)
-    if np.any(fc <= 0.0) or not np.all(np.isfinite(fc)):
+    _check_pos("dt", dt)
+    fc = _check_arr(cutoff_hz)
+    if np.any(fc <= 0.0):
         raise ValueError("cutoff_hz must be finite and > 0")
-    r = 2.0 * math.pi * fc * dt
-    alpha = r / (1.0 + r)
-    return float(alpha) if np.ndim(cutoff_hz) == 0 else alpha
+    a = _alpha_xp(fc, dt)
+    return float(a) if np.ndim(cutoff_hz) == 0 else a
 
 
-def _quat_conj(q: np.ndarray) -> np.ndarray:
-    out = q.copy()
-    out[..., 1:] = -out[..., 1:]
-    return out
+def quat_conj_xp(q: Any, xp: Any = np) -> Any:
+    return xp.concatenate([q[..., :1], -q[..., 1:]], axis=-1)
 
 
-def _quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    aw, ax, ay, az = a[..., 0], a[..., 1], a[..., 2], a[..., 3]
-    bw, bx, by, bz = b[..., 0], b[..., 1], b[..., 2], b[..., 3]
-    return np.stack(
+def quat_mul_xp(a: Any, b: Any, xp: Any = np) -> Any:
+    aw = a[..., 0]
+    ax = a[..., 1]
+    ay = a[..., 2]
+    az = a[..., 3]
+    bw = b[..., 0]
+    bx = b[..., 1]
+    by = b[..., 2]
+    bz = b[..., 3]
+    return xp.stack(
         [
             aw * bw - ax * bx - ay * by - az * bz,
             aw * bx + ax * bw + ay * bz - az * by,
@@ -42,69 +73,171 @@ def _quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     )
 
 
-def _quat_exp(rotvec: np.ndarray) -> np.ndarray:
-    theta2 = np.sum(rotvec * rotvec, axis=-1, keepdims=True)
-    small = theta2 < 1e-12
-    theta = np.sqrt(np.where(small, 1.0, theta2))
-    half_sinc = np.where(small, 0.5 - theta2 / 48.0, np.sin(0.5 * theta) / theta)
-    cos_half = np.where(small, 1.0 - theta2 / 8.0, np.cos(0.5 * theta))
-    return np.concatenate([cos_half, half_sinc * rotvec], axis=-1)
+def quat_exp_xp(rotvec: Any, xp: Any = np) -> Any:
+    th2 = xp.sum(rotvec * rotvec, axis=-1, keepdims=True)
+    sm = th2 < 1e-12
+    th = xp.sqrt(xp.where(sm, 1.0, th2))
+    return xp.concatenate(
+        [
+            xp.where(sm, 1.0 - th2 / 8.0, xp.cos(0.5 * th)),
+            xp.where(sm, 0.5 - th2 / 48.0, xp.sin(0.5 * th) / th) * rotvec,
+        ],
+        axis=-1,
+    )
 
 
-def _quat_log_shortest(q: np.ndarray) -> np.ndarray:
-    """Principal rotation vector in [-pi, pi] of unit wxyz quaternion(s) already hemisphere-aligned (w >= 0)."""
-    sign = np.where(q[..., :1] < 0.0, -1.0, 1.0)
-    qp = q * sign
+def quat_log_xp(q: Any, xp: Any = np) -> Any:
+    qp = q * xp.where(q[..., :1] < 0.0, -1.0, 1.0)
     v = qp[..., 1:]
-    s2 = np.sum(v * v, axis=-1, keepdims=True)
-    small = s2 < 1e-16
-    s = np.sqrt(np.where(small, 1.0, s2))
-    w = np.clip(qp[..., :1], -1.0, 1.0)
-    scale = np.where(small, 2.0 / np.maximum(w, 0.5), 2.0 * np.arctan2(s, w) / s)
-    return scale * v
+    s2 = xp.sum(v * v, axis=-1, keepdims=True)
+    sm = s2 < 1e-16
+    s = xp.sqrt(xp.where(sm, 1.0, s2))
+    w = xp.clip(qp[..., :1], -1.0, 1.0)
+    return xp.where(sm, 2.0 / xp.maximum(w, 0.5), 2.0 * xp.arctan2(s, w) / s) * v
+
+
+def quat_norm_xp(q: Any, xp: Any = np) -> Any:
+    return q / xp.maximum(xp.linalg.norm(q, axis=-1, keepdims=True), 1e-12)
+
+
+def quat_slerp_xp(q0: Any, q1: Any, alpha: Any, xp: Any = np) -> Any:
+    delta = quat_log_xp(
+        quat_mul_xp(quat_conj_xp(q0, xp), xp.where(xp.sum(q0 * q1, axis=-1, keepdims=True) < 0.0, -q1, q1), xp), xp
+    )
+    a = xp.asarray(alpha, dtype=q0.dtype)
+    qn = quat_norm_xp(quat_mul_xp(q0, quat_exp_xp((a[..., None] if a.ndim < delta.ndim else a) * delta, xp), xp), xp)
+    return qn * xp.where(xp.sum(q0 * qn, axis=-1, keepdims=True) < 0.0, -1.0, 1.0)
 
 
 def quat_slerp_step(q_prev: np.ndarray, q_target: np.ndarray, alpha: np.ndarray | float) -> np.ndarray:
     """Geodesic step along SO(3) from q_prev toward q_target by fraction alpha in [0, 1], preserving hemisphere."""
-    q0 = normalize_quat_wxyz(q_prev)
-    q1 = normalize_quat_wxyz(q_target)
-    dot = np.sum(q0 * q1, axis=-1, keepdims=True)
-    q1_aligned = np.where(dot < 0.0, -q1, q1)
-    delta = _quat_log_shortest(_quat_mul(_quat_conj(q0), q1_aligned))
-    a = np.asarray(alpha, dtype=np.float64)
-    if a.ndim < delta.ndim:
-        a = a[..., None]
-    q_next = normalize_quat_wxyz(_quat_mul(q0, _quat_exp(a * delta)))
-    keep_sign = np.where(np.sum(q0 * q_next, axis=-1, keepdims=True) < 0.0, -1.0, 1.0)
-    return q_next * keep_sign
+    return quat_slerp_xp(normalize_quat_wxyz(q_prev), normalize_quat_wxyz(q_target), alpha, np)
 
 
-def _check_deadzone(deadzone: tuple[float, float] | None, name: str) -> tuple[float, float] | None:
-    if deadzone is None:
-        return None
-    inner, outer = (float(v) for v in deadzone)
-    if not (0.0 <= inner < outer < math.inf):
-        raise ValueError(f"{name} must be (inner, outer) with 0 <= inner < outer < inf, got {deadzone}")
-    return inner, outer
-
-
-def soft_deadzone_gain(dist: np.ndarray, inner: float, outer: float) -> np.ndarray:
+def soft_deadzone_gain(dist: Any, inner: float, outer: float, xp: Any = np) -> Any:
     """Fraction in [0, 1] of a deviation ``dist`` an output follows: 0 up to ``inner``, 1 from ``outer`` on,
     smoothstep between, so ``dist * gain`` rises monotonically and a held output never lags more than ``outer``."""
-    u = np.clip((np.asarray(dist, dtype=np.float64) - inner) / (outer - inner), 0.0, 1.0)
+    u = xp.clip((xp.asarray(dist, dtype=np.float64) - inner) / (outer - inner), 0.0, 1.0)
     return u * u * (3.0 - 2.0 * u)
 
 
-def _apply_so3_deadzone(q_out: np.ndarray, q_filt: np.ndarray, deadzone_rad: tuple[float, float]) -> np.ndarray:
-    dot = np.sum(q_out * q_filt, axis=-1, keepdims=True)
-    gain = soft_deadzone_gain(2.0 * np.arccos(np.clip(np.abs(dot[..., 0]), 0.0, 1.0)), *deadzone_rad)
-    followed = np.where(dot < 0.0, -q_filt, q_filt)
-    if np.any((gain > 0.0) & (gain < 1.0)):
-        followed = np.where(gain[..., None] < 1.0, quat_slerp_step(q_out, q_filt, gain), followed)
-    return np.where(gain[..., None] > 0.0, followed, q_out)
+def _so3_dz_xp(q_out: Any, q_filt: Any, dz: tuple[float, float], xp: Any) -> Any:
+    dot = xp.sum(q_out * q_filt, axis=-1, keepdims=True)
+    g = soft_deadzone_gain(2.0 * xp.arccos(xp.clip(xp.abs(dot[..., 0]), 0.0, 1.0)), *dz, xp)
+    return xp.where(
+        g[..., None] > 0.0,
+        xp.where(g[..., None] < 1.0, quat_slerp_xp(q_out, q_filt, g, xp), xp.where(dot < 0.0, -q_filt, q_filt)),
+        q_out,
+    )
 
 
-class OneEuroFilter:
+def rot_gate_step_xp(
+    q_in: Any, gq: Any, gh: Any, dt: Any, max_rad: float, hold_s: float, xp: Any = np
+) -> tuple[Any, Any]:
+    """Rotation gate step: a quaternion that jumps more than ``max_rad`` from the held one is
+    replaced by it for up to ``hold_s``; returns ``(quaternions, held seconds)``."""
+    held = gh + dt
+    rej = (2.0 * xp.arccos(xp.clip(xp.abs(xp.sum(q_in * gq, axis=-1)), 0.0, 1.0)) > max_rad) & (held <= hold_s)
+    return xp.where(rej[..., None], gq, q_in), xp.where(rej, held, 0.0)
+
+
+def pos_gate_step_xp(
+    x: Any,
+    gx: Any,
+    gx_raw: Any,
+    gv: Any,
+    gheld: Any,
+    dt: Any,
+    max_inn: float,
+    hold_s: float,
+    speed_gain: float,
+    xp: Any = np,
+) -> tuple[Any, Any, Any, Any, Any]:
+    """Position gate step (constant-velocity prediction): an innovation beyond ``max_inn``
+    (widened by ``speed_gain`` times the speed) holds the prediction for up to ``hold_s``; returns the
+    output, raw input, velocity, held seconds and the held (rejected) mask."""
+    pred = gx + gv * dt
+    held = gheld + dt
+    outlier = xp.minimum(
+        xp.linalg.norm(x - pred, axis=-1), xp.linalg.norm(x - gx, axis=-1)
+    ) > max_inn + speed_gain * dt * xp.linalg.norm(gv, axis=-1)
+    rej = outlier & (held <= hold_s)
+    out = xp.where(rej[..., None], pred, x)
+    return (
+        out,
+        x,
+        xp.where(rej[..., None], gv, xp.where(outlier[..., None], (x - gx_raw) / dt, (out - gx) / dt)),
+        xp.where(rej, held, 0.0),
+        rej,
+    )
+
+
+def _euro_step_xp(
+    x: Any,
+    xf: Any,
+    xraw: Any,
+    dxf: Any,
+    y: Any,
+    dt: Any,
+    min_fc: float,
+    beta: float,
+    d_fc: float,
+    isotropic: bool,
+    dz: tuple[float, float] | None,
+    xp: Any,
+) -> tuple[Any, Any, Any, Any]:
+    ad = _alpha_xp(d_fc, dt)
+    dxf_n = ad * ((x - xraw) / dt) + (1.0 - ad) * dxf
+    a = _alpha_xp(min_fc + beta * (xp.linalg.norm(dxf_n, axis=-1, keepdims=True) if isotropic else xp.abs(dxf_n)), dt)
+    xf_n = a * x + (1.0 - a) * xf
+    dev = xf_n - y
+    return (
+        xf_n,
+        x,
+        dxf_n,
+        (
+            xf_n
+            if dz is None
+            else y
+            + soft_deadzone_gain(xp.linalg.norm(dev, axis=-1, keepdims=True) if isotropic else xp.abs(dev), *dz, xp)
+            * dev
+        ),
+    )
+
+
+def _so3_euro_step_xp(
+    qn: Any,
+    qf: Any,
+    qraw: Any,
+    omf: Any,
+    qout: Any,
+    dt: Any,
+    min_fc: float,
+    beta: float,
+    d_fc: float,
+    dz_rad: tuple[float, float] | None,
+    xp: Any,
+) -> tuple[Any, Any, Any, Any]:
+    qn_al = xp.where(xp.sum(qraw * qn, axis=-1, keepdims=True) < 0.0, -qn, qn)
+    ad = _alpha_xp(d_fc, dt)
+    om_n = ad * (quat_log_xp(quat_mul_xp(quat_conj_xp(qraw, xp), qn_al, xp), xp) / dt) + (1.0 - ad) * omf
+    qf_n = quat_slerp_xp(qf, qn, _alpha_xp(min_fc + beta * xp.linalg.norm(om_n, axis=-1), dt), xp)
+    return qf_n, qn_al, om_n, (qf_n if dz_rad is None else _so3_dz_xp(qout, qf_n, dz_rad, xp))
+
+
+class _EuroBase:
+    def __init__(self, min_cutoff_hz: float, beta: float, d_cutoff_hz: float) -> None:
+        _check_pos("min_cutoff_hz", min_cutoff_hz)
+        _check_pos("d_cutoff_hz", d_cutoff_hz)
+        if not (0.0 <= beta < math.inf):
+            raise ValueError("beta must be finite and >= 0")
+        self.min_cutoff_hz = float(min_cutoff_hz)
+        self.beta = float(beta)
+        self.d_cutoff_hz = float(d_cutoff_hz)
+        self._s: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None
+
+
+class OneEuroFilter(_EuroBase):
     """Causal adaptive low-pass filter (Casiez et al., CHI 2012) for Euclidean vectors or joint arrays.
 
     ``isotropic`` drives the cutoff of each row (last axis, e.g. one 3-D point) by the norm of its filtered
@@ -123,71 +256,33 @@ class OneEuroFilter:
         isotropic: bool = False,
         deadzone: tuple[float, float] | None = None,
     ) -> None:
-        if min_cutoff_hz <= 0.0 or not math.isfinite(min_cutoff_hz):
-            raise ValueError("min_cutoff_hz must be finite and > 0")
-        if beta < 0.0 or not math.isfinite(beta):
-            raise ValueError("beta must be finite and >= 0")
-        if d_cutoff_hz <= 0.0 or not math.isfinite(d_cutoff_hz):
-            raise ValueError("d_cutoff_hz must be finite and > 0")
-        self.min_cutoff_hz = float(min_cutoff_hz)
-        self.beta = float(beta)
-        self.d_cutoff_hz = float(d_cutoff_hz)
+        super().__init__(min_cutoff_hz, beta, d_cutoff_hz)
         self.isotropic = bool(isotropic)
         self.deadzone = _check_deadzone(deadzone, "deadzone")
-        self._x_filt: np.ndarray | None = None
-        self._x_raw: np.ndarray | None = None
-        self._dx_filt: np.ndarray | None = None
-        self._y: np.ndarray | None = None
 
     def reset(self, x0: np.ndarray | None = None) -> None:
-        if x0 is None:
-            self._x_filt = None
-            self._x_raw = None
-            self._dx_filt = None
-            self._y = None
-            return
-        arr = np.array(x0, dtype=np.float64, copy=True)
-        if not np.all(np.isfinite(arr)):
-            raise ValueError("x0 must be finite")
-        if self.isotropic and arr.ndim == 0:
-            raise ValueError("an isotropic OneEuroFilter needs inputs with a last (point) axis")
-        self._x_filt = arr
-        self._x_raw = arr.copy()
-        self._dx_filt = np.zeros_like(arr)
-        self._y = arr.copy()
-
-    def _speed(self, v: np.ndarray) -> np.ndarray:
-        return np.linalg.norm(v, axis=-1, keepdims=True) if self.isotropic else np.abs(v)
+        arr = None if x0 is None else _check_arr(x0, min_ndim=1 if self.isotropic else 0).copy()
+        self._s = None if arr is None else (arr, arr.copy(), np.zeros_like(arr), arr.copy())
 
     def step(self, x: np.ndarray, dt: float) -> np.ndarray:
-        if dt <= 0.0 or not math.isfinite(dt):
-            raise ValueError(f"dt must be finite and > 0, got {dt}")
-        arr = np.asarray(x, dtype=np.float64)
-        if not np.all(np.isfinite(arr)):
-            raise ValueError("input x must be finite")
-        if self._x_filt is None:
+        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
+
+        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
+        unchanged, so a caller can skip the frame and go on.
+        """
+        _check_pos("dt", dt)
+        arr = _check_arr(x, None if self._s is None else self._s[0], min_ndim=1 if self.isotropic else 0)
+        if self._s is None:
             self.reset(arr)
-            assert self._x_filt is not None
-            return self._x_filt.copy()
-        if arr.shape != self._x_filt.shape:
-            raise ValueError(f"shape mismatch: expected {self._x_filt.shape}, got {arr.shape}")
-        assert self._x_raw is not None and self._dx_filt is not None
-        dx_raw = (arr - self._x_raw) / dt
-        alpha_d = float(lowpass_alpha(self.d_cutoff_hz, dt))
-        self._dx_filt = alpha_d * dx_raw + (1.0 - alpha_d) * self._dx_filt
-        cutoff = self.min_cutoff_hz + self.beta * self._speed(self._dx_filt)
-        alpha = lowpass_alpha(cutoff, dt)
-        self._x_filt = alpha * arr + (1.0 - alpha) * self._x_filt
-        self._x_raw = arr.copy()
-        if self.deadzone is None:
-            return self._x_filt.copy()
-        assert self._y is not None
-        dev = self._x_filt - self._y
-        self._y = self._y + soft_deadzone_gain(self._speed(dev), *self.deadzone) * dev
-        return self._y.copy()
+            return arr.copy()
+        xf, rx, dxf, y = _euro_step_xp(
+            arr, *self._s, dt, self.min_cutoff_hz, self.beta, self.d_cutoff_hz, self.isotropic, self.deadzone, np
+        )
+        self._s = (xf, rx.copy(), dxf, y)
+        return y.copy()
 
 
-class CausalSO3Filter:
+class CausalSO3Filter(_EuroBase):
     """Causal geodesic exponential / One-Euro smoothing on SO(3) over wxyz quaternions of shape (..., 4).
 
     ``deadzone_rad`` ``(inner, outer)`` holds each output orientation while the smoothed one stays within
@@ -201,60 +296,29 @@ class CausalSO3Filter:
         *,
         deadzone_rad: tuple[float, float] | None = None,
     ) -> None:
-        if min_cutoff_hz <= 0.0 or not math.isfinite(min_cutoff_hz):
-            raise ValueError("min_cutoff_hz must be finite and > 0")
-        if beta < 0.0 or not math.isfinite(beta):
-            raise ValueError("beta must be finite and >= 0")
-        if d_cutoff_hz <= 0.0 or not math.isfinite(d_cutoff_hz):
-            raise ValueError("d_cutoff_hz must be finite and > 0")
-        self.min_cutoff_hz = float(min_cutoff_hz)
-        self.beta = float(beta)
-        self.d_cutoff_hz = float(d_cutoff_hz)
+        super().__init__(min_cutoff_hz, beta, d_cutoff_hz)
         self.deadzone_rad = _check_deadzone(deadzone_rad, "deadzone_rad")
-        self._q_filt: np.ndarray | None = None
-        self._q_raw: np.ndarray | None = None
-        self._omega_filt: np.ndarray | None = None
-        self._q_out: np.ndarray | None = None
 
     def reset(self, q0: np.ndarray | None = None) -> None:
-        if q0 is None:
-            self._q_filt = None
-            self._q_raw = None
-            self._omega_filt = None
-            self._q_out = None
-            return
-        qn = normalize_quat_wxyz(q0)
-        self._q_filt = qn
-        self._q_raw = qn.copy()
-        self._omega_filt = np.zeros(qn.shape[:-1] + (3,), dtype=np.float64)
-        self._q_out = qn.copy()
+        qn = None if q0 is None else normalize_quat_wxyz(q0)
+        self._s = None if qn is None else (qn, qn.copy(), np.zeros(qn.shape[:-1] + (3,)), qn.copy())
 
     def step(self, q: np.ndarray, dt: float) -> np.ndarray:
-        if dt <= 0.0 or not math.isfinite(dt):
-            raise ValueError(f"dt must be finite and > 0, got {dt}")
+        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
+
+        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
+        unchanged, so a caller can skip the frame and go on.
+        """
+        _check_pos("dt", dt)
         qn = normalize_quat_wxyz(q)
-        if self._q_filt is None:
+        if self._s is None:
             self.reset(qn)
-            assert self._q_filt is not None
-            return self._q_filt.copy()
-        if qn.shape != self._q_filt.shape:
-            raise ValueError(f"shape mismatch: expected {self._q_filt.shape}, got {qn.shape}")
-        assert self._q_raw is not None and self._omega_filt is not None
-        dot_raw = np.sum(self._q_raw * qn, axis=-1, keepdims=True)
-        qn_raw_aligned = np.where(dot_raw < 0.0, -qn, qn)
-        omega_raw = _quat_log_shortest(_quat_mul(_quat_conj(self._q_raw), qn_raw_aligned)) / dt
-        alpha_d = float(lowpass_alpha(self.d_cutoff_hz, dt))
-        self._omega_filt = alpha_d * omega_raw + (1.0 - alpha_d) * self._omega_filt
-        speed = np.linalg.norm(self._omega_filt, axis=-1)
-        cutoff = self.min_cutoff_hz + self.beta * speed
-        alpha = lowpass_alpha(cutoff, dt)
-        self._q_filt = quat_slerp_step(self._q_filt, qn, alpha)
-        self._q_raw = qn_raw_aligned
-        if self.deadzone_rad is None:
-            return self._q_filt.copy()
-        assert self._q_out is not None
-        self._q_out = _apply_so3_deadzone(self._q_out, self._q_filt, self.deadzone_rad)
-        return self._q_out.copy()
+            return qn.copy()
+        _check_arr(qn, self._s[0])
+        self._s = _so3_euro_step_xp(
+            qn, *self._s, dt, self.min_cutoff_hz, self.beta, self.d_cutoff_hz, self.deadzone_rad, np
+        )
+        return self._s[3].copy()
 
 
 class CausalPoseFilter:
@@ -278,29 +342,31 @@ class CausalPoseFilter:
         self.rot_filter = CausalSO3Filter(rot_min_cutoff_hz, rot_beta, d_cutoff_hz, deadzone_rad=rot_deadzone_rad)
 
     def reset(self, pose0: Pose | np.ndarray | None = None) -> None:
-        if pose0 is None:
-            self.pos_filter.reset()
-            self.rot_filter.reset()
-        elif isinstance(pose0, Pose):
-            self.pos_filter.reset(pose0.pos)
-            self.rot_filter.reset(pose0.quat_wxyz)
-        else:
-            arr = np.asarray(pose0, dtype=np.float64)
-            if arr.shape[-1] != 7:
-                raise ValueError(f"pose array must have last dim 7, got {arr.shape}")
-            self.pos_filter.reset(arr[..., :3])
-            self.rot_filter.reset(arr[..., 3:7])
+        if pose0 is None or isinstance(pose0, Pose):
+            self.pos_filter.reset(None if pose0 is None else pose0.pos)
+            self.rot_filter.reset(None if pose0 is None else pose0.quat_wxyz)
+            return
+        arr = np.asarray(pose0, dtype=np.float64)
+        if arr.shape[-1] != 7:
+            raise ValueError(f"pose array must have last dim 7, got {arr.shape}")
+        self.pos_filter.reset(arr[..., :3])
+        self.rot_filter.reset(arr[..., 3:7])
 
     def step(self, pose: Pose, dt: float) -> Pose:
+        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
+
+        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
+        unchanged, so a caller can skip the frame and go on.
+        """
         return Pose(self.pos_filter.step(pose.pos, dt), self.rot_filter.step(pose.quat_wxyz, dt))
 
     def step_array(self, poses_vec7: np.ndarray, dt: float) -> np.ndarray:
         arr = np.asarray(poses_vec7, dtype=np.float64)
         if arr.shape[-1] != 7:
             raise ValueError(f"poses_vec7 must have last dim 7, got {arr.shape}")
-        p = self.pos_filter.step(arr[..., :3], dt)
-        q = self.rot_filter.step(arr[..., 3:7], dt)
-        return np.concatenate([p, q], axis=-1)
+        return np.concatenate(
+            [self.pos_filter.step(arr[..., :3], dt), self.rot_filter.step(arr[..., 3:7], dt)], axis=-1
+        )
 
 
 class CausalPositionGate:
@@ -314,56 +380,35 @@ class CausalPositionGate:
     any filter that differentiates its input, so a spike never opens the filter's bandwidth."""
 
     def __init__(self, max_innovation: float, hold_s: float, speed_gain: float = 0.0) -> None:
-        if not 0.0 < max_innovation < math.inf:
-            raise ValueError("max_innovation must be finite and > 0")
-        if not 0.0 <= hold_s < math.inf:
-            raise ValueError("hold_s must be finite and >= 0")
-        if not 0.0 <= speed_gain < math.inf:
-            raise ValueError("speed_gain must be finite and >= 0")
+        _check_pos("max_innovation", max_innovation)
+        if not (0.0 <= hold_s < math.inf) or not (0.0 <= speed_gain < math.inf):
+            raise ValueError("hold_s and speed_gain must be finite and >= 0")
         self.max_innovation = float(max_innovation)
         self.hold_s = float(hold_s)
         self.speed_gain = float(speed_gain)
         self.reset()
 
     def reset(self) -> None:
-        self._x: np.ndarray | None = None
-        self._x_raw: np.ndarray | None = None
-        self._v: np.ndarray | None = None
-        self._held: np.ndarray | None = None
+        self._s: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None
         self.rejected: np.ndarray | None = None
 
     def step(self, x: np.ndarray, dt: float) -> np.ndarray:
-        if dt <= 0.0 or not math.isfinite(dt):
-            raise ValueError(f"dt must be finite and > 0, got {dt}")
-        arr = np.asarray(x, dtype=np.float64)
-        if arr.ndim == 0 or not np.all(np.isfinite(arr)):
-            raise ValueError("input x must be finite with a last (point) axis")
-        if self._x is None or arr.shape != self._x.shape:
-            self._x = arr.copy()
-            self._x_raw = arr.copy()
-            self._v = np.zeros_like(arr)
-            self._held = np.zeros(arr.shape[:-1])
+        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
+
+        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
+        unchanged, so a caller can skip the frame and go on.
+        """
+        _check_pos("dt", dt)
+        arr = _check_arr(x, min_ndim=1)
+        if self._s is None or arr.shape != self._s[0].shape:
+            self._s = (arr.copy(), arr.copy(), np.zeros_like(arr), np.zeros(arr.shape[:-1]))
             self.rejected = np.zeros(arr.shape[:-1], dtype=bool)
-            return self._x.copy()
-        assert self._x_raw is not None and self._v is not None and self._held is not None
-        pred = self._x + self._v * dt
-        innovation = np.minimum(np.linalg.norm(arr - pred, axis=-1), np.linalg.norm(arr - self._x, axis=-1))
-        outlier = innovation > self.max_innovation + self.speed_gain * dt * np.linalg.norm(self._v, axis=-1)
-        held = self._held + dt
-        reject = outlier & (held <= self.hold_s)
-        out = np.where(reject[..., None], pred, arr)
-        v_raw = (arr - self._x_raw) / dt
-        self._v = np.where(reject[..., None], self._v, np.where(outlier[..., None], v_raw, (out - self._x) / dt))
-        self._held = np.where(reject, held, 0.0)
-        self._x = out
-        self._x_raw = arr.copy()
-        self.rejected = reject
+            return arr.copy()
+        out, rx, v, held, self.rejected = pos_gate_step_xp(
+            arr, *self._s, dt, self.max_innovation, self.hold_s, self.speed_gain
+        )
+        self._s = (out, rx.copy(), v, held)
         return out.copy()
-
-
-def _check_positive(name: str, value: float) -> None:
-    if not (value > 0.0 and math.isfinite(value)):
-        raise ValueError(f"{name} must be finite and > 0, got {value}")
 
 
 @dataclass(frozen=True)
@@ -400,7 +445,7 @@ class SE3KalmanParams:
     rot_resync_s: float = 0.5
 
     def __post_init__(self) -> None:
-        for name in (
+        for nm in (
             "pos_meas_std",
             "pos_accel_std",
             "rot_meas_std",
@@ -409,20 +454,20 @@ class SE3KalmanParams:
             "resync_s",
             "rot_resync_s",
         ):
-            _check_positive(name, getattr(self, name))
-        if not self.pos_accel_std_max >= self.pos_accel_std or not self.rot_accel_std_max >= self.rot_accel_std:
-            raise ValueError("*_accel_std_max must be >= *_accel_std")
-        if min(self.adapt_bias_sigma, self.adapt_jump_sigma, self.adapt_gain) < 0.0:
-            raise ValueError("adapt_bias_sigma, adapt_jump_sigma and adapt_gain must be >= 0")
-        if self.huber_k is not None:
-            _check_positive("huber_k", self.huber_k)
-        for name in ("pos_gate_sigma", "rot_gate_sigma", "rot_gate_rad"):
-            if getattr(self, name) is not None:
-                _check_positive(name, getattr(self, name))
+            _check_pos(nm, getattr(self, nm))
+        if (
+            self.pos_accel_std_max < self.pos_accel_std
+            or self.rot_accel_std_max < self.rot_accel_std
+            or min(self.adapt_bias_sigma, self.adapt_jump_sigma, self.adapt_gain) < 0.0
+        ):
+            raise ValueError("invalid SE3KalmanParams bounds")
+        for nm in ("huber_k", "pos_gate_sigma", "rot_gate_sigma", "rot_gate_rad"):
+            if getattr(self, nm) is not None:
+                _check_pos(nm, getattr(self, nm))
 
     def pos_scaled(self, scale: float) -> SE3KalmanParams:
         """The same filter for positions given in units ``scale`` times smaller than metres (e.g. 100 for cm)."""
-        _check_positive("scale", scale)
+        _check_pos("scale", scale)
         return replace(
             self,
             pos_meas_std=self.pos_meas_std * scale,
@@ -432,140 +477,263 @@ class SE3KalmanParams:
 
 
 HAND_KEYPOINT_KALMAN = SE3KalmanParams(pos_gate_sigma=7.0)
-"""Kalman tuning for hand keypoints (``DexterousTeleopConfig.input_kalman``). A keypoint has no orientation whose flip
-gives a glitch away, so the position gate is tight: on eight GRAB clips (2246 frames at 30 Hz, 3 mm noise) no real
-wrist or wrist-relative keypoint innovation exceeds 6.2 sigma, while a 5 cm fingertip jump lands at 7 to 11 sigma."""
+_CV_KF_KEYS = ("x", "v", "lr", "y", "cov", "bias", "sa2", "rej")
+_SO3_KF_KEYS = ("q", "om", "lr", "qo", "cov", "bias", "sa2", "rej")
 
 
-class _AdaptiveCVCovariance:
-    """Covariance, process-noise adaptation and gating of a constant-velocity Kalman filter.
+def _kf_begin_xp(
+    v_in: Any,
+    dt: Any,
+    s0: Any,
+    rate: Any,
+    cov: Any,
+    sa2: Any,
+    rej: Any,
+    prm: SE3KalmanParams,
+    is_so3: bool,
+    xp: Any = np,
+) -> tuple[Any, Any, Any, Any, Any]:
+    if is_so3:
+        pred = quat_norm_xp(quat_mul_xp(s0, quat_exp_xp(rate * dt, xp), xp), xp)
+        meas = xp.where(xp.sum(pred * v_in, axis=-1, keepdims=True) < 0.0, -v_in, v_in)
+        inn = quat_log_xp(quat_mul_xp(quat_conj_xp(pred, xp), meas, xp), xp)
+        m_var = prm.rot_meas_std**2
+        g_sig = prm.rot_gate_sigma
+        g_abs = prm.rot_gate_rad
+    else:
+        meas = v_in
+        pred = s0 + rate * dt
+        inn = meas - pred
+        m_var = prm.pos_meas_std**2
+        g_sig = prm.pos_gate_sigma
+        g_abs = None
+    sp = dt + rej
+    sp2 = sp * sp
+    dist = xp.sqrt(
+        xp.sum(inn * inn, axis=-1)
+        / (cov[..., 0] + 2.0 * sp * cov[..., 1] + sp2 * cov[..., 2] + sa2 * (0.25 * sp2 * sp2) + m_var)
+    )
+    gated = xp.zeros(dist.shape, dtype=bool) if g_sig is None else (dist > g_sig)
+    return meas, pred, inn, dist, (gated if g_abs is None else (gated | (xp.sum(inn * inn, axis=-1) > g_abs * g_abs)))
 
-    Each point carries a ``D``-dimensional value and velocity whose axes share one 2x2 covariance
-    ``[[P_pp, P_pv], [P_pv, P_vv]]`` (isotropic noise), so a step is a handful of vectorised scalar operations.
-    Prediction uses the discrete white-noise acceleration model of variance ``sigma_a^2``; the part of ``sigma_a^2``
-    added by the adaptation takes the continuous white-noise shape."""
 
-    def __init__(
-        self,
-        meas_std: float,
-        accel_std: float,
-        accel_std_max: float,
-        gate_sigma: float | None,
-        params: SE3KalmanParams,
-        resync_s: float,
-        gate_abs: float | None = None,
-    ) -> None:
-        _check_positive("meas_std", meas_std)
-        _check_positive("accel_std", accel_std)
-        if not accel_std_max >= accel_std:
-            raise ValueError("accel_std_max must be >= accel_std")
-        self.meas_var = float(meas_std) ** 2
-        self.accel_var = float(accel_std) ** 2
-        self.accel_var_max = float(accel_std_max) ** 2
-        self.gate_sigma = gate_sigma
-        self.gate_abs = gate_abs
-        self.resync_s = float(resync_s)
-        self.params = params
-        self._init_vel_var = (0.03 * float(accel_std_max)) ** 2
-        self._cov: np.ndarray | None = None
-        self._bias = np.zeros(0)
-        self._sa2 = np.zeros(0)
-        self._rejected_s = np.zeros(0)
+def _kf_finish_xp(
+    ctx: tuple[Any, ...],
+    dt: Any,
+    gated: Any,
+    rate: Any,
+    klr: Any,
+    kout: Any,
+    cov: Any,
+    bias: Any,
+    sa2: Any,
+    rej: Any,
+    prm: SE3KalmanParams,
+    dz: tuple[float, float] | None,
+    is_so3: bool,
+    xp: Any = np,
+) -> tuple[Any, ...]:
+    meas, pred, inn, dist = ctx[:4]
+    m_std, a_std, a_max, res_s = (
+        (prm.rot_meas_std, prm.rot_accel_std, prm.rot_accel_std_max, prm.rot_resync_s)
+        if is_so3
+        else (prm.pos_meas_std, prm.pos_accel_std, prm.pos_accel_std_max, prm.resync_s)
+    )
+    m_var = m_std**2
+    a_var = a_std**2
+    a_var_max = a_max**2
+    iv_var = (0.03 * a_max) ** 2
+    dim = inn.shape[-1]
+    span = dt + rej
+    span2 = span * span
+    span4 = span2 * span2
+    pp = cov[..., 0] + 2.0 * span * cov[..., 1] + span2 * cov[..., 2]
+    pv = cov[..., 1] + span * cov[..., 2]
+    vv = cov[..., 2]
+    s_prior = pp + sa2 * (0.25 * span4) + m_var
+    w = xp.ones_like(dist) if prm.huber_k is None else xp.minimum(1.0, prm.huber_k / xp.maximum(dist, 1e-300))
+    beta = 1.0 - xp.exp(-dt / prm.adapt_tau_s)
+    bias_n = xp.where(gated[..., None], bias, (1.0 - beta) * bias + beta * w[..., None] * inn)
+    ex = xp.maximum(
+        xp.sum(bias_n * bias_n, axis=-1) / dim - prm.adapt_bias_sigma**2 * s_prior * beta / (2.0 - beta),
+        w * xp.sum(inn * inn, axis=-1) / dim - prm.adapt_jump_sigma**2 * s_prior,
+    )
+    sa2_c = xp.minimum(a_var + prm.adapt_gain * 4.0 * xp.maximum(ex, 0.0) / span4, a_var_max)
+    extra = sa2_c - a_var
+    pp, pv, vv = (
+        pp + sa2_c * (0.25 * span4),
+        pv + (a_var * 0.5 + extra * 0.375) * span2 * span,
+        vv + (a_var + extra * 0.75) * span2,
+    )
+    s = pp + m_var / w
+    k_p = xp.where(gated, 0.0, pp / s)
+    k_v = xp.where(gated, 0.0, pv / s)
+    cov_n = xp.where(gated[..., None], cov, xp.stack([(1.0 - k_p) * pp, (1.0 - k_p) * pv, vv - k_v * pv], axis=-1))
+    sa2_n = xp.where(gated, sa2, sa2_c)
+    rej_n = xp.where(gated, rej + dt, 0.0)
+    res = rej_n > res_s
+    ic = xp.broadcast_to(xp.array([m_var, 0.0, iv_var], dtype=cov.dtype), cov.shape)
+    if is_so3:
+        s0_n = xp.where(
+            res[..., None], meas, quat_norm_xp(quat_mul_xp(pred, quat_exp_xp(k_p[..., None] * inn, xp), xp), xp)
+        )
+        rt_n = xp.where(
+            res[..., None],
+            quat_log_xp(quat_mul_xp(quat_conj_xp(klr, xp), meas, xp), xp) / dt,
+            rate + k_v[..., None] * inn,
+        )
+        out_n = s0_n if dz is None else xp.where(res[..., None], s0_n, _so3_dz_xp(kout, s0_n, dz, xp))
+    else:
+        s0_n = xp.where(res[..., None], meas, pred + k_p[..., None] * inn)
+        rt_n = xp.where(res[..., None], (meas - klr) / dt, rate + k_v[..., None] * inn)
+        out_n = (
+            s0_n
+            if dz is None
+            else xp.where(
+                res[..., None],
+                s0_n,
+                kout + soft_deadzone_gain(xp.linalg.norm(s0_n - kout, axis=-1, keepdims=True), *dz, xp) * (s0_n - kout),
+            )
+        )
+    return (
+        s0_n,
+        rt_n,
+        xp.where(gated[..., None], meas, klr),
+        out_n,
+        xp.where(res[..., None], ic, cov_n),
+        xp.where(res[..., None], 0.0, bias_n),
+        xp.where(res, a_var, sa2_n),
+        xp.where(res, 0.0, rej_n),
+        res,
+    )
+
+
+def _kf_init_xp(
+    v_in: Any, st: tuple[Any, ...], mask: Any, prm: SE3KalmanParams, is_so3: bool, xp: Any
+) -> tuple[Any, ...]:
+    m_std, a_std, a_max = (
+        (prm.rot_meas_std, prm.rot_accel_std, prm.rot_accel_std_max)
+        if is_so3
+        else (prm.pos_meas_std, prm.pos_accel_std, prm.pos_accel_std_max)
+    )
+    ic = xp.broadcast_to(xp.array([m_std**2, 0.0, (0.03 * a_max) ** 2], dtype=st[4].dtype), st[4].shape)
+    ma = xp.asarray(mask, dtype=bool)
+    m1 = xp.reshape(ma, ma.shape + (1,) * (st[0].ndim - ma.ndim)) if ma.ndim < st[0].ndim else ma
+    ms = (
+        ma[..., 0]
+        if ma.ndim > st[6].ndim
+        else (xp.reshape(ma, ma.shape + (1,) * (st[6].ndim - ma.ndim)) if ma.ndim < st[6].ndim else ma)
+    )
+    return (
+        xp.where(m1, st[0], v_in),
+        xp.where(m1, st[1], 0.0),
+        xp.where(m1, st[2], v_in),
+        xp.where(m1, st[3], v_in),
+        xp.where(m1, st[4], ic),
+        xp.where(m1, st[5], 0.0),
+        xp.where(ms, st[6], a_std**2),
+        xp.where(ms, st[7], 0.0),
+    )
+
+
+class _KalmanBase:
+    _is_so3 = False
+
+    def __init__(self, params: SE3KalmanParams | None, dz: tuple[float, float] | None, dz_name: str) -> None:
+        self.params = p = SE3KalmanParams() if params is None else params
+        self._dz = _check_deadzone(dz, dz_name)
+        m, a, am = (
+            (p.rot_meas_std, p.rot_accel_std, p.rot_accel_std_max)
+            if self._is_so3
+            else (p.pos_meas_std, p.pos_accel_std, p.pos_accel_std_max)
+        )
+        self._mv = m**2
+        self._av = a**2
+        self._iv = (0.03 * am) ** 2
+        self._st = None
         self._resynced = np.zeros(0, dtype=bool)
 
-    def _reset_cov(self, lead_shape: tuple[int, ...], dim: int) -> None:
-        cov = np.zeros(lead_shape + (3,), dtype=np.float64)
-        cov[..., 0] = self.meas_var
-        cov[..., 2] = self._init_vel_var
-        self._cov = cov
-        self._bias = np.zeros(lead_shape + (dim,), dtype=np.float64)
-        self._sa2 = np.full(lead_shape, self.accel_var, dtype=np.float64)
-        self._rejected_s = np.zeros(lead_shape, dtype=np.float64)
-        self._resynced = np.zeros(lead_shape, dtype=bool)
+    def reset(self, v0: np.ndarray | None = None) -> None:
+        if v0 is None:
+            self._st = None
+            self._resynced = np.zeros(0, dtype=bool)
+            return
+        v = normalize_quat_wxyz(v0) if self._is_so3 else _check_arr(v0, min_ndim=1).copy()
+        lead = v.shape[:-1]
+        dim = 3 if self._is_so3 else v.shape[-1]
+        self._st = (
+            v,
+            np.zeros(lead + (dim,)),
+            v.copy(),
+            v.copy(),
+            np.broadcast_to([self._mv, 0.0, self._iv], lead + (3,)).copy(),
+            np.zeros(lead + (dim,)),
+            np.full(lead, self._av),
+            np.zeros(lead),
+        )
+        self._resynced = np.zeros(lead, dtype=bool)
 
     @property
     def rejected(self) -> np.ndarray:
         """Per point: the last measurement was rejected by the gate."""
-        return self._rejected_s > 0.0
+        return np.zeros(0, dtype=bool) if self._st is None else (self._st[7] > 0.0)
 
     @property
     def resynced(self) -> np.ndarray:
         """Per point: the last step re-synced after a persistent rejection."""
         return self._resynced.copy()
 
-    def _distance(self, y: np.ndarray, dt: float) -> np.ndarray:
-        """Mahalanobis distance of innovation ``y`` (..., D) under the prediction with the last process noise, made
-        over the time since the last accepted measurement (the covariance is not propagated while coasting)."""
-        assert self._cov is not None
-        cov = self._cov
-        span = dt + self._rejected_s
-        span2 = span * span
-        pp = cov[..., 0] + 2.0 * span * cov[..., 1] + span2 * cov[..., 2]
-        s_prior = pp + self._sa2 * (0.25 * span2 * span2) + self.meas_var
-        return np.sqrt(np.sum(y * y, axis=-1) / s_prior)
-
-    def _gate(self, dist: np.ndarray, y: np.ndarray) -> np.ndarray:
-        gated = np.zeros(dist.shape, dtype=bool) if self.gate_sigma is None else dist > self.gate_sigma
-        if self.gate_abs is not None:
-            gated |= np.sum(y * y, axis=-1) > self.gate_abs**2
-        return gated
-
-    def _update(
-        self, y: np.ndarray, dist: np.ndarray, dt: float, gated: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Predict the covariance over ``dt`` with the innovation-adapted process noise and fold in ``y`` (..., D).
-
-        Points in ``gated`` coast: their covariance, bias and process noise are kept so the gate does not widen, and
-        the next accepted measurement is folded in with the covariance predicted over the whole gap. Returns per-point
-        gains ``(k_pos, k_vel)`` (zero where gated) and the mask of points whose rejection outlasted ``resync_s``
-        (their filter state is re-initialised)."""
-        assert self._cov is not None
-        prm = self.params
-        cov = self._cov
-        dim = y.shape[-1]
-        span = dt + self._rejected_s
-        span2 = span * span
-        span4 = span2 * span2
-        pp = cov[..., 0] + 2.0 * span * cov[..., 1] + span2 * cov[..., 2]
-        pv = cov[..., 1] + span * cov[..., 2]
-        vv = cov[..., 2]
-        s_prior = pp + self._sa2 * (0.25 * span4) + self.meas_var
-        if prm.huber_k is None:
-            weight = np.ones_like(dist)
-        else:
-            weight = np.minimum(1.0, prm.huber_k / np.maximum(dist, 1e-300))
-
-        beta = 1.0 - math.exp(-dt / prm.adapt_tau_s)
-        bias = np.where(gated[..., None], self._bias, (1.0 - beta) * self._bias + beta * weight[..., None] * y)
-        excess = np.maximum(
-            np.sum(bias * bias, axis=-1) / dim - prm.adapt_bias_sigma**2 * s_prior * beta / (2.0 - beta),
-            weight * np.sum(y * y, axis=-1) / dim - prm.adapt_jump_sigma**2 * s_prior,
+    def _begin(self, val: np.ndarray, dt: float) -> tuple[np.ndarray, ...] | None:
+        _check_pos("dt", dt)
+        v = (
+            normalize_quat_wxyz(val)
+            if self._is_so3
+            else _check_arr(val, None if self._st is None else self._st[0], min_ndim=1)
         )
-        sa2 = np.minimum(self.accel_var + prm.adapt_gain * 4.0 * np.maximum(excess, 0.0) / span4, self.accel_var_max)
-        extra = sa2 - self.accel_var
-        pp = pp + sa2 * (0.25 * span4)
-        pv = pv + (self.accel_var * 0.5 + extra * 0.375) * span2 * span
-        vv = vv + (self.accel_var + extra * 0.75) * span2
-        s = pp + self.meas_var / weight
-        k_pos = np.where(gated, 0.0, pp / s)
-        k_vel = np.where(gated, 0.0, pv / s)
+        if self._st is None:
+            self.reset(v)
+            return None
+        if self._is_so3:
+            _check_arr(v, self._st[0])
+        return _kf_begin_xp(
+            v, dt, self._st[0], self._st[1], self._st[4], self._st[6], self._st[7], self.params, self._is_so3
+        )
 
-        post = np.stack([(1.0 - k_pos) * pp, (1.0 - k_pos) * pv, vv - k_vel * pv], axis=-1)
-        self._cov = np.where(gated[..., None], cov, post)
-        self._bias = bias
-        self._sa2 = np.where(gated, self._sa2, sa2)
-        self._rejected_s = np.where(gated, self._rejected_s + dt, 0.0)
-        resync = self._rejected_s > self.resync_s
-        if np.any(resync):
-            self._cov[resync] = (self.meas_var, 0.0, self._init_vel_var)
-            self._bias[resync] = 0.0
-            self._sa2[resync] = self.accel_var
-            self._rejected_s[resync] = 0.0
-        self._resynced = resync
-        return k_pos, k_vel, resync
+    def _finish(self, ctx: tuple[np.ndarray, ...], dt: float, gated: np.ndarray) -> np.ndarray:
+        assert self._st is not None
+        fin = _kf_finish_xp(
+            ctx,
+            dt,
+            gated,
+            self._st[1],
+            self._st[2],
+            self._st[3],
+            self._st[4],
+            self._st[5],
+            self._st[6],
+            self._st[7],
+            self.params,
+            self._dz,
+            self._is_so3,
+        )
+        self._st = fin[:8]
+        self._resynced = fin[8]
+        return self._st[3].copy()
+
+    def step(self, val: np.ndarray, dt: float) -> np.ndarray:
+        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
+
+        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
+        unchanged, so a caller can skip the frame and go on.
+        """
+        ctx = self._begin(val, dt)
+        if ctx is None:
+            assert self._st is not None
+            return self._st[0].copy()
+        return self._finish(ctx, dt, ctx[4])
 
 
-class CausalCVKalmanFilter(_AdaptiveCVCovariance):
+class CausalCVKalmanFilter(_KalmanBase):
     """Causal adaptive constant-velocity Kalman filter on R^D for arrays of shape (..., D).
 
     State per point is ``[value, velocity]`` with transition ``x += v * dt``, so a constant-velocity ramp is tracked
@@ -573,91 +741,16 @@ class CausalCVKalmanFilter(_AdaptiveCVCovariance):
     leaves the state on its prediction. An optional output ``deadzone`` ``(inner, outer)`` removes residual
     stationary micro-tremor without biasing the internal Kalman state."""
 
-    def __init__(
-        self,
-        params: SE3KalmanParams | None = None,
-        *,
-        deadzone: tuple[float, float] | None = None,
-    ) -> None:
-        p = SE3KalmanParams() if params is None else params
-        super().__init__(p.pos_meas_std, p.pos_accel_std, p.pos_accel_std_max, p.pos_gate_sigma, p, p.resync_s)
-        self.deadzone = _check_deadzone(deadzone, "deadzone")
-        self._x: np.ndarray | None = None
-        self._v: np.ndarray | None = None
-        self._last_rejected: np.ndarray | None = None
-        self._y: np.ndarray | None = None
-
-    def reset(self, x0: np.ndarray | None = None) -> None:
-        if x0 is None:
-            self._x = None
-            self._v = None
-            self._cov = None
-            self._y = None
-            self._resynced = np.zeros(0, dtype=bool)
-            return
-        arr = np.array(x0, dtype=np.float64, copy=True)
-        if arr.ndim == 0 or not np.all(np.isfinite(arr)):
-            raise ValueError("x0 must be a finite array of shape (..., D)")
-        self._x = arr
-        self._v = np.zeros_like(arr)
-        self._last_rejected = arr.copy()
-        self._y = arr.copy()
-        self._reset_cov(arr.shape[:-1], arr.shape[-1])
+    def __init__(self, params: SE3KalmanParams | None = None, *, deadzone: tuple[float, float] | None = None) -> None:
+        super().__init__(params, deadzone, "deadzone")
+        self.deadzone = self._dz
 
     @property
     def velocity(self) -> np.ndarray | None:
-        return None if self._v is None else self._v.copy()
-
-    def _begin(self, x: np.ndarray, dt: float) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-        """Validate a measurement and return ``(measurement, prediction, innovation)``, or None if it initialised."""
-        if dt <= 0.0 or not math.isfinite(dt):
-            raise ValueError(f"dt must be finite and > 0, got {dt}")
-        arr = np.asarray(x, dtype=np.float64)
-        if not np.all(np.isfinite(arr)):
-            raise ValueError("input x must be finite")
-        if self._x is None:
-            self.reset(arr)
-            return None
-        if arr.shape != self._x.shape:
-            raise ValueError(f"shape mismatch: expected {self._x.shape}, got {arr.shape}")
-        assert self._v is not None
-        pred = self._x + self._v * dt
-        return arr, pred, arr - pred
-
-    def _finish(
-        self, ctx: tuple[np.ndarray, np.ndarray, np.ndarray], dt: float, dist: np.ndarray, gated: np.ndarray
-    ) -> np.ndarray:
-        arr, pred, y = ctx
-        assert self._v is not None and self._last_rejected is not None
-        k_pos, k_vel, resync = self._update(y, dist, dt, gated)
-        x_new = pred + k_pos[..., None] * y
-        v_new = self._v + k_vel[..., None] * y
-        if np.any(resync):
-            x_new = np.where(resync[..., None], arr, x_new)
-            v_new = np.where(resync[..., None], (arr - self._last_rejected) / dt, v_new)
-        self._last_rejected = np.where(gated[..., None], arr, self._last_rejected)
-        self._x = x_new
-        self._v = v_new
-        if self.deadzone is None:
-            return self._x.copy()
-        assert self._y is not None
-        dev = self._x - self._y
-        y_next = self._y + soft_deadzone_gain(np.linalg.norm(dev, axis=-1, keepdims=True), *self.deadzone) * dev
-        if np.any(resync):
-            y_next = np.where(resync[..., None], self._x, y_next)
-        self._y = y_next
-        return self._y.copy()
-
-    def step(self, x: np.ndarray, dt: float) -> np.ndarray:
-        ctx = self._begin(x, dt)
-        if ctx is None:
-            assert self._x is not None
-            return self._x.copy()
-        dist = self._distance(ctx[2], dt)
-        return self._finish(ctx, dt, dist, self._gate(dist, ctx[2]))
+        return None if self._st is None else self._st[1].copy()
 
 
-class CausalSO3ESKF(_AdaptiveCVCovariance):
+class CausalSO3ESKF(_KalmanBase):
     """Causal adaptive error-state Kalman filter on SO(3) for wxyz quaternions of shape (..., 4).
 
     State per rotation is ``(q, omega)`` with body-frame angular velocity; the prediction is the geodesic
@@ -665,88 +758,17 @@ class CausalSO3ESKF(_AdaptiveCVCovariance):
     quaternion ``-q`` is the same measurement and a constant-rate spin is tracked without steady-state lag.
     An optional output ``deadzone_rad`` ``(inner, outer)`` holds stationary micro-jitter without biasing state."""
 
-    def __init__(
-        self,
-        params: SE3KalmanParams | None = None,
-        *,
-        deadzone_rad: tuple[float, float] | None = None,
-    ) -> None:
-        p = SE3KalmanParams() if params is None else params
-        super().__init__(
-            p.rot_meas_std, p.rot_accel_std, p.rot_accel_std_max, p.rot_gate_sigma, p, p.rot_resync_s, p.rot_gate_rad
-        )
-        self.deadzone_rad = _check_deadzone(deadzone_rad, "deadzone_rad")
-        self._q: np.ndarray | None = None
-        self._omega: np.ndarray | None = None
-        self._last_rejected: np.ndarray | None = None
-        self._q_out: np.ndarray | None = None
+    _is_so3 = True
 
-    def reset(self, q0: np.ndarray | None = None) -> None:
-        if q0 is None:
-            self._q = None
-            self._omega = None
-            self._cov = None
-            self._q_out = None
-            self._resynced = np.zeros(0, dtype=bool)
-            return
-        qn = normalize_quat_wxyz(q0)
-        self._q = qn
-        self._omega = np.zeros(qn.shape[:-1] + (3,), dtype=np.float64)
-        self._last_rejected = qn.copy()
-        self._q_out = qn.copy()
-        self._reset_cov(qn.shape[:-1], 3)
+    def __init__(
+        self, params: SE3KalmanParams | None = None, *, deadzone_rad: tuple[float, float] | None = None
+    ) -> None:
+        super().__init__(params, deadzone_rad, "deadzone_rad")
+        self.deadzone_rad = self._dz
 
     @property
     def angular_velocity(self) -> np.ndarray | None:
-        return None if self._omega is None else self._omega.copy()
-
-    def _begin(self, q: np.ndarray, dt: float) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-        """Validate a measurement and return ``(aligned measurement, prediction, tangent innovation)``, or None if
-        it initialised."""
-        if dt <= 0.0 or not math.isfinite(dt):
-            raise ValueError(f"dt must be finite and > 0, got {dt}")
-        qn = normalize_quat_wxyz(q)
-        if self._q is None:
-            self.reset(qn)
-            return None
-        if qn.shape != self._q.shape:
-            raise ValueError(f"shape mismatch: expected {self._q.shape}, got {qn.shape}")
-        assert self._omega is not None
-        q_pred = normalize_quat_wxyz(_quat_mul(self._q, _quat_exp(self._omega * dt)))
-        q_meas = np.where(np.sum(q_pred * qn, axis=-1, keepdims=True) < 0.0, -qn, qn)
-        return q_meas, q_pred, _quat_log_shortest(_quat_mul(_quat_conj(q_pred), q_meas))
-
-    def _finish(
-        self, ctx: tuple[np.ndarray, np.ndarray, np.ndarray], dt: float, dist: np.ndarray, gated: np.ndarray
-    ) -> np.ndarray:
-        q_meas, q_pred, y = ctx
-        assert self._omega is not None and self._last_rejected is not None
-        k_pos, k_vel, resync = self._update(y, dist, dt, gated)
-        q_new = normalize_quat_wxyz(_quat_mul(q_pred, _quat_exp(k_pos[..., None] * y)))
-        omega_new = self._omega + k_vel[..., None] * y
-        if np.any(resync):
-            omega_sync = _quat_log_shortest(_quat_mul(_quat_conj(self._last_rejected), q_meas)) / dt
-            q_new = np.where(resync[..., None], q_meas, q_new)
-            omega_new = np.where(resync[..., None], omega_sync, omega_new)
-        self._last_rejected = np.where(gated[..., None], q_meas, self._last_rejected)
-        self._q = q_new
-        self._omega = omega_new
-        if self.deadzone_rad is None:
-            return self._q.copy()
-        assert self._q_out is not None
-        q_out = _apply_so3_deadzone(self._q_out, self._q, self.deadzone_rad)
-        if np.any(resync):
-            q_out = np.where(resync[..., None], self._q, q_out)
-        self._q_out = q_out
-        return self._q_out.copy()
-
-    def step(self, q: np.ndarray, dt: float) -> np.ndarray:
-        ctx = self._begin(q, dt)
-        if ctx is None:
-            assert self._q is not None
-            return self._q.copy()
-        dist = self._distance(ctx[2], dt)
-        return self._finish(ctx, dt, dist, self._gate(dist, ctx[2]))
+        return None if self._st is None else self._st[1].copy()
 
 
 class CausalSE3KalmanFilter(CausalPoseFilter):
@@ -764,11 +786,14 @@ class CausalSE3KalmanFilter(CausalPoseFilter):
         rot_deadzone_rad: tuple[float, float] | None = None,
     ) -> None:
         self.params = SE3KalmanParams() if params is None else params
-        self.pos_filter = CausalCVKalmanFilter(self.params, deadzone=pos_deadzone)  # type: ignore[assignment]
-        self.rot_filter = CausalSO3ESKF(self.params, deadzone_rad=rot_deadzone_rad)  # type: ignore[assignment]
+        self.pos_filter, self.rot_filter = (
+            CausalCVKalmanFilter(self.params, deadzone=pos_deadzone),
+            CausalSO3ESKF(self.params, deadzone_rad=rot_deadzone_rad),
+        )
 
     def _step_pq(self, pos: np.ndarray, quat: np.ndarray, dt: float) -> tuple[np.ndarray, np.ndarray]:
-        pf, rf = self.pos_filter, self.rot_filter
+        pf = self.pos_filter
+        rf = self.rot_filter
         assert isinstance(pf, CausalCVKalmanFilter) and isinstance(rf, CausalSO3ESKF)
         if not self.params.joint_gate:
             return pf.step(pos, dt), rf.step(quat, dt)
@@ -777,26 +802,69 @@ class CausalSE3KalmanFilter(CausalPoseFilter):
         if cp is None or cq is None:
             pf.reset(pos)
             rf.reset(quat)
-            assert pf._x is not None and rf._q is not None
-            return pf._x.copy(), rf._q.copy()
-        dp = pf._distance(cp[2], dt)
-        dq = rf._distance(cq[2], dt)
-        gp, gq = pf._gate(dp, cp[2]), rf._gate(dq, cq[2])
-        window = self.params.resync_s
-        gated_p = gp | (gq & (rf._rejected_s <= window))
-        gated_q = gq | (gp & (pf._rejected_s <= window))
-        return pf._finish(cp, dt, dp, gated_p), rf._finish(cq, dt, dq, gated_q)
+            assert pf._st is not None and rf._st is not None
+            return pf._st[0].copy(), rf._st[0].copy()
+        assert pf._st is not None and rf._st is not None
+        p_rej = pf._st[7]
+        r_rej = rf._st[7]
+        w = self.params.resync_s
+        return pf._finish(cp, dt, cp[4] | (cq[4] & (r_rej <= w))), rf._finish(cq, dt, cq[4] | (cp[4] & (p_rej <= w)))
 
     def step(self, pose: Pose, dt: float) -> Pose:
-        p, q = self._step_pq(pose.pos, pose.quat_wxyz, dt)
-        return Pose(p, q)
+        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
+
+        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
+        unchanged, so a caller can skip the frame and go on.
+        """
+        return Pose(*self._step_pq(pose.pos, pose.quat_wxyz, dt))
 
     def step_array(self, poses_vec7: np.ndarray, dt: float) -> np.ndarray:
         arr = np.asarray(poses_vec7, dtype=np.float64)
         if arr.shape[-1] != 7:
             raise ValueError(f"poses_vec7 must have last dim 7, got {arr.shape}")
-        p, q = self._step_pq(arr[..., :3], arr[..., 3:7], dt)
-        return np.concatenate([p, q], axis=-1)
+        return np.concatenate(self._step_pq(arr[..., :3], arr[..., 3:7], dt), axis=-1)
+
+
+def _clamp_xp(q: Any, q_min: Any | None, q_max: Any | None, xp: Any = np) -> Any:
+    out = q if q_min is None else xp.maximum(q, q_min)
+    return out if q_max is None else xp.minimum(out, q_max)
+
+
+def joint_limiter_step_xp(
+    target: Any,
+    q_prev: Any,
+    v_prev: Any,
+    dt: Any,
+    vel_max: Any,
+    acc_max: Any | None = None,
+    q_min: Any | None = None,
+    q_max: Any | None = None,
+    *,
+    isotropic: bool = False,
+    xp: Any = np,
+) -> tuple[Any, Any]:
+    """Joint limiter step: clamp the target to the limits, then its velocity to ``vel_max``
+    and the change of velocity to ``acc_max * dt`` (per joint, or by one common factor with
+    ``isotropic``); returns ``(q, v)``."""
+    v = (_clamp_xp(target, q_min, q_max, xp) - q_prev) / dt
+    if isotropic:
+        if acc_max is not None:
+            dv_max = acc_max * dt
+            dv = v - v_prev
+            dvn = xp.linalg.norm(dv, axis=-1, keepdims=True)
+            v = xp.where(
+                dvn > dv_max,
+                v_prev + dv * (dv_max / xp.maximum(dvn, 1e-300)),
+                v,
+            )
+        vn = xp.linalg.norm(v, axis=-1, keepdims=True)
+        v = xp.where(vn > vel_max, v * (vel_max / xp.maximum(vn, 1e-300)), v)
+    else:
+        v = xp.clip(
+            v if acc_max is None else xp.clip(v, v_prev - acc_max * dt, v_prev + acc_max * dt), -vel_max, vel_max
+        )
+    qn = _clamp_xp(q_prev + v * dt, q_min, q_max, xp)
+    return qn, (qn - q_prev) / dt
 
 
 class CausalJointLimiter:
@@ -815,85 +883,273 @@ class CausalJointLimiter:
         q_max: np.ndarray | None = None,
         isotropic: bool = False,
     ) -> None:
-        vmax = np.asarray(vel_max, dtype=np.float64)
-        if np.any(vmax <= 0.0) or not np.all(np.isfinite(vmax)):
-            raise ValueError("vel_max must be finite and > 0")
-        self.vel_max = vmax.copy()
-        if acc_max is not None:
-            amax = np.asarray(acc_max, dtype=np.float64)
-            if np.any(amax <= 0.0) or not np.all(np.isfinite(amax)):
-                raise ValueError("acc_max must be finite and > 0")
-            self.acc_max: np.ndarray | None = amax.copy()
-        else:
-            self.acc_max = None
+        self.vel_max = _check_arr(vel_max).copy()
+        self.acc_max = None if acc_max is None else _check_arr(acc_max).copy()
+        if np.any(self.vel_max <= 0.0) or (self.acc_max is not None and np.any(self.acc_max <= 0.0)):
+            raise ValueError("vel_max and acc_max must be finite and > 0")
         self.q_min = None if q_min is None else np.asarray(q_min, dtype=np.float64).copy()
         self.q_max = None if q_max is None else np.asarray(q_max, dtype=np.float64).copy()
+        self.isotropic = bool(isotropic)
         if self.q_min is not None and self.q_max is not None and np.any(self.q_min > self.q_max):
             raise ValueError("q_min must be <= q_max")
-        self.isotropic = bool(isotropic)
         if self.isotropic and (self.vel_max.ndim > 0 or (self.acc_max is not None and self.acc_max.ndim > 0)):
             raise ValueError("isotropic CausalJointLimiter requires scalar vel_max and acc_max")
-        self._q: np.ndarray | None = None
-        self._v: np.ndarray | None = None
-
-    def _clamp_pos(self, q: np.ndarray) -> np.ndarray:
-        out = q
-        if self.q_min is not None:
-            out = np.maximum(out, self.q_min)
-        if self.q_max is not None:
-            out = np.minimum(out, self.q_max)
-        return out
+        self._q = self._v = None
 
     def reset(self, q0: np.ndarray | None = None) -> None:
-        if q0 is None:
-            self._q = None
-            self._v = None
-            return
-        arr = np.asarray(q0, dtype=np.float64)
-        if not np.all(np.isfinite(arr)):
-            raise ValueError("q0 must be finite")
-        self._q = self._clamp_pos(arr.copy())
-        self._v = np.zeros_like(self._q)
+        self._q, self._v = (
+            (None, None)
+            if q0 is None
+            else (_clamp_xp(_check_arr(q0).copy(), self.q_min, self.q_max), np.zeros_like(_check_arr(q0)))
+        )
 
     @property
     def velocity(self) -> np.ndarray | None:
         return None if self._v is None else self._v.copy()
 
     def step(self, q_target: np.ndarray, dt: float) -> np.ndarray:
-        if dt <= 0.0 or not math.isfinite(dt):
-            raise ValueError(f"dt must be finite and > 0, got {dt}")
-        target = np.asarray(q_target, dtype=np.float64)
-        if not np.all(np.isfinite(target)):
-            raise ValueError("q_target must be finite")
-        target = self._clamp_pos(target)
+        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
+
+        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
+        unchanged, so a caller can skip the frame and go on.
+        """
+        _check_pos("dt", dt)
+        tgt = _clamp_xp(_check_arr(q_target, self._q), self.q_min, self.q_max)
         if self._q is None:
-            self.reset(target)
-            assert self._q is not None
+            self.reset(tgt)
             return self._q.copy()
-        if target.shape != self._q.shape:
-            raise ValueError(f"shape mismatch: expected {self._q.shape}, got {target.shape}")
-        assert self._v is not None
-        v = (target - self._q) / dt
-        if self.isotropic:
-            if self.acc_max is not None:
-                dv_max = float(self.acc_max) * dt
-                dv = v - self._v
-                dv_norm = np.linalg.norm(dv, axis=-1, keepdims=True)
-                v = np.where(dv_norm > dv_max, self._v + dv * (dv_max / np.maximum(dv_norm, 1e-300)), v)
-            v_lim = float(self.vel_max)
-            v_norm = np.linalg.norm(v, axis=-1, keepdims=True)
-            v = np.where(v_norm > v_lim, v * (v_lim / np.maximum(v_norm, 1e-300)), v)
-        else:
-            vmax = np.broadcast_to(self.vel_max, target.shape)
-            if self.acc_max is not None:
-                amax = np.broadcast_to(self.acc_max, target.shape)
-                dv = amax * dt
-                v = np.clip(v, self._v - dv, self._v + dv)
-            v = np.clip(v, -vmax, vmax)
-        q_next = self._clamp_pos(self._q + v * dt)
-        self._v = (q_next - self._q) / dt
-        self._q = q_next
+        self._q, self._v = joint_limiter_step_xp(
+            tgt, self._q, self._v, dt, self.vel_max, self.acc_max, self.q_min, self.q_max, isotropic=self.isotropic
+        )
         return self._q.copy()
+
+
+class FlatLayout:
+    """Named slices of one flat float state vector (the causal filters' state inside a jitted scan)."""
+
+    def __init__(self, *groups: Mapping[str, int]) -> None:
+        self.idx = {}
+        self.dim = 0
+        for g in groups:
+            for k, sz in g.items():
+                self.idx[k], self.dim = (self.dim, self.dim + sz), self.dim + sz
+
+    def sl(self, sv: Any, key: str, shape: tuple[int, ...] | None = None) -> Any:
+        a, b = self.idx[key]
+        return sv[a:b].reshape(shape) if shape is not None else sv[a:b]
+
+    def put(self, sv: Any, **updates: Any) -> Any:
+        for key, val in updates.items():
+            a, b = self.idx[key]
+            sv = sv.at[a:b].set(val.reshape(b - a))
+        return sv
+
+    def sl_kf(self, sv: Any, pfx: str, n: int, is_so3: bool) -> tuple[Any, ...]:
+        """The eight state arrays of the Kalman slots ``pfx`` (``n`` channels)."""
+        keys, d0 = (_SO3_KF_KEYS, 4) if is_so3 else (_CV_KF_KEYS, 3)
+        return (
+            *(self.sl(sv, f"{pfx}_{k}", (n, d)) for k, d in zip(keys[:6], (d0, 3, d0, d0, 3, 3), strict=True)),
+            self.sl(sv, f"{pfx}_sa2"),
+            self.sl(sv, f"{pfx}_rej"),
+        )
+
+    @staticmethod
+    def euro_slots(pfx: str, n: int) -> dict[str, int]:
+        return {f"{pfx}_{s}": 3 * n for s in ("xf", "xr", "dx", "y")}
+
+    @staticmethod
+    def so3_euro_slots(pfx: str, n: int) -> dict[str, int]:
+        return {f"{pfx}_{s}": d * n for s, d in (("qf", 4), ("qr", 4), ("om", 3), ("qo", 4))}
+
+    @staticmethod
+    def cv_kf_slots(pfx: str, n: int) -> dict[str, int]:
+        return {f"{pfx}_{s}": d * n for s, d in zip(_CV_KF_KEYS, (3, 3, 3, 3, 3, 3, 1, 1), strict=True)}
+
+    @staticmethod
+    def so3_kf_slots(pfx: str, n: int) -> dict[str, int]:
+        return {f"{pfx}_{s}": d * n for s, d in zip(_SO3_KF_KEYS, (4, 3, 4, 4, 3, 3, 1, 1), strict=True)}
+
+
+def _bcast_mask(mask: Any, target: Any, xp: Any) -> Any:
+    ma = xp.asarray(mask, dtype=bool)
+    return xp.reshape(ma, ma.shape + (1,) * (target.ndim - ma.ndim)) if ma.ndim < target.ndim else ma
+
+
+def flat_euro_step_xp(
+    sv: Any,
+    lay: FlatLayout,
+    pfx: str,
+    n_ch: int,
+    x_in: Any,
+    dt: Any,
+    min_fc: float,
+    beta: float,
+    d_fc: float,
+    isotropic: bool,
+    dz: Any,
+    mask: Any,
+    xp: Any,
+) -> tuple[Any, Any]:
+    """One-Euro step of the slots ``pfx`` of a flat state; channels where ``mask`` is False
+    start from the input. Returns ``(state, filtered)``."""
+    m = _bcast_mask(mask, x_in, xp)
+    xf, xr, dx, yo = _euro_step_xp(
+        x_in,
+        *(lay.sl(sv, f"{pfx}_{s}", (n_ch, 3)) for s in ("xf", "xr", "dx", "y")),
+        dt,
+        min_fc,
+        beta,
+        d_fc,
+        isotropic,
+        dz,
+        xp,
+    )
+    yo = xp.where(m, yo, x_in)
+    return lay.put(
+        sv,
+        **{
+            f"{pfx}_xf": xp.where(m, xf, x_in),
+            f"{pfx}_xr": xp.where(m, xr, x_in),
+            f"{pfx}_dx": xp.where(m, dx, 0.0),
+            f"{pfx}_y": yo,
+        },
+    ), yo
+
+
+def flat_so3_euro_step_xp(
+    sv: Any,
+    lay: FlatLayout,
+    pfx: str,
+    n_ch: int,
+    q_in: Any,
+    dt: Any,
+    min_fc: float,
+    beta: float,
+    d_fc: float,
+    dz_rad: Any,
+    mask: Any,
+    xp: Any,
+) -> tuple[Any, Any]:
+    m = _bcast_mask(mask, q_in, xp)
+    qf, qr, om, qo = _so3_euro_step_xp(
+        q_in,
+        lay.sl(sv, f"{pfx}_qf", (n_ch, 4)),
+        lay.sl(sv, f"{pfx}_qr", (n_ch, 4)),
+        lay.sl(sv, f"{pfx}_om", (n_ch, 3)),
+        lay.sl(sv, f"{pfx}_qo", (n_ch, 4)),
+        dt,
+        min_fc,
+        beta,
+        d_fc,
+        dz_rad,
+        xp,
+    )
+    qo = xp.where(m, qo, q_in)
+    return lay.put(
+        sv,
+        **{
+            f"{pfx}_qf": xp.where(m, qf, q_in),
+            f"{pfx}_qr": xp.where(m, qr, q_in),
+            f"{pfx}_om": xp.where(m, om, 0.0),
+            f"{pfx}_qo": qo,
+        },
+    ), qo
+
+
+def flat_kf_step_xp(
+    sv: Any,
+    lay: FlatLayout,
+    pfx: str,
+    n_ch: int,
+    v_in: Any,
+    dt: Any,
+    prm: SE3KalmanParams,
+    dz: Any,
+    mask: Any,
+    is_so3: bool,
+    xp: Any,
+) -> tuple[Any, Any, Any]:
+    """Kalman step (constant velocity, or SO(3) error state with ``is_so3``) of the slots ``pfx``
+    of a flat state; returns ``(state, filtered, rejected)``."""
+    s0, rt, lr, out, cov, bias, sa2, rej = lay.sl_kf(sv, pfx, n_ch, is_so3)
+    ctx = _kf_begin_xp(v_in, dt, s0, rt, cov, sa2, rej, prm, is_so3, xp)
+    fin = _kf_finish_xp(ctx, dt, ctx[4], rt, lr, out, cov, bias, sa2, rej, prm, dz, is_so3, xp)
+    st = _kf_init_xp(v_in, fin[:8], mask, prm, is_so3, xp)
+    return (
+        lay.put(sv, **{f"{pfx}_{k}": v for k, v in zip(_SO3_KF_KEYS if is_so3 else _CV_KF_KEYS, st, strict=True)}),
+        st[3],
+        xp.where(mask, xp.any(fin[8]), False),
+    )
+
+
+def flat_se3_kf_step_xp(
+    sv: Any,
+    lay: FlatLayout,
+    ppfx: str,
+    qpfx: str,
+    n_ch: int,
+    p_in: Any,
+    q_in: Any,
+    dt: Any,
+    prm: SE3KalmanParams,
+    dz_p: Any,
+    dz_q: Any,
+    mp: Any,
+    mq: Any,
+    xp: Any,
+) -> tuple[Any, Any, Any]:
+    """Position and rotation Kalman steps of the slots ``ppfx`` / ``qpfx`` with the joint
+    gate of ``prm`` (an outlier in one rejects the other); returns ``(state, positions, quaternions)``."""
+    ps = lay.sl_kf(sv, ppfx, n_ch, False)
+    qs = lay.sl_kf(sv, qpfx, n_ch, True)
+    cp = _kf_begin_xp(p_in, dt, ps[0], ps[1], ps[4], ps[6], ps[7], prm, False, xp)
+    cq = _kf_begin_xp(q_in, dt, qs[0], qs[1], qs[4], qs[6], qs[7], prm, True, xp)
+    bi = mp & mq
+    gp_e = xp.where(bi, cp[4] | (cq[4] & (qs[7] <= prm.resync_s)), cp[4]) if prm.joint_gate else cp[4]
+    gq_e = xp.where(bi, cq[4] | (cp[4] & (ps[7] <= prm.resync_s)), cq[4]) if prm.joint_gate else cq[4]
+    pst = _kf_init_xp(
+        p_in,
+        _kf_finish_xp(cp, dt, gp_e, ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7], prm, dz_p, False, xp)[:8],
+        mp,
+        prm,
+        False,
+        xp,
+    )
+    qst = _kf_init_xp(
+        q_in,
+        _kf_finish_xp(cq, dt, gq_e, qs[1], qs[2], qs[3], qs[4], qs[5], qs[6], qs[7], prm, dz_q, True, xp)[:8],
+        mq,
+        prm,
+        True,
+        xp,
+    )
+    sv = lay.put(
+        sv,
+        **{f"{ppfx}_{k}": v for k, v in zip(_CV_KF_KEYS, pst, strict=True)},
+        **{f"{qpfx}_{k}": v for k, v in zip(_SO3_KF_KEYS, qst, strict=True)},
+    )
+    return sv, pst[3], qst[3]
+
+
+def make_chunked_scan(body_fn: Any, slice_end: int | None = None) -> Any:
+    """A ``lax.scan`` over a fixed-size block of inputs that stops updating the state after
+    the first ``n_val`` items (so streams of any length reuse one compiled block); outputs are cut to
+    ``slice_end``."""
+    import jax
+    import jax.numpy as jnp
+
+    def scan_blk(s0: Any, xs: Any, n_val: Any) -> tuple[Any, Any]:
+        def step_s(carry: tuple[Any, Any], x_i: Any) -> tuple[tuple[Any, Any], Any]:
+            sv_n, out_n = body_fn(carry[0], x_i)
+            return (
+                jax.tree.map(lambda a, b: jnp.where(carry[1] < n_val, a, b), sv_n, carry[0]),
+                carry[1] + jnp.int32(1),
+            ), (out_n if slice_end is None else out_n[:slice_end])
+
+        (sv_e, _), outs_b = jax.lax.scan(step_s, (s0, jnp.int32(0)), xs)
+        return sv_e, outs_b
+
+    return jax.jit(scan_blk)
 
 
 __all__ = [
@@ -904,10 +1160,25 @@ __all__ = [
     "CausalSE3KalmanFilter",
     "CausalSO3ESKF",
     "CausalSO3Filter",
+    "FlatLayout",
     "HAND_KEYPOINT_KALMAN",
     "OneEuroFilter",
     "SE3KalmanParams",
+    "flat_euro_step_xp",
+    "flat_kf_step_xp",
+    "flat_se3_kf_step_xp",
+    "flat_so3_euro_step_xp",
+    "joint_limiter_step_xp",
     "lowpass_alpha",
+    "make_chunked_scan",
+    "pos_gate_step_xp",
+    "quat_conj_xp",
+    "quat_exp_xp",
+    "quat_log_xp",
+    "quat_mul_xp",
+    "quat_norm_xp",
     "quat_slerp_step",
+    "quat_slerp_xp",
+    "rot_gate_step_xp",
     "soft_deadzone_gain",
 ]

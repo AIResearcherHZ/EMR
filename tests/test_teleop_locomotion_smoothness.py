@@ -124,13 +124,36 @@ def test_sparse_calibration_matches_full_body_scale(robot: str, mode: str, walk:
 @_needs("roboparty_rp1")
 @pytest.mark.parametrize("mode", ["five_point", "four_point"])
 def test_knees_flexing_negative_get_the_sparse_bend_margin_on_their_own_side(mode: str) -> None:
-    rt = LocomotionTeleopRetargeter("roboparty_rp1", config=LocomotionTeleopConfig.from_robot("roboparty_rp1", mode=mode))
+    cfg = LocomotionTeleopConfig.from_robot("roboparty_rp1", mode=mode)
+    rt = LocomotionTeleopRetargeter("roboparty_rp1", config=cfg)
     q_min, q_max = rt.joint_limits
     names = list(rt._model.joint_names)
     left, right = names.index("left_knee_joint"), names.index("right_knee_joint")
     # RP1's left knee flexes negative, its right knee positive: both stay >= 0.05 rad away from straight
     assert q_max[left] <= -0.05 and q_min[left] < -1.0
     assert q_min[right] >= 0.05 and q_max[right] > 1.0
+
+
+@_needs("unitree_g1", "unitree_h2")
+def test_hip_gimbal_margin_keeps_the_hip_roll_off_its_twisted_branch() -> None:
+    """``hip_gimbal_margin_deg`` (10): the hip roll stops 10 deg short of the roll where the hip pitch and yaw axes
+    line up, past which a side kick lands on the twisted branch (+-90 deg on G1; on H2, whose hip yaw axis is
+    tilted, -60 deg on the right leg and +60 on the left); None keeps the full joint range."""
+    for robot, (left_hi, right_lo) in (("unitree_g1", (80.0, -80.0)), ("unitree_h2", (50.0, -50.0))):
+        cfg = LocomotionTeleopConfig.from_robot(robot, mode="full")
+        assert cfg.hip_gimbal_margin_deg == 10.0
+        rt = LocomotionTeleopRetargeter(robot, config=cfg)
+        names = list(rt._model.joint_names)
+        left, right = names.index("left_hip_roll_joint"), names.index("right_hip_roll_joint")
+        q_min, q_max = rt.joint_limits
+        # H2's URDF tilts the hip by 0.5236 rad (30.00007 deg), so its limits land 7e-5 deg short of +-50
+        np.testing.assert_allclose(np.degrees([q_max[left], q_min[right]]), [left_hi, right_lo], atol=1e-3)
+        full_min, full_max = LocomotionTeleopRetargeter(
+            robot, config=cfg.replace(hip_gimbal_margin_deg=None)
+        ).joint_limits
+        assert full_max[left] > q_max[left] and full_min[right] < q_min[right]
+        assert np.array_equal(np.delete(full_min, right), np.delete(q_min, right))
+        assert np.array_equal(np.delete(full_max, left), np.delete(q_max, left))
 
 
 def test_trunk_root_booster_robots_use_six_substeps() -> None:
@@ -226,7 +249,13 @@ def test_foot_orientation_filter_config_validation() -> None:
     assert off.input_foot_rot_min_cutoff_hz is None
     assert cfg.replace(input_foot_rot_min_cutoff_hz=None).input_foot_rot_min_cutoff_hz is None
     assert cfg.replace(input_foot_rot_min_cutoff_hz=2.0).input_foot_rot_min_cutoff_hz == 2.0
-    for bad in ({"input_foot_rot_min_cutoff_hz": 0.0}, {"input_foot_rot_beta": -1.0}, {"root_z_weight_scale": 0.0}):
+    for bad in (
+        {"input_foot_rot_min_cutoff_hz": 0.0},
+        {"input_foot_rot_beta": -1.0},
+        {"root_z_weight_scale": 0.0},
+        {"hip_gimbal_margin_deg": -1.0},
+        {"hip_gimbal_margin_deg": 90.0},
+    ):
         with pytest.raises(ValueError):
             cfg.replace(**bad)
 
@@ -244,7 +273,7 @@ def test_foot_orientation_filter_removes_touchdown_jerks(mode: str, walk: HumanM
             fps=fps, input_foot_rot_min_cutoff_hz=cutoff
         )
         rt = LocomotionTeleopRetargeter("unitree_g1", config=cfg)
-        assert (rt._foot_rot_filter is None) == (cutoff is None)  # switched off: the shared input filter only
+        assert ("fr_qf" in rt._layout.idx) == (cutoff is not None)  # switched off: the shared input filter only
         if mode == "full":
             rt.calibrate_from_motion(motion)
         else:

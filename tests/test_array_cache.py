@@ -26,8 +26,18 @@ def test_key_follows_the_content_not_the_location(tmp_path):
     f2.write_text("other", encoding="utf-8")
     assert array_key(a, f1) != array_key(a, f2)
     # shape, dtype, value, order and kind of the parts all count
-    keys = {array_key(a), array_key(a.reshape(3, 2)), array_key(a.astype(np.float32)), array_key(a + 1e-16 * (a > 0) + 0.0),
-            array_key(a, None), array_key([a]), array_key("1"), array_key(1), array_key(1.0), array_key(b"1")}
+    keys = {
+        array_key(a),
+        array_key(a.reshape(3, 2)),
+        array_key(a.astype(np.float32)),
+        array_key(a + 1e-16 * (a > 0) + 0.0),
+        array_key(a, None),
+        array_key([a]),
+        array_key("1"),
+        array_key(1),
+        array_key(1.0),
+        array_key(b"1"),
+    }
     assert len(keys) == 9  # a + 1e-16 rounds back to a: the same key as array_key(a)
     assert array_key({"b": 1, "a": 2}) == array_key({"a": 2, "b": 1})
     with pytest.raises(TypeError):

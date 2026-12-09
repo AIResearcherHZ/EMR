@@ -1,7 +1,7 @@
-"""Two-stage HOI body solve (``tasks/hoi/body_solver.py``) and held object (``tasks/hoi/held_object.py``): the sphere cover,
-the sweep's causality, the refine's descent, gated object rows, the object outside the head, the held object on the
-palm and the H2 forearm term. The hand plan is built from the dexterous initializer's floating hands (no hand solve is
-compiled; ``hand_stage.py`` is not imported)."""
+"""Two-stage HOI body solve (``tasks/hoi/body_solver.py``) and held object (``tasks/hoi/object_model.py``): the
+sphere cover, the sweep's causality, the refine's descent, gated object rows, the object outside the head, the held
+object on the palm and the H2 forearm term. The hand plan is built from the dexterous initializer's floating hands
+(no hand solve is compiled; ``hand_stage.py`` is not imported)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,9 @@ def test_reduce_spheres_cover_the_spheres():
     from extreme_motion_retargeting.tasks.hoi.body_solver import reduce_spheres
 
     rng = np.random.default_rng(0)
-    T, S, k = 5, 60, 12
+    T = 5
+    S = 60
+    k = 12
     c = rng.normal(size=(S, 3)) * 0.05 + 0.01 * rng.normal(size=(T, S, 3))
     sph = np.concatenate([c, rng.uniform(0.004, 0.012, (T, S, 1))], -1)
     out = reduce_spheres(sph, k)
@@ -57,7 +59,11 @@ def _plan(robot: str, clip, scene):
     T = clip.num_frames
     idx = np.arange(T)
     parts = clip.part_poses()
-    fingers, pip, free, blend, contact = [], [], [], [], []
+    fingers = []
+    pip = []
+    free = []
+    blend = []
+    contact = []
     for side in SIDES:
         q = np.asarray(init.initialize(clip.dexterous[side].hand), dtype=np.float64)
         P = palm_from_floating(q)
@@ -69,10 +75,18 @@ def _plan(robot: str, clip, scene):
         blend.append(np.maximum(a, distance_blend(hand_object_distance(clip, side, a < 1.0, 0.25), 0.05, 0.25)))
         pip.append(np.linalg.inv(parts[idx, 0]) @ P)
         free.append(scene.poses(smooth_poses(P, 6.0)))
-    return SimpleNamespace(side_names=SIDES, fingers=np.stack(fingers, 1), palm_in_part=np.stack(pip, 1),
-                           part=np.zeros((T, 2), dtype=np.int64), palm_free=np.stack(free, 1), blend=np.stack(blend, 1),
-                           contact=np.stack(contact, 1), hand_spheres=np.zeros((T, 2, 0, 4)), solve_s=0.0,
-                           diagnostics={})
+    return SimpleNamespace(
+        side_names=SIDES,
+        fingers=np.stack(fingers, 1),
+        palm_in_part=np.stack(pip, 1),
+        part=np.zeros((T, 2), dtype=np.int64),
+        palm_free=np.stack(free, 1),
+        blend=np.stack(blend, 1),
+        contact=np.stack(contact, 1),
+        hand_spheres=np.zeros((T, 2, 0, 4)),
+        solve_s=0.0,
+        diagnostics={},
+    )
 
 
 def _case(robot: str, clip_id: str):
@@ -95,7 +109,9 @@ def _scene(robot: str, clip):
     lcfg = load_body_config(robot_settings(robot)["body_config"])
     body = load_humanoid(HOIRobotConfig.load(robot).body, spheres="none")
     tfs0 = body.zero_pose_transforms()
-    leg = float(np.mean([chain_length([body.link_position(p, tfs0) for p in chain]) for chain in lcfg.scaling.leg.robot]))
+    leg = float(
+        np.mean([chain_length([body.link_position(p, tfs0) for p in chain]) for chain in lcfg.scaling.leg.robot])
+    )
     b = clip.body
     s = leg / human_leg(b)
     ankle = float(np.mean([b.rest_height(a) for a in lcfg.floor.human_ankles]))
@@ -201,7 +217,9 @@ def test_object_stays_out_of_the_head(g1):
     c = np.einsum("tij,nj->tni", P[:, :3, :3], sp[:, :3]) + P[:, None, :3, 3]
     loc = np.einsum("tji,tnj->tni", torso[:, :3, :3], c - torso[:, None, :3, 3])
     planes = g1.head["planes"]
-    sd = (np.einsum("smk,tnk->tnsm", planes[:, :, :3], loc) + planes[None, None, :, :, 3]).max(-1).min(-1) - sp[None, :, 3]
+    sd = (np.einsum("smk,tnk->tnsm", planes[:, :, :3], loc) + planes[None, None, :, :, 3]).max(-1).min(-1) - sp[
+        None, :, 3
+    ]
     assert sd[on].min() > -1e-3
 
 
@@ -225,7 +243,7 @@ def test_resting_object_stays_still_and_body_is_feasible(g1, mug):
 
 
 def test_head_spheres_excluded_from_object_body_pairs(g1):
-    from extreme_motion_retargeting.tasks.hoi.body_stage import SC_FAR
+    from extreme_motion_retargeting.tasks.hoi.body_solver import SC_FAR
 
     tb = g1.table
     P = g1.head["planes"]

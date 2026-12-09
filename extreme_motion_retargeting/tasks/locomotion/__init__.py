@@ -29,14 +29,11 @@ Example::
 
 from __future__ import annotations
 
+import importlib
 from typing import Any
 
 from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.tasks.locomotion.config import (
-    FrameSpec,
-    LocomotionConfig,
-    load_locomotion_config,
-)
+from extreme_motion_retargeting.tasks.locomotion.config import FrameSpec, LocomotionConfig, load_locomotion_config
 from extreme_motion_retargeting.tasks.locomotion.postfilter import smooth_trajectory
 from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
 
@@ -48,8 +45,6 @@ _LAZY = {
 
 def __getattr__(name: str) -> Any:
     if name in _LAZY:
-        import importlib
-
         return getattr(importlib.import_module(_LAZY[name]), name)
     raise AttributeError(f"module 'extreme_motion_retargeting.tasks.locomotion' has no attribute {name!r}")
 

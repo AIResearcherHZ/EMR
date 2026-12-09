@@ -9,7 +9,7 @@ its full options.
 uv run python scripts/setup/check_env.py                                           # platform, Python, torch, solver packages, extras
 uv run python -c "import extreme_motion_retargeting, jax; print(jax.devices())"   # env works, CPU devices
 uv run python scripts/setup/fetch_assets.py --no-download --check                  # robot models present and unchanged (SHA-256; exit 1 if not)
-ls assets/robots/                                                                  # one folder per robot; unitree_dex5_emr, rp_hand_emr, linker_hand_{l20,o6}_emr are derived
+ls assets/robots/                                                                  # one folder per robot; unitree_dex5_emr, rp_hand_emr, linker_hand_{l20,o6}_emr, brainco_revo2_emr are derived
 uv run python -c "from extreme_motion_retargeting import paths as p; print(p.DATA_DIR, p.default_grab_dir(), p.default_body_models_dir())"
 ```
 
@@ -20,7 +20,7 @@ Missing pieces and their fix:
 | `.venv` / imports fail | `uv sync --python 3.11 --extra vis --extra eval`, then `scripts/setup/check_env.py` says what is still wrong |
 | unsupported platform (Intel Mac, Windows on ARM) | no JAX / torch wheels: use Linux, an Apple Silicon Mac or Windows x86_64 |
 | Windows, NVIDIA GPU unused | optional: `uv pip install --reinstall --torch-backend cu128 "torch==2.11.0"`, then `uv run --no-sync ...` or `UV_NO_SYNC=1` (a plain `uv run` puts the CPU build back) |
-| `assets/robots/...` | `uv run python scripts/setup/fetch_assets.py` (then `scripts/setup/derive_dex5.py` for the Dex5-1, `scripts/setup/derive_rp_hand.py` for the RP Hand, `scripts/setup/derive_linker_hand.py` for the Linker Hand L20 / O6) |
+| `assets/robots/...` | `uv run python scripts/setup/fetch_assets.py` (then `scripts/setup/derive_dex5.py` for the Dex5-1, `scripts/setup/derive_rp_hand.py` for the RP Hand, `scripts/setup/derive_linker_hand.py` for the Linker Hand L20 / O6, `scripts/setup/derive_revo2.py` for the BrainCo Revo2) |
 | `No module named 'mujoco'` | the `eval` extra (evaluation, HOI `hand_first`, fitting collision spheres, capsules and floor points) |
 | MP4 writing fails | the `vis` extra (`imageio-ffmpeg`) |
 | SMPL-X / MANO models | download from the publishers into `<data>/body_models/` (`smplx/SMPLX_*.npz`, `MANO_RIGHT.pkl`) or set `EMR_BODY_MODELS_DIR` / `EMR_MANO_DIR` |
@@ -40,8 +40,6 @@ uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <clip.n
 uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <folder> --devices 4
 # without self-collision avoidance (about 25-40 % more frames per second, most on one thread)
 uv run python scripts/retarget/locomotion.py --robot unitree_h2 --motion <folder> --devices 4 --no-self-collision
-# smoothed output for playback / demo videos (off by default; limits, floor and self-collision are kept)
-uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder> --devices 4 --smooth-output
 # a custom IK config: copy configs/locomotion/soma_to_unitree_g1.json, edit, pass it
 uv run python scripts/retarget/locomotion.py --robot unitree_g1 --motion <folder> --config <my_config.json>
 uv run python scripts/visualize/locomotion.py --result <out-dir>/<clip>.npz --human --out <video.mp4>
@@ -67,7 +65,7 @@ done; wait
 # ARCTIC / OakInk2, both hands, the Dex5-1, another method
 uv run python scripts/retarget/dexterous.py --dataset arctic --sides right left --robot unitree_dex5 \
     --object-parts <ARCTIC parts> --methods contact_surface_strict
-# another hand: wuji_hand2, rp_hand, linker_hand_l20, linker_hand_o6 (derive the RP / Linker models first)
+# another hand: wuji_hand2, rp_hand, linker_hand_l20, linker_hand_o6, brainco_revo2 (derive the RP / Linker / Revo2 models first)
 uv run python scripts/retarget/dexterous.py --robot linker_hand_o6 --clips s1/mug_pass_1 --max-frames 60 \
     --hand-template subject --object-parts <GRAB parts> --tag _quick
 # an ablation: change solver fields of the chosen method

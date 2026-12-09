@@ -1,9 +1,4 @@
-"""Loaders of public demonstration datasets (GRAB, ...).
-
-The datasets themselves are licensed and never bundled; every loader takes its root
-directory as an argument or from an environment variable, and stores only paths relative to
-that root.
-"""
+"""Loaders of public demonstration datasets (GRAB, ...)."""
 
 from extreme_motion_retargeting.datasets.grab import (
     GRAB_DIR_ENV,

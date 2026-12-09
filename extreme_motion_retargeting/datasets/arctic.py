@@ -1,32 +1,4 @@
-"""ARCTIC loader: two MANO hands manipulating an articulated object (Fan et al., CVPR 2023).
-
-ARCTIC is licensed and never bundled. Download it from https://arctic.is.tue.mpg.de and point
-``$EMR_ARCTIC_DIR`` (or the ``root`` argument) at the release's ``arctic_data/data`` directory,
-which holds ``raw_seqs/<subject>/<object>_<intent>_<take>.{mano,object}.npy`` and
-``meta/object_vtemplates/<object>/``. Every path this module records is relative to that root.
-
-Conventions, as in ARCTIC's own code (``common/body_models.py``, ``common/object_tensors.py``)
-and checked on the data (``tests/test_data_arctic.py`` pins them when the data is available):
-
-* ``mano.npy`` holds, per hand, ``rot [T, 3]``, ``pose [T, 45]`` (axis-angle, MANO with
-  ``flat_hand_mean=False``), ``trans [T, 3]`` (m) and ``shape [10]``. Here each hand is rebuilt
-  with ``flat_hand_mean=True`` and the pose plus that hand model's mean pose, on the subject's
-  shaped template (the betas baked into the template), so the hand is the same mesh.
-* ``object.npy`` is ``[T, 7]``: the articulation angle (rad), the object rotation (axis-angle) and
-  its translation (mm). The object is ``meta/object_vtemplates/<object>/mesh.obj`` (mm) split by
-  ``parts.json``: vertices labelled 0 form the articulated top, 1 the bottom (the inverse of the
-  release notes; ARCTIC's code and the separate ``top.obj`` / ``bottom.obj`` agree on 0 = top).
-  World vertices are ``R(rot) R_z(-angle) v + trans`` for the top and ``R(rot) v + trans`` for the
-  bottom. The object is two :class:`~extreme_motion_retargeting.datasets.bodies.RigidBody` s,
-  ``"bottom"`` and ``"top"``; a face whose vertices carry both labels goes with the label of
-  most of its vertices.
-* Sequences are 30 fps. ARCTIC has no contact labels: the ``"contact"`` crop uses the hands'
-  proximity to the object (a hand vertex within ``crop_threshold`` of an object vertex).
-
-A left hand is loaded mirrored across the world YZ plane, as GRAB's
-(:func:`extreme_motion_retargeting.datasets.grab.load_grab_sequence`): the left MANO hand rebuilt
-as a right one, with the object bodies mirrored too.
-"""
+"""ARCTIC loader: two MANO hands manipulating an articulated object (Fan et al., CVPR 2023)."""
 
 from __future__ import annotations
 
@@ -34,75 +6,73 @@ import hashlib
 import json
 import os
 import re
+import weakref
+from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import Any, Literal
 
 import numpy as np
 import trimesh
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from extreme_motion_retargeting.array_cache import array_key, cached_arrays
 from extreme_motion_retargeting.datasets.bodies import RigidBody
 from extreme_motion_retargeting.datasets.grab import (
-    _AA_MIRROR,
     DEFAULT_CONTACT_PAD_S,
     MIRROR_X,
     GrabEpisode,
+    beta_mano_adapter,
     contact_window,
+    mirror_mano_motion,
     mirror_mesh,
     mirror_poses,
-    mirror_translation_offset,
     resample_indices,
 )
 
-ARCTIC_SOURCE_FPS: float = 30.0
-TOP_LABEL = 0  # parts.json label of the articulated part
-ARTICULATION_AXIS = np.array([0.0, 0.0, -1.0])  # ARCTIC common/object_tensors.py: z_axis
-# Contact crop: a hand vertex this close to an object vertex. The object meshes have a few mm
-# between vertices, so this is looser than the 4.5 mm App. I rule; the crop pads 0.5 s anyway.
-DEFAULT_CROP_THRESHOLD: float = 0.010
+ARCTIC_SOURCE_FPS, TOP_LABEL, DEFAULT_CROP_THRESHOLD = 30.0, 0, 0.010
+ARTICULATION_AXIS = np.array([0.0, 0.0, -1.0])
 _SEQUENCE = re.compile(r"^(s\d+)/([a-z]+)_(use|grab)_(\d+(?:_retake\d*)?)$")
-
 _OBJECT_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
-_ADAPTER_CACHE: dict[tuple[str, str, bytes], tuple[Any, np.ndarray, np.ndarray]] = {}
+_BODY_TREE_CACHE: weakref.WeakKeyDictionary[trimesh.Trimesh, tuple[cKDTree, np.ndarray, np.ndarray]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 def resolve_arctic_root(root: str | os.PathLike[str] | None = None) -> Path:
-    """ARCTIC root from ``root``, ``$EMR_ARCTIC_DIR`` or ``<DATA_DIR>/raw_datasets/dexterous/arctic``.
-
-    Raises:
-        FileNotFoundError: if it has no ``raw_seqs`` directory.
-    """
+    """ARCTIC root from ``root``, ``$EMR_ARCTIC_DIR`` or ``<DATA_DIR>/raw_datasets/dexterous/arctic``."""
     from extreme_motion_retargeting.paths import ARCTIC_ENV, default_arctic_dir
 
     path = Path(root) if root is not None else default_arctic_dir()
     if not (path / "raw_seqs").is_dir():
         raise FileNotFoundError(
-            f"ARCTIC directory not found: {path.name}. Pass root or set ${ARCTIC_ENV} (default <data root>/raw_datasets/"
-            "dexterous/arctic) to the release's arctic_data/data directory (raw_seqs/, meta/; "
-            "https://arctic.is.tue.mpg.de).")
+            f"ARCTIC directory not found: {path.name}. Pass root or set ${ARCTIC_ENV} to arctic_data/data."
+        )
     return path
 
 
 def parse_sequence(sequence: str) -> dict[str, str]:
     """``"s01/box_use_01"`` -> subject, object, intent, take."""
-    m = _SEQUENCE.match(str(sequence).removesuffix(".mano.npy"))
-    if m is None:
+    if (m := _SEQUENCE.match(str(sequence).removesuffix(".mano.npy"))) is None:
         raise ValueError(f"not an ARCTIC sequence name: {sequence!r} (expected e.g. 's01/box_use_01')")
     return dict(zip(("subject", "object", "intent", "take"), m.groups(), strict=True))
 
 
-def list_sequences(root: str | os.PathLike[str] | None = None, subjects: Sequence[str] | None = None,
-                   intents: Sequence[str] = ("use", "grab")) -> list[str]:
+def list_sequences(
+    root: str | os.PathLike[str] | None = None,
+    subjects: Sequence[str] | None = None,
+    intents: Sequence[str] = ("use", "grab"),
+) -> list[str]:
     """Sequences ``"<subject>/<object>_<intent>_<take>"`` under the root, sorted."""
     base = resolve_arctic_root(root)
-    out = []
-    for f in sorted((base / "raw_seqs").glob("s*/*.mano.npy")):
-        seq = f"{f.parent.name}/{f.name.removesuffix('.mano.npy')}"
-        info = parse_sequence(seq)
-        if (subjects is None or info["subject"] in subjects) and info["intent"] in intents:
-            out.append(seq)
-    return out
+    return [
+        seq
+        for f in sorted((base / "raw_seqs").glob("s*/*.mano.npy"))
+        for seq in [f"{f.parent.name}/{f.name.removesuffix('.mano.npy')}"]
+        for info in [parse_sequence(seq)]
+        if (subjects is None or info["subject"] in subjects) and info["intent"] in intents
+    ]
 
 
 def load_arctic_object(name: str, root: str | os.PathLike[str] | None = None) -> dict[str, Any]:
@@ -111,81 +81,79 @@ def load_arctic_object(name: str, root: str | os.PathLike[str] | None = None) ->
     key = (str(base), name)
     if key not in _OBJECT_CACHE:
         folder = base / "meta" / "object_vtemplates" / name
-        mesh = trimesh.load(folder / "mesh.obj", process=False, force="mesh")
-        mesh = trimesh.Trimesh(np.asarray(mesh.vertices, np.float64) / 1000.0, np.asarray(mesh.faces), process=False)
+        raw = trimesh.load(folder / "mesh.obj", process=False, force="mesh")
+        mesh = trimesh.Trimesh(np.asarray(raw.vertices, np.float64) / 1000.0, np.asarray(raw.faces), process=False)
         labels = np.asarray(json.loads((folder / "parts.json").read_text(encoding="utf-8")), np.int64)
         if len(labels) != len(mesh.vertices):
             raise ValueError(f"{name}: {len(labels)} part labels for {len(mesh.vertices)} vertices")
         face_top = (labels[np.asarray(mesh.faces)] == TOP_LABEL).sum(1) >= 2
-        bodies = {}
-        for body, sel in (("bottom", ~face_top), ("top", face_top)):
-            sub = mesh.submesh([np.flatnonzero(sel)], append=True)
-            bodies[body] = trimesh.Trimesh(np.asarray(sub.vertices), np.asarray(sub.faces), process=False)
-        _OBJECT_CACHE[key] = {"mesh": mesh, "bodies": bodies, "labels": labels,
-                              "mesh_path": f"meta/object_vtemplates/{name}/mesh.obj"}
+        bodies = {
+            body: trimesh.Trimesh(np.asarray(sub.vertices), np.asarray(sub.faces), process=False)
+            for body, sel in (("bottom", ~face_top), ("top", face_top))
+            for sub in [mesh.submesh([np.flatnonzero(sel)], append=True)]
+        }
+        _OBJECT_CACHE[key] = {
+            "mesh": mesh,
+            "bodies": bodies,
+            "labels": labels,
+            "mesh_path": f"meta/object_vtemplates/{name}/mesh.obj",
+        }
     return _OBJECT_CACHE[key]
 
 
 def object_body_poses(params: np.ndarray) -> dict[str, np.ndarray]:
     """``object.npy`` rows ``[T, 7]`` -> ``"bottom"`` / ``"top"`` body-to-world poses ``[T, 4, 4]``."""
     p = np.asarray(params, np.float64)
-    T = len(p)
-    base = np.tile(np.eye(4), (T, 1, 1))
-    base[:, :3, :3] = Rotation.from_rotvec(p[:, 1:4]).as_matrix()
-    base[:, :3, 3] = p[:, 4:7] / 1000.0
-    hinge = np.tile(np.eye(4), (T, 1, 1))
+    base, hinge = np.tile(np.eye(4), (len(p), 1, 1)), np.tile(np.eye(4), (len(p), 1, 1))
+    base[:, :3, :3], base[:, :3, 3] = Rotation.from_rotvec(p[:, 1:4]).as_matrix(), p[:, 4:7] / 1000.0
     hinge[:, :3, :3] = Rotation.from_rotvec(ARTICULATION_AXIS[None] * p[:, :1]).as_matrix()
     return {"bottom": base, "top": base @ hinge}
 
 
-def _hand_model(mano_dir: Any, side: str, betas: np.ndarray) -> tuple[Any, np.ndarray, np.ndarray]:
-    """``(adapter, hand_mean, left_template)``: a right-hand MANO adapter (``flat_hand_mean=True``)
-    on the subject's shaped template (mirrored for the left hand), the ``side`` model's mean pose
-    and, for the left hand, its shaped template (for :func:`mirror_translation_offset`)."""
-    import smplx
-    import torch
-
-    from extreme_motion_retargeting.human.mano import ManoAdapter, resolve_mano_path
-
-    path = resolve_mano_path(mano_dir)
-    b = np.asarray(betas, np.float32).reshape(10)
-    key = (str(path.resolve()), side, b.tobytes())
-    if key not in _ADAPTER_CACHE:
-        model = path if side == "right" else path.with_name("MANO_LEFT.pkl")
-        layer = smplx.MANO(model_path=str(model), is_rhand=side == "right", use_pca=False, flat_hand_mean=False)
-        with torch.no_grad():
-            shaped = (layer.v_template + torch.einsum("vck,k->vc", layer.shapedirs, torch.as_tensor(b))).numpy()
-        hand_mean = layer.hand_mean.detach().cpu().numpy().astype(np.float64)
-        template = shaped.astype(np.float64)
-        adapter = ManoAdapter(path, flat_hand_mean=True, v_template=template if side == "right" else template @ MIRROR_X,
-                              template_name="arctic_betas" + (" (mirrored)" if side == "left" else ""))
-        _ADAPTER_CACHE[key] = (adapter, hand_mean, template)
-    return _ADAPTER_CACHE[key]
+def _body_tree(mesh: trimesh.Trimesh) -> tuple[cKDTree, np.ndarray, np.ndarray]:
+    if (hit := _BODY_TREE_CACHE.get(mesh)) is None:
+        verts = np.asarray(mesh.vertices, np.float64)
+        hit = _BODY_TREE_CACHE[mesh] = (cKDTree(verts), verts.min(axis=0), verts.max(axis=0))
+    return hit
 
 
 def proximity_frames(hand_vertices: np.ndarray, bodies: Sequence[RigidBody], threshold: float) -> np.ndarray:
     """``[T]`` bool: frames on which a hand vertex lies within ``threshold`` of an object vertex."""
-    v = np.asarray(hand_vertices, np.float64)
-    out = np.zeros(len(v), bool)
-    for t in range(len(v)):
-        pts = np.concatenate([np.asarray(b.mesh.vertices) @ b.poses[t, :3, :3].T + b.poses[t, :3, 3] for b in bodies])
-        out[t] = cKDTree(pts).query(v[t], distance_upper_bound=threshold)[0].min() <= threshold
+    v, th, out = np.asarray(hand_vertices, np.float64), float(threshold), np.zeros(len(hand_vertices), bool)
+    for b in bodies:
+        if not len(rem := np.flatnonzero(~out)):
+            break
+        tree, lo, hi = _body_tree(b.mesh)
+        P = np.asarray(b.poses, np.float64)[rem]
+        x, R = v[rem] - P[:, None, :3, 3], P[:, :3, :3]
+        loc = x[..., 0, None] * R[:, None, 0] + x[..., 1, None] * R[:, None, 1] + x[..., 2, None] * R[:, None, 2]
+        ti, vi = np.nonzero(np.all((loc >= lo - th - 1e-9) & (loc <= hi + th + 1e-9), axis=-1))
+        if len(ti):
+            out[rem[np.unique(ti[tree.query(loc[ti, vi], distance_upper_bound=th)[0] <= th])]] = True
     return out
 
 
 def _raw_hand(mano: dict, side: str, idx: np.ndarray, mano_dir: Any) -> dict[str, Any]:
-    """MANO inputs of ``side`` on frames ``idx`` as a right hand (mirrored for the left)."""
     h = mano[side]
-    adapter, hand_mean, template = _hand_model(mano_dir, side, h["shape"])
-    go = np.asarray(h["rot"], np.float64)[idx]
-    pose = np.asarray(h["pose"], np.float64)[idx] + hand_mean
-    transl = np.asarray(h["trans"], np.float64)[idx]
-    if side == "left":
-        go = go * _AA_MIRROR
-        pose = (pose.reshape(len(idx), -1, 3) * _AA_MIRROR).reshape(pose.shape)
-        key = "arctic:" + hashlib.sha1(np.asarray(h["shape"], np.float32).tobytes()).hexdigest()[:16]
-        transl = transl @ MIRROR_X + mirror_translation_offset(mano_dir, template, key)
+    adapter, template, _, hand_mean = beta_mano_adapter(
+        mano_dir, side, h["shape"], label="arctic_betas", flat_hand_mean=False
+    )
+    go, pose, transl = mirror_mano_motion(
+        np.asarray(h["rot"], np.float64)[idx],
+        np.asarray(h["pose"], np.float64)[idx] + hand_mean,
+        np.asarray(h["trans"], np.float64)[idx],
+        side,
+        mano_dir,
+        template,
+        "arctic:" + hashlib.sha1(np.asarray(h["shape"], np.float32).tobytes()).hexdigest()[:16],
+    )
     return {"adapter": adapter, "global_orient": go, "hand_pose": pose, "transl": transl}
+
+
+@lru_cache(maxsize=4)
+def _load_raw_seq(mano_path: str, mtime_m: int, obj_path: str, mtime_o: int) -> tuple[dict, np.ndarray]:
+    del mtime_m, mtime_o
+    return np.load(mano_path, allow_pickle=True).item(), np.load(obj_path, allow_pickle=True)
 
 
 def load_arctic_sequence(
@@ -201,58 +169,67 @@ def load_arctic_sequence(
     side: Literal["right", "left"] = "right",
     contact_hands: Literal["right", "left", "both"] | None = None,
 ) -> GrabEpisode:
-    """Load one ARCTIC sequence as a hand-object episode with an articulated object.
-
-    Args:
-        sequence: ``"<subject>/<object>_<intent>_<take>"``, e.g. ``"s01/box_use_01"``.
-        root: ARCTIC root (default ``$EMR_ARCTIC_DIR``).
-        mano_dir: MANO models (``MANO_RIGHT.pkl`` and ``MANO_LEFT.pkl``; default ``$EMR_MANO_DIR``).
-        fps: target frame rate (frame striding from 30 fps).
-        crop: ``"contact"`` cuts the clip to the frames where the ``contact_hands`` are within
-            ``crop_threshold`` of the object, plus ``contact_pad_s`` seconds on either side.
-        window: optional ``(start, stop)`` source-frame window applied before the crop.
-        side: the hand to load (``"left"``: mirrored into a right hand, ``meta["mirrored"] = "x"``).
-        contact_hands: hands whose proximity sets the crop (default ``side``; ``"both"`` gives the
-            two hands of a clip the same window).
-    """
+    """Load one ARCTIC sequence as a hand-object episode with an articulated object."""
     if side not in ("right", "left"):
         raise ValueError(f"side must be 'right' or 'left', got {side!r}")
-    info = parse_sequence(sequence)
+    info, base = parse_sequence(sequence), resolve_arctic_root(root)
     rel = f"{info['subject']}/{info['object']}_{info['intent']}_{info['take']}"
-    base = resolve_arctic_root(root)
-    mano = np.load(base / "raw_seqs" / f"{rel}.mano.npy", allow_pickle=True).item()
-    params = np.load(base / "raw_seqs" / f"{rel}.object.npy", allow_pickle=True)
+    mp, op = base / "raw_seqs" / f"{rel}.mano.npy", base / "raw_seqs" / f"{rel}.object.npy"
+    mano, params = _load_raw_seq(str(mp), mp.stat().st_mtime_ns, str(op), op.stat().st_mtime_ns)
     n_src = len(params)
     if any(len(mano[s]["rot"]) != n_src for s in ("right", "left")):
         raise ValueError(f"{rel}: hand and object frame counts differ")
-    obj = load_arctic_object(info["object"], base)
-    poses = object_body_poses(params)
+    obj, poses = load_arctic_object(info["object"], base), object_body_poses(params)
     start, stop = (0, n_src) if window is None else (max(0, int(window[0])), min(n_src, int(window[1])))
     if crop == "contact":
         hands = {"right": ("right",), "left": ("left",), "both": ("right", "left")}[contact_hands or side]
-        src = np.arange(start, stop)
-        bodies = [RigidBody(k, m, poses[k][src]) for k, m in obj["bodies"].items()]
-        near = np.zeros(len(src), bool)
-        for s in hands:
-            raw = _raw_hand(mano, s, src, mano_dir)
-            verts, _ = raw["adapter"].forward(raw["global_orient"], raw["hand_pose"], transl=raw["transl"])
-            if s == "left":  # the mirrored hand against the unmirrored object: mirror it back
-                verts = verts @ MIRROR_X
-            near |= proximity_frames(verts, bodies, crop_threshold)
-        win = contact_window(near, ARCTIC_SOURCE_FPS, contact_pad_s)
-        if win is not None:
+        ckey = array_key(
+            "arctic_crop_v1",
+            rel,
+            start,
+            stop,
+            hands,
+            float(crop_threshold),
+            np.asarray(params[start:stop], np.float32),
+            *(np.asarray(mano[s]["trans"][start:stop], np.float32) for s in hands),
+        )
+
+        def _build_near() -> dict[str, np.ndarray]:
+            src = np.arange(start, stop)
+            bds, mask = [RigidBody(k, m, poses[k][src]) for k, m in obj["bodies"].items()], np.zeros(len(src), bool)
+            for s in hands:
+                rh = _raw_hand(mano, s, src, mano_dir)
+                verts, _ = rh["adapter"].forward(rh["global_orient"], rh["hand_pose"], transl=rh["transl"])
+                mask |= proximity_frames(verts @ MIRROR_X if s == "left" else verts, bds, crop_threshold)
+            return {"near": mask}
+
+        if (
+            win := contact_window(
+                np.asarray(cached_arrays("arctic_crop", ckey, _build_near)["near"], dtype=bool),
+                ARCTIC_SOURCE_FPS,
+                contact_pad_s,
+            )
+        ) is not None:
             start, stop = start + win[0], start + win[1]
     elif crop != "none":
         raise ValueError(f"crop must be 'contact' or 'none', got {crop!r}")
-    idx = resample_indices(n_src, ARCTIC_SOURCE_FPS, fps, start, stop)
-    mirror = side == "left"
+    idx, mirror = resample_indices(n_src, ARCTIC_SOURCE_FPS, fps, start, stop), side == "left"
     raw = _raw_hand(mano, side, idx, mano_dir)
-    hand = raw["adapter"].sequence(raw["global_orient"], raw["hand_pose"], transl=raw["transl"], fps=float(fps),
-                                   meta={"dataset": "arctic", "sequence": rel, "hand_template": "arctic_betas"})
-    bodies = []
-    for name in ("bottom", "top"):
-        mesh, P = obj["bodies"][name], poses[name][idx]
-        bodies.append(RigidBody(name, mirror_mesh(mesh), mirror_poses(P)) if mirror else RigidBody(name, mesh, P))
+    hand = raw["adapter"].sequence(
+        raw["global_orient"],
+        raw["hand_pose"],
+        transl=raw["transl"],
+        fps=float(fps),
+        meta={"dataset": "arctic", "sequence": rel, "hand_template": "arctic_betas"},
+    )
+    bodies = [
+        RigidBody(
+            n,
+            mirror_mesh(obj["bodies"][n]) if mirror else obj["bodies"][n],
+            mirror_poses(poses[n][idx]) if mirror else poses[n][idx],
+        )
+        for n in ("bottom", "top")
+    ]
     meta: dict[str, Any] = {
         "dataset": "arctic",
         "sequence": rel,
@@ -276,11 +253,10 @@ def load_arctic_sequence(
         "object_mesh": obj["mesh_path"],
         "articulation_rad": [float(params[idx, 0].min()), float(params[idx, 0].max())],
     }
-    rest, base_poses = obj["mesh"], poses["bottom"][idx]
     return GrabEpisode(
         hand=hand,
-        object_mesh=mirror_mesh(rest) if mirror else rest,
-        object_poses=mirror_poses(base_poses) if mirror else base_poses,
+        object_mesh=mirror_mesh(obj["mesh"]) if mirror else obj["mesh"],
+        object_poses=mirror_poses(poses["bottom"][idx]) if mirror else poses["bottom"][idx],
         meta=meta,
         mano_inputs=raw,
         object_bodies=tuple(bodies),

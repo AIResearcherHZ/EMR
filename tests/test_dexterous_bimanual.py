@@ -167,8 +167,9 @@ def _grab_ok() -> bool:
         from extreme_motion_retargeting.datasets.grab import resolve_grab_root
         from extreme_motion_retargeting.human.mano import resolve_mano_path
 
-        return (resolve_grab_root(None) / "s1" / "teapot_pass_1.npz").is_file() and \
-            resolve_mano_path(None).with_name("MANO_LEFT.pkl").is_file()
+        return (resolve_grab_root(None) / "s1" / "teapot_pass_1.npz").is_file() and resolve_mano_path(None).with_name(
+            "MANO_LEFT.pkl"
+        ).is_file()
     except Exception:
         return False
 
@@ -184,19 +185,33 @@ def test_left_grab_hand_mirrors_the_left_mano_hand():
     root = resolve_grab_root(None)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore")
-        ep = load_grab_sequence("s1/teapot_pass_1.npz", root, hand_template="subject", side="left",
-                                contact_hands="both")
+        ep = load_grab_sequence(
+            "s1/teapot_pass_1.npz", root, hand_template="subject", side="left", contact_hands="both"
+        )
         ep_r = load_grab_sequence("s1/teapot_pass_1.npz", root, hand_template="subject", contact_hands="both")
     assert ep.meta["mirrored"] == "x" and ep.meta["source_frames"] == ep_r.meta["source_frames"]
     raw = load_grab_npz(root / "s1" / "teapot_pass_1.npz")
     p = raw["lhand"]["params"]
     idx = np.asarray(ep.meta["source_frames"])[::25]
     vt = np.asarray(trimesh.load(root / raw["lhand"]["vtemp"], process=False).vertices, np.float32)
-    left = smplx.MANO(model_path=str(resolve_mano_path(None).with_name("MANO_LEFT.pkl")), is_rhand=False,
-                      use_pca=False, flat_hand_mean=True, v_template=vt)
+    left = smplx.MANO(
+        model_path=str(resolve_mano_path(None).with_name("MANO_LEFT.pkl")),
+        is_rhand=False,
+        use_pca=False,
+        flat_hand_mean=True,
+        v_template=vt,
+    )
     n = len(idx)
-    v = left(betas=torch.zeros(n, 10), global_orient=torch.tensor(p["global_orient"][idx]),
-             hand_pose=torch.tensor(p["fullpose"][idx]), transl=torch.tensor(p["transl"][idx])).vertices.detach().numpy()
+    v = (
+        left(
+            betas=torch.zeros(n, 10),
+            global_orient=torch.tensor(p["global_orient"][idx]),
+            hand_pose=torch.tensor(p["fullpose"][idx]),
+            transl=torch.tensor(p["transl"][idx]),
+        )
+        .vertices.detach()
+        .numpy()
+    )
     np.testing.assert_allclose(np.asarray(ep.hand.vertices)[::25] @ MIRROR_X, v, atol=1e-5)
     # The mirrored object, reflected back, is the right-hand episode's object.
     P, Pr = ep.object_poses[0], ep_r.object_poses[0]

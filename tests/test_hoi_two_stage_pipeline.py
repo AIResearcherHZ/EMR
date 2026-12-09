@@ -1,5 +1,5 @@
-"""Two-stage HOI (``two_stage``, alias ``arch_b``): registry, settings, the pipeline's pure helpers, the wrist-bound diagnostic of
-scripts/tools/profile_hoi.py (with the G1 and SHARPA Wave assets), and with GRAB and its convex parts
+"""Two-stage HOI (``two_stage``, alias ``arch_b``): registry, settings, the pipeline's pure helpers, the wrist-bound
+diagnostic of scripts/tools/profile_hoi.py (with the G1 and SHARPA Wave assets), and with GRAB and its convex parts
 (``EMR_GRAB_PARTS_DIR``) a short G1 and H2 clip end to end."""
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.np
 NEEDS_G1_SHARPA = pytest.mark.skipif(
     not (ASSETS_DIR / "robots" / "unitree_g1" / "g1_29dof_rev_1_0.xml").is_file()
     or not (ASSETS_DIR / "robots" / "sharpa_wave" / "right_sharpa_wave.urdf").is_file(),
-    reason="fetch the G1 and SHARPA Wave assets (scripts/setup/fetch_assets.py)")
+    reason="fetch the G1 and SHARPA Wave assets (scripts/setup/fetch_assets.py)",
+)
 
 
 def _parts_dir(var: str) -> Path | None:
@@ -33,7 +34,9 @@ GRAB_PARTS = _parts_dir("EMR_GRAB_PARTS_DIR")
 
 
 def _harness():
-    spec = importlib.util.spec_from_file_location("profile_hoi", paths.REPO_ROOT / "scripts" / "tools" / "profile_hoi.py")
+    spec = importlib.util.spec_from_file_location(
+        "profile_hoi", paths.REPO_ROOT / "scripts" / "tools" / "profile_hoi.py"
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -99,10 +102,14 @@ def test_body_settings_read_the_old_robot_key(monkeypatch):
     real = hoi_robot.HOIRobotConfig.load("unitree_h2_dex5")
     assert body_solver.ROBOT_KEY in real.raw and body_solver.LEGACY_ROBOT_KEY not in real.raw
     shipped = body_solver.settings("unitree_h2_dex5")["forearm_weight"]
-    for raw, expect in (({"arch_b_body": {"forearm_weight": 7.0}}, 7.0),
-                        ({"arch_b_body": {"forearm_weight": 7.0}, "two_stage_body": {"forearm_weight": 5.0}}, 5.0)):
-        stub = SimpleNamespace(**{k: getattr(real, k) for k in ("hand", "body")},
-                               raw={k: v for k, v in real.raw.items() if k != body_solver.ROBOT_KEY} | raw)
+    for raw, expect in (
+        ({"arch_b_body": {"forearm_weight": 7.0}}, 7.0),
+        ({"arch_b_body": {"forearm_weight": 7.0}, "two_stage_body": {"forearm_weight": 5.0}}, 5.0),
+    ):
+        stub = SimpleNamespace(
+            **{k: getattr(real, k) for k in ("hand", "body")},
+            raw={k: v for k, v in real.raw.items() if k != body_solver.ROBOT_KEY} | raw,
+        )
         monkeypatch.setattr(hoi_robot.HOIRobotConfig, "load", classmethod(lambda cls, robot, _s=stub: _s))
         assert body_solver.settings("unitree_h2_dex5")["forearm_weight"] == expect != shipped
 
@@ -131,8 +138,13 @@ def test_plan_helpers_and_merge():
     part = rng.integers(0, P, size=(T, 2))
     world = np.stack([_poses(rng, T) for _ in range(2)], axis=1)
     pip = np.stack([np.linalg.inv(parts[np.arange(T), part[:, k]]) @ world[:, k] for k in range(2)], axis=1)
-    plan = SimpleNamespace(part=part, palm_in_part=pip, palm_free=np.stack([_poses(rng, T) for _ in range(2)], 1),
-                           blend=np.array([[1.0, 0.0]] * T), fingers=rng.normal(size=(T, 2, 3)))
+    plan = SimpleNamespace(
+        part=part,
+        palm_in_part=pip,
+        palm_free=np.stack([_poses(rng, T) for _ in range(2)], 1),
+        blend=np.array([[1.0, 0.0]] * T),
+        fingers=rng.normal(size=(T, 2, 3)),
+    )
     np.testing.assert_allclose(plan_targets(plan, parts), world, atol=1e-12)
     bl = palm_targets(plan, parts)
     np.testing.assert_allclose(bl[:, 0], world[:, 0], atol=1e-12)
@@ -195,9 +207,16 @@ def _g1_wrist_case(mj, hoi_cfg, T=6, yaw_extra=0.0, yaw_q=None):
         pos[f"{side}_elbow"], pos[f"{side}_wrist"] = e, e + 0.25 * Re[:, 0]
     order = list(pos)
     body = SimpleNamespace(positions=np.tile(np.stack([pos[n] for n in order]), (T, 1, 1)), index=order.index)
-    res = HOIResult(robot="unitree_g1_sharpa_wave", method="two_stage", clip="s1_x_1", fps=30.0, q=q, joint_names=names,
-                    object_poses=np.tile(np.eye(4), (T, 1, 1)),
-                    extra={"palm_target": target, "palm_blend": np.ones((T, 2))})
+    res = HOIResult(
+        robot="unitree_g1_sharpa_wave",
+        method="two_stage",
+        clip="s1_x_1",
+        fps=30.0,
+        q=q,
+        joint_names=names,
+        object_poses=np.tile(np.eye(4), (T, 1, 1)),
+        extra={"palm_target": target, "palm_blend": np.ones((T, 2))},
+    )
     return res, SimpleNamespace(body=body)
 
 
@@ -235,6 +254,7 @@ def test_two_stage_end_to_end(robot, tmp_path):
     from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result
     from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
     from extreme_motion_retargeting.tasks.hoi import RESULT_FORMAT, HOIResult, HOIRetargeter
+
     clip = load_hoi_clip(parse_clip_id("grab:s1/cup_drink_1@132-1018"), max_frames=40)
     rt = HOIRetargeter(robot, method="two_stage", config={"object_parts": str(GRAB_PARTS)})
     res = rt.retarget(clip)
@@ -245,7 +265,9 @@ def test_two_stage_end_to_end(robot, tmp_path):
     assert np.isfinite(res.q).all() and res.part_poses.shape == (T, 1, 4, 4) and res.object_scale == 1.0
     tm = res.timing
     assert tm["solve_s"] > 0 and tm["frames"] == T and tm["fps"] == pytest.approx(T / tm["solve_s"])
-    assert tm["solve_s"] == pytest.approx(tm["scene_solve_s"] + tm["hand_solve_s"] + tm["body_solve_s"] + tm["refit_solve_s"])
+    assert tm["solve_s"] == pytest.approx(
+        tm["scene_solve_s"] + tm["hand_solve_s"] + tm["body_solve_s"] + tm["refit_solve_s"]
+    )
     assert res.meta["method"] == "two_stage" and tm["refit_compile_s"] >= 0.0
     assert res.diagnostics["refit"] in ("applied", "no misses")
     assert "object_parts" not in res.meta["settings"] and res.meta["object_parts"] == GRAB_PARTS.name

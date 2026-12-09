@@ -15,8 +15,18 @@ GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "mug_pass_1.npz
 ROBOTS = {  # robot -> (hand, body config, foot link suffix, head joints held at 0)
     "unitree_g1_sharpa_wave": ("sharpa_wave", "smplx_to_unitree_g1", "ankle_roll_link", ()),
     "unitree_g1_dex5": ("unitree_dex5", "smplx_to_unitree_g1", "ankle_roll_link", ()),
-    "unitree_h2_sharpa_wave": ("sharpa_wave", "smplx_to_unitree_h2", "ankle_pitch_link", ("head_pitch_joint", "head_yaw_joint")),
-    "unitree_h2_dex5": ("unitree_dex5", "smplx_to_unitree_h2", "ankle_pitch_link", ("head_pitch_joint", "head_yaw_joint")),
+    "unitree_h2_sharpa_wave": (
+        "sharpa_wave",
+        "smplx_to_unitree_h2",
+        "ankle_pitch_link",
+        ("head_pitch_joint", "head_yaw_joint"),
+    ),
+    "unitree_h2_dex5": (
+        "unitree_dex5",
+        "smplx_to_unitree_h2",
+        "ankle_pitch_link",
+        ("head_pitch_joint", "head_yaw_joint"),
+    ),
 }
 
 
@@ -30,8 +40,9 @@ def test_robot_settings(robot):
     assert robot_settings(robot) == {"hand": hand, "body_config": body}
     m = HOIPipeline(robot)
     assert m.config["hand"] == hand and m.config["body_config"] == body
-    assert {k: v for k, v in m.config.items() if k not in ("hand", "body_config")} == \
-        {k: v for k, v in DEFAULTS.items() if k not in ("hand", "body_config")}
+    assert {k: v for k, v in m.config.items() if k not in ("hand", "body_config")} == {
+        k: v for k, v in DEFAULTS.items() if k not in ("hand", "body_config")
+    }
     assert list(m.config) == list(DEFAULTS)  # same order: meta.settings keeps its layout
     other = "unitree_dex5" if hand == "sharpa_wave" else "sharpa_wave"
     with pytest.raises(ValueError, match="hand"):
@@ -46,24 +57,42 @@ def test_body_config_keeps_hoi_floor_and_self_collision(body):
     root / SCA-local smoothing); the rest is the locomotion config's."""
     import dataclasses
 
-    from extreme_motion_retargeting.tasks.hoi.config import (HOI_BODY_CONTACT_LOCK, HOI_BODY_SELF_COLLISION,
-                                                             HOI_BODY_SOLVER, HOI_UNLOCKED_JOINTS, load_body_config)
+    from extreme_motion_retargeting.tasks.hoi.config import (
+        HOI_BODY_CONTACT_LOCK,
+        HOI_BODY_SELF_COLLISION,
+        HOI_BODY_SOLVER,
+        HOI_UNLOCKED_JOINTS,
+        load_body_config,
+    )
     from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
 
     lcfg, loco = load_body_config(body), load_locomotion_config(*body.split("_to_"))
     assert lcfg.floor.body_points is None and lcfg.self_collision.selection == "links"
     assert dataclasses.asdict(lcfg.self_collision) == {
-        **dataclasses.asdict(type(lcfg.self_collision)()), **{k: (tuple(map(tuple, v)) if k == "extra_pairs" else v)
-                                                              for k, v in HOI_BODY_SELF_COLLISION[lcfg.robot].items()}}
-    assert lcfg.joint_limit_overrides == {k: v for k, v in loco.joint_limit_overrides.items()
-                                          if k not in HOI_UNLOCKED_JOINTS}
+        **dataclasses.asdict(type(lcfg.self_collision)()),
+        **{
+            k: (tuple(map(tuple, v)) if k == "extra_pairs" else v)
+            for k, v in HOI_BODY_SELF_COLLISION[lcfg.robot].items()
+        },
+    }
+    assert lcfg.joint_limit_overrides == {
+        k: v for k, v in loco.joint_limit_overrides.items() if k not in HOI_UNLOCKED_JOINTS
+    }
     # HOI's stance task (no target lock, no-slip 600) and no root / SCA-local smoothing, not the locomotion defaults
     assert lcfg.contact_lock == dataclasses.replace(loco.contact_lock, **HOI_BODY_CONTACT_LOCK)
     assert lcfg.contact_lock.target_lock_frames == 0 and lcfg.contact_lock.no_slip_weight == 600
     assert lcfg.solver == dataclasses.replace(loco.solver, **HOI_BODY_SOLVER)
-    assert dataclasses.replace(lcfg, floor=loco.floor, self_collision=loco.self_collision,
-                               joint_limit_overrides=loco.joint_limit_overrides, contact_lock=loco.contact_lock,
-                               solver=loco.solver) == loco
+    assert (
+        dataclasses.replace(
+            lcfg,
+            floor=loco.floor,
+            self_collision=loco.self_collision,
+            joint_limit_overrides=loco.joint_limit_overrides,
+            contact_lock=loco.contact_lock,
+            solver=loco.solver,
+        )
+        == loco
+    )
 
 
 @pytest.mark.parametrize("robot", ["unitree_g1_sharpa_wave", "unitree_h2_sharpa_wave"])
@@ -89,19 +118,25 @@ def test_body_stage_robot_geometry(robot):
     # the head point of the solver (torso pose x head centre) against MuJoCo's head geom
     mj = MjRobotModel(robot)
     mm = mj.model
-    g = next(g for g in mj.eval_geoms + mj.visual_geoms if mm.geom_dataid[g] >= 0
-             and mm.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and mm.mesh(mm.geom_dataid[g]).name == m._head["mesh"])
+    g = next(
+        g
+        for g in mj.eval_geoms + mj.visual_geoms
+        if mm.geom_dataid[g] >= 0
+        and mm.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
+        and mm.mesh(mm.geom_dataid[g]).name == m._head["mesh"]
+    )
     rng = np.random.default_rng(0)
     q = np.asarray(b.robot.default_configuration, dtype=np.float64).copy()
     nqf = b.robot.nq_floating
     lo, hi = b.loco.q_min, b.loco.q_max
     body = [i for i in range(len(b.joint_names)) if b.joint_names[i] in active]
     q[nqf + np.array(body)] = lo[body] + rng.random(len(body)) * (hi[body] - lo[body])
-    _, Hr = m.head_frames(q[None])
+    Tt = np.asarray(b.robot.joint_to_world_transforms(q))[b.torso_joint]
+    Hr = (Tt[:3, :3] @ m._head["center"] + Tt[:3, 3])[None]
     d = mujoco.MjData(mm)
     d.qpos[:] = mm.qpos0
     free = int(mm.jnt_qposadr[[j for j in range(mm.njnt) if mm.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE][0]])
-    d.qpos[free:free + 7] = q[:7]
+    d.qpos[free : free + 7] = q[:7]
     for i, n in enumerate(b.joint_names):
         d.qpos[mm.jnt_qposadr[mm.joint(n).id]] = q[nqf + i]
     mujoco.mj_kinematics(mm, d)

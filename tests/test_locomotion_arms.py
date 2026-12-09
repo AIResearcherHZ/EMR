@@ -81,7 +81,9 @@ def test_arm_frames_config_defaults_validation_and_joint_map():
         LocomotionConfig.from_dict(data)
     with pytest.raises(ValueError, match="blend_deg"):
         LocomotionConfig.from_dict({**cfg_dict(), "arm_frames": {"blend_deg": 95}})
-    out = apply_joint_map(cfg_dict(), {"left_shoulder": "LeftArm", "left_elbow": "LeftForeArm", "left_wrist": "LeftHand"})
+    out = apply_joint_map(
+        cfg_dict(), {"left_shoulder": "LeftArm", "left_elbow": "LeftForeArm", "left_wrist": "LeftHand"}
+    )
     assert out["arm_frames"]["chains"][0] == ["LeftArm", "LeftForeArm", "LeftHand"]
     soma = load_locomotion_config("soma", "unitree_g1")
     assert soma.arm_frames.chains[1] == ("RightArm", "RightForeArm", "RightHand")

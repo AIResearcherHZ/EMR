@@ -242,10 +242,17 @@ def test_evaluation_model_scores_the_visual_feet_and_keypoints_lie_on_the_limb_p
     # the zero pose stands on the floor: the box 0.45 mm up, the sole of the foot mesh 0.95 mm up
     assert robot.lowest_point(q0) == pytest.approx(0.00045, abs=1e-4)
     robot.set_qpos(q0[:3], q0[3:7], q0[7:])
-    soles = [robot.data.geom_xpos[g][2] + (m.mesh_vert[m.mesh_vertadr[m.geom_dataid[g]]:
-                                                     m.mesh_vertadr[m.geom_dataid[g]] + m.mesh_vertnum[m.geom_dataid[g]]]
-                                          @ robot.data.geom_xmat[g].reshape(3, 3).T)[:, 2].min()
-             for foot in FEET for g in robot.foot_geom_ids(foot, "visual")]
+    soles = [
+        robot.data.geom_xpos[g][2]
+        + (
+            m.mesh_vert[
+                m.mesh_vertadr[m.geom_dataid[g]] : m.mesh_vertadr[m.geom_dataid[g]] + m.mesh_vertnum[m.geom_dataid[g]]
+            ]
+            @ robot.data.geom_xmat[g].reshape(3, 3).T
+        )[:, 2].min()
+        for foot in FEET
+        for g in robot.foot_geom_ids(foot, "visual")
+    ]
     np.testing.assert_allclose(soles, 0.00095, atol=1e-4)
     # The wrist pitch link origin sits 1 mm outside the arm plane; the keypoint is moved back onto it,
     # so the straight zero-pose arm scores as straight. Legs: hip, knee and ankle share one plane.
@@ -422,3 +429,28 @@ def test_streaming_teleop_lafan1_soma_full_body():
     hand_err = np.array([[s.ee_pos_error_m["left_hand"], s.ee_pos_error_m["right_hand"]] for s in steps])
     foot_err = np.array([[s.ee_pos_error_m["left_foot"], s.ee_pos_error_m["right_foot"]] for s in steps])
     assert np.median(hand_err) < 0.01 and np.median(foot_err) < 0.01
+
+
+@needs_assets
+def test_zero_pose_capsule_overlap_is_kept_only_where_the_links_touch():
+    """``zero_pose_clearance``: a capsule pair overlapping at the zero pose keeps that overlap as its allowed minimum
+    only when the links' collision spheres overlap there too (the hand really touches the hip); the wrist_pitch
+    capsule overlaps the hip capsules at the zero pose with the meshes 20-25 mm apart, so it may touch, not overlap."""
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    eng = LocomotionRetargeter(ROBOT, human_model="soma")
+    caps, model = eng.sc_caps, eng.model
+    allowed = np.asarray(caps.offset - caps.radius[caps.pairs[:, 0]] - caps.radius[caps.pairs[:, 1]])
+    owners = np.asarray(caps.joint_idx)[np.asarray(caps.pairs)]
+
+    def pair_min(a: str, b: str) -> float:
+        ja, jb = model.link_joint_index(a), model.link_joint_index(b)
+        sel = ((owners[:, 0] == ja) & (owners[:, 1] == jb)) | ((owners[:, 0] == jb) & (owners[:, 1] == ja))
+        return float(allowed[sel].min())
+
+    for side in ("left", "right"):
+        for hip in ("hip_roll", "hip_pitch"):
+            assert pair_min(f"{side}_{hip}_link", f"{side}_wrist_pitch_link") == 0.0
+        assert pair_min(f"{side}_hip_roll_link", f"{side}_wrist_roll_link") < -0.04  # the hand touches the hip
+    assert allowed.max() <= eng.config.self_collision.margin + 1e-12
+    np.testing.assert_array_equal(np.asarray(eng.sc_caps_shift), allowed - np.minimum(allowed, 0.0))

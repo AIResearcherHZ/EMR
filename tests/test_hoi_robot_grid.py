@@ -21,7 +21,8 @@ STOCK = {"unitree_g1": ("left_rubber_hand", "right_rubber_hand"), "unitree_h2": 
 pytestmark = pytest.mark.skipif(
     not (ASSETS_DIR / "robots" / "unitree_h2" / "H2.urdf").is_file()
     or not (ASSETS_DIR / "robots" / "unitree_dex5_emr" / "Dex5-URDF-R" / "dex5_right_emr.urdf").is_file(),
-    reason="fetch the robot assets (scripts/setup/fetch_assets.py) and derive Dex5 (scripts/setup/derive_dex5.py)")
+    reason="fetch the robot assets (scripts/setup/fetch_assets.py) and derive Dex5 (scripts/setup/derive_dex5.py)",
+)
 
 
 @pytest.fixture(scope="module", params=ROBOTS)
@@ -51,7 +52,7 @@ def test_layout_and_stock_hands_removed(robot):
     assert len(names) == nb + 2 * nh
     assert names[:nb] == body.joint_names
     right, left = hand_joints(name, "right"), hand_joints(name, "left")
-    assert names[nb:nb + nh] == right and names[nb + nh:] == left
+    assert names[nb : nb + nh] == right and names[nb + nh :] == left
     assert list(left) == [hoi.left_name(n) for n in right]
     import torch
 
@@ -96,12 +97,13 @@ def test_hand_links_equal_the_hand_urdf_with_the_mount(robot):
     palm = hoi.hand_config().palm_link
     M = np.eye(4)
     M[:3, :3] = hoi.hand_mirror
-    right = hm.joint_names[nb:nb + nh]
+    right = hm.joint_names[nb : nb + nh]
     rng = np.random.default_rng(1)
     for _ in range(2):
         qb = rng.uniform(-0.4, 0.4, nb)
-        th = np.array([rng.uniform(max(urdf.joint_map[j].limit.lower, -1), min(urdf.joint_map[j].limit.upper, 1))
-                       for j in right])
+        th = np.array(
+            [rng.uniform(max(urdf.joint_map[j].limit.lower, -1), min(urdf.joint_map[j].limit.upper, 1)) for j in right]
+        )
         Tc = _fk(hm, np.r_[qb, th, th])
         urdf.update_cfg(dict(zip(right, th, strict=True)))
         for side in ("right", "left"):
@@ -145,7 +147,7 @@ def test_left_hand_is_the_mirrored_right_hand(robot):
             if m.geom_bodyid[g] != b or not m.geom_contype[g] or m.geom_dataid[g] < 0:
                 continue
             mid = m.geom_dataid[g]
-            v = m.mesh_vert[m.mesh_vertadr[mid]:m.mesh_vertadr[mid] + m.mesh_vertnum[mid]]
+            v = m.mesh_vert[m.mesh_vertadr[mid] : m.mesh_vertadr[mid] + m.mesh_vertnum[mid]]
             out.append(d.geom_xpos[g] + v @ d.geom_xmat[g].reshape(3, 3).T)
         return np.unique(np.round(np.concatenate(out), 4), axis=0)
 
@@ -178,7 +180,7 @@ def test_frax_matches_mujoco(robot):
         pos = rng.normal(size=3)
         T = np.asarray(hm.robot.joint_to_world_transforms(np.r_[pos, quat, qj]))
         d.qpos[:] = m.qpos0
-        d.qpos[a:a + 3], d.qpos[a + 3:a + 7] = pos, quat
+        d.qpos[a : a + 3], d.qpos[a + 3 : a + 7] = pos, quat
         for n, v in zip(names, qj, strict=True):
             d.qpos[m.jnt_qposadr[m.joint(n).id]] = v
         mujoco.mj_kinematics(m, d)
@@ -218,21 +220,24 @@ def test_dex5_left_hand_against_the_vendor_left_urdf(name):
     hoi = HOIRobotConfig.load(name)
     hm = load_humanoid(name, spheres="none")
     nb, nh = BODY_DOF[hoi.body], HAND_DOF[hoi.hand]
-    right = hm.joint_names[nb:nb + nh]
+    right = hm.joint_names[nb : nb + nh]
     L = yourdfpy.URDF.load(str(left_urdf), load_meshes=False)
     R = yourdfpy.URDF.load(str(hoi.hand_urdf_path()), load_meshes=False)
     by_child = {j.child: j.name for j in L.actuated_joints}
     vendor_name = {n: by_child[R.joint_map[n].child[:-1] + "L"] for n in right}  # the vendor's left names
     rng = np.random.default_rng(4)
-    th = np.array([rng.uniform(max(R.joint_map[j].limit.lower, -1.0), min(R.joint_map[j].limit.upper, 1.0)) for j in right])
+    th = np.array(
+        [rng.uniform(max(R.joint_map[j].limit.lower, -1.0), min(R.joint_map[j].limit.upper, 1.0)) for j in right]
+    )
     Tc = _fk(hm, np.r_[np.zeros(nb), th, th])
-    vendor = {vendor_name[n]: (-v if n in LEFT_NEGATED_JOINTS["unitree_dex5"] else v)
-              for n, v in zip(right, th, strict=True)}
+    vendor = {
+        vendor_name[n]: (-v if n in LEFT_NEGATED_JOINTS["unitree_dex5"] else v) for n, v in zip(right, th, strict=True)
+    }
     L.update_cfg(vendor)
     base = Tc[hoi.mount_parent("left")] @ hoi.mount_transform("left")  # the left palm frame (fixed: no frax link)
     checked = 0
     for lk in [x for x in Tc if x.startswith("left_Link_")]:
-        vl = lk[len("left_"):-1] + "L"
+        vl = lk[len("left_") : -1] + "L"
         p = (base @ L.get_transform(vl, "base_link00L"))[:3, 3] if "base_link00L" in L.link_map else None
         if p is None:
             pytest.skip("vendor left base link has another name")
@@ -273,8 +278,16 @@ def test_evaluator_scores_every_robot(name):
     q = np.zeros((T, 7 + len(cfg.joint_names)))
     q[:, 2], q[:, 3] = cfg.default_base_height, 1.0
     q[:, :2] = clip.object_poses[:, :2, 3] - np.array([1.5, 0.0])
-    res = HOIResult(robot=cfg.name, method="still", clip=clip.name, fps=30.0, q=q, joint_names=list(cfg.joint_names),
-                    object_poses=clip.object_poses, timing={"solve_s": 0.1, "frames": T})
+    res = HOIResult(
+        robot=cfg.name,
+        method="still",
+        clip=clip.name,
+        fps=30.0,
+        q=q,
+        joint_names=list(cfg.joint_names),
+        object_poses=clip.object_poses,
+        timing={"solve_s": 0.1, "frames": T},
+    )
     ctx = build_context(cfg.name)
     assert ctx.head_geom is not None and (ctx.sample_kind == 1).any() and (ctx.sample_kind == 2).any()
     row = evaluate_result(res, clip, ctx, f1=False)
@@ -290,13 +303,17 @@ def test_velocity_limit_zero_means_not_given(tmp_path):
     """A URDF ``velocity="0"`` (or negative) is "not given", like a missing one: no limit (inf)."""
     from extreme_motion_retargeting.eval.robot_model import velocity_limits_from_urdf
 
-    joints = {"a": '<limit lower="-1" upper="1" effort="1" velocity="2.5"/>',
-              "b": '<limit lower="-1" upper="1" effort="0" velocity="0"/>',
-              "c": '<limit lower="-1" upper="1" effort="1" velocity="-3"/>',
-              "d": '<limit lower="-1" upper="1" effort="1"/>',
-              "e": ""}
-    body = "".join(f'<joint name="{n}" type="revolute"><parent link="p"/><child link="c{n}"/>{lim}</joint>'
-                   for n, lim in joints.items())
+    joints = {
+        "a": '<limit lower="-1" upper="1" effort="1" velocity="2.5"/>',
+        "b": '<limit lower="-1" upper="1" effort="0" velocity="0"/>',
+        "c": '<limit lower="-1" upper="1" effort="1" velocity="-3"/>',
+        "d": '<limit lower="-1" upper="1" effort="1"/>',
+        "e": "",
+    }
+    body = "".join(
+        f'<joint name="{n}" type="revolute"><parent link="p"/><child link="c{n}"/>{lim}</joint>'
+        for n, lim in joints.items()
+    )
     urdf = tmp_path / "r.urdf"
     links = "".join(f'<link name="c{n}"/>' for n in joints)
     urdf.write_text(f'<robot name="r"><link name="p"/>{links}{body}</robot>', encoding="utf-8")

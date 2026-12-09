@@ -25,8 +25,9 @@ CLIP = SimpleNamespace(num_frames=T)
 
 
 def _script():
-    spec = importlib.util.spec_from_file_location("emr_scripts_retarget_dexterous",
-                                                  paths.REPO_ROOT / "scripts" / "retarget" / "dexterous.py")
+    spec = importlib.util.spec_from_file_location(
+        "emr_scripts_retarget_dexterous", paths.REPO_ROOT / "scripts" / "retarget" / "dexterous.py"
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -42,8 +43,21 @@ class FakePipeline(DexterousPipeline):
         self.last_prior = None
         self.calls = []
 
-    def run_clip(self, clip, names, obj=None, *, other_hand=None, other_hand_names=None, keep_state=False,
-                 prior=None, resume=None, window=None, window_opts=None, **kw):
+    def run_clip(
+        self,
+        clip,
+        names,
+        obj=None,
+        *,
+        other_hand=None,
+        other_hand_names=None,
+        keep_state=False,
+        prior=None,
+        resume=None,
+        window=None,
+        window_opts=None,
+        **kw,
+    ):
         self.calls.append(dict(names=list(names), resume=resume, window=window, keep_state=keep_state))
         first = resume is None and other_hand is not None and other_hand.get("margin_mm") == 0.0
         if prior is None and self.needs_keypoints(names):
@@ -52,8 +66,9 @@ class FakePipeline(DexterousPipeline):
         runs = {}
         for n in names:
             if n == KEYPOINTS:
-                runs[n] = SimpleNamespace(q=np.zeros((T, 3)), fps=0.0,
-                                          info={"timing": {"solve_s": PRIOR_S}, "diagnostics": {}})
+                runs[n] = SimpleNamespace(
+                    q=np.zeros((T, 3)), fps=0.0, info={"timing": {"solve_s": PRIOR_S}, "diagnostics": {}}
+                )
                 continue
             st = SETTINGS[n]
             rs = None if resume is None else resume.get(n)
@@ -62,8 +77,9 @@ class FakePipeline(DexterousPipeline):
             s = ROUND0_S if first else ROUND_S
             if st.init_source == "keypoints":
                 s += prior.info["timing"]["solve_s"]
-            runs[n] = SimpleNamespace(q=np.zeros((T, 3)), fps=0.0,
-                                      info={"timing": {"solve_s": s}, "diagnostics": {}, "_state": object()})
+            runs[n] = SimpleNamespace(
+                q=np.zeros((T, 3)), fps=0.0, info={"timing": {"solve_s": s}, "diagnostics": {}, "_state": object()}
+            )
         return runs
 
 
@@ -76,8 +92,9 @@ def close_hands(monkeypatch):
 
 def test_run_pair_polish_variant_runs_its_rounds_without_the_window(close_hands):
     pipe = FakePipeline()
-    runs_r, runs_l, report = pipe.run_pair(CLIP, CLIP, ["fast"], None, None, rounds=2, pair=None, window=True,
-                                           separate_mm=None)
+    runs_r, runs_l, report = pipe.run_pair(
+        CLIP, CLIP, ["fast"], None, None, rounds=2, pair=None, window=True, separate_mm=None
+    )
     assert report["rounds_done"] == {"fast": 2}
     calls = [c for c in pipe.calls if c["names"] == ["fast"]]
     assert len(calls) == 2 + 4 and all(c["resume"] is None and c["window"] is None for c in calls)  # round 0 too
@@ -88,8 +105,9 @@ def test_run_pair_polish_variant_runs_its_rounds_without_the_window(close_hands)
 
 def test_run_pair_window_kept_for_the_other_methods(close_hands):
     pipe = FakePipeline()
-    runs_r, _, report = pipe.run_pair(CLIP, CLIP, ["fast", "surface"], None, None, rounds=1, pair=None,
-                                      window=True, separate_mm=None)
+    runs_r, _, report = pipe.run_pair(
+        CLIP, CLIP, ["fast", "surface"], None, None, rounds=1, pair=None, window=True, separate_mm=None
+    )
     assert report["rounds_done"] == {"fast": 1, "surface": 1} and report["window"] is True
     surf = [c for c in pipe.calls if c["names"] == ["surface"]]
     assert all(c["resume"] is not None and c["window"] is not None for c in surf)
@@ -100,8 +118,9 @@ def test_run_pair_window_kept_for_the_other_methods(close_hands):
 @pytest.mark.parametrize("window", [False, True])
 def test_run_pair_solve_time_subtracts_the_prior_only_where_it_was_added(close_hands, window):
     pipe = FakePipeline()
-    runs_r, runs_l, _ = pipe.run_pair(CLIP, CLIP, ["fast", "surface", KEYPOINTS], None, None, rounds=2,
-                                      pair=None, window=window, separate_mm=None)
+    runs_r, runs_l, _ = pipe.run_pair(
+        CLIP, CLIP, ["fast", "surface", KEYPOINTS], None, None, rounds=2, pair=None, window=window, separate_mm=None
+    )
     for runs in (runs_r, runs_l):
         # geometric start: round 0 and the rounds, no prior
         assert runs["fast"].info["timing"]["solve_s"] == pytest.approx(ROUND0_S + 2 * ROUND_S)

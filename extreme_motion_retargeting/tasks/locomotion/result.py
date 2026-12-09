@@ -68,22 +68,38 @@ class LocomotionResult:
     def save(self, path: str | os.PathLike[str]) -> Path:
         path = Path(path)
         check_relative(self.meta)
-        meta = {"robot": self.robot, "root_link": self.root_link, "timing": self.timing, **self.meta}
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(path, q=np.asarray(self.q, dtype=np.float64), fps=np.float64(self.fps),
-                 joint_names=np.array(self.joint_names), root_link=np.str_(self.root_link),
-                 root_pos=self.root_pos, root_quat_wxyz=self.root_quat, dof_pos=self.dof_pos,
-                 meta_json=np.str_(json.dumps(meta, sort_keys=True)))
+        np.savez(
+            path,
+            q=np.asarray(self.q, dtype=np.float64),
+            fps=np.float64(self.fps),
+            joint_names=np.array(self.joint_names),
+            root_link=np.str_(self.root_link),
+            root_pos=self.root_pos,
+            root_quat_wxyz=self.root_quat,
+            dof_pos=self.dof_pos,
+            meta_json=np.str_(
+                json.dumps(
+                    {"robot": self.robot, "root_link": self.root_link, "timing": self.timing, **self.meta},
+                    sort_keys=True,
+                )
+            ),
+        )
         return path
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> LocomotionResult:
         with np.load(path, allow_pickle=False) as f:
             meta = json.loads(str(f["meta_json"]))
-            return cls(robot=meta.pop("robot"), fps=float(f["fps"]), q=np.asarray(f["q"], dtype=np.float64),
-                       joint_names=[str(n) for n in f["joint_names"]], root_link=str(f["root_link"]),
-                       timing=meta.pop("timing", {}), meta={k: v for k, v in meta.items() if k != "root_link"})
-
+            return cls(
+                meta.pop("robot"),
+                float(f["fps"]),
+                np.asarray(f["q"], dtype=np.float64),
+                [str(n) for n in f["joint_names"]],
+                str(f["root_link"]),
+                meta.pop("timing", {}),
+                {k: v for k, v in meta.items() if k != "root_link"},
+            )
 
     @classmethod
     def from_retarget_result(cls, r: Any) -> LocomotionResult:
@@ -92,23 +108,46 @@ class LocomotionResult:
         meta = dict(r.meta)
         timing = {k: float(v) for k, v in meta.items() if k.endswith("_s") and isinstance(v, (int, float))}
         fixed = list(meta.get("fixed_joints", []))
-        human = {"format": "auto", "source": r.reference, "source_root": r.reference_root, "ground": "data",
-                 "frames": [r.reference_start, r.reference_start + r.num_frames, 1]}
-        return cls(robot=r.robot, fps=r.fps, q=np.asarray(r.qpos, dtype=np.float64), joint_names=list(r.joint_names),
-                   root_link=r.base_link, timing=timing,
-                   meta={**{k: v for k, v in meta.items() if k not in timing}, "method": r.method,
-                         "fixed_joints": fixed, "dof": len(r.joint_names) - len(fixed), "human_meta": human})
+        human = {
+            "format": "auto",
+            "source": r.reference,
+            "source_root": r.reference_root,
+            "ground": "data",
+            "frames": [r.reference_start, r.reference_start + r.num_frames, 1],
+        }
+        return cls(
+            r.robot,
+            r.fps,
+            np.asarray(r.qpos, dtype=np.float64),
+            list(r.joint_names),
+            r.base_link,
+            timing,
+            {
+                **{k: v for k, v in meta.items() if k not in timing},
+                "method": r.method,
+                "fixed_joints": fixed,
+                "dof": len(r.joint_names) - len(fixed),
+                "human_meta": human,
+            },
+        )
 
     def to_retarget_result(self, method: str = "emr") -> Any:
         """This result in the shared format (needs ``meta["human_meta"]`` with a source)."""
         from extreme_motion_retargeting.eval.formats import RetargetResult
 
         hm = self.meta["human_meta"]
-        start = int(hm.get("frames", [0])[0])
-        meta = {k: v for k, v in self.meta.items() if k != "human_meta"}
-        return RetargetResult(method=method, robot=self.robot, fps=self.fps, qpos=self.q, joint_names=list(self.joint_names),
-                              reference=hm["source"], reference_root=hm.get("source_root", "data"),
-                              reference_start=start, base_link=self.root_link, meta={**meta, **self.timing})
+        return RetargetResult(
+            method=method,
+            robot=self.robot,
+            fps=self.fps,
+            qpos=self.q,
+            joint_names=list(self.joint_names),
+            reference=hm["source"],
+            reference_root=hm.get("source_root", "data"),
+            reference_start=int(hm.get("frames", [0])[0]),
+            base_link=self.root_link,
+            meta={**{k: v for k, v in self.meta.items() if k != "human_meta"}, **self.timing},
+        )
 
 
 def load_any(path: str | os.PathLike[str]) -> LocomotionResult:
@@ -116,9 +155,11 @@ def load_any(path: str | os.PathLike[str]) -> LocomotionResult:
     :class:`LocomotionResult`."""
     from extreme_motion_retargeting.eval.formats import RetargetResult, is_result_file
 
-    if is_result_file(path):
-        return LocomotionResult.from_retarget_result(RetargetResult.load(path))
-    return LocomotionResult.load(path)
+    return (
+        LocomotionResult.from_retarget_result(RetargetResult.load(path))
+        if is_result_file(path)
+        else LocomotionResult.load(path)
+    )
 
 
 __all__ = ["LocomotionResult", "load_any"]

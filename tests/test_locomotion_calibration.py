@@ -82,7 +82,9 @@ def test_rest_calibration_config_parses_validates_and_follows_the_joint_map():
         with pytest.raises(ValueError, match="rest_calibration"):
             LocomotionConfig.from_dict({**base, "rest_calibration": {"enabled": True, "bones": bones}})
     with pytest.raises(ValueError, match="rest_calibration"):
-        LocomotionConfig.from_dict({**base, "rest_calibration": {"bones": {"left_shoulder": ["left_elbow", [0, 0, 0]]}}})
+        LocomotionConfig.from_dict(
+            {**base, "rest_calibration": {"bones": {"left_shoulder": ["left_elbow", [0, 0, 0]]}}}
+        )
     with pytest.raises(ValueError, match="arm_frames"):
         LocomotionConfig.from_dict({**base, "arm_frames": {"enabled": False}})
     out = apply_joint_map(base, {"left_shoulder": "LeftArm", "left_elbow": "LeftForeArm"})

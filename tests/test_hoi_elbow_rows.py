@@ -1,6 +1,6 @@
-"""Elbow posture rows of the hand_first smoothing (``tasks/hoi/elbow_rows.py``): on by default and off at
-weight 0, the null vector keeps the palm, the row Jacobian matches finite differences, the normal equations equal the dense
-``A^T W A`` / ``-A^T W r``, and the torso-frame target transfer."""
+"""Elbow posture rows of the hand_first smoothing (``tasks/hoi/posture_rows.py``): on by default and off at
+weight 0, the null vector keeps the palm, the row Jacobian matches finite differences, the normal equations equal the
+dense ``A^T W A`` / ``-A^T W r``, and the torso-frame target transfer."""
 
 from __future__ import annotations
 
@@ -13,10 +13,9 @@ from scipy.spatial.transform import Rotation
 
 @pytest.fixture(scope="module")
 def stage():
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
-    from extreme_motion_retargeting.tasks.hoi.body_stage import BodyStage
+    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
 
-    return BodyStage("unitree_g1_sharpa_wave", dict(DEFAULTS))
+    return BodySolver("unitree_g1_sharpa_wave", {})
 
 
 def _q(stage, T: int, seed: int = 0) -> np.ndarray:
@@ -36,22 +35,19 @@ FINAL = {"smooth_w_elbow_cm": 0.0}  # the smoothing without elbow rows (the othe
 
 
 def test_final_settings_add_nothing(stage):
-    from extreme_motion_retargeting.tasks.hoi.elbow_rows import SmoothElbowRows, rows_on, smooth_frames
+    from extreme_motion_retargeting.tasks.hoi.posture_rows import elbow_smooth_frames as smooth_frames, rows_on
     from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
 
     assert rows_on(DEFAULTS)  # on by default
     assert not rows_on({**DEFAULTS, **FINAL})
     body = SimpleNamespace()  # not touched when off
     assert smooth_frames({**DEFAULTS, **FINAL}, body, np.eye(3), np.zeros((3, 2))) == {}
-    cfg = stage.cfg
-    try:
-        stage.cfg = {**cfg, **FINAL}
-        assert SmoothElbowRows.build(stage, 3, {"elbow_dir_h": np.zeros((3, 2, 3))}) is None
-    finally:
-        stage.cfg = cfg
     # free-frame scale: blend 1 keeps the weight, blend 0 takes smooth_elbow_free_scale
-    b2 = SimpleNamespace(positions=np.random.default_rng(0).standard_normal((3, 4, 3)), rotations=np.tile(np.eye(3), (3, 4, 1, 1)),
-                         index=lambda n: {"left_shoulder": 0, "left_elbow": 1, "right_shoulder": 2, "right_elbow": 3, "spine3": 0}[n])
+    b2 = SimpleNamespace(
+        positions=np.random.default_rng(0).standard_normal((3, 4, 3)),
+        rotations=np.tile(np.eye(3), (3, 4, 1, 1)),
+        index=lambda n: {"left_shoulder": 0, "left_elbow": 1, "right_shoulder": 2, "right_elbow": 3, "spine3": 0}[n],
+    )
     out = smooth_frames({**DEFAULTS, "smooth_elbow_free_scale": 0.3}, b2, np.eye(3), np.array([[1.0, 0.0]] * 3))
     np.testing.assert_allclose(out["elbow_w"], [[0.3, 1.0]] * 3)  # palm order (right, left) -> arm order (left, right)
 
@@ -61,16 +57,25 @@ def test_null_vector_keeps_the_palm_and_row_jacobian_matches_fd(stage):
     ``(J_E - J_S) d`` predicts."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.hoi.elbow_rows import ARM_SIDES, PALM_SIDES, arm_columns, null_vectors, residuals
+    from extreme_motion_retargeting.tasks.hoi.posture_rows import (
+        ARM_SIDES,
+        PALM_SIDES,
+        arm_columns,
+        null_vectors,
+        residuals,
+    )
 
     T = 2
     r = stage.robot
-    prog, _ = stage._linearize_program(T)
+    prog, _ = stage._lin_program(T)
     q = _q(stage, T)
     pos = np.zeros((T, 2, 3))
     rmat = np.tile(np.eye(3), (T, 2, 1, 1))
-    trot = jnp.asarray(rmat)  # pelvis, torso orientation targets (unused here)
-    e, Jp, _, _, _, Pa, Ja, *_ = (np.asarray(x) for x in prog["lin"](jnp.asarray(q), jnp.asarray(pos), jnp.asarray(rmat), trot))
+    trot = jnp.asarray(rmat)
+    rel = {"rel_c": jnp.zeros(T), "rel_pos": jnp.zeros((T, 3)), "rel_rmat": jnp.tile(jnp.eye(3), (T, 1, 1))}
+    e, Jp, _, _, _, Pa, Ja, *_ = (
+        np.asarray(x) for x in prog["lin"](jnp.asarray(q), jnp.asarray(pos), jnp.asarray(rmat), trot, rel)
+    )
     cols = arm_columns(stage.joint_names, stage.active, r.nv_floating)
     u = np.tile(np.array([0.0, 0.0, -1.0]), (T, 2, 1))
     eps = 1e-5
@@ -84,8 +89,10 @@ def test_null_vector_keeps_the_palm_and_row_jacobian_matches_fd(stage):
             v = np.zeros(r.nv)
             v[stage.active] = d
             q2 = np.asarray(r.integrate(jnp.asarray(q[t]), jnp.asarray(v), 1.0))
-            e2, _, _, _, _, Pa2, *_ = (np.asarray(x)[0] for x in prog["lin"](
-                jnp.asarray(np.tile(q2, (T, 1))), jnp.asarray(pos), jnp.asarray(rmat), trot))
+            e2, _, _, _, _, Pa2, *_ = (
+                np.asarray(x)[0]
+                for x in prog["lin"](jnp.asarray(np.tile(q2, (T, 1))), jnp.asarray(pos), jnp.asarray(rmat), trot, rel)
+            )
             assert np.abs(e2[pk, :3] - e[t, pk, :3]).max() < 1e-9  # palm position: second order only
             assert np.abs(e2[pk, 3:] - e[t, pk, 3:]).max() < 1e-9  # palm rotation
             moved = np.linalg.norm(Pa2[k, 1] - Pa[t, k, 1])
@@ -100,7 +107,7 @@ def test_null_vector_keeps_the_palm_and_row_jacobian_matches_fd(stage):
 
 
 def test_normal_equations_equal_dense_rows():
-    from extreme_motion_retargeting.tasks.hoi.elbow_rows import add_elbow_rows, null_vectors, residuals
+    from extreme_motion_retargeting.tasks.hoi.posture_rows import add_elbow_rows, null_vectors, residuals
 
     rng = np.random.default_rng(1)
     T, n = 3, 20
@@ -134,7 +141,7 @@ def test_normal_equations_equal_dense_rows():
 
 def test_torso_target_transfer():
     """The human direction in the human torso frame lands at the same torso coordinates on the robot."""
-    from extreme_motion_retargeting.tasks.hoi.elbow_rows import target_dirs
+    from extreme_motion_retargeting.tasks.hoi.posture_rows import target_dirs
 
     rng = np.random.default_rng(2)
     T = 4
@@ -145,30 +152,3 @@ def test_torso_target_transfer():
     out = target_dirs({"elbow_dir_h": u, "elbow_torso_h": Rh}, Rr)
     np.testing.assert_allclose(np.einsum("tji,tkj->tki", Rr, out), np.einsum("tji,tkj->tki", Rh, u), atol=1e-12)
     np.testing.assert_allclose(target_dirs({"elbow_dir_h": u}, None), u)
-
-
-def test_hold_keeps_stiffness_without_pull_and_start_iter_skips():
-    """``hold``: same normal matrix, zero right-hand side (the target is the current direction); before
-    ``smooth_elbow_start_iter`` nothing is added."""
-    from extreme_motion_retargeting.tasks.hoi.elbow_rows import SmoothElbowRows, add_elbow_rows
-
-    rng = np.random.default_rng(3)
-    T, n = 3, 20
-    cols = np.array([[6, 7, 8, 9, 10, 11, 12], [13, 14, 15, 16, 17, 18, 19]])
-    Pa = rng.standard_normal((T, 2, 3, 3))
-    Ja = rng.standard_normal((T, 2, 3, 3, n))
-    Jp = rng.standard_normal((T, 2, 6, n))
-    w = rng.uniform(1, 3, (T, 2))
-    cur = Pa[:, :, 1] - Pa[:, :, 0]
-    cur /= np.linalg.norm(cur, axis=-1, keepdims=True)
-    Hb, g0 = np.zeros((T, n, n)), np.zeros((T, n))
-    add_elbow_rows(Hb, g0, Pa, Ja, Jp, cols, cur, w)
-    assert np.abs(g0).max() < 1e-12 and np.abs(Hb).max() > 0
-
-    rows = SmoothElbowRows.__new__(SmoothElbowRows)
-    rows.start_iter, rows.hold_iters = 1, 1
-    calls = []
-    rows.add = lambda *a, hold=False: calls.append(hold)
-    for it in range(4):
-        rows.add_at(it, 4, None, None, None, None, None, None)
-    assert calls == [False, False, True]

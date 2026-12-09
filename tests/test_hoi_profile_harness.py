@@ -23,14 +23,24 @@ def test_parse_args_and_method_config(monkeypatch):
     for var in ("EMR_GRAB_PARTS_DIR", "EMR_ARCTIC_PARTS_DIR", "EMR_HUMOTO_PARTS_DIR"):
         monkeypatch.delenv(var, raising=False)
     mod = _load_harness()
-    args = mod.parse_args([
-        "--clips", "hoi_smoke6",
-        "--method", "hand_first",
-        "--set", "smooth_iters=2", "head_relation=False", "sigma_rot=None",
-        "--warmup", "1",
-        "--repeats", "3",
-        "--budget-pct", "5.0",
-    ])
+    args = mod.parse_args(
+        [
+            "--clips",
+            "hoi_smoke6",
+            "--method",
+            "hand_first",
+            "--set",
+            "smooth_iters=2",
+            "head_relation=False",
+            "sigma_rot=None",
+            "--warmup",
+            "1",
+            "--repeats",
+            "3",
+            "--budget-pct",
+            "5.0",
+        ]
+    )
     assert args.clips == ["hoi_smoke6"]
     assert args.warmup == 1 and args.repeats == 3 and args.deep_profile is True
     cfg = mod.parse_method_config(args)
@@ -83,10 +93,10 @@ def test_compare_against_baseline_enforces_5pct_budget_and_gates():
     }
     # Passing candidate: 7.5x faster, <= 5% metric change, all gates held.
     cand_ok_summary = {
-        "hands_contact5_p2": 77.0,   # -3.75% (within 5% drop: bound 76.0)
-        "hands_within10": 96.5,      # -1.53% (within 5% drop: bound 93.1)
-        "acc_rms": 1.56,             # +4.0% (within 5% rise: bound 1.575)
-        "dir_limb_mean": 10.4,       # +4.0% (within 5% rise: bound 10.5)
+        "hands_contact5_p2": 77.0,  # -3.75% (within 5% drop: bound 76.0)
+        "hands_within10": 96.5,  # -1.53% (within 5% drop: bound 93.1)
+        "acc_rms": 1.56,  # +4.0% (within 5% rise: bound 1.575)
+        "dir_limb_mean": 10.4,  # +4.0% (within 5% rise: bound 10.5)
         "limit_viol_frames": 0,
         "jump_frames": 0,
         "obj_rest_moved_frames": 0,
@@ -113,8 +123,20 @@ def test_parse_args_arch_b_and_wrist_bound_flag(monkeypatch):
     for var in ("EMR_GRAB_PARTS_DIR", "EMR_ARCTIC_PARTS_DIR", "EMR_HUMOTO_PARTS_DIR"):
         monkeypatch.delenv(var, raising=False)
     mod = _load_harness()
-    args = mod.parse_args(["--method", "arch_b", "--clips", "hoi_h2_batch8", "--robot", "unitree_h2_sharpa_wave",
-                           "--no-wrist-bound", "--set", "refit=false", "refit_mm=4.5"])
+    args = mod.parse_args(
+        [
+            "--method",
+            "arch_b",
+            "--clips",
+            "hoi_h2_batch8",
+            "--robot",
+            "unitree_h2_sharpa_wave",
+            "--no-wrist-bound",
+            "--set",
+            "refit=false",
+            "refit_mm=4.5",
+        ]
+    )
     assert args.method == "arch_b" and args.clips == ["hoi_h2_batch8"] and args.wrist_bound is False
     assert mod.parse_method_config(args) == {"refit": False, "refit_mm": 4.5}
     assert mod.parse_args([]).wrist_bound is True
@@ -129,19 +151,64 @@ def test_instrumenter_skips_other_methods():
 
 
 def _report(stage_s: dict, wrist: dict | None) -> dict:
-    timing = {"median_cpu_residency_pct": 99.0, "total_frames": 100, "median_solve_s": 1.0, "min_solve_s": 0.9,
-              "max_solve_s": 1.1, "median_solve_fps": 100.0, "median_wall_s": 2.0, "min_wall_s": 1.9, "max_wall_s": 2.1,
-              "median_wall_fps": 50.0, "median_cpu_s": 2.0, "min_cpu_s": 1.9, "max_cpu_s": 2.1, "median_cpu_fps": 50.0,
-              "median_steady_compile_s": 0.0}
-    env = {"cpu_model": "cpu", "pinned_core": 7, "core_tier": "P-core", "cpu_count": 20, "loadavg_start": [0.0],
-           "loadavg_end": [0.0], "peak_rss_gb": 1.0, "peak_maps": 1, "map_limit": 2}
-    clip = {"clip": "s1_x_1", "frames": 100, "tags": ["rigid"], "solve_s": 1.0, "solve_fps": 100.0, "wall_s": 2.0,
-            "cpu_s": 2.0, "stage_s": stage_s}
-    return {"method": "arch_b", "robot": "unitree_h2_sharpa_wave", "environment": env, "timing": timing, "clips": ["x"],
-            "warmup_passes": 1, "repeats": 1, "error_count": 0, "work_checksum": 1.0, "per_clip_timing": [clip],
-            "substages": None, "eval": None, "comparison": None, "warmup": None, "wrist_bound": wrist,
-            "baseline_wrist_bound": None if wrist is None else {"hand_frames": 10, "outside_box_pct": 14.0,
-                                                                "at_limit_pct": 11.5, "forearm_dev_deg": 20.75}}
+    timing = {
+        "median_cpu_residency_pct": 99.0,
+        "total_frames": 100,
+        "median_solve_s": 1.0,
+        "min_solve_s": 0.9,
+        "max_solve_s": 1.1,
+        "median_solve_fps": 100.0,
+        "median_wall_s": 2.0,
+        "min_wall_s": 1.9,
+        "max_wall_s": 2.1,
+        "median_wall_fps": 50.0,
+        "median_cpu_s": 2.0,
+        "min_cpu_s": 1.9,
+        "max_cpu_s": 2.1,
+        "median_cpu_fps": 50.0,
+        "median_steady_compile_s": 0.0,
+    }
+    env = {
+        "cpu_model": "cpu",
+        "pinned_core": 7,
+        "core_tier": "P-core",
+        "cpu_count": 20,
+        "loadavg_start": [0.0],
+        "loadavg_end": [0.0],
+        "peak_rss_gb": 1.0,
+        "peak_maps": 1,
+        "map_limit": 2,
+    }
+    clip = {
+        "clip": "s1_x_1",
+        "frames": 100,
+        "tags": ["rigid"],
+        "solve_s": 1.0,
+        "solve_fps": 100.0,
+        "wall_s": 2.0,
+        "cpu_s": 2.0,
+        "stage_s": stage_s,
+    }
+    return {
+        "method": "arch_b",
+        "robot": "unitree_h2_sharpa_wave",
+        "environment": env,
+        "timing": timing,
+        "clips": ["x"],
+        "warmup_passes": 1,
+        "repeats": 1,
+        "error_count": 0,
+        "work_checksum": 1.0,
+        "per_clip_timing": [clip],
+        "substages": None,
+        "eval": None,
+        "comparison": None,
+        "warmup": None,
+        "wrist_bound": wrist,
+        "baseline_wrist_bound": None
+        if wrist is None
+        else {"hand_frames": 10, "outside_box_pct": 14.0, "at_limit_pct": 11.5, "forearm_dev_deg": 20.75},
+    }
 
 
 def test_markdown_stage_columns_and_wrist_bound():

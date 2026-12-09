@@ -50,7 +50,6 @@ jobs:
           tests/test_geometry_sphere_fit.py
           tests/test_eval_formats.py
           tests/test_eval_locomotion_scoring.py
-          tests/test_locomotion_postfilter.py
           tests/test_human_soma.py
           tests/test_human_hand.py
           tests/test_human_regions.py
@@ -66,7 +65,6 @@ jobs:
           tests/test_contact_sources.py
           tests/test_object_bodies.py
           tests/test_dexterous_pair.py
-          tests/test_hoi_head_still.py
           tests/test_hoi_humoto.py
           tests/test_hoi_parts_dataset.py
           tests/test_hoi_hand_first_speed.py

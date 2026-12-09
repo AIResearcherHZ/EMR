@@ -1,4 +1,5 @@
-"""Tests for extreme_motion_retargeting.geometry.mesh, extreme_motion_retargeting.geometry.convex_sdf and extreme_motion_retargeting.geometry.segments."""
+"""Tests for extreme_motion_retargeting.geometry.mesh, extreme_motion_retargeting.geometry.convex_sdf and
+extreme_motion_retargeting.geometry.segments."""
 
 import numpy as np
 import pytest
@@ -106,7 +107,11 @@ def test_convex_hull_sdf_cube() -> None:
 
 @pytest.mark.parametrize(
     "points",
-    [np.zeros((0, 3)), np.random.default_rng(0).normal(size=(3, 3)), np.c_[np.random.default_rng(0).normal(size=(20, 2)), np.zeros(20)]],
+    [
+        np.zeros((0, 3)),
+        np.random.default_rng(0).normal(size=(3, 3)),
+        np.c_[np.random.default_rng(0).normal(size=(20, 2)), np.zeros(20)],
+    ],
     ids=["empty", "three_points", "coplanar"],
 )
 def test_convex_hull_sdf_degenerate(points: np.ndarray) -> None:

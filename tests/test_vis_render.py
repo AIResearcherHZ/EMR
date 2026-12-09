@@ -1,4 +1,5 @@
-"""Tests for extreme_motion_retargeting.vis.render (torch z-buffer rasterizer) and extreme_motion_retargeting.vis.video."""
+"""Tests for extreme_motion_retargeting.vis.render (torch z-buffer rasterizer) and
+extreme_motion_retargeting.vis.video."""
 
 import importlib.util
 

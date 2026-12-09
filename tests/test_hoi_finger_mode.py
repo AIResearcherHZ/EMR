@@ -1,123 +1,57 @@
-"""The free-finger rows of hand_first (finger_mode "joint" / "track"): the pad-point task and the
-hand-object barrier against finite differences, the finger smoothing, and the setting's check."""
+"""hand_first ``finger_mode``: "frozen" (the body solver keeps the hand stage's fingers) runs; the 0.1.9 free-finger
+modes "track" / "joint" raise a clear error naming the release line that has them; unknown modes raise."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
+from extreme_motion_retargeting.tasks.hoi.config import FINGER_MODES, FINGER_MODES_0_1, check_finger_mode
 
-@pytest.fixture(scope="module")
-def stage():
+
+def test_finger_mode_check() -> None:
+    check_finger_mode("frozen")
+    assert set(FINGER_MODES_0_1) == set(FINGER_MODES) - {"frozen"}
+    for mode in FINGER_MODES_0_1:
+        with pytest.raises(ValueError, match=r"v0\.1\.9\.2"):
+            check_finger_mode(mode)
+    with pytest.raises(ValueError, match="unknown finger_mode"):
+        check_finger_mode("free")
+
+
+@pytest.mark.parametrize("mode", ["free", "track", "joint"])
+def test_pipeline_rejects_unsupported_finger_modes(mode: str) -> None:
     from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
 
-    m = HOIPipeline("unitree_g1_sharpa_wave", {"finger_mode": "track"})
-    m._setup()
-    assert m.body.finger_mode == "track"
-    return m.body
-
-
-def _pose(body, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """A perturbed default pose and a random velocity on the finger columns only."""
-    rng = np.random.default_rng(seed)
-    robot = body.robot
-    q = np.asarray(robot.default_configuration, dtype=np.float64).copy()
-    q[robot.nq_floating:] += 0.05 * rng.normal(size=robot.nq - robot.nq_floating)
-    v = np.zeros(robot.nv)
-    v[body.finger_v] = rng.normal(size=len(body.finger_v))
-    return q, v
-
-
-def test_unknown_finger_mode() -> None:
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-
-    m = HOIPipeline("unitree_g1_sharpa_wave", {"finger_mode": "free"})
+    m = HOIPipeline("unitree_g1_sharpa_wave", {"finger_mode": mode})  # the setting is accepted ...
     with pytest.raises(ValueError, match="finger_mode"):
+        m._setup()  # ... and refused before any solve
+
+
+def test_frozen_fingers_are_the_hand_stage_fingers() -> None:
+    """finger_mode "frozen": the output finger joints are the hand stage's fingers (clipped to the joint limits),
+    copied onto both hands' columns; the body solve does not move them."""
+    pytest.importorskip("frax")
+    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+    from extreme_motion_retargeting.tasks.hoi.types import SIDES
+
+    m = HOIPipeline("unitree_g1_sharpa_wave", {"finger_mode": "frozen"})
+    try:
         m._setup()
-
-
-def test_pad_task_jacobian(stage) -> None:
-    import jax.numpy as jnp
-
-    body = stage
-    robot = body.robot
-    q, v = _pose(body, 1)
-    v[: robot.nv_floating] = 0.3 * np.random.default_rng(2).normal(size=robot.nv_floating)  # the base moves too
-    n = body.pad_task.n
-    spheres = np.concatenate([body.hand_spheres[s] for s in ("right", "left")])[:n]
-    frame, local = body.sphere_layout(spheres)
-    ref = {"pad_frame": jnp.asarray(frame), "pad_local": jnp.asarray(local),
-           "pad_target": jnp.zeros((n, 3)), "pad_w": jnp.ones(n)}
-    J, r0, w = (np.asarray(x) for x in body.pad_task.linearize(jnp.asarray(q), ref))
-    assert J.shape == (3 * n, robot.nv) and np.allclose(w, body.pad_task.weight)
-    eps = 1e-6
-    q1 = robot.integrate(jnp.asarray(q), jnp.asarray(v), eps)
-    r1 = np.asarray(body.pad_task.linearize(q1, ref)[1])
-    # r = -gain * (point - target): its change is -gain * J v
-    assert np.allclose((r1 - r0) / eps, -body.pad_task.gain * (J @ v), atol=1e-4, rtol=1e-3)
-    # the pads are the hand spheres themselves: the task's points are the collision centres
-    tfs = robot.joint_to_world_transforms(jnp.asarray(q))
-    pos = np.asarray(robot._link_collision_positions(tfs))[spheres]
-    assert np.allclose(-r0.reshape(n, 3) / body.pad_task.gain, pos, atol=1e-9)
-
-
-def test_hand_object_barrier(stage) -> None:
-    import jax
-    import jax.numpy as jnp
-
-    body = stage
-    robot = body.robot
-    bar = body.obj_barrier
-    q, v = _pose(body, 3)
-    tfs = robot.joint_to_world_transforms(jnp.asarray(q))
-    pos = np.asarray(robot._link_collision_positions(tfs))[bar.spheres]
-    # a 4 cm cube around the first barrier sphere and a padding piece that puts every point outside
-    c, s = pos[0], 0.02
-    nrm = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], float)
-    planes = np.zeros((2, 8, 4))
-    planes[..., 3] = -1e3
-    planes[0, :6] = np.concatenate([nrm, (-(nrm @ c) - s)[:, None]], 1)
-    planes[1, :, 3] = 1e3
-    ref = {"obj_planes": jnp.asarray(planes)}
-    G, gh = (np.asarray(x) for x in bar.rows(jnp.asarray(q), ref))
-    assert G.shape == (bar.num_rows, robot.nv)
-    # rows act on the finger columns only (joint_obj_columns "fingers")
-    others = np.setdiff1d(np.arange(robot.nv), body.finger_v)
-    assert np.all(G[:, others] == 0)
-
-    def h_all(qq):
-        p = robot._link_collision_positions(robot.joint_to_world_transforms(qq))[bar.spheres]
-        sd, pi, hi = bar.clearance(p, jnp.asarray(planes))
-        return np.asarray(sd - jnp.asarray(bar.radii) + bar.allow), np.asarray(pi), np.asarray(hi)
-
-    h0, pi0, hi0 = h_all(jnp.asarray(q))
-    keep = np.asarray(jax.lax.top_k(-jnp.asarray(h0), bar.num_rows)[1])
-    assert np.allclose(gh, bar.gain * h0[keep])
-    assert h0.min() < 0  # the sphere at the cube's centre is inside
-    eps = 1e-6
-    h1, pi1, hi1 = h_all(robot.integrate(jnp.asarray(q), jnp.asarray(v), eps))
-    same = (pi0[keep] == pi1[keep]) & (hi0[keep] == hi1[keep])  # rows not at a switch of the binding plane
-    assert same.sum() >= bar.num_rows // 2
-    assert np.allclose(((h1 - h0) / eps)[keep][same], (-G @ v)[same], atol=1e-4, rtol=1e-3)
-
-
-def test_smooth_fingers(stage) -> None:
-    body = stage
-    T = 40
-    q0 = np.asarray(body.robot.default_configuration, dtype=np.float64)
-    q = np.tile(q0, (T, 1))
-    cols = body.finger_q
-    nqf = body.robot.nq_floating
-    lo, hi = body.loco.q_min[cols - nqf], body.loco.q_max[cols - nqf]
-    mid = 0.5 * (lo + hi)
-    q[:, cols] = mid
-    out = body.smooth_fingers(q, 30.0)
-    assert np.allclose(out, q)  # a constant trajectory is kept
-    rng = np.random.default_rng(4)
-    q[:, cols] = mid + 0.2 * (hi - lo) * rng.normal(size=(T, len(cols)))
-    out = body.smooth_fingers(q, 30.0)
-    others = np.setdiff1d(np.arange(q.shape[1]), cols)
-    assert np.array_equal(out[:, others], q[:, others])  # only the finger columns change
-    assert np.all(out[:, cols] >= lo - 1e-12) and np.all(out[:, cols] <= hi + 1e-12)
-    acc = lambda x: np.abs(np.diff(x[:, cols], 2, axis=0)).mean()  # noqa: E731
-    assert acc(out) < 0.5 * acc(q)  # smoother
+    except FileNotFoundError as exc:
+        pytest.skip(str(exc))
+    T, nb = 5, len(m.body.joint_names)
+    lo, hi = m.finger_limits
+    rng = np.random.default_rng(0)
+    fingers = lo + (hi - lo) * rng.uniform(-0.2, 1.2, size=(T, 2, lo.shape[1]))
+    q_body = np.zeros((T, 7 + nb))
+    q_body[:, 7:] = rng.standard_normal((T, nb))
+    body = type("Body", (), {"q_body": q_body, "joint_names": m.body.joint_names})()
+    q = m._merge(body, fingers)
+    names = m.joint_names
+    for k, side in enumerate(SIDES):
+        for j, n in enumerate(m.hand_joint_names):
+            col = 7 + names.index(m.hoi_cfg.hand_name(n, side))
+            np.testing.assert_array_equal(q[:, col], np.clip(fingers[:, k, j], lo[k, j], hi[k, j]))
+    for j, n in enumerate(m.body.joint_names):
+        np.testing.assert_array_equal(q[:, 7 + names.index(n)], q_body[:, 7 + j])

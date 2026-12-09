@@ -220,7 +220,9 @@ def test_p_pad_buckets_reuse_compiled_engine(robot_hand):
         trimesh.creation.box(extents=(0.015, 0.015, 0.015)).apply_translation([0.02 * i, 0.0, 0.0]).vertices
         for i in range(12)
     ]
-    im.retarget(kp, trimesh.creation.box(extents=(0.04, 0.04, 0.04)), poses, ConvexPartsObject(boxes_12, poses), fps=30.0)
+    im.retarget(
+        kp, trimesh.creation.box(extents=(0.04, 0.04, 0.04)), poses, ConvexPartsObject(boxes_12, poses), fps=30.0
+    )
     assert len(im._compiled) == 2
 
 
@@ -329,14 +331,21 @@ def test_overlap_mm_palm_sphere_precheck(monkeypatch):
 
     def mk_fh(side, palm):
         return floating_mod.FloatingHand(
-            side=side, preset="surface", q=np.zeros((len(palm), 28)),
-            joint_names=[f"j{i}" for i in range(22)], fingers=np.zeros((len(palm), 22)),
-            palm_world=palm, part_index=np.zeros(len(palm), dtype=np.int64),
-            palm_in_part=palm.copy(), solve_s=0.01, fps=300.0,
+            side=side,
+            preset="surface",
+            q=np.zeros((len(palm), 28)),
+            joint_names=[f"j{i}" for i in range(22)],
+            fingers=np.zeros((len(palm), 22)),
+            palm_world=palm,
+            part_index=np.zeros(len(palm), dtype=np.int64),
+            palm_in_part=palm.copy(),
+            solve_s=0.01,
+            fps=300.0,
         )
 
     monkeypatch.setattr(
-        eval_hoi, "floating_hand_overlap",
+        eval_hoi,
+        "floating_hand_overlap",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("MuJoCo overlap called when palms >= 0.44m")),
     )
     assert solver.overlap_mm({"right": mk_fh("right", pr), "left": mk_fh("left", pl_far)}) == 0.0
@@ -344,8 +353,9 @@ def test_overlap_mm_palm_sphere_precheck(monkeypatch):
     seen_len = []
     solver._ctx = object()
     monkeypatch.setattr(
-        eval_hoi, "floating_hand_overlap",
-        lambda ctx, pw, fg: (seen_len.append(len(pw["right"])) or np.full(len(pw["right"]), 0.003)),
+        eval_hoi,
+        "floating_hand_overlap",
+        lambda ctx, pw, fg: seen_len.append(len(pw["right"])) or np.full(len(pw["right"]), 0.003),
     )
     pl_mix = pl_far.copy()
     pl_mix[[1, 4], 0, 3] = 0.10
@@ -366,7 +376,9 @@ def test_tail_padding_cond_and_noncontact_stride_pchip(robot_hand):
     poses[:, :3, 3] = kp[:, 8] + np.array([0.025, 0.0, 0.0])
 
     r64 = im.retarget(kp, box, poses, ConvexPartsObject([box.vertices], poses, near_hand_m=None), fps=30.0)
-    r19 = im.retarget(kp[:19], box, poses[:19], ConvexPartsObject([box.vertices], poses[:19], near_hand_m=None), fps=30.0)
+    r19 = im.retarget(
+        kp[:19], box, poses[:19], ConvexPartsObject([box.vertices], poses[:19], near_hand_m=None), fps=30.0
+    )
     np.testing.assert_allclose(r19.q, r64.q[:19], atol=1e-13)
 
     cmask = np.zeros(40, dtype=bool)
@@ -376,8 +388,13 @@ def test_tail_padding_cond_and_noncontact_stride_pchip(robot_hand):
     poses40[28:, :3, 3] += 0.20
     fast_st = InteractionMeshSettings.fast(noncontact_stride=2)
     r_nc = im.retarget(
-        kp[:40], box, poses40, ConvexPartsObject([box.vertices], poses40, near_hand_m=None),
-        fps=30.0, settings=fast_st, contact_mask=cmask,
+        kp[:40],
+        box,
+        poses40,
+        ConvexPartsObject([box.vertices], poses40, near_hand_m=None),
+        fps=30.0,
+        settings=fast_st,
+        contact_mask=cmask,
     )
     assert r_nc.q.shape == (40, 6 + im.model.n_joints) and np.isfinite(r_nc.q).all()
     assert r_nc.diagnostics["solved_frames"] < 40

@@ -56,16 +56,19 @@ def test_registered_config_parses():
     assert load_locomotion_config(CONFIG) == cfg
 
 
-@pytest.mark.parametrize("change, match", [
-    (lambda d: d["frames"][0].update(position="upper"), "root"),
-    (lambda d: d["frames"][1].update(position="sideways"), "position"),
-    (lambda d: d["frames"][1].update(rot_offset_wxyz=[1, 1, 0, 0]), "unit"),
-    (lambda d: d["frames"].append(dict(d["frames"][2])), "twice"),
-    (lambda d: d["scaling"].pop("leg"), "chains"),
-    (lambda d: d["scaling"].pop("robot_hip_center"), "robot_hip_center"),
-    (lambda d: d["arm_frames"].update(enabled=False), "arm_frames"),
-    (lambda d: d["rest_calibration"]["bones"].update(left_elbow=["left_wrist", [1, 0, 0]]), "shoulder"),
-])
+@pytest.mark.parametrize(
+    "change, match",
+    [
+        (lambda d: d["frames"][0].update(position="upper"), "root"),
+        (lambda d: d["frames"][1].update(position="sideways"), "position"),
+        (lambda d: d["frames"][1].update(rot_offset_wxyz=[1, 1, 0, 0]), "unit"),
+        (lambda d: d["frames"].append(dict(d["frames"][2])), "twice"),
+        (lambda d: d["scaling"].pop("leg"), "chains"),
+        (lambda d: d["scaling"].pop("robot_hip_center"), "robot_hip_center"),
+        (lambda d: d["arm_frames"].update(enabled=False), "arm_frames"),
+        (lambda d: d["rest_calibration"]["bones"].update(left_elbow=["left_wrist", [1, 0, 0]]), "shoulder"),
+    ],
+)
 def test_invalid_configs_raise(change, match):
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
     change(data)
@@ -92,8 +95,11 @@ def test_rotation_offsets_follow_the_matching_pose(g1):
     # In the matching pose the targets are the robot's zero-pose link rotations.
     cfg = load_locomotion_config(CONFIG)
     for f in cfg.frames:
-        target = SMPLX_TO_WORLD @ canonical_rotation(dict((r["robot"], r["match_pose"]) for r in raw["frames"])[f.robot]) \
+        target = (
+            SMPLX_TO_WORLD
+            @ canonical_rotation(dict((r["robot"], r["match_pose"]) for r in raw["frames"])[f.robot])
             @ f.rot_offset_matrix()
+        )
         assert _angle(target, links[f.robot]) < 1e-9, f.robot
 
 
@@ -104,8 +110,12 @@ def test_t_pose_targets_match_the_robot_t_pose(g1):
     and the elbows extended by 90 deg; standing straight (legs, torso, feet) is G1's zero pose."""
     cfg = load_locomotion_config(CONFIG)
     q = np.array(g1.robot.default_configuration)
-    for joint, value in (("left_shoulder_roll_joint", np.pi / 2), ("right_shoulder_roll_joint", -np.pi / 2),
-                         ("left_elbow_joint", np.pi / 2), ("right_elbow_joint", np.pi / 2)):
+    for joint, value in (
+        ("left_shoulder_roll_joint", np.pi / 2),
+        ("right_shoulder_roll_joint", -np.pi / 2),
+        ("left_elbow_joint", np.pi / 2),
+        ("right_elbow_joint", np.pi / 2),
+    ):
         q[7 + g1.joint_names.index(joint)] = value
     tfs = np.asarray(g1.robot.joint_to_world_transforms(q))
     for f in cfg.frames:
@@ -120,14 +130,27 @@ def test_t_pose_targets_match_the_robot_t_pose(g1):
 # ---------------------------------------------------------------- synthetic human (SMPL-X-like)
 
 _REST = {  # canonical frame: x left, y up, z forward (m); ground at y = 0
-    "pelvis": (0.0, 0.95, 0.0), "spine3": (0.0, 1.25, 0.0),
-    "left_hip": (0.09, 0.87, 0.0), "left_knee": (0.10, 0.47, 0.0), "left_ankle": (0.10, 0.08, -0.02),
-    "left_foot": (0.10, 0.02, 0.10), "left_shoulder": (0.18, 1.40, 0.0), "left_elbow": (0.45, 1.40, 0.0),
+    "pelvis": (0.0, 0.95, 0.0),
+    "spine3": (0.0, 1.25, 0.0),
+    "left_hip": (0.09, 0.87, 0.0),
+    "left_knee": (0.10, 0.47, 0.0),
+    "left_ankle": (0.10, 0.08, -0.02),
+    "left_foot": (0.10, 0.02, 0.10),
+    "left_shoulder": (0.18, 1.40, 0.0),
+    "left_elbow": (0.45, 1.40, 0.0),
     "left_wrist": (0.70, 1.40, 0.0),
 }
-_PARENT = {"pelvis": None, "spine3": "pelvis", "left_hip": "pelvis", "left_knee": "left_hip",
-           "left_ankle": "left_knee", "left_foot": "left_ankle", "left_shoulder": "spine3",
-           "left_elbow": "left_shoulder", "left_wrist": "left_elbow"}
+_PARENT = {
+    "pelvis": None,
+    "spine3": "pelvis",
+    "left_hip": "pelvis",
+    "left_knee": "left_hip",
+    "left_ankle": "left_knee",
+    "left_foot": "left_ankle",
+    "left_shoulder": "spine3",
+    "left_elbow": "left_shoulder",
+    "left_wrist": "left_elbow",
+}
 
 
 def _mirror(name: str) -> str:
@@ -165,8 +188,9 @@ def synthetic_motion(t: int = 40, speed: float = 0.01, swing: float = 0.3) -> Hu
                 g[n] = g[par] @ local[n]
                 p[n] = p[par] + g[par] @ (rest[i] - rest[parents[i]])
             pos[k, i], rot[k, i] = p[n], g[n]
-    return HumanMotion("smplx", 30.0, names, parents, pos, rot, rest, rest_up=(0, 1, 0), rest_ground=0.0,
-                       meta={"source": "synthetic"})
+    return HumanMotion(
+        "smplx", 30.0, names, parents, pos, rot, rest, rest_up=(0, 1, 0), rest_ground=0.0, meta={"source": "synthetic"}
+    )
 
 
 @pytest.fixture(scope="module")
@@ -180,8 +204,10 @@ def engine(g1):
 def test_clip_params_are_computed_from_the_rest_pose(engine):
     m = synthetic_motion()
     p = engine.clip_params(m)
-    assert p.human_leg == pytest.approx(np.linalg.norm(np.subtract(_REST["left_hip"], _REST["left_knee"]))
-                                        + np.linalg.norm(np.subtract(_REST["left_knee"], _REST["left_ankle"])))
+    assert p.human_leg == pytest.approx(
+        np.linalg.norm(np.subtract(_REST["left_hip"], _REST["left_knee"]))
+        + np.linalg.norm(np.subtract(_REST["left_knee"], _REST["left_ankle"]))
+    )
     # one uniform scale: robot (leg + upper) over human (leg + upper)
     robot_leg, robot_upper = 0.3409 + 0.3176, 0.4162 + 0.1845 + 0.1843
     uniform = (robot_leg + robot_upper) / (p.human_leg + p.human_upper)
@@ -236,8 +262,9 @@ def test_self_collision_and_floor_switches(g1):
     # The CBF keeps the pairs apart up to its one-step linearization error (the evaluation's 1 mm
     # tolerance); with the heavier shoulder damping one fast synthetic frame overshoots by 0.5 mm.
     assert checks["self_collision_min_dist"] > -1e-3
-    no_floor = LocomotionRetargeter(load_humanoid("unitree_g1", spheres="none"), CONFIG, floor=False,
-                                    self_collision=False)
+    no_floor = LocomotionRetargeter(
+        load_humanoid("unitree_g1", spheres="none"), CONFIG, floor=False, self_collision=False
+    )
     assert [type(c).__name__ for c in no_floor.solver.constraints] == ["JointLimits"]
     with pytest.raises(ValueError):
         LocomotionRetargeter(load_humanoid("unitree_g1", spheres="none"), CONFIG, self_collision=False)
@@ -255,8 +282,9 @@ def test_self_collision_is_the_default(g1):
 
     eng = LocomotionRetargeter(g1, CONFIG)
     assert eng.self_collision and "CapsuleSelfCollision" in [type(c).__name__ for c in eng.solver.constraints]
-    spec = importlib.util.spec_from_file_location("emr_scripts_retarget_locomotion",
-                                                  paths.REPO_ROOT / "scripts" / "retarget" / "locomotion.py")
+    spec = importlib.util.spec_from_file_location(
+        "emr_scripts_retarget_locomotion", paths.REPO_ROOT / "scripts" / "retarget" / "locomotion.py"
+    )
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     assert script.parse_args([]).self_collision is True
@@ -268,8 +296,9 @@ def test_self_collision_is_the_default(g1):
 def test_output_smoothing_is_opt_in_and_keeps_limits_and_floor(engine, tmp_path):
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("emr_retarget_locomotion_smooth",
-                                                  paths.REPO_ROOT / "scripts" / "retarget" / "locomotion.py")
+    spec = importlib.util.spec_from_file_location(
+        "emr_retarget_locomotion_smooth", paths.REPO_ROOT / "scripts" / "retarget" / "locomotion.py"
+    )
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     assert script.parse_args([]).smooth_output is False and script.parse_args([]).smooth_window == 9
@@ -300,8 +329,14 @@ def test_output_smoothing_is_opt_in_and_keeps_limits_and_floor(engine, tmp_path)
 
 def test_result_roundtrip_and_relative_meta(tmp_path):
     q = np.random.default_rng(0).normal(size=(5, 36))
-    res = LocomotionResult("unitree_g1", 30.0, q, [f"j{i}" for i in range(29)], timing={"batch_fps": 1.0},
-                           meta={"config": "locomotion/x.json", "human_meta": {"source": "a/b.npz"}})
+    res = LocomotionResult(
+        "unitree_g1",
+        30.0,
+        q,
+        [f"j{i}" for i in range(29)],
+        timing={"batch_fps": 1.0},
+        meta={"config": "locomotion/x.json", "human_meta": {"source": "a/b.npz"}},
+    )
     back = LocomotionResult.load(res.save(tmp_path / "r.npz"))
     np.testing.assert_array_equal(back.q, q)
     assert back.joint_names == res.joint_names and back.meta == res.meta and back.timing == res.timing
@@ -357,8 +392,12 @@ def test_h2_t_pose_targets_match_the_robot_t_pose(h2):
     elbows extended by 90 deg (H2's joint axes)."""
     cfg = load_locomotion_config(H2_CONFIG)
     q = np.array(h2.robot.default_configuration)
-    for joint, value in (("left_shoulder_roll_joint", np.pi / 2), ("right_shoulder_roll_joint", -np.pi / 2),
-                         ("left_elbow_joint", np.pi / 2), ("right_elbow_joint", np.pi / 2)):
+    for joint, value in (
+        ("left_shoulder_roll_joint", np.pi / 2),
+        ("right_shoulder_roll_joint", -np.pi / 2),
+        ("left_elbow_joint", np.pi / 2),
+        ("right_elbow_joint", np.pi / 2),
+    ):
         q[7 + h2.joint_names.index(joint)] = value
     tfs = np.asarray(h2.robot.joint_to_world_transforms(q))
     for f in cfg.frames:
@@ -388,8 +427,10 @@ def test_new_config_fields_validate():
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
     cfg = LocomotionConfig.from_dict(data)
     assert cfg.self_collision.selection in ("spheres", "links", "capsules") and cfg.solver.steps_per_frame >= 1
-    for change in (lambda d: d["self_collision"].update(selection="pairs"),
-                   lambda d: d.setdefault("solver", {}).update(steps_per_frame=0)):
+    for change in (
+        lambda d: d["self_collision"].update(selection="pairs"),
+        lambda d: d.setdefault("solver", {}).update(steps_per_frame=0),
+    ):
         bad = json.loads(CONFIG.read_text(encoding="utf-8"))
         change(bad)
         with pytest.raises(ValueError):
@@ -468,7 +509,8 @@ def test_zero_pose_clearance_adds_pairs_with_per_sphere_pair_margins():
     assert eng.sanity(np.asarray(robot.default_configuration)[None])["frames_self_collision"] == 0.0
     # without avoidance the pairs are not added
     assert len(np.asarray(LocomotionRetargeter("unitree_g1", cfg, self_collision=False).model.robot.sc_pairs)) == len(
-        np.asarray(base.sc_pairs))
+        np.asarray(base.sc_pairs)
+    )
     bad = json.loads(CONFIG.read_text(encoding="utf-8"))
     bad["self_collision"].update(selection="spheres", zero_pose_clearance=True)
     with pytest.raises(ValueError, match="zero_pose_clearance"):
@@ -481,7 +523,8 @@ def test_contact_labels_config_and_weights():
     assert contact_intervals(np.array([0, 1, 1, 0, 1, 1, 1, 1, 0], bool), min_frames=3) == [(4, 8)]
     assert contact_intervals(np.ones(4, bool)) == [(0, 4)]
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
-    cl = LocomotionConfig.from_dict(data).contact_lock  # the registered G1 config: the stance target lock, no-slip at 200
+    # the registered G1 config: the stance target lock, no-slip at 200
+    cl = LocomotionConfig.from_dict(data).contact_lock
     assert cl.enabled and cl.speed_thresh == 0.45 and cl.no_slip_weight == 200
     assert cl.target_lock_frames == 8 and cl.target_lock_settle == 5
     assert cl.plant_weight == 100 and cl.ramp_in_frames == 4 and cl.blend_frames == 4  # plant rows, ramped
@@ -578,8 +621,12 @@ def test_no_slip_holds_the_feet_in_contact(g1):
     robot = eng.model.robot
 
     def foot_speed(q):
-        xy = np.array([[np.asarray(robot.left_foot_transform(x))[:2, 3], np.asarray(robot.right_foot_transform(x))[:2, 3]]
-                       for x in q[:8]])
+        xy = np.array(
+            [
+                [np.asarray(robot.left_foot_transform(x))[:2, 3], np.asarray(robot.right_foot_transform(x))[:2, 3]]
+                for x in q[:8]
+            ]
+        )
         return np.linalg.norm(np.diff(xy, axis=0), axis=-1).mean()
 
     assert foot_speed(q_on) < 0.6 * foot_speed(q_off)
@@ -591,10 +638,12 @@ def test_no_slip_holds_the_feet_in_contact(g1):
     with pytest.warns(UserWarning, match="no floor points"):  # the collision-geom sphere set: task left out
         from extreme_motion_retargeting.robots.humanoid import load_humanoid
 
-        old = LocomotionRetargeter(load_humanoid("unitree_g1", spheres="fitted_collision_geoms"),
-                                   LocomotionConfig.from_dict(data), self_collision=False)
+        old = LocomotionRetargeter(
+            load_humanoid("unitree_g1", spheres="fitted_collision_geoms"),
+            LocomotionConfig.from_dict(data),
+            self_collision=False,
+        )
     assert len(old.solver.tasks) == 1 and "contact" not in old.frames_from_poses(poses, m.fps, params)
-
 
 
 @needs_g1
@@ -668,7 +717,8 @@ def test_h2_mesh_feet_use_floor_points_instead_of_their_spheres(h2):
     data["floor"]["constraint"].pop("body_points")
     off = LocomotionRetargeter(h2, LocomotionConfig.from_dict(data), self_collision=False)
     assert off.floor_point_links == () and off.floor_sphere_idxs is None
-    old = load_humanoid("unitree_h2", spheres="fitted_collision_geoms").floor_points()  # the collision-geom set: same points
+    # the collision-geom set: same points
+    old = load_humanoid("unitree_h2", spheres="fitted_collision_geoms").floor_points()
     assert set(old) == set(pts) and all(np.array_equal(old[k], pts[k]) for k in pts)
 
 
@@ -759,6 +809,33 @@ def test_no_slip_holds_the_weighted_mean_of_each_foot(g1):
     np.testing.assert_allclose(np.asarray(jac), per_point.mean(axis=0), atol=1e-9)
 
 
+def test_no_slip_qp_terms_of_the_packed_solve_match_the_frax_task(g1):
+    """``NoSlipTask.add_to_qp`` (the packed one-device solve and teleop) adds the same ``P``, ``c`` as frax builds
+    from ``linearize``, in a turned pose with both feet partly in contact (its one-link-per-foot shortcut once had
+    the sign of ``Jw x r`` flipped, which pulled the stance feet the wrong way on one device)."""
+    import jax.numpy as jnp
+
+    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+
+    eng = LocomotionRetargeter(g1, CONFIG, self_collision=False)
+    task = eng._noslip_task
+    assert task is not None and task._single_link_per_foot
+    robot = eng.model.robot
+    rng = np.random.default_rng(3)
+    q = np.array(robot.default_configuration, dtype=np.float64)
+    q[3:7] = [np.cos(0.4), 0.1, 0.2, np.sin(0.4)]
+    q[3:7] /= np.linalg.norm(q[3:7])
+    q[7:] += 0.2 * rng.standard_normal(robot.nv - robot.nv_floating)
+    contact = jnp.array([1.0, 0.3])
+    tfs = robot.joint_to_world_transforms(q)
+    jv, jw = robot._joint_jacobians(tfs)
+    p, c = task.add_to_qp(jnp.zeros((robot.nv, robot.nv)), jnp.zeros(robot.nv), contact, tfs, jv, jw)
+    jac, vdes, w = task.linearize(jnp.asarray(q), {"contact": contact})
+    wj = w[:, None] * jac
+    np.testing.assert_allclose(np.asarray(p), np.asarray(wj.T @ wj), atol=1e-8 * float(jnp.abs(p).max()))
+    np.testing.assert_allclose(np.asarray(c), np.asarray(-(w * vdes) @ wj), atol=1e-8 * float(jnp.abs(c).max()))
+
+
 def test_stance_target_lock_holds_the_ankle_target():
     """contact_lock.target_lock_*: over a contact the ankle target holds the contact's mean position; around it only
     the small stance drift is blended in and out, so the target never runs ahead of a fast swing and has no jump."""
@@ -770,7 +847,8 @@ def test_stance_target_lock_holds_the_ankle_target():
     cl = types.SimpleNamespace(target_lock_frames=6, target_lock_settle=3, ankles=("A",), min_frames=3)
     eng.config, eng.pose_joints = types.SimpleNamespace(contact_lock=cl), ("A", "B")
     t = np.arange(60)
-    x = np.where(t < 20, 0.05 * t, np.where(t < 40, 1.0 + 0.003 * (t - 20), 1.06 + 0.05 * (t - 40)))  # swing, drift, swing
+    # swing, drift, swing
+    x = np.where(t < 20, 0.05 * t, np.where(t < 40, 1.0 + 0.003 * (t - 20), 1.06 + 0.05 * (t - 40)))
     poses = np.zeros((60, 2, 7))
     poses[:, 0, 0] = x
     poses[:, 1, 0] = x  # another joint: left as it is
@@ -820,8 +898,10 @@ def test_near_cap_smoothing_is_off_by_default_and_spans_the_chain():
     v_prev = np.zeros((rt.steps, robot.nv))
     v_prev[0, knee] = rt.vcap["v_max"][knee]  # the knee at its cap in an IK step of the previous frame
     act = np.asarray(rt.cap_activity(jnp.asarray(v_prev), jnp.zeros(robot.nv)))
-    leg = [names.index(f"left_{j}_joint") for j in ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch",
-                                                     "ankle_roll")]
+    leg = [
+        names.index(f"left_{j}_joint")
+        for j in ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
+    ]
     assert np.allclose(act[leg], 1.0) and act[:nf].max() == 1.0
     assert act[names.index("right_knee_joint")] == 0.0 and act[names.index("left_shoulder_pitch_joint")] == 0.0
     w = np.asarray(rt.cap_weights(jnp.asarray(act)))

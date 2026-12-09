@@ -10,6 +10,10 @@ Scope: kinematic retargeting only (no physics simulation, no policy tracking, no
 One evaluator scores every method on EMR's MuJoCo evaluation model and the true object meshes.
 Objects are always used at their real size (scale 1.0) by every method.
 
+> **Reproducing the paper.** `0.2.0` replaces the 80-DoF HOI body stage with the unified 36-DoF
+> body solver, so its numbers differ slightly from the paper tables; use `v0.1.9.2` (`release/0.1`)
+> to reproduce the paper exactly.
+
 In the repository: the clip loader (`extreme_motion_retargeting/datasets/hoi_clips.py`), the clip
 lists (`extreme_motion_retargeting/configs/datasets/hoi_*.json`), the methods
 (`extreme_motion_retargeting/tasks/hoi/`), the robots (`extreme_motion_retargeting/robots/hoi_robot.py`

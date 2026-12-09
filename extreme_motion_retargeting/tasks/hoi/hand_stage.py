@@ -1,35 +1,19 @@
-"""Two-stage HOI hand stage: both robot hands planned before the body.
+"""HOI hand stage: both robot hands planned before the body, and the floating-hand solver.
 
-:class:`HandStage` solves each floating hand with the dexterous task's Keypoints + Object mesh method
-(:class:`~extreme_motion_retargeting.tasks.dexterous.interaction_mesh.InteractionMeshRetargeter`, the floating
-hands of the ``hand_first`` HOI method) and assembles the :class:`HandPlan` the body tracks: the fingers, the
-palm in its contacted part's frame, the free-hand palm and the blend between the two, and the hand's collision
-spheres. The plan's palm targets are ``hand_first``'s (``HOIPipeline.floating_hands`` / ``palm_world`` and the
-per-side palm targets of its stage 3). The solve differs from ``hand_first``'s in these settings:
-
-* ``idle_bypass``: a hand with no contact frame and a palm-target blend of 0 on every frame (only its fingers
-  are used) gets the free-hand prior and no solve: the keypoints' palm frame as the palm, the App. C geometric
-  initializer's fingers;
-* keyframes: the solve runs on a subset of frames, where the hand's keypoints (in the contacted part's frame;
-  off contact also in the palm frame) leave the straight line between solved frames by more than
-  ``keyframe_tol_mm``, at most ``hold_keyframe_stride`` frames apart on contact and ``free_keyframe_stride``
-  off it, and on both sides of every change of contact state or part. The frames in between are interpolated
-  (on contact: the palm in the part's frame, off contact: the palm's offset from the keypoints' palm frame;
-  the fingers linearly) and solved again where the interpolated hand is deeper in the object than its
-  keyframes by more than ``resolve_depth_mm``;
-* ``topology_stride``: the Delaunay topology on every that many consecutive solved frames, its edges reused
-  in between (:attr:`InteractionMeshSettings.topology_stride`);
-* ``wrist_rows``: rows keeping the palm's pitch and yaw relative to the human forearm inside the robot's URDF
-  wrist box (on where that box can bind: H2's, not G1's); None or True: on, False: off.
-
-With ``hold_keyframe_stride = free_keyframe_stride = 1`` every frame is solved, as ``hand_first`` does.
-:meth:`HandStage.refit` solves the fingers again with the palm held at given poses (the body's achieved ones).
-"""
+:class:`FloatingHandSolver` solves one floating robot hand per side on an HOI clip with the dexterous task's methods (a
+frax preset, or ``"keypoints"``: Keypoints + Object mesh). :class:`HandStage` runs the Keypoints + Object mesh solve on
+keyframes (where the hand's keypoints leave the straight line between solved frames) and assembles the :class:`HandPlan`
+the body tracks: the fingers, the palm in its contacted part's frame, the free-hand palm and the blend between the two,
+and the hand's collision spheres. A hand with no contact and a palm blend of 0 on every frame gets the free-hand prior
+and no solve (``idle_bypass``)."""
 
 from __future__ import annotations
 
+import dataclasses
 import time
+import warnings
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -38,100 +22,552 @@ from scipy.signal import savgol_filter
 from scipy.spatial.transform import Rotation
 
 from extreme_motion_retargeting.datasets.grab import MIRROR_X
-from extreme_motion_retargeting.tasks.hoi.object_stage import (
+from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import (
+    _euler_xyz_to_matrix,
+    _matrix_to_rotvec,
+    unwrap_rotvec,
+)
+from extreme_motion_retargeting.tasks.hoi.object_model import (
     contact_blend,
     distance_blend,
     hand_object_distance,
     smooth_off_contact,
     smooth_poses,
+    vertex_tree,
 )
-from extreme_motion_retargeting.tasks.hoi.scene import mirror_pose, palm_from_floating
+from extreme_motion_retargeting.tasks.hoi.types import SIDES, mirror_pose, palm_from_floating
 
-SIDES = ("right", "left")
-FAR, NEAR, HELD = 0, 1, 2
+FAR = 0
+NEAR = 1
+HELD = 2
+KEYPOINTS_PRESET, KEYPOINTS_FAST_PRESET = "keypoints", "keypoints_fast"
+KEYPOINTS_PRESETS = (KEYPOINTS_PRESET, KEYPOINTS_FAST_PRESET)
+PRESETS = ("surface", "fast", KEYPOINTS_PRESET, KEYPOINTS_FAST_PRESET)
+PARTS_SETTINGS = ("object_parts", "object_parts_arctic", "object_parts_humoto")
+_SPHERE_MEMO: dict[tuple[str, str, str], dict[str, Any]] = {}
 
 DEFAULTS: dict[str, Any] = {
-    "contact_ramp": 10, "near_m": 0.05, "far_m": 0.25, "near_pos_sigma_frames": 3.0, "near_rot_sigma_frames": 6.0,
-    "free_sigma_frames": 6.0, "object_max_planes": 32, "delta_max_mm_with_parts": 4.5,
-    "idle_bypass": True, "topology_stride": 4, "topology_span": 0, "topology_disp_tol": 0.015,
-    "hold_keyframe_stride": 4, "free_keyframe_stride": 2,
-    "keyframe_tol_mm": 2.0, "resolve_depth_mm": 0.5, "wrist_rows": None,
+    "contact_ramp": 10,
+    "near_m": 0.05,
+    "far_m": 0.25,
+    "near_pos_sigma_frames": 3.0,
+    "near_rot_sigma_frames": 6.0,
+    "free_sigma_frames": 6.0,
+    "object_max_planes": 32,
+    "delta_max_mm_with_parts": 4.5,
+    "idle_bypass": True,
+    "topology_stride": 4,
+    "topology_span": 0,
+    "topology_disp_tol": 0.015,
+    "hold_keyframe_stride": 4,
+    "free_keyframe_stride": 2,
+    "keyframe_tol_mm": 2.0,
+    "resolve_depth_mm": 0.5,
+    "wrist_rows": None,
     "solver": {
-        "samples_per_link": 256, "cluster_size": 16, "clusters_checked": 3,
-        "parts_per_link": 4, "max_pen_rows": 96, "max_self_rows": 24,
-        "iters_first": 14, "warmup_iters_first": 12, "iters": 6,
-        "iters_far": 2, "iters_smooth": 2, "iters_smooth_clean": 2,
-        "smooth_disp_tol": 0.012, "convergence": 2e-3, "qp_tol": 1e-6, "qp_ruiz": False,
+        "samples_per_link": 256,
+        "cluster_size": 16,
+        "clusters_checked": 3,
+        "parts_per_link": 4,
+        "max_pen_rows": 96,
+        "max_self_rows": 16,
+        "iters_first": 12,
+        "warmup_iters_first": 10,
+        "iters": 5,
+        "iters_far": 2,
+        "iters_smooth": 2,
+        "iters_smooth_clean": 2,
+        "smooth_disp_tol": 0.012,
+        "convergence": 2e-3,
+        "qp_tol": 1e-6,
+        "qp_ruiz": False,
     },
 }
 
 
+def parts_setting(dataset: str | None, articulated: bool = False) -> str:
+    """The method setting that holds the convex-parts folder of a clip's object: ``object_parts`` (GRAB),
+    ``object_parts_arctic`` (ARCTIC, one folder per body) or ``object_parts_humoto`` (HUMOTO). Every dataset has its
+    own folder, as the datasets share object names."""
+    if dataset == "humoto":
+        return "object_parts_humoto"
+    if dataset not in (None, "grab", "arctic"):
+        raise ValueError(f"no convex-parts setting for dataset {dataset!r} (known: grab, arctic, humoto)")
+    return "object_parts_arctic" if articulated or dataset == "arctic" else "object_parts"
+
+
+def contacted_part(clip: Any, side: str, palm_pos: np.ndarray) -> np.ndarray:
+    """``[T]`` index of the object part a hand touches: per frame the part most of its active contact anchors are
+    nearest to (world frame); frames without anchors: the part nearest to ``palm_pos [T, 3]``. A rigid object: all 0."""
+    T, parts = len(palm_pos), clip.parts
+    if (n_parts := len(parts)) == 1:
+        return np.zeros(T, dtype=np.int64)
+    trees, poses = [vertex_tree(p) for p in parts], [np.asarray(p.poses, np.float64) for p in parts]
+    ca = (clip.contacts or {}).get(side)
+    c, act = (None, None) if ca is None else (np.asarray(ca.c, np.float64), np.asarray(ca.active, bool))
+    has_act, out = np.zeros(T, dtype=bool), np.zeros(T, dtype=np.int64)
+    if act is not None and len(act):
+        has_act[: min(T, len(act))] = act[: min(T, len(act))].any(axis=1)
+    if len(no_act := np.flatnonzero(~has_act)):
+        out[no_act] = np.argmin(
+            np.stack(
+                [
+                    tr.query(np.einsum("ni,nij->nj", palm_pos[no_act] - P[no_act, :3, 3], P[no_act, :3, :3]))[0]
+                    for tr, P in zip(trees, poses, strict=True)
+                ]
+            ),
+            axis=0,
+        )
+    if has_act.any() and c is not None and act is not None:
+        t_idx, a_idx = np.nonzero(act[: min(T, len(act))])
+        d_act = np.stack(
+            [
+                tr.query(np.einsum("ni,nij->nj", c[t_idx, a_idx] - P[t_idx, :3, 3], P[t_idx, :3, :3]))[0]
+                for tr, P in zip(trees, poses, strict=True)
+            ]
+        )
+        counts, act_frames = np.zeros((T, n_parts), dtype=np.int64), np.flatnonzero(has_act)
+        np.add.at(counts, (t_idx, np.argmin(d_act, axis=0)), 1)
+        out[act_frames] = np.argmax(counts[act_frames], axis=1)
+    return out
+
+
 @dataclass
-class HandPlan:
-    """The hand stage's plan for both hands (fields below), which the body solve follows."""
-    side_names: tuple[str, str]          # ("right", "left")
-    fingers: np.ndarray                  # [T, 2, F] hand joint angles, hand joint order (HOIRobotConfig.hand_name)
-    palm_in_part: np.ndarray             # [T, 2, 4, 4] palm pose in its contacted part's frame (real-size object)
-    part: np.ndarray                     # [T, 2] int, contacted part index
-    palm_free: np.ndarray                # [T, 2, 4, 4] free-hand palm target, robot world (scene-mapped, smoothed)
-    blend: np.ndarray                    # [T, 2] palm-target weight: max(contact ramp, near ramp), 0..1
-    contact: np.ndarray                  # [T, 2] contact ramp only, 0..1
-    hand_spheres: np.ndarray             # [T, 2, S, 4] collision spheres (x, y, z, r) in the wrist-link frame
-    solve_s: float                       # solve-only seconds (both hands)
+class FloatingHand:
+    """One hand's floating solve on an HOI clip: ``side``, ``preset``, ``q [T, 6 + n]`` (palm translation, axis-angle,
+    joints in that hand's own scene, mirrored for the left), ``joint_names``, ``fingers [T, n]``, solve time, timing
+    and diagnostics."""
+
+    side: str
+    preset: str
+    q: np.ndarray
+    joint_names: list[str]
+    fingers: np.ndarray
+    palm_world: np.ndarray
+    part_index: np.ndarray
+    palm_in_part: np.ndarray
+    solve_s: float
+    fps: float
+    timing: dict[str, Any] = field(default_factory=dict)
     diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
-# ---------------------------------------------------------------------- wrist range
+class FloatingHandSolver:
+    """The floating-hand solve of a robot ``hand`` on HOI clips (see the module docstring). ``object_parts`` /
+    ``object_parts_arctic`` / ``object_parts_humoto``: folders of convex decompositions of the GRAB, ARCTIC and
+    HUMOTO objects, chosen per clip by :func:`parts_setting`."""
+
+    def __init__(
+        self,
+        hand: str = "sharpa_wave",
+        *,
+        object_parts: Any = None,
+        object_parts_arctic: Any = None,
+        object_parts_humoto: Any = None,
+        max_planes: int = 32,
+        delta_max_mm_with_parts: float | None = 4.5,
+        release: bool = True,
+        pair_margin_mm: float = 2.0,
+        pair_delta_mm: float = 2.0,
+        couple_above_mm: float = 5.0,
+        robot: str = "unitree_g1_sharpa_wave",
+    ) -> None:
+        self.hand_name, self.robot = hand, robot
+        self.object_parts = object_parts
+        self.object_parts_arctic = object_parts_arctic
+        self.object_parts_humoto = object_parts_humoto
+        self.max_planes = int(max_planes)
+        self.delta_max_mm_with_parts = delta_max_mm_with_parts
+        self.release = bool(release)
+        self.pair_margin_mm = float(pair_margin_mm)
+        self.pair_delta_mm = float(pair_delta_mm)
+        self.couple_above_mm = float(couple_above_mm)
+        self._ctx = self.mj_model = self._hand = self._pipe = self._mirror = None
+
+    def _setup(self) -> None:
+        if self._pipe is not None:
+            return
+        import torch
+        from extreme_motion_retargeting import params
+        from extreme_motion_retargeting.robots import RobotHand
+        from extreme_motion_retargeting.tasks.dexterous.bimanual import ROBOT_LOCAL_MIRROR
+        from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+        from extreme_motion_retargeting.tasks.dexterous.pipeline import DexterousPipeline
+
+        self._hand = RobotHand.from_config(self.hand_name, dtype=torch.float32)
+        task = load_task_config(params.task_config_path("dexterous", "mano", self.hand_name))
+        task = dataclasses.replace(
+            task,
+            frax={
+                name: (
+                    dataclasses.replace(
+                        st, filter_frame_window=0, filter_frame_follow=False, surface_wt=40.0, surface_wt_bodies=-1.0
+                    )
+                    if name == "surface"
+                    else st
+                )
+                for name, st in task.frax.items()
+            },
+        )
+        objective = task.objective
+        if self.delta_max_mm_with_parts is not None and (
+            self.object_parts or self.object_parts_arctic or self.object_parts_humoto
+        ):
+            objective = objective.replace(delta_max_mm=float(self.delta_max_mm_with_parts))
+        self.task, self.objective = task, objective
+        self._pipe = DexterousPipeline(self._hand, task, objective=objective, score=False)
+        self._mirror = np.asarray(ROBOT_LOCAL_MIRROR[self.hand_name], dtype=np.float64)
+
+    def release_programs(self) -> None:
+        """Drop the hand solver's compiled programs now (they are rebuilt by the next solve)."""
+        if self._pipe is not None:
+            self._pipe.release()
+
+    @property
+    def hand(self) -> Any:
+        """The robot hand model (set up on first use)."""
+        self._setup()
+        return self._hand
+
+    @property
+    def pipeline(self) -> Any:
+        """The dexterous pipeline that runs the frax presets (set up on first use)."""
+        self._setup()
+        return self._pipe
+
+    def parts_dir(self, clip: Any, side: str) -> Path | None:
+        """The convex-parts folder of the side's object for this clip's dataset, or None."""
+        ep = clip.dexterous[side].episode
+        return (
+            None
+            if (d := getattr(self, parts_setting((ep.meta or {}).get("dataset"), bool(ep.object_bodies)))) is None
+            else Path(d)
+        )
+
+    def object(self, clip: Any, side: str) -> Any:
+        """Convex parts of the clip's object in that hand's (mirrored for the left) scene, or None (preprocessing, not
+        solve time)."""
+        from extreme_motion_retargeting.tasks.dexterous.pipeline import clip_object
+
+        return (
+            None if (d := self.parts_dir(clip, side)) is None else clip_object(clip.dexterous[side], d, self.max_planes)
+        )
+
+    @staticmethod
+    def _is_idle_hand(clip: Any, side: str, clearance_m: float = 0.06) -> bool:
+        cf = (getattr(clip, "contact_frames", None) or {}).get(side)
+        if cf is None or np.asarray(cf, dtype=bool).any() or not hasattr(clip, "hands") or not hasattr(clip, "parts"):
+            return False
+        return float(hand_object_distance(clip, side, None, clearance_m).min()) >= clearance_m
+
+    @staticmethod
+    def _pipeline_name(preset: str) -> str:
+        from extreme_motion_retargeting.tasks.dexterous.pipeline import KEYPOINTS, KEYPOINTS_FAST
+
+        return (
+            KEYPOINTS if preset == KEYPOINTS_PRESET else KEYPOINTS_FAST if preset == KEYPOINTS_FAST_PRESET else preset
+        )
+
+    def _floating_hand(self, clip: Any, side: str, preset: str, run: Any, extra: dict | None = None) -> FloatingHand:
+        q = np.asarray(run.q, dtype=np.float64)
+        palm = mirror_pose(palm_from_floating(q), self._mirror) if side == "left" else palm_from_floating(q)
+        part = contacted_part(clip, side, palm[:, :3, 3])
+        timing = dict(run.info.get("timing", {}))
+        return FloatingHand(
+            side=side,
+            preset=preset,
+            q=q,
+            joint_names=list(self._hand.joint_names),
+            fingers=q[:, 6:],
+            palm_world=palm,
+            part_index=part,
+            palm_in_part=np.linalg.inv(clip.part_poses()[np.arange(len(q)), part]) @ palm,
+            solve_s=float(timing.get("solve_s", np.nan)),
+            fps=float(run.fps),
+            timing=timing,
+            diagnostics={
+                **dict(run.info.get("diagnostics", {})),
+                "feasible_frames": run.info.get("feasible_frames"),
+                **(extra or {}),
+            },
+        )
+
+    def solve(
+        self, clip: Any, side: str, preset: str = "surface", obj: Any = None, *, idle_checked: bool | None = None
+    ) -> FloatingHand:
+        """One hand of an :class:`~extreme_motion_retargeting.tasks.hoi.types.HOIInput` clip. ``preset``: a frax variant
+        or ``"keypoints"`` (the Keypoints + Object mesh method). ``obj``: the hand's :meth:`object` when already
+        built (else built here)."""
+        self._setup()
+        dex, name = clip.dexterous[side], self._pipeline_name(preset)
+        if preset == KEYPOINTS_FAST_PRESET and (obj is not None or self.parts_dir(clip, side) is not None):
+            if self._is_idle_hand(clip, side) if idle_checked is None else idle_checked:
+                from extreme_motion_retargeting.eval.bench import MethodRun
+                from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
+
+                res = self._pipe.keypoints.retarget(
+                    dex.hand.keypoints,
+                    None,
+                    None,
+                    None,
+                    fps=dex.hand.fps,
+                    settings=InteractionMeshSettings.fast(),
+                    hand=dex.hand,
+                    force_idle=True,
+                    thumb_map_path=self.objective.init_thumb_map,
+                )
+                run = MethodRun(
+                    name,
+                    res.q,
+                    None,
+                    float(res.timing["total_s"]),
+                    float(res.timing["fps"]),
+                    {
+                        "timing": dict(res.timing),
+                        "diagnostics": dict(res.diagnostics),
+                        "q_raw": res.q_raw,
+                        "q_init": res.q,
+                    },
+                )
+                return self._floating_hand(clip, side, preset, run)
+        obj = self.object(clip, side) if obj is None else obj
+        if obj is None and self._pipe.needs_keypoints([name]):
+            raise ValueError(
+                f"floating-hand preset {preset!r} needs the object's convex parts: give object_parts "
+                "(GRAB) / object_parts_arctic (ARCTIC) / object_parts_humoto (HUMOTO), or preset 'fast' "
+                "(Hand mesh only)"
+            )
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message=".*thumb map's training range.*")
+                run = self._pipe.retarget_clip(dex, name, obj)
+        finally:
+            if self.release:
+                self._pipe.release()
+        return self._floating_hand(clip, side, preset, run)
+
+    def solve_pair(self, clip: Any, preset: str = "surface", *, couple: bool | str = "auto") -> dict[str, FloatingHand]:
+        """Both hands, each solved on its own; ``couple``: then the coupled second pass (:meth:`couple`): ``"auto"``
+        only when the two hands overlap deeper than ``couple_above_mm``, True always, False never. Each hand's
+        ``diagnostics`` keeps ``hand_hand_max_mm`` (before the pass, and after it when it ran)."""
+        if (
+            isinstance(getattr(clip, "dexterous", None), dict)
+            and "right" in clip.dexterous
+            and "left" in clip.dexterous
+        ):
+            idle_r = preset == KEYPOINTS_FAST_PRESET and self._is_idle_hand(clip, "right")
+            idle_l = preset == KEYPOINTS_FAST_PRESET and self._is_idle_hand(clip, "left")
+            obj_r = None if idle_r else self.object(clip, "right")
+            if idle_l:
+                obj_l = None
+            elif (
+                obj_r is not None
+                and clip.dexterous["left"].episode.meta.get("mirrored")
+                and not clip.dexterous["right"].episode.meta.get("mirrored")
+            ):
+                from extreme_motion_retargeting.tasks.dexterous.pipeline import mirror_clip_object
+
+                obj_l = mirror_clip_object(obj_r, clip.dexterous["left"])
+            else:
+                obj_l = self.object(clip, "left")
+            objs, idles = {"right": obj_r, "left": obj_l}, {"right": idle_r, "left": idle_l}
+            solved = {
+                s: self.solve(clip, s, preset, obj=objs[s], idle_checked=idles[s])
+                for s in (("left", "right") if idle_r and not idle_l else ("right", "left"))
+            }
+            hands = {"right": solved["right"], "left": solved["left"]}
+        else:
+            hands = {s: self.solve(clip, s, preset) for s in SIDES}
+        if not couple:
+            return hands
+        if preset in KEYPOINTS_PRESETS:
+            for h in hands.values():
+                h.diagnostics.update(hand_hand_max_mm=None, coupled=f"not available for {preset}")
+            return hands
+        before = self.overlap_mm(hands)
+        for h in hands.values():
+            h.diagnostics["hand_hand_max_mm"] = before
+        if couple == "auto" and before <= self.couple_above_mm:
+            return hands
+        out = self.couple(clip, {s: h.q for s, h in hands.items()}, preset)
+        after = self.overlap_mm(out)
+        for s, h in out.items():
+            h.diagnostics.update(hand_hand_max_mm_independent=before, hand_hand_max_mm=after)
+            h.solve_s += hands[s].solve_s
+        return out
+
+    def overlap_mm(self, hands: dict[str, FloatingHand]) -> float:
+        """The deepest overlap (mm) of two floating hands
+        (:func:`~extreme_motion_retargeting.eval.hoi.floating_hand_overlap`)."""
+        pr, pl = hands["right"].palm_world[:, :3, 3], hands["left"].palm_world[:, :3, 3]
+        if len(pr) == 0 or float((d_palm := np.linalg.norm(pr - pl, axis=1)).min()) >= 0.44:
+            return 0.0
+        from extreme_motion_retargeting.eval.hoi import build_context, floating_hand_overlap
+
+        if self._ctx is None:
+            self._ctx = build_context(self.robot, mj=self.mj_model)
+        idx = np.flatnonzero(d_palm < 0.44)
+        return 1e3 * float(
+            floating_hand_overlap(
+                self._ctx,
+                {s: h.palm_world[idx] for s, h in hands.items()},
+                {s: h.fingers[idx] for s, h in hands.items()},
+            ).max()
+        )
+
+    def couple(
+        self, clip: Any, q: dict[str, np.ndarray], preset: str = "surface", order: tuple[str, ...] = ("right", "left")
+    ) -> dict[str, FloatingHand]:
+        """The coupled second pass: each hand of ``order`` is solved again with the other hand, fixed at its latest
+        solution, as an obstacle (one convex part per link), warm-started from its own solution ``q[side]``."""
+        from extreme_motion_retargeting.eval.bench import MethodRun
+
+        self._setup()
+        if preset in KEYPOINTS_PRESETS:
+            raise ValueError(
+                f"the coupled pass re-runs a frax preset on its keypoint prior: not available for {preset!r}"
+            )
+        q, out = {s: np.asarray(v, dtype=np.float64) for s, v in q.items()}, {}
+        for side in order:
+            other = "left" if side == "right" else "right"
+            obj, cavity = self._object_with_hand(clip, side, q[other])
+            if self._pipe.settings(preset).init_source != "keypoints":
+                raise ValueError(f"the coupled pass warm-starts through the keypoint prior: preset {preset!r} has none")
+            warm = MethodRun("warm_start", q[side], None, 0.0, 0.0, {"timing": {"solve_s": 0.0}})
+            try:
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", message=".*thumb map's training range.*")
+                    run = self._pipe.run_frax(clip.dexterous[side], preset, obj, prior=warm, cavity=cavity)
+            finally:
+                if self.release:
+                    self._pipe.release()
+            out[side] = self._floating_hand(
+                clip, side, preset, run, {"coupled": f"second pass against the {other} hand"}
+            )
+            q[side] = out[side].q
+        return out
+
+    def _object_with_hand(self, clip: Any, side: str, q_other: np.ndarray) -> tuple[Any, Any]:
+        import torch
+        from scipy.spatial import ConvexHull
+        from extreme_motion_retargeting.tasks.dexterous.object_parts import ConvexPartsObject, load_object_parts
+        from extreme_motion_retargeting.tasks.dexterous.pipeline import cavity_plug
+
+        dex = clip.dexterous[side]
+        ep = clip.dexterous[side].episode
+        d = self.parts_dir(clip, side)
+        if d is None:
+            raise ValueError("the coupled pass needs the object's convex parts")
+        bodies = (
+            [(load_object_parts(d, f"{ep.meta['object']}/{b.name}"), b.poses) for b in ep.object_bodies]
+            if ep.object_bodies
+            else [(load_object_parts(d, ep.meta["object"]), ep.object_poses)]
+        )
+        if ep.meta.get("mirrored"):
+            bodies = [([p @ MIRROR_X for p in ps], P) for ps, P in bodies]
+        cavity, mm = None, float(self._pipe.settings("surface").cavity_plug_mm)
+        if (
+            mm >= 0
+            and not ep.object_bodies
+            and (pl := cavity_plug(dex, ConvexPartsObject.from_bodies(bodies, max_planes=self.max_planes), mm))
+            is not None
+        ):
+            cavity = pl[1]
+            if pl[0] is not None:
+                bodies = [(list(pl[0].parts), ep.object_poses)]
+        n_obj, hand = sum(len(ps) for ps, _ in bodies), self._hand
+        with torch.no_grad():
+            L = hand.link_poses(torch.as_tensor(q_other, dtype=hand.dtype)).double().cpu().numpy()
+        local = hand.hand_surface_local.double().cpu().numpy()
+        for link, a, b in hand._surface_runs:
+            if len(pts := local[a:b]) >= 4:
+                bodies.append(([pts[ConvexHull(pts).vertices] @ self._mirror], mirror_pose(L[:, link], self._mirror)))
+        obj = ConvexPartsObject.from_bodies(bodies, max_planes=self.max_planes, near_hand_m=None)
+        grow = 1e-3 * (self.pair_margin_mm + max(0.0, float(self.objective.delta_max_mm) - self.pair_delta_mm))
+        for k in range(n_obj, obj.num_parts):
+            n = obj.planes_per_part[k]
+            obj.equations[k, :n, 3] -= grow * np.linalg.norm(obj.equations[k, :n, :3], axis=1)
+            obj.plane_widths[k, :n] += grow
+            obj.part_radii[k] += grow
+        obj.radius += grow
+        return obj, cavity
+
+
+@dataclass
+class HandPlan:
+    """The hand stage's plan for both hands, which the body solve follows: ``fingers [T, 2, F]``, the palm in its
+    contacted part's frame ``palm_in_part [T, 2, 4, 4]`` and that part ``part [T, 2]``, the free-hand palm
+    ``palm_free``, the palm-target ``blend`` and ``contact`` weights ``[T, 2]``, the hand spheres, solve time and
+    diagnostics."""
+
+    side_names: tuple[str, str]
+    fingers: np.ndarray
+    palm_in_part: np.ndarray
+    part: np.ndarray
+    palm_free: np.ndarray
+    blend: np.ndarray
+    contact: np.ndarray
+    hand_spheres: np.ndarray
+    solve_s: float
+    diagnostics: dict[str, Any] = field(default_factory=dict)
+
+
 def wrist_row_planes(limits: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Rows ``n . a <= b`` keeping the forearm direction in the wrist-yaw link frame, ``a = (cos y cos p,
-    -sin y cos p, sin p)`` at wrist pitch ``p`` and yaw ``y``, inside the URDF limits ``[3, 2]`` (roll, pitch,
-    yaw). Returns ``n [4, 3]``, ``b [4]`` and the rows that can bind ``[4]``: a pitch bound inside +-pi/2, and
-    the yaw pair when the yaw range is under pi (where its two half-planes describe it)."""
+    """Rows ``n . a <= b`` keeping the forearm direction in the wrist-yaw link frame, ``a = (cos y cos p, -sin y cos p,
+    sin p)`` at wrist pitch ``p`` and yaw ``y``, inside the URDF limits ``[3, 2]`` (roll, pitch, yaw). Returns ``n
+    [4, 3]``, ``b [4]`` and the rows that can bind ``[4]``."""
     (p_lo, p_hi), (y_lo, y_hi) = limits[1], limits[2]
-    n = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [-np.sin(y_hi), -np.cos(y_hi), 0.0],
-                  [np.sin(y_lo), np.cos(y_lo), 0.0]])
-    b = np.array([np.sin(min(p_hi, np.pi / 2)), -np.sin(max(p_lo, -np.pi / 2)), 0.0, 0.0])
+    n = np.array(
+        [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [-np.sin(y_hi), -np.cos(y_hi), 0.0], [np.sin(y_lo), np.cos(y_lo), 0.0]]
+    )
     yaw = bool(y_hi - y_lo < np.pi)
-    return n, b, np.array([p_hi < np.pi / 2, p_lo > -np.pi / 2, yaw, yaw])
+    return (
+        n,
+        np.array([np.sin(min(p_hi, np.pi / 2)), -np.sin(max(p_lo, -np.pi / 2)), 0.0, 0.0]),
+        np.array([p_hi < np.pi / 2, p_lo > -np.pi / 2, yaw, yaw]),
+    )
 
 
-def wrist_angles(palm_R: np.ndarray, forearm: np.ndarray, mount_R: np.ndarray, frame: np.ndarray | None = None
-                 ) -> tuple[np.ndarray, np.ndarray]:
-    """Wrist pitch and yaw ``[T]`` (rad) of hand roots ``palm_R [T, 3, 3]`` mounted by ``mount_R`` (the root in
-    the wrist's last link) on a forearm along ``forearm [T, 3]`` (unit, the elbow link's x axis): ``a = frame
-    mount_R palm_R^T f`` read as :func:`wrist_row_planes`' ``a``. ``frame``: the wrist's canonical frame
-    (:attr:`~extreme_motion_retargeting.robots.hoi_robot.WristChain.frame`; None: the identity, the G1 / H2
-    roll, pitch, yaw wrist); "pitch" and "yaw" are then the angles of its second and third joint."""
+def wrist_angles(
+    palm_R: np.ndarray, forearm: np.ndarray, mount_R: np.ndarray, frame: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Wrist pitch and yaw ``[T]`` (rad) of hand roots ``palm_R [T, 3, 3]`` mounted by ``mount_R`` on a forearm along
+    ``forearm [T, 3]`` (unit, the elbow link's x axis), read as :func:`wrist_row_planes`' ``a``. ``frame``: the
+    wrist's canonical frame (None: the identity, the G1 / H2 roll, pitch, yaw wrist)."""
     if frame is not None and not np.array_equal(frame, np.eye(3)):
         mount_R = np.asarray(frame) @ mount_R
     a = np.einsum("ij,tkj,tk->ti", mount_R, palm_R, forearm)
     return np.arcsin(np.clip(a[:, 2], -1.0, 1.0)), np.arctan2(-a[:, 1], a[:, 0])
 
 
-# ---------------------------------------------------------------------- keyframes and interpolation
-def keyframes(cls: np.ndarray, part: np.ndarray, feat_part: np.ndarray, feat_palm: np.ndarray, hold_stride: int,
-              free_stride: int, tol: float) -> np.ndarray:
-    """Increasing frames to solve. ``cls [T]``: FAR / NEAR / HELD; a change of ``cls`` or ``part`` makes
-    keyframes on both sides of it. Within a span, each next keyframe is the farthest one, at most
-    ``hold_stride`` (HELD) / ``free_stride`` frames on, whose straight line from the last one passes every
-    frame in between within ``tol`` (m) for each point of the frame's features: ``feat_part [T, n, 3]`` on
-    HELD frames, ``feat_palm [T, n, 3]`` on NEAR and FAR frames."""
-    T = len(cls)
-    brk = np.r_[True, (cls[1:] != cls[:-1]) | (part[1:] != part[:-1]), True]
+def keyframes(
+    cls: np.ndarray,
+    part: np.ndarray,
+    feat_part: np.ndarray,
+    feat_palm: np.ndarray,
+    hold_stride: int,
+    free_stride: int,
+    tol: float,
+) -> np.ndarray:
+    """Increasing frames to solve. ``cls [T]``: FAR / NEAR / HELD; a change of ``cls`` or ``part`` makes keyframes on
+    both sides of it. Within a span, each next keyframe is the farthest one, at most ``hold_stride`` (HELD) /
+    ``free_stride`` frames on, whose straight line from the last one passes every frame in between within ``tol`` (m)
+    for each point of the frame's features (``feat_part`` on HELD frames, ``feat_palm`` on NEAR and FAR ones)."""
+    T, brk = len(cls), np.r_[True, (cls[1:] != cls[:-1]) | (part[1:] != part[:-1]), True]
     keys = [0]
     a = 0
+    tol2 = tol * tol
     while a < T - 1:
         if brk[a + 1]:
             a += 1
             keys.append(a)
             continue
-        end = a + 1 + int(np.argmax(brk[a + 2:])) if a + 2 <= T else a + 1
+        end = a + 1 + int(np.argmax(brk[a + 2 :])) if a + 2 <= T else a + 1
         c = int(cls[a])
-        f = feat_part if c == HELD else feat_palm
-        b = min(a + (hold_stride if c == HELD else free_stride), end)
+        f, b = (feat_part if c == HELD else feat_palm), min(a + (hold_stride if c == HELD else free_stride), end)
         while b > a + 1:
-            s = (np.arange(a + 1, b) - a) / (b - a)
-            if np.max(np.linalg.norm(f[a + 1:b] - (f[a] + s[:, None, None] * (f[b] - f[a])), axis=-1)) <= tol:
+            diff = f[a + 1 : b] - (f[a] + ((np.arange(a + 1, b) - a) / (b - a))[:, None, None] * (f[b] - f[a]))
+            if float(np.max(np.sum(diff * diff, axis=-1))) <= tol2:
                 break
             b -= 1
         keys.append(b)
@@ -139,127 +575,146 @@ def keyframes(cls: np.ndarray, part: np.ndarray, feat_part: np.ndarray, feat_pal
     return np.asarray(keys, np.int64)
 
 
-def interpolate(q: np.ndarray, keys: np.ndarray, held: np.ndarray, R_in: np.ndarray, o_in: np.ndarray,
-                X: np.ndarray, *, pchip: bool = False) -> np.ndarray:
-    """``q_solver [T, nq]`` with the frames between ``keys`` filled: fingers linearly (or monotone cubic
-    Hermite when ``pchip``); the root on frames between two HELD keyframes (``held [T]``) as a pose in the
-    part frame ``X [T, 4, 4]`` (slerp and lerp), elsewhere as the offset ``q[:, :6]`` from ``(R_in, o_in)``."""
+def interpolate(
+    q: np.ndarray,
+    keys: np.ndarray,
+    held: np.ndarray,
+    R_in: np.ndarray,
+    o_in: np.ndarray,
+    X: np.ndarray,
+    *,
+    pchip: bool = False,
+) -> np.ndarray:
+    """``q_solver [T, nq]`` with the frames between ``keys`` filled: fingers linearly (or monotone cubic Hermite when
+    ``pchip``); the root on frames between two HELD keyframes (``held [T]``) as a pose in the part frame ``X [T, 4,
+    4]`` (slerp and lerp), elsewhere as the offset ``q[:, :6]`` from ``(R_in, o_in)``."""
     out = np.array(q, dtype=np.float64, copy=True)
-    T = len(out)
-    if len(keys) >= T:
+    if len(keys) >= (T := len(out)):
         return out
     is_key = np.zeros(T, dtype=bool)
     is_key[keys] = True
-    t = np.flatnonzero(~is_key)
-    if not len(t):
+    if not len(t := np.flatnonzero(~is_key)):
         return out
     ib = np.searchsorted(keys, t)
     ia = ib - 1
     a, b = keys[ia], keys[ib]
-    s = (t - a) / (b - a)
-    use_pchip = pchip and len(keys) >= 4
-    if use_pchip:
-        out[t, 6:] = PchipInterpolator(keys, out[keys, 6:], axis=0)(t)
-    else:
-        out[t, 6:] = out[a, 6:] + s[:, None] * (out[b, 6:] - out[a, 6:])
+    s, use_pchip = (t - a) / (b - a), pchip and len(keys) >= 4
+    out[t, 6:] = (
+        PchipInterpolator(keys, out[keys, 6:], axis=0)(t)
+        if use_pchip
+        else out[a, 6:] + s[:, None] * (out[b, 6:] - out[a, 6:])
+    )
     is_held = held[a] & held[b]
     if not is_held.all():
-        tf, af, bf, sf = t[~is_held], a[~is_held], b[~is_held], s[~is_held]
-        if use_pchip:
-            out[tf, :6] = PchipInterpolator(keys, out[keys, :6], axis=0)(tf)
-        else:
-            out[tf, :6] = out[af, :6] + sf[:, None] * (out[bf, :6] - out[af, :6])
+        tf = t[~is_held]
+        af = a[~is_held]
+        bf = b[~is_held]
+        sf = s[~is_held]
+        out[tf, :6] = (
+            PchipInterpolator(keys, out[keys, :6], axis=0)(tf)
+            if use_pchip
+            else out[af, :6] + sf[:, None] * (out[bf, :6] - out[af, :6])
+        )
     if is_held.any():
-        th, ah, bh, sh, iah = t[is_held], a[is_held], b[is_held], s[is_held], ia[is_held]
+        th = t[is_held]
+        ah = a[is_held]
+        bh = b[is_held]
+        sh = s[is_held]
+        iah = ia[is_held]
         uk, inv = np.unique(np.r_[ah, bh], return_inverse=True)
-        n_h = len(th)
-        ia_u, ib_u = inv[:n_h], inv[n_h:]
-        Rw_u = R_in[uk] @ Rotation.from_euler("XYZ", out[uk, 3:6]).as_matrix()
+        ia_u, ib_u = inv[: len(th)], inv[len(th) :]
+        Rw_u = R_in[uk] @ _euler_xyz_to_matrix(out[uk, 3:6])
         pw_u = o_in[uk] + np.einsum("tij,tj->ti", R_in[uk], out[uk, :3])
         Ry_u = np.einsum("tji,tjk->tik", X[uk, :3, :3], Rw_u)
         py_u = np.einsum("tji,tj->ti", X[uk, :3, :3], pw_u - X[uk, :3, 3])
         uspan, span_inv = np.unique(iah, return_inverse=True)
-        first_occ = np.searchsorted(iah, uspan)
-        dR_s = np.einsum("sji,sjk->sik", Ry_u[ia_u[first_occ]], Ry_u[ib_u[first_occ]])
-        dvec_s = Rotation.from_matrix(dR_s).as_rotvec()
-        Ry_t = Ry_u[ia_u] @ Rotation.from_rotvec(sh[:, None] * dvec_s[span_inv]).as_matrix()
-        R_t = X[th, :3, :3] @ Ry_t
-        py_t = py_u[ia_u] + sh[:, None] * (py_u[ib_u] - py_u[ia_u])
-        p_t = X[th, :3, 3] + np.einsum("tij,tj->ti", X[th, :3, :3], py_t)
+        fo = np.searchsorted(iah, uspan)
+        dvec_s = _matrix_to_rotvec(np.einsum("sji,sjk->sik", Ry_u[ia_u[fo]], Ry_u[ib_u[fo]]))
+        R_t = X[th, :3, :3] @ (Ry_u[ia_u] @ Rotation.from_rotvec(sh[:, None] * dvec_s[span_inv]).as_matrix())
+        p_t = X[th, :3, 3] + np.einsum(
+            "tij,tj->ti", X[th, :3, :3], py_u[ia_u] + sh[:, None] * (py_u[ib_u] - py_u[ia_u])
+        )
         out[th, :3] = np.einsum("tji,tj->ti", R_in[th], p_t - o_in[th])
         out[th, 3:6] = Rotation.from_matrix(np.einsum("tji,tjk->tik", R_in[th], R_t)).as_euler("XYZ")
     return out
 
 
 def world_q(q: np.ndarray, R_in: np.ndarray, o_in: np.ndarray) -> np.ndarray:
-    """``[T, 6 + n]`` floating-hand configurations (root translation, continuous axis-angle, joints) of solver
-    states ``q [T, nq]`` posed in the frames ``(R_in, o_in)``."""
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import unwrap_rotvec
-
-    Rw = R_in @ Rotation.from_euler("XYZ", q[:, 3:6]).as_matrix()
-    tw = o_in + np.einsum("tij,tj->ti", R_in, q[:, :3])
-    return np.concatenate([tw, unwrap_rotvec(Rotation.from_matrix(Rw).as_rotvec()), q[:, 6:]], 1)
+    """``[T, 6 + n]`` floating-hand configurations (root translation, continuous axis-angle, joints) of solver states
+    ``q [T, nq]`` posed in the frames ``(R_in, o_in)``."""
+    return np.concatenate(
+        [
+            o_in + np.einsum("tij,tj->ti", R_in, q[:, :3]),
+            unwrap_rotvec(_matrix_to_rotvec(R_in @ _euler_xyz_to_matrix(q[:, 3:6]))),
+            q[:, 6:],
+        ],
+        1,
+    )
 
 
 def sg_filtered(q: np.ndarray, window: int, order: int) -> np.ndarray:
     """``q [T, d]`` through the solver's output Savitzky-Golay filter (window cut to the clip)."""
-    T = len(q)
-    win = min(int(window), T if T % 2 else T - 1)
+    win = min(int(window), len(q) if len(q) % 2 else len(q) - 1)
     return savgol_filter(q, window_length=win, polyorder=order, axis=0, mode="interp") if win > order else q
 
 
-# ---------------------------------------------------------------------- the stage
 class HandStage:
-    """The hand stage of ``two_stage`` (module docstring). ``cfg``: the method's settings (a mapping or an object
-    with those attributes): ``hand``, ``object_parts`` / ``object_parts_arctic`` / ``object_parts_humoto``,
-    ``object_max_planes``, ``delta_max_mm_with_parts``, the palm-target settings of ``hand_first``
+    """The hand stage of ``two_stage`` and ``hand_first`` (module docstring). ``cfg``: the method's settings (a mapping
+    or an object with those attributes): the hand, the convex-parts folders, the palm-target settings
     (``contact_ramp``, ``near_m``, ``far_m``, ``near_pos_sigma_frames``, ``near_rot_sigma_frames``,
-    ``free_sigma_frames``) and the solve's (:data:`DEFAULTS`; None keeps the default)."""
+    ``free_sigma_frames``) and the solve's (:data:`DEFAULTS`)."""
 
     kind = "hand_stage"
 
     def __init__(self, robot: str, cfg: Any = None) -> None:
         from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
-        from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver
 
         self.robot = robot
         self.cfg = {} if cfg is None else cfg
         self.hoi_cfg = HOIRobotConfig.load(robot)
         self.solver = FloatingHandSolver(
-            self.setting("hand") or self.hoi_cfg.hand, object_parts=self.setting("object_parts"),
+            self.setting("hand") or self.hoi_cfg.hand,
+            object_parts=self.setting("object_parts"),
             object_parts_arctic=self.setting("object_parts_arctic"),
             object_parts_humoto=self.setting("object_parts_humoto"),
             max_planes=int(self.setting("object_max_planes")),
-            delta_max_mm_with_parts=self.setting("delta_max_mm_with_parts"), release=False, robot=robot)
-        self.joint_names = list(self.solver.hand.joint_names)
+            delta_max_mm_with_parts=self.setting("delta_max_mm_with_parts"),
+            release=False,
+            robot=robot,
+        )
+        self._spheres: dict[str, Any] | None = None
+        self.joint_names = list(self._sphere_data()["hand"].joint_names)
         self._chains: dict[str, Any] = {}
         self.wrist = {s: None if self.setting("wrist_rows") is False else self._wrist_rows(s) for s in SIDES}
-        self._kp: Any = None
-        self._prior: Any = None
-        self._spheres: dict[str, Any] | None = None
-        self._inputs: dict[str, Any] = {}
+        self._kp = self._prior = None
+        self._inputs: dict[Any, Any] = {}
+        self._last_edges: dict[str, list | None] = {}
 
     def setting(self, key: str) -> Any:
+        """The setting ``key`` of ``cfg`` (None: :data:`DEFAULTS`)."""
         v = self.cfg.get(key) if isinstance(self.cfg, dict) else getattr(self.cfg, key, None)
         return DEFAULTS.get(key) if v is None else v
 
-    # ------------------------------------------------------------------ solvers (built once, not timed)
     @property
     def retargeter(self) -> Any:
         """The keypoints method's retargeter with the stage's topology stride."""
         if self._kp is None:
+            from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
             from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import InteractionMeshRetargeter
 
-            base = self.solver.pipeline.keypoints.settings
-            solver_kw = {**DEFAULTS["solver"], **dict(self.setting("solver"))}
-            st = replace(base, topology_stride=int(self.setting("topology_stride")),
-                         topology_span=int(self.setting("topology_span")),
-                         topology_disp_tol=float(self.setting("topology_disp_tol")), **solver_kw)
-            self._kp = InteractionMeshRetargeter(self.solver.hand, st)
+            st = replace(
+                InteractionMeshSettings(),
+                topology_stride=int(self.setting("topology_stride")),
+                topology_span=int(self.setting("topology_span")),
+                topology_disp_tol=float(self.setting("topology_disp_tol")),
+                **{**DEFAULTS["solver"], **dict(self.setting("solver"))},
+            )
+            self._kp = InteractionMeshRetargeter(self._sphere_data()["hand"], st)
         return self._kp
 
     @property
     def initializer(self) -> Any:
+        """The dexterous geometric initializer of the hand (the free-hand prior's fingers)."""
         if self._prior is None:
             from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
 
@@ -267,6 +722,7 @@ class HandStage:
         return self._prior
 
     def release_programs(self) -> None:
+        """Drop the compiled programs of the floating-hand solver and the keypoints retargeter."""
         self.solver.release_programs()
         if self._kp is not None:
             self._kp.release()
@@ -278,16 +734,11 @@ class HandStage:
         return self._chains[side]
 
     def _wrist_rows(self, side: str) -> dict[str, np.ndarray] | None:
-        """The side's wrist-range rows on the solver's ``u = Rxyz(e)^T g`` (``a = C u``), or None when none
-        can bind. A wrist whose joints :meth:`HOIRobotConfig.wrist_chain` cannot read gets no rows when the
-        setting is None (a warning) and a ValueError when it is True."""
         try:
             ch = self.wrist_chain(side)
         except ValueError as err:
             if self.setting("wrist_rows") is True:
                 raise
-            import warnings
-
             warnings.warn(f"two_stage: no wrist-range rows on {self.robot} ({err})", stacklevel=2)
             return None
         n, b, on = wrist_row_planes(ch.limits)
@@ -295,40 +746,45 @@ class HandStage:
             return None
         Q = self.hoi_cfg.mount_transform(side)[:3, :3]
         C = Q @ self.hoi_cfg.hand_mirror if side == "left" else Q
-        if not ch.canonical:
-            C = ch.frame @ C
-        return {"n": n @ C, "b": b, "on": on.astype(np.float64)}
+        return {"n": n @ (C if ch.canonical else ch.frame @ C), "b": b, "on": on.astype(np.float64)}
 
     def forearm(self, clip: Any, side: str) -> np.ndarray:
         """``[T, 3]`` unit human forearm (elbow -> wrist) in the side's solve scene (mirrored for the left)."""
         b = clip.body
         f = b.positions[:, b.index(f"{side}_wrist")] - b.positions[:, b.index(f"{side}_elbow")]
-        f = f / np.linalg.norm(f, axis=1, keepdims=True)
+        f /= np.maximum(np.linalg.norm(f, axis=1, keepdims=True), 1e-12)
         return f @ MIRROR_X if side == "left" else f
 
     def wrist_outside(self, clip: Any, side: str, palm_R: np.ndarray, tol: float = 1e-3) -> float:
-        """Share of frames whose palm rotation ``palm_R [T, 3, 3]`` (real world) has its wrist pitch or yaw
-        relative to the human forearm more than ``tol`` (rad) outside the URDF box."""
-        f = self.forearm(clip, side)
-        ch = self.wrist_chain(side)
-        pitch, yaw = wrist_angles(palm_R, f @ MIRROR_X if side == "left" else f,
-                                  self.hoi_cfg.mount_transform(side)[:3, :3], ch.frame)
+        """Share of frames whose palm rotation ``palm_R [T, 3, 3]`` has its wrist pitch or yaw relative to the human
+        forearm more than ``tol`` (rad) outside the URDF box."""
+        f, ch = self.forearm(clip, side), self.wrist_chain(side)
+        pitch, yaw = wrist_angles(
+            palm_R, f @ MIRROR_X if side == "left" else f, self.hoi_cfg.mount_transform(side)[:3, :3], ch.frame
+        )
         lim = ch.limits
-        out = (pitch < lim[1, 0] - tol) | (pitch > lim[1, 1] + tol) | (yaw < lim[2, 0] - tol) | (yaw > lim[2, 1] + tol)
-        return float(out.mean())
+        return float(
+            (
+                (pitch < lim[1, 0] - tol)
+                | (pitch > lim[1, 1] + tol)
+                | (yaw < lim[2, 0] - tol)
+                | (yaw > lim[2, 1] + tol)
+            ).mean()
+        )
 
     def wrist_inputs(self, side: str, R_in: np.ndarray, forearm: np.ndarray) -> dict[str, np.ndarray] | None:
         """:meth:`InteractionMeshRetargeter.solve_frames`' ``wrist`` rows for frames posed in ``R_in [F, 3, 3]``."""
-        w = self.wrist[side]
-        if w is None:
+        if (w := self.wrist[side]) is None:
             return None
         F = len(R_in)
-        return {"n": np.broadcast_to(w["n"], (F, 4, 3)), "b": np.broadcast_to(w["b"], (F, 4)),
-                "g": np.einsum("tji,tj->ti", R_in, forearm), "on": np.broadcast_to(w["on"], (F, 4))}
+        return {
+            "n": np.broadcast_to(w["n"], (F, 4, 3)),
+            "b": np.broadcast_to(w["b"], (F, 4)),
+            "g": np.einsum("tji,tj->ti", R_in, forearm),
+            "on": np.broadcast_to(w["on"], (F, 4)),
+        }
 
-    # ------------------------------------------------------------------ one hand
     def _inputs_of(self, clip: Any, side: str) -> dict[str, Any]:
-        """The side's solve inputs (preparation, not solve time), kept for :meth:`refit` on the same clip."""
         from extreme_motion_retargeting.tasks.dexterous.pipeline import cavity_plug
 
         key = (id(clip), side)
@@ -338,105 +794,122 @@ class HandStage:
         if len(self._inputs) >= 16:
             self._inputs.pop(next(iter(self._inputs)))
         kp = self.retargeter
-        st = kp.settings
-        dex = clip.dexterous[side]
+        dex, st = clip.dexterous[side], kp.settings
         ep = dex.episode
-        obj = self.solver.object(clip, side)
-        if obj is None:
-            raise ValueError(f"hand stage: clip {getattr(clip, 'name', '?')} has no convex parts for its object "
-                             "(object_parts / object_parts_arctic / object_parts_humoto)")
+        if (obj := self.solver.object(clip, side)) is None:
+            raise ValueError(
+                f"hand stage: clip {getattr(clip, 'name', '?')} has no convex parts for its object "
+                "(object_parts / object_parts_arctic / object_parts_humoto)"
+            )
         plug = cavity_plug(dex, obj, float(st.cavity_plug_mm)) if st.cavity_plug_mm >= 0 else None
         L = np.asarray(dex.hand.keypoints, np.float64)
         mesh = list(ep.object_bodies) if ep.object_bodies else ep.object_mesh
         R_in, o_in = kp.keypoint_palm_frames(L)
-        out = {"L": L, "mesh": mesh, "poses": ep.object_poses, "fps": float(dex.hand.fps),
-               "parts": obj if plug is None or plug[0] is None else plug[0], "R_in": R_in, "o_in": o_in,
-               "samples": kp.object_sample_sets(L, mesh, ep.object_poses)}
+        out = {
+            "L": L,
+            "mesh": mesh,
+            "poses": ep.object_poses,
+            "fps": float(dex.hand.fps),
+            "parts": obj if plug is None or plug[0] is None else plug[0],
+            "R_in": R_in,
+            "o_in": o_in,
+            "samples": kp.object_sample_sets(L, mesh, ep.object_poses),
+        }
         self._inputs[key] = (clip, out)
         return out
 
-    def _part_frames(self, clip: Any, side: str, part: np.ndarray) -> np.ndarray:
-        """``[T, 4, 4]`` the part ``part [T]`` in the side's solve scene (the left one's mirrored)."""
-        X = clip.part_poses()[np.arange(len(part)), part]
-        if side == "left":
-            W = np.eye(4)
-            W[:3, :3] = MIRROR_X
-            X = W @ X @ W
-        return X
-
     def _free_hand(self, clip: Any, side: str) -> tuple[np.ndarray, dict[str, float]]:
-        """The idle-hand trajectory ``[T, 6 + n]``: strided object-free interaction-mesh solve + PCHIP."""
-        from types import SimpleNamespace
+        from extreme_motion_retargeting import params
+        from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
 
-        dex = clip.dexterous[side]
-        kp = self.retargeter
+        dex, kp = clip.dexterous[side], self.retargeter
         st = kp.settings
-        L = np.asarray(dex.hand.keypoints, np.float64)
-        T = len(L)
-        fps = float(dex.hand.fps)
+        if not hasattr(self, "_thumb_map_path"):
+            self._thumb_map_path = load_task_config(
+                params.task_config_path("dexterous", "mano", self.solver.hand_name)
+            ).objective.init_thumb_map
         t0 = time.perf_counter()
-        R_in, o_in = kp.keypoint_palm_frames(L)
-        Kh = np.einsum("tji,tnj->tni", R_in, L - o_in[:, None])
-        z_cls = np.zeros(T, dtype=np.int64)
-        keys = keyframes(z_cls, z_cls, Kh, Kh, 6, 6, 8e-3)
-        dummy_poses = np.tile(np.eye(4), (T, 1, 1))
-        dummy_parts = SimpleNamespace(
-            equations=np.full((1, 1, 4), -1e3), rotations=np.tile(np.eye(3), (T, 1, 1)),
-            origins=np.full((T, 3), 100.0), plane_widths=np.full((1, 1), np.inf), per_part=False)
-        data = kp.frame_data(L, None, dummy_poses, dummy_parts, fps, palm_frame=(R_in, o_in),
-                             frames=keys, samples=[(np.zeros((0, 3)), dummy_poses)])
-        data["fr"]["part_ok"][:] = 0.0
-        res = kp.solve_frames(data)
-        q = np.zeros((T, 6 + kp.model.n_joints))
-        q[keys] = res["q"]
-        if len(keys) < T:
-            q = interpolate(q, keys, np.zeros(T, bool), R_in, o_in, dummy_poses, pchip=True)
-        wq = world_q(q, R_in, o_in)
         f_win = max(int(st.output_sg_window), 13) if st.output_sg_window > 1 else st.output_sg_window
-        out = np.concatenate([sg_filtered(wq[:, :6], st.output_sg_window, st.output_sg_order),
-                              sg_filtered(wq[:, 6:], f_win, st.output_sg_order)], 1)
-        c_s = float(res["compile_s"])
-        return out, {"solve_s": time.perf_counter() - t0 - c_s, "compile_s": c_s}
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=".*thumb map's training range.*")
+            q_card = kp.fast_kinematic_free_hand(
+                np.asarray(dex.hand.keypoints, np.float64),
+                hand=dex.hand,
+                sg_window=f_win,
+                sg_order=st.output_sg_order,
+                thumb_map_path=self._thumb_map_path,
+            )[0]
+        return np.asarray(q_card, np.float64), {"solve_s": time.perf_counter() - t0, "compile_s": 0.0}
 
-    def _solve_side(self, clip: Any, side: str, cls: np.ndarray, part: np.ndarray
-                    ) -> tuple[np.ndarray, dict[str, float], dict[str, Any]]:
+    def _solve_side(
+        self, clip: Any, side: str, cls: np.ndarray, part: np.ndarray
+    ) -> tuple[np.ndarray, dict[str, float], dict[str, Any]]:
         kp = self.retargeter
-        st = kp.settings
-        inp = self._inputs_of(clip, side)
-        L, R_in, o_in = inp["L"], inp["R_in"], inp["o_in"]
-        T = len(L)
-        X = self._part_frames(clip, side, part)
+        st, inp = kp.settings, self._inputs_of(clip, side)
+        L = inp["L"]
+        R_in = inp["R_in"]
+        o_in = inp["o_in"]
+        T, X = len(L), clip.part_poses()[np.arange(len(part)), part]
+        if side == "left":
+            W = np.diag([-1.0, 1.0, 1.0, 1.0])
+            X = W @ X @ W
         forearm = self.forearm(clip, side) if self.wrist[side] is not None else None
-        held = cls == HELD
-        multi_part = len(clip.parts) > 1
-        timing = {"select_s": 0.0, "topology_s": 0.0, "scan_s": 0.0, "check_s": 0.0, "interp_s": 0.0,
-                  "filter_s": 0.0, "compile_s": 0.0}
-        key_edges: list | None = None
+        held, multi_part = (cls == HELD), (len(clip.parts) > 1)
+        timing = {
+            "select_s": 0.0,
+            "topology_s": 0.0,
+            "scan_s": 0.0,
+            "check_s": 0.0,
+            "interp_s": 0.0,
+            "filter_s": 0.0,
+            "compile_s": 0.0,
+        }
 
-        def solve(frames: np.ndarray, q_warm: np.ndarray | None = None,
-                  warm: np.ndarray | None = None, reuse_edges: list | None = None) -> tuple[np.ndarray, np.ndarray, list]:
-            data = kp.frame_data(L, inp["mesh"], inp["poses"], inp["parts"], inp["fps"], frames=frames,
-                                 samples=inp["samples"], reuse_edges=reuse_edges)
+        def solve(
+            frames: np.ndarray,
+            q_warm: np.ndarray | None = None,
+            warm: np.ndarray | None = None,
+            reuse_edges: list | None = None,
+        ) -> tuple[np.ndarray, np.ndarray, list]:
+            data = kp.frame_data(
+                L,
+                inp["mesh"],
+                inp["poses"],
+                inp["parts"],
+                inp["fps"],
+                frames=frames,
+                samples=inp["samples"],
+                reuse_edges=reuse_edges,
+            )
             timing["topology_s"] += data["topology_s"]
             if q_warm is not None:
                 data["fr"]["first"][:] = 0.0
                 data["fr"]["w_smooth"][:] = st.smooth_weight * (st.reference_fps / inp["fps"]) ** 2
-            rows = None if forearm is None else self.wrist_inputs(side, R_in[frames], forearm[frames])
-            res = kp.solve_frames(data, wrist=rows, q_warm=q_warm, warm=warm)
+            res = kp.solve_frames(
+                data,
+                wrist=None if forearm is None else self.wrist_inputs(side, R_in[frames], forearm[frames]),
+                q_warm=q_warm,
+                warm=warm,
+            )
             timing["scan_s"] += res["scan_s"]
             timing["compile_s"] += res["compile_s"]
             self.last_iters = res["n2"]
             return res["q"], 1e-3 * res["pen_mm"], data["delaunay_edges"]
 
         t0 = time.perf_counter()
-        hold_st = int(self.setting("hold_keyframe_stride"))
-        free_st = int(self.setting("free_keyframe_stride"))
+        hold_st, free_st = int(self.setting("hold_keyframe_stride")), int(self.setting("free_keyframe_stride"))
         if hold_st == 1 and free_st == 1:
             keys = np.arange(T, dtype=np.int64)
         else:
-            Kp = np.einsum("tji,tnj->tni", X[:, :3, :3], L - X[:, None, :3, 3])
-            Kh = np.einsum("tji,tnj->tni", R_in, L - o_in[:, None])
-            keys = keyframes(cls, part, Kp, Kh, hold_st, free_st, 1e-3 * float(self.setting("keyframe_tol_mm")))
+            keys = keyframes(
+                cls,
+                part,
+                (L - X[:, None, :3, 3]) @ X[:, :3, :3],
+                (L - o_in[:, None]) @ R_in,
+                hold_st,
+                free_st,
+                1e-3 * float(self.setting("keyframe_tol_mm")),
+            )
             if multi_part and held.any():
                 hd = held.copy()
                 for d_i in (1, 2):
@@ -446,74 +919,180 @@ class HandStage:
         timing["select_s"] = time.perf_counter() - t0
         q = np.zeros((T, 6 + kp.model.n_joints))
         q[keys], key_depth, key_edges = solve(keys)
-        key_iters = float(np.mean(self.last_iters))
-        n_resolved = 0
+        self._last_edges[side] = key_edges
+        key_iters, n_resolved = float(np.mean(self.last_iters)), 0
         if len(keys) < T:
             t0 = time.perf_counter()
             q = interpolate(q, keys, held, R_in, o_in, X, pchip=True)
-            timing["interp_s"] = time.perf_counter() - t0
-            t0 = time.perf_counter()
+            timing["interp_s"], t0 = time.perf_counter() - t0, time.perf_counter()
             is_key = np.zeros(T, dtype=bool)
             is_key[keys] = True
-            cand = np.flatnonzero(~is_key & (cls != FAR))
-            c_s = 0.0
-            bad = np.zeros(0, np.int64)
-            if len(cand):
+            c_s, bad = 0.0, np.zeros(0, np.int64)
+            if len(cand := np.flatnonzero(~is_key & (cls != FAR))):
                 d_key = np.maximum(key_depth, 0.0)
                 depth_c, c_s = kp.frame_depths(kp.part_planes(inp["parts"], R_in[cand], o_in[cand], cand), q[cand])
                 after = np.searchsorted(keys, cand)
-                ref = np.minimum(d_key[after - 1], d_key[after])
-                limit = np.minimum(ref + 1e-3 * float(self.setting("resolve_depth_mm")), 4.0e-3)
-                bad = cand[depth_c > limit]
+                bad = cand[
+                    depth_c
+                    > np.minimum(
+                        np.minimum(d_key[after - 1], d_key[after]) + 1e-3 * float(self.setting("resolve_depth_mm")),
+                        4.0e-3,
+                    )
+                ]
             timing["compile_s"] += c_s
             timing["check_s"] = time.perf_counter() - t0 - c_s
             if len(bad):
-                bad_spans = np.unique(np.searchsorted(keys, bad))
-                span_frames = np.unique(np.concatenate([np.arange(keys[i - 1] + 1, keys[i] + 1) for i in bad_spans]))
-                n_resolved = int(np.sum(~is_key[span_frames]))
-                run_start = np.r_[True, np.diff(span_frames) > 1]
+                span_frames = np.unique(
+                    np.concatenate(
+                        [np.arange(keys[i - 1] + 1, keys[i] + 1) for i in np.unique(np.searchsorted(keys, bad))]
+                    )
+                )
+                n_resolved, run_start = int(np.sum(~is_key[span_frames])), np.r_[True, np.diff(span_frames) > 1]
                 q_warm = np.zeros((len(span_frames), q.shape[1]))
                 q_warm[run_start] = q[span_frames[run_start] - 1]
-                q[span_frames] = solve(span_frames, q_warm=q_warm, warm=run_start.astype(np.float64),
-                                       reuse_edges=key_edges)[0]
-        t0 = time.perf_counter()
-        wq = world_q(q, R_in, o_in)
-        target_f_win = 9 if multi_part else 13
-        f_win = max(int(st.output_sg_window), target_f_win) if st.output_sg_window > 1 else st.output_sg_window
-        out = np.concatenate([sg_filtered(wq[:, :6], st.output_sg_window, st.output_sg_order),
-                              sg_filtered(wq[:, 6:], f_win, st.output_sg_order)], 1)
+                q[span_frames] = solve(
+                    span_frames, q_warm=q_warm, warm=run_start.astype(np.float64), reuse_edges=key_edges
+                )[0]
+        t0, wq = time.perf_counter(), world_q(q, R_in, o_in)
+        f_win = (
+            max(int(st.output_sg_window), 9 if multi_part else 13) if st.output_sg_window > 1 else st.output_sg_window
+        )
+        out = np.concatenate(
+            [
+                sg_filtered(wq[:, :6], st.output_sg_window, st.output_sg_order),
+                sg_filtered(wq[:, 6:], f_win, st.output_sg_order),
+            ],
+            1,
+        )
         timing["filter_s"] = time.perf_counter() - t0
         timing["solve_s"] = sum(v for k, v in timing.items() if k != "compile_s")
-        return out, timing, {"solved_frames": int(len(keys)), "resolved_frames": n_resolved,
-                             "frames": int(T), "key_iters_mean": key_iters}
+        return (
+            out,
+            timing,
+            {
+                "solved_frames": int(len(keys)),
+                "resolved_frames": n_resolved,
+                "frames": int(T),
+                "key_iters_mean": key_iters,
+            },
+        )
 
-    # ------------------------------------------------------------------ both hands
+    def _blends(self, clip: Any, side: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        ramp = int(self.setting("contact_ramp"))
+        near_m = float(self.setting("near_m"))
+        far_m = float(self.setting("far_m"))
+        mask = np.asarray(clip.contact_frames[side], bool)
+        c = contact_blend(mask, ramp)
+        return mask, c, np.maximum(c, distance_blend(hand_object_distance(clip, side, c < 1.0, far_m), near_m, far_m))
+
+    def _palm(self, q: np.ndarray, side: str) -> np.ndarray:
+        return mirror_pose(palm_from_floating(q), self.hoi_cfg.hand_mirror) if side == "left" else palm_from_floating(q)
+
+    def _fill(
+        self,
+        acc: dict[str, np.ndarray],
+        clip: Any,
+        scene: Any,
+        k: int,
+        side: str,
+        q: np.ndarray,
+        P: np.ndarray,
+        blends: tuple[np.ndarray, np.ndarray, np.ndarray],
+    ) -> None:
+        mask, c, a = blends
+        acc["part"][:, k] = contacted_part(clip, side, P[:, :3, 3])
+        P = smooth_off_contact(
+            P,
+            mask,
+            int(self.setting("contact_ramp")),
+            float(self.setting("near_pos_sigma_frames")),
+            float(self.setting("near_rot_sigma_frames")),
+        )
+        acc["fingers"][:, k] = q[:, 6:]
+        acc["contact"][:, k] = c
+        acc["blend"][:, k] = a
+        acc["palm_in_part"][:, k] = np.linalg.inv(clip.part_poses()[np.arange(len(P)), acc["part"][:, k]]) @ P
+        acc["palm_free"][:, k] = scene.poses(smooth_poses(P, float(self.setting("free_sigma_frames"))))
+
+    def _acc(self, T: int) -> dict[str, np.ndarray]:
+        return {
+            "fingers": np.zeros((T, 2, len(self.joint_names))),
+            "palm_in_part": np.zeros((T, 2, 4, 4)),
+            "part": np.zeros((T, 2), np.int64),
+            "palm_free": np.zeros((T, 2, 4, 4)),
+            "blend": np.zeros((T, 2)),
+            "contact": np.zeros((T, 2)),
+        }
+
+    def plan_from_floating(
+        self,
+        clip: Any,
+        scene: Any,
+        floating: dict[str, np.ndarray],
+        *,
+        solve_s: float = 0.0,
+        diagnostics: dict[str, Any] | None = None,
+    ) -> HandPlan:
+        """The :class:`HandPlan` of floating-hand solutions ``floating`` (per side ``[T, 6 + n]``, the hand's own scene)
+        under the scene map ``scene``."""
+        acc, self.last_q, t0 = (
+            self._acc(clip.num_frames),
+            {s: np.asarray(floating[s], dtype=np.float64) for s in SIDES},
+            time.perf_counter(),
+        )
+        for k, side in enumerate(SIDES):
+            self._fill(
+                acc,
+                clip,
+                scene,
+                k,
+                side,
+                self.last_q[side],
+                self._palm(self.last_q[side], side),
+                self._blends(clip, side),
+            )
+        spheres, prep_s = self.hand_spheres(acc["fingers"]), time.perf_counter() - t0
+        return HandPlan(
+            side_names=SIDES,
+            **acc,
+            hand_spheres=spheres,
+            solve_s=solve_s + prep_s,
+            diagnostics={
+                "compile_s": 0.0,
+                "spheres_s": prep_s,
+                "wrist_rows": {s: False for s in SIDES},
+                **(diagnostics or {}),
+            },
+        )
+
     def solve(self, clip: Any, scene: Any) -> HandPlan:
         """The :class:`HandPlan` of ``clip`` (an ``HOIInput``) under the scene map ``scene``."""
-        from extreme_motion_retargeting.tasks.hoi.floating import contacted_part
-
-        T = clip.num_frames
-        idx = np.arange(T)
-        ramp, near_m, far_m = int(self.setting("contact_ramp")), float(self.setting("near_m")), float(self.setting("far_m"))
-        parts = clip.part_poses()
-        fingers = np.zeros((T, 2, len(self.joint_names)))
-        palm_in_part = np.zeros((T, 2, 4, 4))
-        palm_free = np.zeros((T, 2, 4, 4))
-        part = np.zeros((T, 2), np.int64)
-        blend = np.zeros((T, 2))
-        contact = np.zeros((T, 2))
-        solve_s = compile_s = 0.0
-        diag: dict[str, Any] = {}
-        self.last_q: dict[str, np.ndarray] = {}
+        if (preset := str(self.setting("preset") or KEYPOINTS_PRESET)) not in KEYPOINTS_PRESETS:
+            pair = self.solver.solve_pair(clip, preset=preset)
+            diag = {
+                "compile_s": sum(float(h.timing.get("compile_s", 0.0)) for h in pair.values()),
+                **{f"{s}_feasible_frames": pair[s].diagnostics.get("feasible_frames") for s in SIDES},
+            }
+            return self.plan_from_floating(
+                clip,
+                scene,
+                {s: pair[s].q for s in SIDES},
+                solve_s=sum(float(h.solve_s) for h in pair.values()),
+                diagnostics=diag,
+            )
+        T, acc = clip.num_frames, self._acc(clip.num_frames)
+        solve_s = 0.0
+        compile_s = 0.0
+        diag = {}
+        self.last_q = {}
+        self._last_edges = {}
         for k, side in enumerate(SIDES):
             t0 = time.perf_counter()
-            mask = np.asarray(clip.contact_frames[side], bool)
-            c = contact_blend(mask, ramp)
-            a = np.maximum(c, distance_blend(hand_object_distance(clip, side, c < 1.0, far_m), near_m, far_m))
+            blends = self._blends(clip, side)
+            mask, _, a = blends
             idle = bool(self.setting("idle_bypass")) and not mask.any() and not (a > 0).any()
-            cls = np.where(mask, HELD, np.where(a > 0, NEAR, FAR))
-            human_palm = clip.dexterous[side].hand.keypoints[:, 0]
-            pre_part = contacted_part(clip, side, human_palm @ MIRROR_X if side == "left" else human_palm)
+            cls, hp = np.where(mask, HELD, np.where(a > 0, NEAR, FAR)), clip.dexterous[side].hand.keypoints[:, 0]
+            pre_part = contacted_part(clip, side, hp @ MIRROR_X if side == "left" else hp)
             plan_s = time.perf_counter() - t0
             if idle:
                 q, timing = self._free_hand(clip, side)
@@ -521,42 +1100,39 @@ class HandStage:
             else:
                 q, timing, sd = self._solve_side(clip, side, cls, pre_part)
                 sd["idle"] = False
-            t0 = time.perf_counter()
-            self.last_q[side] = q
-            P = palm_from_floating(q)
-            P = mirror_pose(P, self.hoi_cfg.hand_mirror) if side == "left" else P
+            t0, self.last_q[side], P = time.perf_counter(), q, self._palm(q, side)
             if self.wrist[side] is not None and not idle:
                 diag[f"{side}_wrist_outside_frac"] = self.wrist_outside(clip, side, P[:, :3, :3])
-            part[:, k] = contacted_part(clip, side, P[:, :3, 3])
-            P = smooth_off_contact(P, mask, ramp, float(self.setting("near_pos_sigma_frames")),
-                                   float(self.setting("near_rot_sigma_frames")))
-            fingers[:, k] = q[:, 6:]
-            contact[:, k], blend[:, k] = c, a
-            palm_in_part[:, k] = np.linalg.inv(parts[idx, part[:, k]]) @ P
-            palm_free[:, k] = scene.poses(smooth_poses(P, float(self.setting("free_sigma_frames"))))
+            self._fill(acc, clip, scene, k, side, q, P, blends)
             plan_s += time.perf_counter() - t0
             solve_s += timing["solve_s"] + plan_s
             compile_s += timing["compile_s"]
-            diag.update({f"{side}_{key}": v for key, v in sd.items()})
-            diag.update({f"{side}_{key}": float(v) for key, v in timing.items() if key != "compile_s"})
-            diag[f"{side}_plan_s"] = plan_s
-        t0 = time.perf_counter()
-        spheres = self.hand_spheres(fingers)
-        diag["spheres_s"] = time.perf_counter() - t0
-        solve_s += diag["spheres_s"]
-        diag["compile_s"] = compile_s
-        diag["wrist_rows"] = {s: self.wrist[s] is not None for s in SIDES}
-        return HandPlan(side_names=SIDES, fingers=fingers, palm_in_part=palm_in_part, part=part, palm_free=palm_free,
-                        blend=blend, contact=contact, hand_spheres=spheres, solve_s=solve_s, diagnostics=diag)
+            diag.update(
+                {f"{side}_{key}": v for key, v in sd.items()},
+                **{f"{side}_{key}": float(v) for key, v in timing.items() if key != "compile_s"},
+                **{f"{side}_plan_s": plan_s},
+            )
+        t0, spheres = time.perf_counter(), self.hand_spheres(acc["fingers"])
+        diag.update(
+            spheres_s=time.perf_counter() - t0,
+            compile_s=compile_s,
+            wrist_rows={s: self.wrist[s] is not None for s in SIDES},
+        )
+        return HandPlan(
+            side_names=SIDES, **acc, hand_spheres=spheres, solve_s=solve_s + diag["spheres_s"], diagnostics=diag
+        )
 
-    # ------------------------------------------------------------------ fingers-only refit
-    def refit(self, clip: Any, plan: HandPlan, palm_achieved: np.ndarray, mask: np.ndarray,
-              part_poses: np.ndarray | None = None) -> np.ndarray:
+    def refit(
+        self,
+        clip: Any,
+        plan: HandPlan,
+        palm_achieved: np.ndarray,
+        mask: np.ndarray,
+        part_poses: np.ndarray | None = None,
+    ) -> np.ndarray:
         """``[T, 2, F]`` the plan's fingers, solved again on the frames ``mask [T, 2]`` with the palm held at
-        ``palm_achieved [T, 2, 4, 4]`` (robot world, on the parts ``part_poses [T, P, 4, 4]``; default: the
-        clip's). The palm is carried to the hand's scene through its contacted part, ``X_part,h X_part,r^-1
-        palm``, and the solve's root offset bounded to 0; each frame starts from, and is smoothed toward, the
-        plan's fingers. Frames outside ``mask`` keep the plan's fingers."""
+        ``palm_achieved [T, 2, 4, 4]`` (robot world, on the parts ``part_poses``; default: the clip's). Each frame
+        starts from, and is smoothed toward, the plan's fingers; frames outside ``mask`` keep them."""
         kp = self.retargeter
         st = kp.settings
         out = np.array(plan.fingers, dtype=np.float64, copy=True)
@@ -564,8 +1140,7 @@ class HandStage:
         robot_parts = human if part_poses is None else np.asarray(part_poses, np.float64)
         self.last_refit = {"solve_s": 0.0, "compile_s": 0.0}
         for k, side in enumerate(SIDES):
-            frames = np.flatnonzero(np.asarray(mask)[:, k])
-            if not len(frames):
+            if not len(frames := np.flatnonzero(np.asarray(mask)[:, k])):
                 continue
             inp = self._inputs_of(clip, side)
             t0 = time.perf_counter()
@@ -573,14 +1148,22 @@ class HandStage:
             palm = human[frames, pk] @ np.linalg.inv(robot_parts[frames, pk]) @ np.asarray(palm_achieved)[frames, k]
             if side == "left":
                 palm = mirror_pose(palm, self.hoi_cfg.hand_mirror)
-            T = len(inp["L"])
-            R_in, o_in = np.tile(np.eye(3), (T, 1, 1)), np.zeros((T, 3))
+            T, F = len(inp["L"]), len(frames)
+            R_in, o_in = np.empty((T, 3, 3)), np.empty((T, 3))
             R_in[frames], o_in[frames] = palm[:, :3, :3], palm[:, :3, 3]
-            data = kp.frame_data(inp["L"], inp["mesh"], inp["poses"], inp["parts"], inp["fps"],
-                                 palm_frame=(R_in, o_in), frames=frames, samples=inp["samples"])
+            data = kp.frame_data(
+                inp["L"],
+                inp["mesh"],
+                inp["poses"],
+                inp["parts"],
+                inp["fps"],
+                palm_frame=(R_in, o_in),
+                frames=frames,
+                samples=inp["samples"],
+                reuse_edges=self._last_edges.get(side),
+            )
             data["fr"]["first"][:] = 0.0
             data["fr"]["w_smooth"][:] = st.smooth_weight * (st.reference_fps / inp["fps"]) ** 2
-            F = len(frames)
             lo = np.tile(np.r_[np.zeros(6), np.asarray(kp.model.q_lower)], (F, 1))
             hi = np.tile(np.r_[np.zeros(6), np.asarray(kp.model.q_upper)], (F, 1))
             q_warm = np.concatenate([np.zeros((F, 6)), np.clip(out[frames, k], lo[:, 6:], hi[:, 6:])], 1)
@@ -591,99 +1174,95 @@ class HandStage:
             self.last_refit[side] = {"frames": frames, "palm": palm, "root_offset": res["q"][:, :6]}
         return out
 
-    def hand_depths(self, clip: Any, side: str, frames: np.ndarray, palms: np.ndarray, fingers: np.ndarray
-                    ) -> np.ndarray:
-        """``[F]`` deepest penetration (m) into the object, as the solve measures it, of the side's hand with its
-        root at ``palms [F, 4, 4]`` (the side's solve scene: the left one mirrored) and joint angles
-        ``fingers [F, n]`` on the clip frames ``frames``."""
-        kp = self.retargeter
-        inp = self._inputs_of(clip, side)
-        frames = np.asarray(frames, np.int64)
-        planes = kp.part_planes(inp["parts"], palms[:, :3, :3], palms[:, :3, 3], frames)
-        q = np.concatenate([np.zeros((len(frames), 6)), fingers], 1)
-        return kp.frame_depths(planes, q, sum(len(loc) for loc, _ in inp["samples"]))[0]
+    def hand_depths(
+        self, clip: Any, side: str, frames: np.ndarray, palms: np.ndarray, fingers: np.ndarray
+    ) -> np.ndarray:
+        """``[F]`` deepest penetration (m) into the object, as the solve measures it, of the side's hand with its root
+        at ``palms [F, 4, 4]`` (the side's solve scene) and joint angles ``fingers [F, n]`` on the clip frames
+        ``frames``."""
+        kp, inp, frames = self.retargeter, self._inputs_of(clip, side), np.asarray(frames, np.int64)
+        return kp.frame_depths(
+            kp.part_planes(inp["parts"], palms[:, :3, :3], palms[:, :3, 3], frames),
+            np.concatenate([np.zeros((len(frames), 6)), fingers], 1),
+            sum(len(loc) for loc, _ in inp["samples"]),
+        )[0]
 
-    # ------------------------------------------------------------------ collision spheres
     @staticmethod
     def _fk_tables(kin: Any) -> dict[str, Any]:
-        """The numpy forward-kinematics tables of a hand's :class:`~extreme_motion_retargeting.robots.urdf_fk.
-        KinematicTree` (:meth:`hand_spheres`): joint origins and axes, each joint's source column (URDF mimic:
-        multiplier and offset; a polynomial coupling, RP Hand's: its coefficients), parents and the base link."""
         origin = kin._origin.numpy()
         axis = kin._axis.numpy()
         kind = kin._kind.numpy()
         rev = np.flatnonzero(kind == 1)
-        ar = axis[rev]
-        aaT = ar[:, :, None] * ar[:, None, :]
-        z = np.zeros(len(rev))
-        skew_a = np.stack([np.stack([z, -ar[:, 2], ar[:, 1]], -1), np.stack([ar[:, 2], z, -ar[:, 0]], -1),
-                           np.stack([-ar[:, 1], ar[:, 0], z], -1)], -2)
+        ar, z = axis[rev], np.zeros(len(rev))
+        skew_a = np.stack(
+            [
+                np.stack([z, -ar[:, 2], ar[:, 1]], -1),
+                np.stack([ar[:, 2], z, -ar[:, 0]], -1),
+                np.stack([-ar[:, 1], ar[:, 0], z], -1),
+            ],
+            -2,
+        )
         return {
-            "origin_R": origin[:, :3, :3], "origin_p": origin[:, :3, 3], "axis": axis,
-            "src": kin._src.numpy(), "mult": kin._mult.numpy(), "offset": kin._offset.numpy(),
-            "poly_row": kin._poly_row.numpy(), "poly_src": kin._poly_src.numpy(), "poly_coef": kin._poly_coef.numpy(),
-            "kind": kind, "rev": rev, "aaT": aaT, "skew_a": skew_a, "pris": np.flatnonzero(kind == 2),
-            "parent": kin._parent.numpy().tolist(),
-            "base_idx": kin.link_index[kin.base_link] if kin.base_link != kin.root_link else 0,
+            "oR": origin[:, :3, :3],
+            "op": origin[:, :3, 3],
+            "axis": axis,
+            "src": kin._src.numpy(),
+            "mult": kin._mult.numpy(),
+            "off": kin._offset.numpy(),
+            "prow": kin._poly_row.numpy(),
+            "psrc": kin._poly_src.numpy(),
+            "pcoef": kin._poly_coef.numpy(),
+            "rev": rev,
+            "aaT": ar[:, :, None] * ar[:, None, :],
+            "skew": skew_a,
+            "pris": np.flatnonzero(kind == 2),
+            "par": kin._parent.numpy().tolist(),
+            "bi": kin.link_index[kin.base_link] if kin.base_link != kin.root_link else 0,
         }
 
     @staticmethod
     def _fk_np(fk: dict[str, Any], theta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Link rotations ``[B, J + 1, 3, 3]`` and positions ``[B, J + 1, 3]`` in the base link's frame at the
-        actuated angles ``theta [B, F]`` (followers by their mimic or polynomial law)."""
         B = len(theta)
-        qj = theta[:, fk["src"]] * fk["mult"] + fk["offset"]
-        if len(fk["poly_row"]):
-            x = theta[:, fk["poly_src"]]
-            coef = fk["poly_coef"]
-            val = np.broadcast_to(coef[:, -1], x.shape).copy()
-            for k in range(coef.shape[1] - 2, -1, -1):  # Horner, as KinematicTree.joint_values
-                val = val * x + coef[:, k]
-            qj[:, fk["poly_row"]] = val
-        J = len(fk["parent"])
-        R_loc = np.broadcast_to(fk["origin_R"], (B, J, 3, 3)).copy()
-        p_loc = np.broadcast_to(fk["origin_p"], (B, J, 3)).copy()
-        rev = fk["rev"]
-        if len(rev):
-            ang = qj[:, rev]
-            co, si = np.cos(ang)[..., None, None], np.sin(ang)[..., None, None]
-            R_mot = co * np.eye(3) + (1.0 - co) * fk["aaT"] + si * fk["skew_a"]
-            R_loc[:, rev] = fk["origin_R"][rev] @ R_mot
-        pris = fk["pris"]
-        if len(pris):
-            p_loc[:, pris] = fk["origin_p"][pris] + (fk["origin_R"][pris] @ (fk["axis"][pris] * qj[:, pris, None])[..., None])[..., 0]
-        R_all = np.empty((B, J + 1, 3, 3))
-        p_all = np.empty((B, J + 1, 3))
-        R_all[:, 0] = np.eye(3)
-        p_all[:, 0] = 0.0
-        for j, par in enumerate(fk["parent"]):
-            Rp = R_all[:, par]
-            R_all[:, j + 1] = Rp @ R_loc[:, j]
-            p_all[:, j + 1] = p_all[:, par] + (Rp @ p_loc[:, j, :, None])[..., 0]
-        if fk["base_idx"] != 0:
-            bi = fk["base_idx"]
-            Rb_T = np.swapaxes(R_all[:, bi], -1, -2)
-            p_all = (Rb_T[:, None] @ (p_all - p_all[:, bi : bi + 1])[..., None])[..., 0]
-            R_all = Rb_T[:, None] @ R_all
-        return R_all, p_all
+        J = len(fk["par"])
+        qj = theta[:, fk["src"]] * fk["mult"] + fk["off"]
+        if len(fk["prow"]):
+            x, c = theta[:, fk["psrc"]], fk["pcoef"]
+            v = np.broadcast_to(c[:, -1], x.shape).copy()
+            for k in range(c.shape[1] - 2, -1, -1):
+                v = v * x + c[:, k]
+            qj[:, fk["prow"]] = v
+        Rl, pl = np.broadcast_to(fk["oR"], (B, J, 3, 3)).copy(), np.broadcast_to(fk["op"], (B, J, 3)).copy()
+        if len(rev := fk["rev"]):
+            co, si = np.cos(qj[:, rev])[..., None, None], np.sin(qj[:, rev])[..., None, None]
+            Rl[:, rev] = fk["oR"][rev] @ (co * np.eye(3) + (1.0 - co) * fk["aaT"] + si * fk["skew"])
+        if len(pris := fk["pris"]):
+            pl[:, pris] = fk["op"][pris] + (fk["oR"][pris] @ (fk["axis"][pris] * qj[:, pris, None])[..., None])[..., 0]
+        Ra, pa = np.empty((B, J + 1, 3, 3)), np.empty((B, J + 1, 3))
+        Ra[:, 0], pa[:, 0] = np.eye(3), 0.0
+        for j, par in enumerate(fk["par"]):
+            Ra[:, j + 1], pa[:, j + 1] = Ra[:, par] @ Rl[:, j], pa[:, par] + (Ra[:, par] @ pl[:, j, :, None])[..., 0]
+        if (bi := fk["bi"]) != 0:
+            RbT = np.swapaxes(Ra[:, bi], -1, -2)
+            pa, Ra = (RbT[:, None] @ (pa - pa[:, bi : bi + 1])[..., None])[..., 0], RbT[:, None] @ Ra
+        return Ra, pa
 
     def _sphere_data(self) -> dict[str, Any]:
-        """Per side the hand's spheres from the robot's sphere set: the palm's (fixed in the wrist-yaw link) and
-        each hand link's (centres in the link frame, link index in the side's hand model). The sphere set names
-        the links as the robot does (:meth:`HOIRobotConfig.hand_name`: RP Hand's ``rh_`` / ``lh_`` prefixes).
-        A hand with its own left URDF (``left_hand``, RP Hand) gets that URDF's kinematics for its left side
-        (``fk_left``, the actuated angles in the right hand's joint order); otherwise the left hand is the
-        right one mirrored."""
         if self._spheres is not None:
+            return self._spheres
+        from extreme_motion_retargeting import paths
+
+        if (mkey := (self.robot, self.solver.hand_name, str(paths.ASSETS_DIR))) in _SPHERE_MEMO:
+            self._spheres = _SPHERE_MEMO[mkey]
             return self._spheres
         import torch
         import yaml
-
         from extreme_motion_retargeting.robots import RobotHand
         from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, resolve_sphere_source
 
-        text = resolve_sphere_source(HumanoidConfig.load(self.robot).sphere_source()).read_text(encoding="utf-8")
-        data = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        data = yaml.load(
+            resolve_sphere_source(HumanoidConfig.load(self.robot).sphere_source()).read_text(encoding="utf-8"),
+            Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+        )
         spheres, meta = data["collision_spheres"], data.get("meta", {}).get("hand_links", {})
         hand = RobotHand.from_config(self.solver.hand_name, dtype=torch.float64)
         kin = hand.kinematics
@@ -692,66 +1271,65 @@ class HandStage:
         if self.hoi_cfg.own_left():
             from extreme_motion_retargeting.robots.urdf_fk import KinematicTree
 
-            left = KinematicTree.from_urdf(self.hoi_cfg.hand_urdf_path("left"), base_link=kin.base_link,
-                                           dtype=torch.float64, coupling=hand.config.joint_coupling)
-            fk_left = self._fk_tables(left)
-            missing = sorted(set(left.joint_names) ^ set(kin.joint_names))
-            if missing:
-                raise ValueError(f"{self.robot}: the left hand URDF's actuated joints differ from the right one's: {missing}")
-            fk_left["theta_cols"] = np.array([list(kin.joint_names).index(n) for n in left.joint_names])
-            out["fk_left"] = fk_left
+            left = KinematicTree.from_urdf(
+                self.hoi_cfg.hand_urdf_path("left"),
+                base_link=kin.base_link,
+                dtype=torch.float64,
+                coupling=hand.config.joint_coupling,
+            )
+            if missing := sorted(set(left.joint_names) ^ set(kin.joint_names)):
+                raise ValueError(
+                    f"{self.robot}: the left hand URDF's actuated joints differ from the right one's: {missing}"
+                )
+            out["fk_left"] = (
+                self._fk_tables(left),
+                np.array([list(kin.joint_names).index(n) for n in left.joint_names]),
+            )
             link_names["left"] = list(left.link_names)
         for side in SIDES:
             mp = self.hoi_cfg.mount_parent(side)
             n_palm = int(meta.get(mp, {}).get("spheres", 0))
-            palm = spheres.get(mp, [])[len(spheres.get(mp, [])) - n_palm:]
-            link, local, radius = [], [], []
-            for i, name in enumerate(link_names[side]):
-                for s in spheres.get(self.hoi_cfg.hand_name(name, side), []):
-                    link.append(i)
-                    local.append(s["center"])
-                    radius.append(s["radius"])
-            out[side] = {"palm": np.array([[*s["center"], s["radius"]] for s in palm], np.float64).reshape(-1, 4),
-                         "link": np.asarray(link, np.int64), "local": np.asarray(local, np.float64).reshape(-1, 3),
-                         "radius": np.asarray(radius, np.float64),
-                         "mount": self.hoi_cfg.mount_transform(side)}
-        self._spheres = out
+            palm = spheres.get(mp, [])[len(spheres.get(mp, [])) - n_palm :]
+            pairs = [
+                (i, s["center"], s["radius"])
+                for i, n in enumerate(link_names[side])
+                for s in spheres.get(self.hoi_cfg.hand_name(n, side), [])
+            ]
+            out[side] = {
+                "palm": np.array([[*s["center"], s["radius"]] for s in palm], np.float64).reshape(-1, 4),
+                "link": np.array([p[0] for p in pairs], np.int64),
+                "local": np.array([p[1] for p in pairs], np.float64).reshape(-1, 3),
+                "radius": np.array([p[2] for p in pairs], np.float64),
+                "mount": self.hoi_cfg.mount_transform(side),
+            }
+        _SPHERE_MEMO[mkey] = self._spheres = out
         return out
 
     def hand_spheres(self, fingers: np.ndarray) -> np.ndarray:
-        """``[T, 2, S, 4]`` the hands' collision spheres ``(x, y, z, r)`` in their wrist-yaw (mount-parent) link
-        frames at joint angles ``fingers [T, 2, F]``: the palm's, then the hand links'. A side with fewer
-        spheres repeats its last one (``diagnostics``-free; :meth:`sphere_counts` gives the real counts)."""
-        data = self._sphere_data()
-        fk = data["fk"]
-        fingers = np.asarray(fingers, np.float64)
-        T = len(fingers)
-        theta = np.swapaxes(fingers, 0, 1).reshape(2 * T, fingers.shape[2])
-        R_all, p_all = self._fk_np(fk, theta)
-        R_all = R_all.reshape((2, T) + R_all.shape[1:])
-        p_all = p_all.reshape((2, T) + p_all.shape[1:])
-        m_diag = np.diag(self.hoi_cfg.hand_mirror)
-        m_rot = np.outer(m_diag, m_diag)
+        """``[T, 2, S, 4]`` the hands' collision spheres ``(x, y, z, r)`` in their wrist-yaw (mount-parent) link frames
+        at joint angles ``fingers [T, 2, F]``: the palm's, then the hand links'. A side with fewer spheres repeats
+        its last one (:meth:`sphere_counts` gives the real counts)."""
+        data, fingers = self._sphere_data(), np.asarray(fingers, np.float64)
+        T, m_diag = len(fingers), np.diag(self.hoi_cfg.hand_mirror)
         S = max(len(data[s]["palm"]) + len(data[s]["link"]) for s in SIDES)
         out = np.empty((T, 2, S, 4), dtype=np.float64)
+        if "fk_left" in data:
+            fl, cols = data["fk_left"]
+            fk_sides = (self._fk_np(data["fk"], fingers[:, 0]), self._fk_np(fl, fingers[:, 1][:, cols]))
+        else:
+            Ra, pa = self._fk_np(data["fk"], np.swapaxes(fingers, 0, 1).reshape(2 * T, fingers.shape[2]))
+            Ra, pa = Ra.reshape((2, T) + Ra.shape[1:]), pa.reshape((2, T) + pa.shape[1:])
+            fk_sides = ((Ra[0], pa[0]), (Ra[1] * np.outer(m_diag, m_diag), pa[1] * m_diag))
         for k, side in enumerate(SIDES):
-            d = data[side]
-            Rl, pl = R_all[k], p_all[k]
-            if side == "left" and "fk_left" in data:  # the vendor's own left hand: its own kinematics, nothing mirrored
-                fl = data["fk_left"]
-                Rl, pl = self._fk_np(fl, fingers[:, k][:, fl["theta_cols"]])
-            elif side == "left":
-                Rl = Rl * m_rot
-                pl = pl * m_diag
-            M = d["mount"]
+            d, (Rl, pl) = data[side], fk_sides[k]
+            M, lk = d["mount"], d["link"]
             Rw_l = M[:3, :3] @ Rl
             pw_l = (M[:3, :3] @ pl[..., None])[..., 0] + M[:3, 3]
-            lk = d["link"]
-            c = np.einsum("tsij,sj->tsi", Rw_l[:, lk], d["local"]) + pw_l[:, lk]
-            np_k, nl_k = len(d["palm"]), len(lk)
+            np_k = len(d["palm"])
+            nl_k = len(lk)
             if np_k:
                 out[:, k, :np_k] = d["palm"]
-            out[:, k, np_k : np_k + nl_k, :3] = c
+            out[:, k, np_k : np_k + nl_k, :3] = np.einsum("tsij,sj->tsi", Rw_l[:, lk], d["local"]) + pw_l[:, lk]
             out[:, k, np_k : np_k + nl_k, 3] = d["radius"]
             if np_k + nl_k < S:
                 out[:, k, np_k + nl_k :] = out[:, k, np_k + nl_k - 1 : np_k + nl_k]
@@ -763,5 +1341,27 @@ class HandStage:
         return {s: int(len(data[s]["palm"]) + len(data[s]["link"])) for s in SIDES}
 
 
-__all__ = ["DEFAULTS", "SIDES", "HandPlan", "HandStage", "interpolate", "keyframes", "wrist_angles",
-           "wrist_row_planes", "world_q"]
+__all__ = [
+    "DEFAULTS",
+    "FAR",
+    "HELD",
+    "KEYPOINTS_FAST_PRESET",
+    "KEYPOINTS_PRESET",
+    "KEYPOINTS_PRESETS",
+    "NEAR",
+    "PARTS_SETTINGS",
+    "PRESETS",
+    "SIDES",
+    "FloatingHand",
+    "FloatingHandSolver",
+    "HandPlan",
+    "HandStage",
+    "contacted_part",
+    "interpolate",
+    "keyframes",
+    "parts_setting",
+    "sg_filtered",
+    "world_q",
+    "wrist_angles",
+    "wrist_row_planes",
+]

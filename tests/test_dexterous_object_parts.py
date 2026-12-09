@@ -44,8 +44,10 @@ def test_union_depth_of_two_boxes():
     pose = np.eye(4)
     pose[:3, 3] = [1.0, 2.0, 3.0]
     obj = ConvexPartsObject(parts, pose[None])
-    pts = np.asarray([[0.05, 0.05, 0.05], [0.15, 0.05, 0.02], [0.15, 0.05, 0.095], [0.3, 0.05, 0.05],
-                      [0.1, 0.05, 0.02]]) + pose[:3, 3]
+    pts = (
+        np.asarray([[0.05, 0.05, 0.05], [0.15, 0.05, 0.02], [0.15, 0.05, 0.095], [0.3, 0.05, 0.05], [0.1, 0.05, 0.02]])
+        + pose[:3, 3]
+    )
     depth = obj.penetration(torch.as_tensor(pts), 0).numpy()
     # Depth inside the deepest part. A point on the seam between two parts is on the surface of
     # both, so it scores 0 although the union's depth there is 2 cm: the decomposition's seams
@@ -55,19 +57,26 @@ def test_union_depth_of_two_boxes():
 
 def test_jax_object_value_matches_torch_depth():
     rng = np.random.default_rng(0)
-    parts = [trimesh.creation.icosphere(2, 0.04).vertices + c for c in ([0, 0, 0], [0.05, 0.01, 0.0], [0.0, 0.06, 0.02])]
+    parts = [
+        trimesh.creation.icosphere(2, 0.04).vertices + c for c in ([0, 0, 0], [0.05, 0.01, 0.0], [0.0, 0.06, 0.02])
+    ]
     obj = ConvexPartsObject(parts, np.eye(4)[None], max_planes=24)
     W = obj.world_planes(0)
-    ref = {"obj_n": jnp.asarray(W[..., :3].reshape(-1, 3)), "obj_b": jnp.asarray(W[..., 3].reshape(-1)),
-           "obj_parts": jnp.asarray(obj.part_valid)}
+    ref = {
+        "obj_n": jnp.asarray(W[..., :3].reshape(-1, 3)),
+        "obj_b": jnp.asarray(W[..., 3].reshape(-1)),
+        "obj_parts": jnp.asarray(obj.part_valid),
+    }
     X = rng.uniform(-0.06, 0.1, (500, 3))
     v = M.object_value(jnp.asarray(X) @ ref["obj_n"].T + ref["obj_b"][None], ref)
-    np.testing.assert_allclose(np.maximum(-np.asarray(v), 0.0), obj.penetration(torch.as_tensor(X), 0).numpy(),
-                               atol=1e-12)
+    np.testing.assert_allclose(
+        np.maximum(-np.asarray(v), 0.0), obj.penetration(torch.as_tensor(X), 0).numpy(), atol=1e-12
+    )
     # The binding plane reproduces the value.
     k = np.asarray(M.binding_plane(jnp.asarray(X) @ ref["obj_n"].T + ref["obj_b"][None], ref))
-    np.testing.assert_allclose(np.sum(X * np.asarray(ref["obj_n"])[k], -1) + np.asarray(ref["obj_b"])[k],
-                               np.asarray(v), atol=1e-12)
+    np.testing.assert_allclose(
+        np.sum(X * np.asarray(ref["obj_n"])[k], -1) + np.asarray(ref["obj_b"])[k], np.asarray(v), atol=1e-12
+    )
     # One part: the value is the hull's plain plane maximum (the pseudo-object path).
     one = {"obj_n": ref["obj_n"][:24], "obj_b": ref["obj_b"][:24], "obj_parts": jnp.ones(1)}
     V1 = jnp.asarray(X) @ one["obj_n"].T + one["obj_b"][None]
@@ -123,7 +132,11 @@ def test_reduced_parts_from_the_cache_are_the_computed_ones(tmp_path, monkeypatc
     rng = np.random.default_rng(0)
     ball = rng.normal(size=(400, 3))
     ball /= np.linalg.norm(ball, axis=1, keepdims=True)
-    parts = [0.03 * ball, rng.normal(size=(3, 3)), 0.02 * rng.random((30, 3)) + 0.1]  # many facets; too few points; a few facets
+    parts = [
+        0.03 * ball,
+        rng.normal(size=(3, 3)),
+        0.02 * rng.random((30, 3)) + 0.1,
+    ]  # many facets; too few points; a few facets
     direct = [reduced_part_planes(parts[i], 16) for i in (0, 2)]
     for _ in range(2):  # built and stored, then read
         reduced, ids = reduced_parts(parts, 16)
@@ -148,15 +161,19 @@ def test_merged_equations_matches_the_greedy_scan():
         keep = np.ones(len(eq), bool)
         for i in range(len(eq)):
             if keep[i]:
-                keep[i + 1:] &= ~(np.abs(eq[i + 1:] - eq[i]).max(1) < tol)
+                keep[i + 1 :] &= ~(np.abs(eq[i + 1 :] - eq[i]).max(1) < tol)
         return eq[keep]
 
     rng = np.random.default_rng(0)
-    grid = np.stack(np.meshgrid(*[np.linspace(-0.02, 0.02, 6)] * 3), -1).reshape(-1, 3)  # a box: many coplanar triangles
+    grid = np.stack(np.meshgrid(*[np.linspace(-0.02, 0.02, 6)] * 3), -1).reshape(
+        -1, 3
+    )  # a box: many coplanar triangles
     ball = rng.normal(size=(600, 3))
     ball /= np.linalg.norm(ball, axis=1, keepdims=True)  # no coplanar facets
-    prism = np.r_[np.c_[np.cos(np.linspace(0, 2 * np.pi, 40)), np.sin(np.linspace(0, 2 * np.pi, 40)), np.zeros(40)],
-                  np.c_[np.cos(np.linspace(0, 2 * np.pi, 40)), np.sin(np.linspace(0, 2 * np.pi, 40)), np.ones(40)]]
+    prism = np.r_[
+        np.c_[np.cos(np.linspace(0, 2 * np.pi, 40)), np.sin(np.linspace(0, 2 * np.pi, 40)), np.zeros(40)],
+        np.c_[np.cos(np.linspace(0, 2 * np.pi, 40)), np.sin(np.linspace(0, 2 * np.pi, 40)), np.ones(40)],
+    ]
     for name, pts in (("box", grid), ("ball", 0.03 * ball), ("prism", 0.05 * prism), ("few", rng.normal(size=(8, 3)))):
         hull = ConvexHull(np.unique(pts, axis=0))
         ref = greedy(np.asarray(hull.equations, np.float64))

@@ -91,7 +91,10 @@ def test_the_robots_own_keypoints_are_tracked(solver):
     P = np.asarray(m.poses_card(jnp.asarray(res.q[-1])))
     kp_res = P[solver.kp_link][:, :3, 3]  # the solved robot's keypoints, world frame
     ref = kp[0]
-    e = lambda k: k[[4, 8, 12, 16, 20]] - k[[1, 5, 9, 13, 17]]  # noqa: E731
+
+    def e(k):
+        return k[[4, 8, 12, 16, 20]] - k[[1, 5, 9, 13, 17]]
+
     cos = np.sum(e(kp_res) * e(ref), 1) / np.linalg.norm(e(kp_res), axis=1) / np.linalg.norm(e(ref), axis=1)
     assert np.degrees(np.arccos(np.clip(cos, -1, 1))).max() < 5.0
     assert np.linalg.norm(kp_res - ref, axis=1).max() < 0.01
@@ -137,7 +140,10 @@ def test_nearest_sq_distance_is_the_all_pairs_minimum_bit_for_bit():
     cases = {
         "random": (rng.normal(size=(3000, 3)) * 0.05, rng.normal(size=(875, 3)) * 0.05),
         "repeated targets": (rng.normal(size=(2000, 3)) * 0.05, np.repeat(T, 9, 0)),
-        "targets one rounding apart": (rng.normal(size=(2000, 3)) * 0.05, np.repeat(T, 12, 0) + rng.normal(size=(1200, 3)) * 1e-15),
+        "targets one rounding apart": (
+            rng.normal(size=(2000, 3)) * 0.05,
+            np.repeat(T, 12, 0) + rng.normal(size=(1200, 3)) * 1e-15,
+        ),
         "points on targets": (np.r_[T, T + 1e-12, rng.normal(size=(200, 3))], np.repeat(T, 3, 0)),
         "equidistant targets": (np.r_[c[None], rng.normal(size=(200, 3))], sphere),
         "lattice ties": (grid[:-1] + 0.5, grid),
@@ -147,7 +153,6 @@ def test_nearest_sq_distance_is_the_all_pairs_minimum_bit_for_bit():
         assert np.array_equal(nearest_sq_distance(P, Tg), _all_pairs_sq_distance(P, Tg)), name
 
 
-
 def test_output_filter_overshoot_is_clipped_to_the_joint_limits():
     """The output Savitzky-Golay filter overshoots a joint resting on a stop: the joints go back inside the
     limits, the base columns stay as they are."""
@@ -155,8 +160,7 @@ def test_output_filter_overshoot_is_clipped_to_the_joint_limits():
 
     lo, hi = np.array([0.0, -0.5]), np.array([1.0, 0.5])
     fake = SimpleNamespace(model=SimpleNamespace(q_lower=lo, q_upper=hi))
-    q = np.array([[0.1, 0.2, 0.3, 0.01, 0.02, 0.03, 1.017, -0.6],
-                  [0.1, 0.2, 0.3, 0.01, 0.02, 0.03, 0.5, 0.0]])
+    q = np.array([[0.1, 0.2, 0.3, 0.01, 0.02, 0.03, 1.017, -0.6], [0.1, 0.2, 0.3, 0.01, 0.02, 0.03, 0.5, 0.0]])
     out = InteractionMeshRetargeter._clip_joints(fake, q)
     np.testing.assert_array_equal(out[:, :6], q[:, :6])
     np.testing.assert_array_equal(out[:, 6:], [[1.0, -0.5], [0.5, 0.0]])
@@ -175,16 +179,28 @@ def test_keypoint_prior_hands_its_unclipped_solve_to_frax():
     filtered[0, 6] = 1.017
     clipped = filtered.copy()
     clipped[0, 6] = 1.0
-    res = InteractionMeshResult(q=clipped, q_solver=filtered, palm_rotation=np.tile(np.eye(3), (2, 1, 1)),
-                                palm_origin=np.zeros((2, 3)), object_points_local=np.zeros((0, 3)),
-                                timing={"fps": 30.0, "solve_s": 1.0}, q_raw=filtered, q_filtered=filtered)
+    res = InteractionMeshResult(
+        q=clipped,
+        q_solver=filtered,
+        palm_rotation=np.tile(np.eye(3), (2, 1, 1)),
+        palm_origin=np.zeros((2, 3)),
+        object_points_local=np.zeros((0, 3)),
+        timing={"fps": 30.0, "solve_s": 1.0},
+        q_raw=filtered,
+        q_filtered=filtered,
+    )
     solver = SimpleNamespace(retarget=lambda *a, **k: res)
-    clip = SimpleNamespace(episode=SimpleNamespace(object_bodies=None, object_mesh=None, object_poses=None),
-                           anchors=None, hand=SimpleNamespace(keypoints=np.zeros((2, 21, 3)), fps=30.0))
-    run = DexterousPipeline.run_keypoints(SimpleNamespace(keypoints=solver), clip, SimpleNamespace(info=dict),
-                                          score=False)
+    clip = SimpleNamespace(
+        episode=SimpleNamespace(object_bodies=None, object_mesh=None, object_poses=None),
+        anchors=None,
+        hand=SimpleNamespace(keypoints=np.zeros((2, 21, 3)), fps=30.0),
+    )
+    run = DexterousPipeline.run_keypoints(
+        SimpleNamespace(keypoints=solver), clip, SimpleNamespace(info=dict), score=False
+    )
     assert run.q is clipped and run.info["q_init"] is filtered
     res.q_filtered = None  # a path that does not clip: the start is the output
-    run = DexterousPipeline.run_keypoints(SimpleNamespace(keypoints=solver), clip, SimpleNamespace(info=dict),
-                                          score=False)
+    run = DexterousPipeline.run_keypoints(
+        SimpleNamespace(keypoints=solver), clip, SimpleNamespace(info=dict), score=False
+    )
     assert run.info["q_init"] is clipped

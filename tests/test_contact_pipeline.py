@@ -5,7 +5,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.contact import ContactPipelineConfig, PostprocessConfig, PrecomputedContact, anchors_from_source
+from extreme_motion_retargeting.contact import (
+    ContactPipelineConfig,
+    PostprocessConfig,
+    PrecomputedContact,
+    anchors_from_source,
+)
 from extreme_motion_retargeting.geometry.mesh import point_mesh_distance
 from extreme_motion_retargeting.human.regions import FINGER_REGIONS, region_finger
 from extreme_motion_retargeting.human.synthetic import PRESETS, make_episode

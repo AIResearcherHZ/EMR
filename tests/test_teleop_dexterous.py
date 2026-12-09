@@ -87,7 +87,11 @@ def _pinch_stream_keypoints(
     ramp = max(num_frames - hold_frames, 2)
     u = np.concatenate([np.linspace(0.0, 1.0, ramp), np.ones(hold_frames)])
     s = u * u * (3.0 - 2.0 * u)
-    offset = np.array([0.18, -0.05, 0.25], dtype=np.float64) if wrist_offset is None else np.asarray(wrist_offset, dtype=np.float64)
+    offset = (
+        np.array([0.18, -0.05, 0.25], dtype=np.float64)
+        if wrist_offset is None
+        else np.asarray(wrist_offset, dtype=np.float64)
+    )
 
     frames: list[HandTeleopFrame] = []
     for t in range(num_frames):
@@ -410,7 +414,10 @@ def test_fast_wrist_spin_is_continuous(synthetic_hand: SyntheticHand, robot: str
     omega = np.stack([r.q[3:6] for r in out])
     assert float(np.max(np.linalg.norm(np.diff(omega, axis=0), axis=-1))) < np.pi
     steps = [
-        (Rotation.from_quat(a.wrist_pose.quat_wxyz, scalar_first=True).inv() * Rotation.from_quat(b.wrist_pose.quat_wxyz, scalar_first=True)).magnitude()
+        (
+            Rotation.from_quat(a.wrist_pose.quat_wxyz, scalar_first=True).inv()
+            * Rotation.from_quat(b.wrist_pose.quat_wxyz, scalar_first=True)
+        ).magnitude()
         for a, b in zip(out[:-1], out[1:], strict=True)
     ]
     assert float(np.degrees(np.max(steps[5:]))) < 30.0
@@ -489,7 +496,9 @@ def test_keypoint_pads_match_mesh_pads(robot: str) -> None:
         h = ep.hand
         a = kp_only.step(HandTeleopFrame(side="right", keypoints=h.keypoints[t]), dt=1.0 / 60.0)
         b = mesh.step(
-            HandTeleopFrame(side="right", keypoints=h.keypoints[t], vertices=h.vertices[t], vertex_normals=h.vertex_normals[t]),
+            HandTeleopFrame(
+                side="right", keypoints=h.keypoints[t], vertices=h.vertices[t], vertex_normals=h.vertex_normals[t]
+            ),
             dt=1.0 / 60.0,
         )
         d.append(np.linalg.norm(a.fingertip_pos - b.fingertip_pos, axis=-1).mean() * 1000.0)
@@ -497,9 +506,7 @@ def test_keypoint_pads_match_mesh_pads(robot: str) -> None:
 
 
 @pytest.mark.parametrize("robot", SHIPPED_DEXTEROUS_ROBOTS)
-def test_large_teleport_respects_isotropic_wrist_caps_and_recovers(
-    synthetic_hand: SyntheticHand, robot: str
-) -> None:
+def test_large_teleport_respects_isotropic_wrist_caps_and_recovers(synthetic_hand: SyntheticHand, robot: str) -> None:
     """A 0.33 m + 90 deg teleport obeys isotropic wrist translation and angular velocity caps and recovers
     to the fresh-solve wrist pose and fingertip accuracy (including Dex5-1)."""
     frames = _pinch_stream_keypoints(synthetic_hand, finger_idx=1, num_frames=24, hold_frames=8)
@@ -558,7 +565,8 @@ def test_low_rate_fast_reach_does_not_false_trigger_jump_reset(synthetic_hand: S
 def test_noisy_input_filters_reject_fingertip_spikes(
     synthetic_hand: SyntheticHand, name: str, overrides: dict[str, object]
 ) -> None:
-    """Single-frame 5 cm fingertip spikes barely disturb the robot fingertips under the robust, Kalman or hybrid filter."""
+    """Single-frame 5 cm fingertip spikes barely disturb the robot fingertips under the robust, Kalman or hybrid
+    filter."""
     frames = _pinch_stream_keypoints(synthetic_hand, finger_idx=1, num_frames=48, hold_frames=20)
     spikes = {24: (8, [0.05, 0.0, 0.0]), 32: (4, [0.0, -0.05, 0.0]), 40: (12, [0.0, 0.0, 0.05])}
     spiked = []

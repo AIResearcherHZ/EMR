@@ -19,8 +19,9 @@ from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_huma
 ROBOT = "tienkung"
 URDF = paths.ASSETS_DIR / "robots/tienkung/urdf/tiangong3_emr.urdf"
 VENDOR_URDF = paths.ASSETS_DIR / "robots/tienkung/urdf/tiangong3.urdf"
-needs_assets = pytest.mark.skipif(not URDF.is_file(),
-                                  reason="Tien Kung assets not fetched (scripts/setup/fetch_assets.py --groups tienkung)")
+needs_assets = pytest.mark.skipif(
+    not URDF.is_file(), reason="Tien Kung assets not fetched (scripts/setup/fetch_assets.py --groups tienkung)"
+)
 
 
 def test_config_parses_and_is_registered():

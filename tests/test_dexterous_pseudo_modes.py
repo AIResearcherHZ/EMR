@@ -189,7 +189,7 @@ def test_thin_hull_is_degenerate_and_widened():
         # tie) is still too thin.
         far = a if t - a > b - 1 - t else (b - 1 if b - 1 - t > t - a else a)
         sub = (a + 1, b) if far == a else (a, b - 1)
-        sub_hull = ConvexHullSDF(local[sub[0]:sub[1]].reshape(-1, 3))
+        sub_hull = ConvexHullSDF(local[sub[0] : sub[1]].reshape(-1, 3))
         assert sub[0] >= sub[1] or sub_hull.is_empty or hull_inradius(sub_hull) < 0.003
     # A clip that is thin as a whole has no object even when widened.
     flat = LocalPseudoObject(rot, org, np.stack([_sliver(rng, 0.0005) for _ in range(T)]), act, k=0)
@@ -221,9 +221,12 @@ def test_anchor_free_frames_borrow_the_nearest_anchor_frames():
         # Brute force: anchor frames ordered by distance to t (the later one first on a tie);
         # the hull holds the shortest valid prefix of that order.
         order = sorted(anchor_frames, key=lambda f: (abs(f - t), -f))
-        m = next(m for m in range(1, len(order) + 1)
-                 if (h := ConvexHullSDF(local[sorted(order[:m])][act[sorted(order[:m])]])).equations.size
-                 and hull_inradius(h) >= obj.min_inradius)
+        m = next(
+            m
+            for m in range(1, len(order) + 1)
+            if (h := ConvexHullSDF(local[sorted(order[:m])][act[sorted(order[:m])]])).equations.size
+            and hull_inradius(h) >= obj.min_inradius
+        )
         assert sorted(used) == sorted(order[:m]), t
         assert b - a == used.max() + 1 - used.min()  # the range spans the borrowed anchor frames only
         # One grasp only: the range never mixes the two grasps (they are 220 frames apart).
@@ -285,8 +288,17 @@ def _grasp(robot: RobotHand, T: int) -> np.ndarray:
 
 
 def test_solver_diagnostics_with_human_depth():
-    log = [{"all_rejected_iterations": n, "feasible": True, "max_penetration_mm": 1.0, "init_rejected": n > 0,
-            "init_max_penetration_mm": 4.0 if n else 1.0, "hard_allow_mm": 3.0} for n in (0, 2, 4, 0)]
+    log = [
+        {
+            "all_rejected_iterations": n,
+            "feasible": True,
+            "max_penetration_mm": 1.0,
+            "init_rejected": n > 0,
+            "init_max_penetration_mm": 4.0 if n else 1.0,
+            "hard_allow_mm": 3.0,
+        }
+        for n in (0, 2, 4, 0)
+    ]
     info = {"human_penetration_mm": np.array([1.0, 5.0, 10.0, 20.0])}
     active = np.array([[False], [True], [True], [True]])
     d = solver_diagnostics(log, info, active, SolverConfig())
@@ -317,8 +329,9 @@ def test_metrics_store_shell_and_cavity_separately():
     pose = np.eye(4)
     pose[:3, 3] = centre
     solid = cavity_fill(mesh, 0.002)
-    m = evaluate_trajectory(robot, q, anchors, object_mesh=mesh, object_poses=np.tile(pose, (T, 1, 1)),
-                            penetration_solid=solid)
+    m = evaluate_trajectory(
+        robot, q, anchors, object_mesh=mesh, object_poses=np.tile(pose, (T, 1, 1)), penetration_solid=solid
+    )
     assert m.penetration_shell_mm is not None and m.penetration_cavity_mm is not None
     np.testing.assert_allclose(m.penetration_mm, np.maximum(m.penetration_shell_mm, m.penetration_cavity_mm))
     s = m.summary()

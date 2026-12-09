@@ -28,7 +28,9 @@ def robot() -> RobotHand:
 @pytest.fixture(scope="module")
 def hands():
     presets = list(PRESETS)[:3]
-    return [make_episode(p, seed=s).hand for p in presets for s in (0, 1)], [f"{p}/{s}" for p in presets for s in (0, 1)]
+    return [make_episode(p, seed=s).hand for p in presets for s in (0, 1)], [
+        f"{p}/{s}" for p in presets for s in (0, 1)
+    ]
 
 
 def test_human_thumb_data_matches_lstsq_on_selected_frames(robot, hands) -> None:

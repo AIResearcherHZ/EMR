@@ -25,15 +25,18 @@ from extreme_motion_retargeting.paths import ASSETS_DIR, DATA_DIR
 
 ROBOT = "roboparty_rp1_rp_hand"
 VENDOR = ASSETS_DIR / "robots" / "roboparty_rp1" / "urdf" / "rp1_hand.urdf"
-HAND_URDF = {"right": ASSETS_DIR / "robots" / "rp_hand_emr" / "DH116S-R000-A1" / "rp_hand_right_emr.urdf",
-             "left": ASSETS_DIR / "robots" / "rp_hand_emr" / "DH116S-L000-A1" / "rp_hand_left_emr.urdf"}
+HAND_URDF = {
+    "right": ASSETS_DIR / "robots" / "rp_hand_emr" / "DH116S-R000-A1" / "rp_hand_right_emr.urdf",
+    "left": ASSETS_DIR / "robots" / "rp_hand_emr" / "DH116S-L000-A1" / "rp_hand_left_emr.urdf",
+}
 PREFIX = {"right": "rh_", "left": "lh_"}
 FOLLOWERS = ("finger13", "finger22", "finger32", "finger42", "finger52")
 GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "mug_pass_1.npz"
 pytestmark = pytest.mark.skipif(
     not VENDOR.is_file() or not all(p.is_file() for p in HAND_URDF.values()),
     reason="fetch the RP1 / RP Hand assets (scripts/setup/fetch_assets.py) and derive the RP Hand "
-           "(scripts/setup/derive_rp_hand.py)")
+    "(scripts/setup/derive_rp_hand.py)",
+)
 
 
 @pytest.fixture(scope="module")
@@ -54,7 +57,9 @@ def vendor():
     from extreme_motion_retargeting.robots.urdf_fk import KinematicTree
 
     laws = RobotConfig.load("rp_hand").joint_coupling
-    coupling = {f"{p}{j}": JointCoupling(f"{p}{c.source}", c.polycoef) for p in PREFIX.values() for j, c in laws.items()}
+    coupling = {
+        f"{p}{j}": JointCoupling(f"{p}{c.source}", c.polycoef) for p in PREFIX.values() for j, c in laws.items()
+    }
     return KinematicTree.from_urdf(VENDOR, dtype=torch.float64, coupling=coupling)
 
 
@@ -64,7 +69,9 @@ def _vendor_pose(tree, theta: np.ndarray) -> tuple[np.ndarray, dict[str, float]]
 
     th = torch.as_tensor(theta, dtype=torch.float64)[None]
     values = tree.joint_values(th).numpy()[0]
-    return tree.forward(th).numpy()[0], {j.name: float(values[k]) for k, j in enumerate(tree.joints) if j.type != "fixed"}
+    return tree.forward(th).numpy()[0], {
+        j.name: float(values[k]) for k, j in enumerate(tree.joints) if j.type != "fixed"
+    }
 
 
 def _thetas(tree) -> list[np.ndarray]:
@@ -99,7 +106,7 @@ def _set_qpos(m, d, names, q, base=(0.0, 0.0, 0.0), quat=(1.0, 0.0, 0.0, 0.0)) -
     free = [j for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE][0]
     a = m.jnt_qposadr[free]
     d.qpos[:] = m.qpos0
-    d.qpos[a:a + 3], d.qpos[a + 3:a + 7] = base, quat
+    d.qpos[a : a + 3], d.qpos[a + 3 : a + 7] = base, quat
     for n, v in zip(names, q, strict=True):
         d.qpos[m.jnt_qposadr[m.joint(n).id]] = v
 
@@ -118,8 +125,22 @@ def test_registry_and_joint_layout(models):
     right, left = hand_joints(ROBOT, "right"), hand_joints(ROBOT, "left")
     assert len(body) == 28 and len(right) == len(left) == 11
     assert hm.joint_names == body + right + left
-    assert right == tuple(f"rh_{n}" for n in ("finger11", "finger12", "finger13", "finger21", "finger22", "finger31",
-                                               "finger32", "finger41", "finger42", "finger51", "finger52"))
+    assert right == tuple(
+        f"rh_{n}"
+        for n in (
+            "finger11",
+            "finger12",
+            "finger13",
+            "finger21",
+            "finger22",
+            "finger31",
+            "finger32",
+            "finger41",
+            "finger42",
+            "finger51",
+            "finger52",
+        )
+    )
     assert left == tuple("lh_" + n[3:] for n in right)
     # the vendor's own names: every moving joint of rp1_hand.urdf, nothing else
     root = ET.parse(VENDOR).getroot()
@@ -163,7 +184,9 @@ def test_fk_matches_the_vendor_urdf(models, vendor):
         q = np.array([angle[n] for n in names])
         T = np.asarray(hm.robot.joint_to_world_transforms(np.r_[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, q]))
         for link in hm.config.link_names:
-            np.testing.assert_allclose(T[hm.link_joint_index(link)], P[vendor.link_index[link]], atol=1e-8, err_msg=link)
+            np.testing.assert_allclose(
+                T[hm.link_joint_index(link)], P[vendor.link_index[link]], atol=1e-8, err_msg=link
+            )
         _set_qpos(m, d, names, q)
         mujoco.mj_kinematics(m, d)
         for link, i in vendor.link_index.items():
@@ -193,7 +216,9 @@ def test_linear_mimic_would_misplace_the_fingertips(vendor):
         L = linear.forward(torch.as_tensor(theta)[None]).numpy()[0]
         for parent, off in tips.values():
             i = vendor.link_index[parent]
-            worst = max(worst, float(np.linalg.norm(P[i, :3, :3] @ off + P[i, :3, 3] - L[i, :3, :3] @ off - L[i, :3, 3])))
+            worst = max(
+                worst, float(np.linalg.norm(P[i, :3, :3] @ off + P[i, :3, 3] - L[i, :3, :3] @ off - L[i, :3, 3]))
+            )
     assert 0.015 < worst < 0.03
 
 
@@ -309,8 +334,14 @@ def test_visual_meshes_and_pelvis_geometry():
     def bodies(model, geoms):
         return {model.body(int(model.geom_bodyid[g])).name for g in geoms}
 
-    assert {"base_link", "waist_yaw_link", "rh_base_link", "lh_base_link", "rh_finger53_link",
-            "lh_finger53_link"} <= bodies(m, hoi.visual_geoms)
+    assert {
+        "base_link",
+        "waist_yaw_link",
+        "rh_base_link",
+        "lh_base_link",
+        "rh_finger53_link",
+        "lh_finger53_link",
+    } <= bodies(m, hoi.visual_geoms)
     assert bodies(m, hoi.geoms.supplement) == bodies(body.model, body.geoms.supplement) == {"base_link"}
     assert len(hoi.geoms.supplement) == len(body.geoms.supplement)
 
@@ -336,20 +367,28 @@ def test_sphere_set_loads():
 def test_hoi_settings():
     import dataclasses
 
-    from extreme_motion_retargeting.tasks.hoi.config import (DEFAULTS, HOI_BODY_SELF_COLLISION, load_body_config,
-                                                             robot_settings, torso_link)
+    from extreme_motion_retargeting.tasks.hoi.config import (
+        DEFAULTS,
+        HOI_BODY_SELF_COLLISION,
+        load_body_config,
+        robot_settings,
+        torso_link,
+    )
     from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
 
     assert robot_settings(ROBOT) == {"hand": "rp_hand", "body_config": "smplx_to_roboparty_rp1"}
     lcfg = load_body_config("smplx_to_roboparty_rp1")
     assert lcfg.floor.body_points is None and lcfg.self_collision.selection == "links"
-    assert dataclasses.asdict(lcfg.self_collision) == {**dataclasses.asdict(type(lcfg.self_collision)()),
-                                                       **HOI_BODY_SELF_COLLISION["roboparty_rp1"]}
+    assert dataclasses.asdict(lcfg.self_collision) == {
+        **dataclasses.asdict(type(lcfg.self_collision)()),
+        **HOI_BODY_SELF_COLLISION["roboparty_rp1"],
+    }
     assert torso_link(lcfg) == "waist_yaw_link"
     assert [f.robot for f in lcfg.frames if f.human == "pelvis"] == ["base_link"]  # pelvis_pos_weight's frame
     m = HOIPipeline(ROBOT)
-    assert {k: v for k, v in m.config.items() if k not in ("hand", "body_config")} == \
-        {k: v for k, v in DEFAULTS.items() if k not in ("hand", "body_config")}
+    assert {k: v for k, v in m.config.items() if k not in ("hand", "body_config")} == {
+        k: v for k, v in DEFAULTS.items() if k not in ("hand", "body_config")
+    }
 
 
 def test_decoupled_takes_the_robots_body_and_hand():
@@ -361,8 +400,9 @@ def test_decoupled_takes_the_robots_body_and_hand():
     assert DECOUPLED_ROBOTS == (DEFAULT_ROBOT, ROBOT)
     assert DecoupledMethod(DEFAULT_ROBOT).config == DEFAULTS
     m = DecoupledMethod(ROBOT)
-    assert {k: v for k, v in m.config.items() if k not in ("body_robot", "hand")} == \
-        {k: v for k, v in DEFAULTS.items() if k not in ("body_robot", "hand")}
+    assert {k: v for k, v in m.config.items() if k not in ("body_robot", "hand")} == {
+        k: v for k, v in DEFAULTS.items() if k not in ("body_robot", "hand")
+    }
     assert (m.config["body_robot"], m.config["hand"]) == ("roboparty_rp1", "rp_hand")
     assert m.config.get("object_parts") is None
     clip = type("Clip", (), {"human_model": "smplx"})()
@@ -371,8 +411,10 @@ def test_decoupled_takes_the_robots_body_and_hand():
             HOIRetargeter(robot, method="decoupled").retarget(clip)
 
 
-@pytest.mark.skipif(not (DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.npz").is_file(),
-                    reason="GRAB s1 is not available")
+@pytest.mark.skipif(
+    not (DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.npz").is_file(),
+    reason="GRAB s1 is not available",
+)
 def test_evaluator_scores_a_still_robot():
     """RP1 standing at its zero pose next to the human's object path: the evaluator runs with the RP Hand's
     finger parts, the followers counted as hand joints (28 body joints), and no head geom (RP1 has none)."""
@@ -388,8 +430,16 @@ def test_evaluator_scores_a_still_robot():
     q = np.zeros((T, 7 + len(cfg.joint_names)))
     q[:, 2], q[:, 3] = cfg.default_base_height, 1.0
     q[:, :2] = clip.object_poses[:, :2, 3] - np.array([1.5, 0.0])
-    res = HOIResult(robot=cfg.name, method="still", clip=clip.name, fps=30.0, q=q, joint_names=list(cfg.joint_names),
-                    object_poses=clip.object_poses, timing={"solve_s": 0.1, "frames": T})
+    res = HOIResult(
+        robot=cfg.name,
+        method="still",
+        clip=clip.name,
+        fps=30.0,
+        q=q,
+        joint_names=list(cfg.joint_names),
+        object_poses=clip.object_poses,
+        timing={"solve_s": 0.1, "frames": T},
+    )
     ctx = build_context(cfg.name)
     assert ctx.head_geom is None and (ctx.sample_kind == 1).any() and (ctx.sample_kind == 2).any()
     row = evaluate_result(res, clip, ctx, f1=False)

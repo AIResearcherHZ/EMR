@@ -65,18 +65,37 @@ def card_targets(robot, cfg, frax, data, t, q_prev, prev_s, prev_active):
     pads = data["pads"]
     hand_terms = data["fr"]
     return FrameTargets.build(
-        robot, cfg, c=pads["c"][t], d=pads["d"][t], force=pads["force"][t], active=pads["active"][t], u=pads["u"][t],
-        prev_s_local=prev_s, prev_active=prev_active, apex_h=hand_terms["apex_h"][t],
-        normal_h=hand_terms["normal_h"][t], axis_h=hand_terms["axis_h"][t], q_prev=q_prev,
-        object_fn=data["object_sdf"].for_frame(t), w_obj=data["w_obj"])
+        robot,
+        cfg,
+        c=pads["c"][t],
+        d=pads["d"][t],
+        force=pads["force"][t],
+        active=pads["active"][t],
+        u=pads["u"][t],
+        prev_s_local=prev_s,
+        prev_active=prev_active,
+        apex_h=hand_terms["apex_h"][t],
+        normal_h=hand_terms["normal_h"][t],
+        axis_h=hand_terms["axis_h"][t],
+        q_prev=q_prev,
+        object_fn=data["object_sdf"].for_frame(t),
+        w_obj=data["w_obj"],
+    )
 
 
 def jax_ref(frax, data, t, q_prev, prev_s, prev_active):
     fr = {k: jnp.asarray(v[t]) for k, v in data["fr"].items() if k in FS.REF_KEYS}
     has_prev = 0.0 if q_prev is None else 1.0
     qp = jnp.zeros(6 + frax.model.n_joints) if q_prev is None else jnp.asarray(q_prev)
-    return FS.frame_ref(fr, qp, jnp.asarray(np.nan_to_num(prev_s)), jnp.asarray(prev_active, float),
-                        jnp.asarray(has_prev), frax.model, data["cfg"])
+    return FS.frame_ref(
+        fr,
+        qp,
+        jnp.asarray(np.nan_to_num(prev_s)),
+        jnp.asarray(prev_active, float),
+        jnp.asarray(has_prev),
+        frax.model,
+        data["cfg"],
+    )
 
 
 def test_fk_parity(robot64, frax, data):
@@ -124,8 +143,19 @@ def test_objective_parity(robot64, frax, data, clip, kind):
         with torch.no_grad():
             ct = evaluate_costs(robot64, torch.as_tensor(q[None]), tg, cfg)
         jt = cost(jnp.asarray(q), jax_ref(frax, data, t, q_prev, prev_s, prev_active))
-        for k in ("reach", "cone", "anti_slip", "style_tip", "style_normal", "style_bone", "smooth", "collision_self",
-                  "collision_obj", "total", "max_penetration_mm"):
+        for k in (
+            "reach",
+            "cone",
+            "anti_slip",
+            "style_tip",
+            "style_normal",
+            "style_bone",
+            "smooth",
+            "collision_self",
+            "collision_obj",
+            "total",
+            "max_penetration_mm",
+        ):
             a, b = float(getattr(ct, k)[0]), float(jt[k])
             worst[k] = max(worst.get(k, 0.0), abs(a - b) / max(1.0, abs(a)))
         # Palm-finger gap: exact below 8 mm (CARD's coarse capsule bound refined on the samples);
@@ -152,8 +182,13 @@ def test_jacobian_matches_jvp(frax, data):
     worst = 0.0
     for t in (3, 8, 12):
         ref = jax_ref(frax, data, t, q_init[t - 1], np.zeros((F, 3)), data["pads"]["active"][t - 1])
-        ref.update(prior_q=jnp.asarray(q_init[t - 1]), prior_wt=jnp.asarray(20.0), prior_wr=jnp.asarray(5.0),
-                   prior_wj=jnp.asarray(0.5), orient_g=jnp.linspace(0.2, 1.0, model.n_pad))
+        ref.update(
+            prior_q=jnp.asarray(q_init[t - 1]),
+            prior_wt=jnp.asarray(20.0),
+            prior_wr=jnp.asarray(5.0),
+            prior_wj=jnp.asarray(0.5),
+            orient_g=jnp.linspace(0.2, 1.0, model.n_pad),
+        )
         x = M.card_to_x(jnp.asarray(q_init[t] + 0.003))
         _, _, sel = ev(x, ref)
 
@@ -216,6 +251,17 @@ def test_polish_pass_stays_in_its_box(robot64, clip):
     assert pol.timing["polish_s"] > 0 and pol.timing["solve_s"] >= pol.timing["polish_s"]
 
 
+PRIOR_FIRST_HANDS = (
+    "sharpa_wave",
+    "unitree_dex5",
+    "wuji_hand2",
+    "rp_hand",
+    "linker_hand_l20",
+    "linker_hand_o6",
+    "brainco_revo2",
+)
+
+
 def test_prior_first_is_on_in_the_surface_preset_only():
     """The Hand mesh + Object mesh mode ("surface") puts the priors on the first frame, in the Python preset and
     in every hand's task config; "fast" and "surface_strict" keep the former first frame. Setting it off (the
@@ -228,10 +274,13 @@ def test_prior_first_is_on_in_the_surface_preset_only():
     assert not FS.FraxSettings().prior_first
     assert FS.frax_settings("surface").prior_first
     assert not FS.frax_settings("fast").prior_first and not FS.frax_settings("surface_strict").prior_first
-    for hand in ("sharpa_wave", "unitree_dex5", "wuji_hand2", "rp_hand", "linker_hand_l20", "linker_hand_o6"):
+    for hand in PRIOR_FIRST_HANDS:
         task = load_task_config(params.task_config_path("dexterous", "mano", hand))
         assert {name: st.prior_first for name, st in task.frax.items()} == {
-            "fast": False, "surface": True, "surface_strict": False}, hand
+            "fast": False,
+            "surface": True,
+            "surface_strict": False,
+        }, hand
     off = replace(FS.frax_settings("surface"), prior_first=False)
     assert replace(off, prior_first=True) == FS.frax_settings("surface")
 
@@ -243,17 +292,19 @@ def test_prior_first_keeps_the_first_frame_on_its_prior(robot64, clip):
     is checked)."""
     from dataclasses import replace
 
+    from scipy.spatial.transform import Rotation
+
     st = FS.frax_settings("fast")
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
         off = FS.FraxRetargeter(robot64, SolverConfig(), settings=st).retarget(clip.hand, clip.anchors)
         on = FS.FraxRetargeter(robot64, SolverConfig(), settings=replace(st, prior_first=True)).retarget(
-            clip.hand, clip.anchors)
+            clip.hand, clip.anchors
+        )
     np.testing.assert_allclose(on.q_init, off.q_init)
 
-    def offset(r):  # first frame's wrist rotation (deg), translation (mm) and joint RMS (rad) from q_init
-        from scipy.spatial.transform import Rotation
-
+    def offset(r):
+        """First frame's wrist rotation (deg), translation (mm) and joint RMS (rad) from q_init."""
         q, qi = r.q_raw[0], r.q_init[0]
         rot = np.degrees((Rotation.from_rotvec(q[3:6]).inv() * Rotation.from_rotvec(qi[3:6])).magnitude())
         return rot, 1e3 * np.linalg.norm(q[:3] - qi[:3]), np.sqrt(np.mean((q[6:] - qi[6:]) ** 2))
@@ -281,15 +332,27 @@ def test_speedups_keep_the_trajectory(robot64, frax, clip):
     plain = replace(frax_settings("fast"), cull_min=0, plane_buckets=False, lazy_merit=False, pad_clusters=0)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        ref = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast", settings=plain).retarget(clip.hand, clip.anchors)
+        ref = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast", settings=plain).retarget(
+            clip.hand, clip.anchors
+        )
         res = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast").retarget(clip.hand, clip.anchors)
     assert np.abs(res.q_raw - ref.q_raw).max() < 1e-9
     assert res.diagnostics["iterations_mean"] == ref.diagnostics["iterations_mean"]
 
 
 def test_plane_bucket():
-    assert [FS.plane_bucket(n) for n in (1, 16, 17, 24, 25, 33, 49, 65, 97, 129)] == \
-        [16, 16, 24, 24, 32, 48, 64, 96, 128, 192]
+    assert [FS.plane_bucket(n) for n in (1, 16, 17, 24, 25, 33, 49, 65, 97, 129)] == [
+        16,
+        16,
+        24,
+        24,
+        32,
+        48,
+        64,
+        96,
+        128,
+        192,
+    ]
 
 
 def test_compiled_sets_are_bounded(frax, data):
@@ -420,10 +483,18 @@ def test_windowed_resolve_resumes_the_state(robot64, clip):
         base = fx.retarget(clip.hand, clip.anchors, keep_state=True)
         T = len(base.q)
         runs = {}
-        for name, win in (("all", np.ones(T, bool)), ("none", np.zeros(T, bool)),
-                          ("mid", np.isin(np.arange(T), [6, 7]))):
-            runs[name] = fx.retarget(clip.hand, clip.anchors, resume=base.state, window=win,
-                                     window_opts={"tol_t_m": 0.0, "tol_rad": 0.0, "tol_joint_rad": 0.0, "blend": 0})
+        for name, win in (
+            ("all", np.ones(T, bool)),
+            ("none", np.zeros(T, bool)),
+            ("mid", np.isin(np.arange(T), [6, 7])),
+        ):
+            runs[name] = fx.retarget(
+                clip.hand,
+                clip.anchors,
+                resume=base.state,
+                window=win,
+                window_opts={"tol_t_m": 0.0, "tol_rad": 0.0, "tol_joint_rad": 0.0, "blend": 0},
+            )
     assert base.state is not None and runs["all"].state is None
     for name in ("all", "none", "mid"):
         assert np.array_equal(runs[name].q_raw, base.q_raw), name

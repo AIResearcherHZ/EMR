@@ -59,10 +59,10 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("EMR_GEOMETRY_DEVICE", "cpu")
     monkeypatch.setattr(C, "CERT_MIN_FACES", 0)
     C._BRUTE_PAIRS.clear()
-    M._REGION_CACHE.clear()
     C._BOUNDS_CACHE.clear()
     C._CAP_CACHE.clear()
     C._CHAIN_CACHE.clear()
+    C._CHAIN_SMALL.clear()
 
 
 @pytest.mark.parametrize("name", list(MESHES))
@@ -116,13 +116,7 @@ def _rotation(rng) -> np.ndarray:
 
 
 @pytest.mark.parametrize("name", list(MESHES))
-@pytest.mark.parametrize("min_pairs", [None, 0, 1 << 14])
-def test_contact_mask_equals_thresholded_signed_distance(monkeypatch, name, min_pairs):
-    """Every vertex decision equals ``signed_distance <= 4.5 mm``; ``min_pairs`` forces the
-    winding-number branch per chunk (default: brute force on these small meshes; 0: region
-    grid everywhere; 2^14: region grid for full chunks, brute force for the last one)."""
-    if min_pairs is not None:
-        monkeypatch.setattr(M, "_REGION_MIN_PAIRS", min_pairs)
+def test_contact_mask_equals_thresholded_signed_distance(monkeypatch, name):
     monkeypatch.setattr("extreme_motion_retargeting.contact.sources._QUERY_CHUNK", 512)
     m = MESHES[name]()
     rng = np.random.default_rng(3)
@@ -145,11 +139,8 @@ def test_contact_mask_equals_thresholded_signed_distance(monkeypatch, name, min_
 
 
 @pytest.mark.parametrize("name", list(MESHES))
-@pytest.mark.parametrize("min_pairs", [None, 0])
-def test_penetration_equals_exact(monkeypatch, name, min_pairs):
+def test_penetration_equals_exact(monkeypatch, name):
     """Eq. 18 per frame equals the exact version bit for bit (deep, shallow and no-contact frames)."""
-    if min_pairs is not None:
-        monkeypatch.setattr(M, "_REGION_MIN_PAIRS", min_pairs)
     m = MESHES[name]()
     rng = np.random.default_rng(5)
     T, ns = 8, 600
@@ -377,21 +368,14 @@ def test_surface_cover_batches_give_the_same_points():
     np.testing.assert_array_equal(_rows(pts), _rows(whole[used]))
     assert edge == e
     verts, faces = np.asarray(m.vertices, np.float64), np.asarray(m.faces, np.int64)
-    ref = M._WindingRegions(verts, faces)
     old = M.COVER_BATCH
-    try:
-        M.COVER_BATCH = 256
-        small = M._WindingRegions(verts, faces)
-    finally:
-        M.COVER_BATCH = old
-    np.testing.assert_array_equal(small.labels, ref.labels)
-    np.testing.assert_array_equal(small.side, ref.side)
-    # the certified structures: the same samples and the same chain regions from small batches
     cap = C.winding_cap(m)
     sb, cr = C.SurfaceBounds.build(verts, faces), C.ChainRegions.build(m, cap)
     whole, used, e = M.surface_cover_points(verts, faces, C.SAMPLE_EDGE, max_iter=64)
-    np.testing.assert_array_equal(_rows(sb._origin + sb._offsets.astype(np.float64)),
-                                  _rows(whole[used].min(axis=0) + (whole[used] - whole[used].min(axis=0)).astype(np.float32).astype(np.float64)))
+    np.testing.assert_array_equal(
+        _rows(sb._origin + sb._offsets.astype(np.float64)),
+        _rows(whole[used].min(axis=0) + (whole[used] - whole[used].min(axis=0)).astype(np.float32).astype(np.float64)),
+    )
     assert sb.cover == e / np.sqrt(3.0)
     try:
         M.COVER_BATCH = 256

@@ -12,7 +12,9 @@ from extreme_motion_retargeting.paths import check_relative
 from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 K1_URDF = paths.ASSETS_DIR / "robots/booster_k1/K1_22dof.urdf"
-needs_k1 = pytest.mark.skipif(not K1_URDF.is_file(), reason="Booster K1 assets not fetched (scripts/setup/fetch_assets.py)")
+needs_k1 = pytest.mark.skipif(
+    not K1_URDF.is_file(), reason="Booster K1 assets not fetched (scripts/setup/fetch_assets.py)"
+)
 
 
 def test_booster_k1_config_parses():

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 TeleopMode = Literal["full", "five_point", "four_point"]
 HandSide = Literal["right", "left"]
 HandInputMode = Literal["keypoints", "mano"]
-
 FIVE_POINT_JOINTS: dict[str, dict[str, str]] = {
     "smplx": {
         "root": "pelvis",
@@ -38,37 +37,33 @@ FIVE_POINT_JOINTS: dict[str, dict[str, str]] = {
         "right_toe": "RightToeBase",
     },
 }
-
 FOUR_POINT_JOINTS: dict[str, dict[str, str]] = {
-    model: {k: v for k, v in mapping.items() if k != "chest"}
-    for model, mapping in FIVE_POINT_JOINTS.items()
+    m: {k: v for k, v in mp.items() if k != "chest"} for m, mp in FIVE_POINT_JOINTS.items()
 }
+
+
+def _finite_f64(x: Any, name: str, shape: tuple[int, ...] | None = None) -> np.ndarray:
+    arr = np.ascontiguousarray(x, dtype=np.float64)
+    if (shape is not None and arr.shape != shape) or not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be finite with shape {shape}, got {arr.shape}")
+    return arr
 
 
 def normalize_quat_wxyz(quat: np.ndarray, *, canonical: bool = False) -> np.ndarray:
     """Unit wxyz quaternions (ValueError on a wrong shape, non-finite values or zero norm); ``canonical``: w >= 0."""
-    q = np.asarray(quat, dtype=np.float64)
+    q = _finite_f64(quat, "quaternion")
     if q.shape[-1] != 4:
-        raise ValueError(f"expected quaternion last dim 4, got {q.shape}")
-    if not np.all(np.isfinite(q)):
-        raise ValueError("quaternion contains non-finite values")
+        raise ValueError(f"invalid quaternion shape {q.shape} or zero norm")
     norm = np.linalg.norm(q, axis=-1, keepdims=True)
     if np.any(norm < 1e-12):
-        raise ValueError("quaternion norm must be non-zero")
+        raise ValueError(f"invalid quaternion shape {q.shape} or zero norm")
     q = q / norm
-    if canonical:
-        sign = np.where(q[..., :1] < 0.0, -1.0, 1.0)
-        q = q * sign
-    return np.ascontiguousarray(q, dtype=np.float64)
+    return np.ascontiguousarray(q * np.where(q[..., :1] < 0.0, -1.0, 1.0) if canonical else q, dtype=np.float64)
 
 
-def _vec3(x: np.ndarray, name: str) -> np.ndarray:
-    v = np.asarray(x, dtype=np.float64)
-    if v.shape != (3,):
-        raise ValueError(f"{name} must have shape (3,), got {v.shape}")
-    if not np.all(np.isfinite(v)):
-        raise ValueError(f"{name} contains non-finite values")
-    return np.ascontiguousarray(v, dtype=np.float64)
+def _check_ts(ts: float | None) -> None:
+    if ts is not None and not np.isfinite(ts):
+        raise ValueError("timestamp must be finite")
 
 
 @dataclass(frozen=True)
@@ -79,35 +74,34 @@ class Pose:
     quat_wxyz: np.ndarray
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "pos", _vec3(self.pos, "pos"))
+        object.__setattr__(self, "pos", _finite_f64(self.pos, "pos", (3,)))
         object.__setattr__(self, "quat_wxyz", normalize_quat_wxyz(self.quat_wxyz))
 
     @classmethod
+    def _fast(cls, pos: np.ndarray, quat_wxyz: np.ndarray) -> Pose:
+        obj = object.__new__(cls)
+        object.__setattr__(obj, "pos", pos)
+        object.__setattr__(obj, "quat_wxyz", quat_wxyz)
+        return obj
+
+    @classmethod
     def identity(cls) -> Pose:
-        return cls(np.zeros(3, dtype=np.float64), np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64))
+        return cls._fast(np.zeros(3, dtype=np.float64), np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64))
 
     @classmethod
     def from_matrix(cls, tf_or_rot: np.ndarray, pos: np.ndarray | None = None) -> Pose:
         arr = np.asarray(tf_or_rot, dtype=np.float64)
-        if arr.shape == (4, 4) and pos is None:
-            rot, p = arr[:3, :3], arr[:3, 3]
-        elif arr.shape == (3, 3) and pos is not None:
-            rot, p = arr, pos
-        else:
+        if not ((arr.shape == (4, 4) and pos is None) or (arr.shape == (3, 3) and pos is not None)):
             raise ValueError(f"expected (4, 4) transform or (3, 3) rotation + pos, got {arr.shape}")
-        q = Rotation.from_matrix(rot).as_quat(scalar_first=True)
-        return cls(p, q)
+        return cls(arr[:3, 3] if pos is None else pos, Rotation.from_matrix(arr[:3, :3]).as_quat(scalar_first=True))
 
     @classmethod
     def from_rotvec(cls, pos: np.ndarray, rotvec: np.ndarray) -> Pose:
-        q = Rotation.from_rotvec(_vec3(rotvec, "rotvec")).as_quat(scalar_first=True)
-        return cls(pos, q)
+        return cls(pos, Rotation.from_rotvec(_finite_f64(rotvec, "rotvec", (3,))).as_quat(scalar_first=True))
 
     @classmethod
     def from_vec7(cls, vec7: np.ndarray) -> Pose:
-        v = np.asarray(vec7, dtype=np.float64)
-        if v.shape != (7,):
-            raise ValueError(f"vec7 must have shape (7,), got {v.shape}")
+        v = _finite_f64(vec7, "vec7", (7,))
         return cls(v[:3], v[3:7])
 
     def as_rotation_matrix(self) -> np.ndarray:
@@ -115,8 +109,7 @@ class Pose:
 
     def as_matrix(self) -> np.ndarray:
         tf = np.eye(4, dtype=np.float64)
-        tf[:3, :3] = self.as_rotation_matrix()
-        tf[:3, 3] = self.pos
+        tf[:3, :3], tf[:3, 3] = self.as_rotation_matrix(), self.pos
         return tf
 
     def as_rotvec(self) -> np.ndarray:
@@ -132,51 +125,79 @@ class FullBodyFrame:
 
     joints: dict[str, Pose]
     timestamp: float | None = None
+    _pos_arr: np.ndarray | None = field(default=None, init=False, repr=False, compare=False)
+    _quat_arr: np.ndarray | None = field(default=None, init=False, repr=False, compare=False)
+    _name_map: dict[str, int] | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.joints:
             raise ValueError("FullBodyFrame requires at least one joint pose")
-        if self.timestamp is not None and not np.isfinite(self.timestamp):
-            raise ValueError("timestamp must be finite")
+        _check_ts(self.timestamp)
         object.__setattr__(self, "joints", dict(self.joints))
 
     @classmethod
     def from_arrays(
-        cls,
-        joint_names: Sequence[str],
-        positions: np.ndarray,
-        rotations: np.ndarray,
-        *,
-        timestamp: float | None = None,
+        cls, joint_names: Sequence[str], positions: np.ndarray, rotations: np.ndarray, *, timestamp: float | None = None
     ) -> FullBodyFrame:
-        pos = np.asarray(positions, dtype=np.float64)
-        rot = np.asarray(rotations, dtype=np.float64)
         n = len(joint_names)
-        if pos.shape != (n, 3):
-            raise ValueError(f"positions must have shape ({n}, 3), got {pos.shape}")
-        if rot.shape == (n, 3, 3):
-            quats = Rotation.from_matrix(rot).as_quat(scalar_first=True)
-        elif rot.shape == (n, 4):
-            quats = normalize_quat_wxyz(rot)
-        else:
+        pos = _finite_f64(positions, "positions", (n, 3))
+        rot = np.asarray(rotations, dtype=np.float64)
+        if rot.shape not in ((n, 3, 3), (n, 4)):
             raise ValueError(f"rotations must have shape ({n}, 4) or ({n}, 3, 3), got {rot.shape}")
-        return cls({str(name): Pose(pos[i], quats[i]) for i, name in enumerate(joint_names)}, timestamp=timestamp)
+        quats = (
+            np.ascontiguousarray(Rotation.from_matrix(rot).as_quat(scalar_first=True), dtype=np.float64)
+            if rot.ndim == 3
+            else normalize_quat_wxyz(rot)
+        )
+        names = [str(nm) for nm in joint_names]
+        obj = cls({nm: Pose._fast(pos[i], quats[i]) for i, nm in enumerate(names)}, timestamp=timestamp)
+        for k, v in (("_pos_arr", pos), ("_quat_arr", quats), ("_name_map", {nm: i for i, nm in enumerate(names)})):
+            object.__setattr__(obj, k, v)
+        return obj
 
     @classmethod
     def from_motion(cls, motion: HumanMotion, index: int) -> FullBodyFrame:
         t = int(index)
         if not 0 <= t < motion.num_frames:
             raise IndexError(f"frame index {t} out of range [0, {motion.num_frames})")
-        ts = t / float(motion.fps)
-        return cls.from_arrays(motion.joint_names, motion.positions[t], motion.rotations[t], timestamp=ts)
+        return cls.from_arrays(
+            motion.joint_names, motion.positions[t], motion.rotations[t], timestamp=t / float(motion.fps)
+        )
 
     def pose_array(self, pos_names: Sequence[str], rot_names: Sequence[str] | None = None) -> np.ndarray:
-        rnames = pos_names if rot_names is None else rot_names
+        rn = pos_names if rot_names is None else rot_names
         out = np.empty((len(pos_names), 7), dtype=np.float64)
-        for i, (pn, rn) in enumerate(zip(pos_names, rnames, strict=True)):
-            out[i, :3] = self.joints[pn].pos
-            out[i, 3:7] = self.joints[rn].quat_wxyz
+        if (
+            self._name_map is not None
+            and self._pos_arr is not None
+            and self._quat_arr is not None
+            and all(p in self._name_map for p in pos_names)
+            and all(r in self._name_map for r in rn)
+        ):
+            out[:, :3], out[:, 3:7] = (
+                self._pos_arr[[self._name_map[p] for p in pos_names]],
+                self._quat_arr[[self._name_map[r] for r in rn]],
+            )
+            return out
+        for i, (p, r) in enumerate(zip(pos_names, rn, strict=True)):
+            out[i, :3], out[i, 3:7] = self.joints[p].pos, self.joints[r].quat_wxyz
         return out
+
+
+def _sparse_from_motion(
+    motion: HumanMotion, index: int, table: dict[str, dict[str, str]], joint_map: Mapping[str, str] | None
+) -> tuple[int, int, Any]:
+    t = int(index)
+    if not 0 <= t < motion.num_frames:
+        raise IndexError(f"frame index {t} out of range [0, {motion.num_frames})")
+    jm = {**table.get(motion.human_model, table["smplx"]), **(joint_map or {})}
+    return (
+        t,
+        motion.index(jm["root"]),
+        lambda pk, rk=None: Pose.from_matrix(
+            motion.rotations[t, motion.index(jm[rk or pk])], motion.positions[t, motion.index(jm[pk])]
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -195,9 +216,8 @@ class FivePointFrame:
     def __post_init__(self) -> None:
         object.__setattr__(self, "root_rot", normalize_quat_wxyz(self.root_rot))
         if self.root_pos is not None:
-            object.__setattr__(self, "root_pos", _vec3(self.root_pos, "root_pos"))
-        if self.timestamp is not None and not np.isfinite(self.timestamp):
-            raise ValueError("timestamp must be finite")
+            object.__setattr__(self, "root_pos", _finite_f64(self.root_pos, "root_pos", (3,)))
+        _check_ts(self.timestamp)
 
     @classmethod
     def from_motion(
@@ -208,30 +228,16 @@ class FivePointFrame:
         include_root_pos: bool = False,
         joint_map: Mapping[str, str] | None = None,
     ) -> FivePointFrame:
-        t = int(index)
-        if not 0 <= t < motion.num_frames:
-            raise IndexError(f"frame index {t} out of range [0, {motion.num_frames})")
-        jm = dict(FIVE_POINT_JOINTS.get(motion.human_model, FIVE_POINT_JOINTS["smplx"]))
-        if joint_map is not None:
-            jm.update(joint_map)
-
-        def pose_of(pos_key: str, rot_key: str | None = None) -> Pose:
-            pi = motion.index(jm[pos_key])
-            ri = motion.index(jm[rot_key or pos_key])
-            return Pose.from_matrix(motion.rotations[t, ri], motion.positions[t, pi])
-
-        root_i = motion.index(jm["root"])
-        root_q = Rotation.from_matrix(motion.rotations[t, root_i]).as_quat(scalar_first=True)
-        root_p = motion.positions[t, root_i].copy() if include_root_pos else None
+        t, ri, po = _sparse_from_motion(motion, index, FIVE_POINT_JOINTS, joint_map)
         return cls(
-            left_hand=pose_of("left_hand"),
-            right_hand=pose_of("right_hand"),
-            left_foot=pose_of("left_ankle", "left_toe"),
-            right_foot=pose_of("right_ankle", "right_toe"),
-            chest=pose_of("chest"),
-            root_rot=root_q,
-            root_pos=root_p,
-            timestamp=t / float(motion.fps),
+            po("left_hand"),
+            po("right_hand"),
+            po("left_ankle", "left_toe"),
+            po("right_ankle", "right_toe"),
+            po("chest"),
+            Rotation.from_matrix(motion.rotations[t, ri]).as_quat(scalar_first=True),
+            motion.positions[t, ri].copy() if include_root_pos else None,
+            t / float(motion.fps),
         )
 
 
@@ -255,9 +261,8 @@ class FourPointFrame:
         if self.root_rot is not None:
             object.__setattr__(self, "root_rot", normalize_quat_wxyz(self.root_rot))
         if self.root_pos is not None:
-            object.__setattr__(self, "root_pos", _vec3(self.root_pos, "root_pos"))
-        if self.timestamp is not None and not np.isfinite(self.timestamp):
-            raise ValueError("timestamp must be finite")
+            object.__setattr__(self, "root_pos", _finite_f64(self.root_pos, "root_pos", (3,)))
+        _check_ts(self.timestamp)
 
     @classmethod
     def from_motion(
@@ -269,33 +274,15 @@ class FourPointFrame:
         include_root_pos: bool = False,
         joint_map: Mapping[str, str] | None = None,
     ) -> FourPointFrame:
-        t = int(index)
-        if not 0 <= t < motion.num_frames:
-            raise IndexError(f"frame index {t} out of range [0, {motion.num_frames})")
-        jm = dict(FOUR_POINT_JOINTS.get(motion.human_model, FOUR_POINT_JOINTS["smplx"]))
-        if joint_map is not None:
-            jm.update(joint_map)
-
-        def pose_of(pos_key: str, rot_key: str | None = None) -> Pose:
-            pi = motion.index(jm[pos_key])
-            ri = motion.index(jm[rot_key or pos_key])
-            return Pose.from_matrix(motion.rotations[t, ri], motion.positions[t, pi])
-
-        root_i = motion.index(jm["root"])
-        root_q = (
-            Rotation.from_matrix(motion.rotations[t, root_i]).as_quat(scalar_first=True)
-            if include_root_rot
-            else None
-        )
-        root_p = motion.positions[t, root_i].copy() if include_root_pos else None
+        t, ri, po = _sparse_from_motion(motion, index, FOUR_POINT_JOINTS, joint_map)
         return cls(
-            left_hand=pose_of("left_hand"),
-            right_hand=pose_of("right_hand"),
-            left_foot=pose_of("left_ankle", "left_toe"),
-            right_foot=pose_of("right_ankle", "right_toe"),
-            root_rot=root_q,
-            root_pos=root_p,
-            timestamp=t / float(motion.fps),
+            po("left_hand"),
+            po("right_hand"),
+            po("left_ankle", "left_toe"),
+            po("right_ankle", "right_toe"),
+            Rotation.from_matrix(motion.rotations[t, ri]).as_quat(scalar_first=True) if include_root_rot else None,
+            motion.positions[t, ri].copy() if include_root_pos else None,
+            t / float(motion.fps),
         )
 
 
@@ -313,39 +300,29 @@ class HandTeleopFrame:
     timestamp: float | None = None
 
     def __post_init__(self) -> None:
-        if self.side not in ("right", "left"):
-            raise ValueError(f"side must be 'right' or 'left', got {self.side!r}")
-        if self.keypoints is None and self.mano_pose is None:
-            raise ValueError("HandTeleopFrame requires keypoints (21, 3) or mano_pose")
+        if self.side not in ("right", "left") or (self.keypoints is None and self.mano_pose is None):
+            raise ValueError(f"invalid side {self.side!r} or missing keypoints/mano_pose")
         if self.keypoints is not None:
-            kp = np.asarray(self.keypoints, dtype=np.float64)
-            if kp.shape != (21, 3) or not np.all(np.isfinite(kp)):
-                raise ValueError(f"keypoints must be finite with shape (21, 3), got {kp.shape}")
-            object.__setattr__(self, "keypoints", np.ascontiguousarray(kp, dtype=np.float64))
+            object.__setattr__(self, "keypoints", _finite_f64(self.keypoints, "keypoints", (21, 3)))
         if self.vertices is not None:
-            verts = np.asarray(self.vertices, dtype=np.float64)
-            if verts.ndim != 2 or verts.shape[1] != 3 or len(verts) == 0 or not np.all(np.isfinite(verts)):
+            verts = _finite_f64(self.vertices, "vertices")
+            if verts.ndim != 2 or verts.shape[1] != 3 or len(verts) == 0:
                 raise ValueError(f"vertices must be finite (V, 3), got {verts.shape}")
-            object.__setattr__(self, "vertices", np.ascontiguousarray(verts, dtype=np.float64))
+            object.__setattr__(self, "vertices", verts)
             if self.vertex_normals is not None:
-                nrm = np.asarray(self.vertex_normals, dtype=np.float64)
-                if nrm.shape != verts.shape or not np.all(np.isfinite(nrm)):
-                    raise ValueError(f"vertex_normals must match vertices shape {verts.shape}, got {nrm.shape}")
-                object.__setattr__(self, "vertex_normals", np.ascontiguousarray(nrm, dtype=np.float64))
+                object.__setattr__(
+                    self, "vertex_normals", _finite_f64(self.vertex_normals, "vertex_normals", verts.shape)
+                )
         if self.mano_pose is not None:
-            mp = np.asarray(self.mano_pose, dtype=np.float64).reshape(-1)
-            if mp.size not in (45, 48, 51) or not np.all(np.isfinite(mp)):
+            mp = _finite_f64(np.asarray(self.mano_pose).reshape(-1), "mano_pose")
+            if mp.size not in (45, 48, 51):
                 raise ValueError(f"mano_pose must have 45, 48, or 51 finite elements, got {mp.shape}")
-            object.__setattr__(self, "mano_pose", np.ascontiguousarray(mp, dtype=np.float64))
+            object.__setattr__(self, "mano_pose", mp)
         if self.mano_betas is not None:
-            mb = np.asarray(self.mano_betas, dtype=np.float64).reshape(-1)
-            if not np.all(np.isfinite(mb)):
-                raise ValueError("mano_betas must be finite")
-            object.__setattr__(self, "mano_betas", np.ascontiguousarray(mb, dtype=np.float64))
+            object.__setattr__(self, "mano_betas", _finite_f64(np.asarray(self.mano_betas).reshape(-1), "mano_betas"))
         if self.mano_trans is not None:
-            object.__setattr__(self, "mano_trans", _vec3(self.mano_trans, "mano_trans"))
-        if self.timestamp is not None and not np.isfinite(self.timestamp):
-            raise ValueError("timestamp must be finite")
+            object.__setattr__(self, "mano_trans", _finite_f64(self.mano_trans, "mano_trans", (3,)))
+        _check_ts(self.timestamp)
 
 
 @dataclass(frozen=True)
@@ -367,14 +344,14 @@ class CalibrationData:
     root_to_hip_center: np.ndarray | None = None
 
     def __post_init__(self) -> None:
-        if self.leg_scale <= 0.0 or self.upper_scale <= 0.0 or self.hand_scale <= 0.0:
-            raise ValueError("scales must be strictly positive")
-        if not np.all(np.isfinite([self.leg_scale, self.upper_scale, self.floor_dz, self.human_floor_z, self.hand_scale])):
-            raise ValueError("CalibrationData scalars must be finite")
-        if self.spine_offset_robot is not None:
-            object.__setattr__(self, "spine_offset_robot", _vec3(self.spine_offset_robot, "spine_offset_robot"))
-        if self.root_to_hip_center is not None:
-            object.__setattr__(self, "root_to_hip_center", _vec3(self.root_to_hip_center, "root_to_hip_center"))
+        if min(self.leg_scale, self.upper_scale, self.hand_scale) <= 0.0 or not np.all(
+            np.isfinite([self.leg_scale, self.upper_scale, self.floor_dz, self.human_floor_z, self.hand_scale])
+        ):
+            raise ValueError("CalibrationData scales must be > 0 and scalars finite")
+        for nm in ("spine_offset_robot", "root_to_hip_center"):
+            val = getattr(self, nm)
+            if val is not None:
+                object.__setattr__(self, nm, _finite_f64(val, nm, (3,)))
 
     def params_vector(self) -> np.ndarray:
         return np.array([self.leg_scale, self.upper_scale, self.floor_dz], dtype=np.float64)
@@ -398,10 +375,10 @@ class LatencyStats:
         arr = np.asarray(samples_ms, dtype=np.float64).reshape(-1)
         if arr.size == 0:
             return cls(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, float(compile_s))
-        mean = float(arr.mean())
-        p50, p95, p99, mx = (float(x) for x in np.percentile(arr, [50.0, 95.0, 99.0, 100.0]))
-        hz = 1000.0 / mean if mean > 0.0 else float("inf")
-        return cls(int(arr.size), mean, p50, p95, p99, mx, hz, float(compile_s))
+        mean, (p50, p95, p99, mx) = float(arr.mean()), (float(x) for x in np.percentile(arr, [50.0, 95.0, 99.0, 100.0]))
+        return cls(
+            int(arr.size), mean, p50, p95, p99, mx, 1000.0 / mean if mean > 0.0 else float("inf"), float(compile_s)
+        )
 
 
 @dataclass

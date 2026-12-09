@@ -1,12 +1,4 @@
-"""Unified hand-contact representation: contact force targets per region (Sec. 3.1, App. A).
-
-* :mod:`~extreme_motion_retargeting.contact.sources`: per-vertex contact weights from a demonstration source.
-* :mod:`~extreme_motion_retargeting.contact.anchors`: :class:`ContactAnchors` and :func:`extract_anchors`
-  (App. A steps i-iii).
-* :mod:`~extreme_motion_retargeting.contact.postprocess`: blink removal, onset synchronization, video pre-roll.
-* :mod:`~extreme_motion_retargeting.contact.force_balance`: forces in newtons (grasp balance or pressure).
-* :mod:`~extreme_motion_retargeting.contact.pipeline`: :func:`anchors_from_source`, all of the above in order.
-"""
+"""Unified hand-contact representation: contact force targets per region (Sec. 3.1, App. A)."""
 
 from extreme_motion_retargeting.contact.anchors import (
     DEFAULT_SMOOTH_WINDOW,

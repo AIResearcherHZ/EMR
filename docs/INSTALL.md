@@ -67,8 +67,8 @@ either way.
   (`sched_setaffinity`, `taskset`); on macOS and Windows the processes run unpinned. `--memory-max` of
   `scripts/visualize/hoi_compare.py` runs each process in a `systemd-run` scope and is refused on macOS
   and Windows.
-- **Symlinks on Windows.** `fetch_assets.py --link-from`, `derive_dex5.py`, `derive_rp_hand.py` and
-  `derive_linker_hand.py` link instead of copy.
+- **Symlinks on Windows.** `fetch_assets.py --link-from`, `derive_dex5.py`, `derive_rp_hand.py`,
+  `derive_linker_hand.py` and `derive_revo2.py` link instead of copy.
   Windows creates symlinks only with Developer Mode on or as administrator; without that privilege a
   folder becomes a directory junction (a copy when the junction fails) and a file becomes a copy.
 - **Unicode output on Windows.** `scripts/retarget/dexterous.py` and `scripts/eval/compare_dexterous_runs.py`
@@ -90,6 +90,7 @@ uv run python scripts/setup/fetch_assets.py --check   # every robot model (pinne
 uv run python scripts/setup/derive_dex5.py            # Dex5-1 model with fingertip frames and convex collision meshes
 uv run python scripts/setup/derive_rp_hand.py         # RP Hand model with fingertip frames and convex collision meshes
 uv run python scripts/setup/derive_linker_hand.py     # Linker Hand L20 / O6 models with fingertip frames and convex collision meshes
+uv run python scripts/setup/derive_revo2.py           # BrainCo Revo2 models with keypoint sites and convex collision meshes
 ```
 
 `--check` verifies the SHA-256 of every pinned vendor model file and exits 1 when one is missing or

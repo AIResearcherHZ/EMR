@@ -24,8 +24,7 @@ json:
     ``timing`` (``solve_s`` = solve-only seconds over the clip's real frames: no compile, no
     preprocessing, no start-up, no writing; ``frames``; ``fps`` = frames / solve_s; anything else,
     e.g. ``compile_s``, ``preprocess_s``, per stage ``<stage>_solve_s``), ``diagnostics``, ``meta``
-    (method settings and provenance; relative paths only), ``format`` (:data:`RESULT_FORMAT`).
-"""
+    (method settings and provenance; relative paths only), ``format`` (:data:`RESULT_FORMAT`)."""
 
 from __future__ import annotations
 
@@ -36,11 +35,17 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from extreme_motion_retargeting.paths import check_relative
 
-RESULT_FORMAT = "emr_hoi_result_v1"  # v1 + part_poses / part_names (read back without them: one part)
-SIDES: tuple[str, ...] = ("right", "left")
+RESULT_FORMAT, SIDES = "emr_hoi_result_v1", ("right", "left")
+
+
+def _trimesh(v: Any, f: Any) -> Any:
+    import trimesh
+
+    return trimesh.Trimesh(v, f, process=False)
 
 
 @dataclass
@@ -53,47 +58,16 @@ class ObjectPart:
     poses: np.ndarray
 
     def mesh(self) -> Any:
-        import trimesh
-
-        return trimesh.Trimesh(self.vertices, self.faces, process=False)
+        """The part's mesh (trimesh, unprocessed)."""
+        return _trimesh(self.vertices, self.faces)
 
 
 @dataclass
 class HOIInput:
-    """A whole-body human-object interaction clip (both hands, one rigid object, a table).
-
-    Attributes:
-        human_model: registry key of the body model (``"smplx"``).
-        fps: frame rate.
-        body: the body motion with hands (:class:`~extreme_motion_retargeting.human.body.HumanMotion`),
-            world frame (z up, floor at z = 0).
-        hands: per side (``"right"`` / ``"left"``) the MANO hand
-            (:class:`extreme_motion_retargeting.human.HumanHandSequence`) in the world frame; the
-            left one is the real left hand (``side == "left"``).
-        object_vertices: ``[V, 3]`` object mesh vertices in its own frame; ``object_faces`` ``[F, 3]``
-            (an articulated object: its whole mesh at the rest articulation, for display).
-        object_poses: ``[T, 4, 4]`` object-to-world transforms (articulated: the base part's).
-        contacts: per side the contact force targets
-            (:class:`extreme_motion_retargeting.contact.ContactAnchors`, EMR's ``contact/``
-            pipeline on GRAB's proximity labels) in the world frame.
-        meta: source information (relative paths only): ``clip``, ``sequence``, ``source_frames``, ...
-        table_vertices, table_faces, table_poses: the support surface, like the object (None without
-            one: ARCTIC).
-        contact_frames: per side ``[T]`` bool, frames where the hand has at least one contact anchor
-            (the "contact frames" of the HOI metrics, :mod:`extreme_motion_retargeting.eval.hoi`).
-        label_frames: per side ``[T]`` bool, the dataset's own hand-object contact labels where it has
-            them (GRAB), else the anchors' frames.
-        contact_vertices: per side ``[T, V]`` bool, GRAB's per-object-vertex contact labels (GRAB only).
-        parts: the object's rigid parts (:class:`ObjectPart`; a rigid object is one part, ``"object"``).
-        articulation: ``[T]`` articulation angle (rad) of an articulated object, else None.
-        tags: clip tags of the clip list (``rigid`` / ``articulated``, tiers, ...).
-        dexterous: per side the dexterous task's clip
-            (:class:`extreme_motion_retargeting.eval.bench.BenchClip`: episode and anchors) as
-            :class:`~extreme_motion_retargeting.tasks.dexterous.FraxRetargeter` takes it. The
-            left one is mirrored across the world YZ plane into a right-hand problem
-            (:mod:`extreme_motion_retargeting.tasks.dexterous.bimanual`); its anchors are the
-            ``contacts["left"]`` reflected by ``MIRROR_X``. Not stored.
-    """
+    """A whole-body human-object interaction clip: the body motion with hands (world frame, z up, floor at z = 0), the
+    MANO hands per side, the object (mesh and ``[T, 4, 4]`` poses; ``parts``: one per rigid body, a rigid object is
+    one part), the human contacts and contact frames per side, the per-side dexterous clips the hand solvers read, an
+    optional table, and ``meta`` (dataset, sequence, clip name)."""
 
     human_model: str
     fps: float
@@ -117,41 +91,49 @@ class HOIInput:
 
     def __post_init__(self) -> None:
         if not self.parts and len(self.object_vertices):
-            self.parts = [ObjectPart("object", np.asarray(self.object_vertices), np.asarray(self.object_faces),
-                                     np.asarray(self.object_poses))]
+            self.parts = [
+                ObjectPart(
+                    "object",
+                    np.asarray(self.object_vertices),
+                    np.asarray(self.object_faces),
+                    np.asarray(self.object_poses),
+                )
+            ]
 
     @property
     def part_names(self) -> list[str]:
+        """The object parts' names."""
         return [p.name for p in self.parts]
 
     @property
     def articulated(self) -> bool:
+        """Whether the object has more than one part (ARCTIC)."""
         return len(self.parts) > 1
+
+    @property
+    def num_frames(self) -> int:
+        """The number of frames."""
+        return int(len(self.object_poses))
+
+    @property
+    def name(self) -> str:
+        """The clip name (``meta["clip"]``)."""
+        return str(self.meta.get("clip", "clip"))
 
     def part_poses(self) -> np.ndarray:
         """``[T, P, 4, 4]`` the parts' poses."""
         return np.stack([p.poses for p in self.parts], axis=1)
 
-    @property
-    def num_frames(self) -> int:
-        return int(len(self.object_poses))
-
-    @property
-    def name(self) -> str:
-        return str(self.meta.get("clip", "clip"))
-
     def object_mesh(self) -> Any:
-        import trimesh
-
-        return trimesh.Trimesh(self.object_vertices, self.object_faces, process=False)
+        """The object's mesh (trimesh, unprocessed)."""
+        return _trimesh(self.object_vertices, self.object_faces)
 
     def table_mesh(self) -> Any:
-        import trimesh
-
-        return None if self.table_vertices is None else trimesh.Trimesh(self.table_vertices, self.table_faces,
-                                                                          process=False)
+        """The table's mesh, or None."""
+        return None if self.table_vertices is None else _trimesh(self.table_vertices, self.table_faces)
 
     def bimanual(self, min_frames: int = 1) -> bool:
+        """Whether both hands are in contact on at least ``min_frames`` frames."""
         return all(int(np.sum(self.contact_frames.get(s, 0))) >= min_frames for s in SIDES)
 
 
@@ -160,38 +142,22 @@ def _jsonable(x: Any) -> Any:
         return {str(k): _jsonable(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
         return [_jsonable(v) for v in x]
-    if isinstance(x, np.ndarray):
-        return x.tolist()
-    if isinstance(x, (np.floating, np.integer, np.bool_)):
-        return x.item()
-    if isinstance(x, Path):
-        return x.as_posix()
-    return x
+    return (
+        x.tolist()
+        if isinstance(x, np.ndarray)
+        else x.item()
+        if isinstance(x, (np.floating, np.integer, np.bool_))
+        else x.as_posix()
+        if isinstance(x, Path)
+        else x
+    )
 
 
 @dataclass
 class HOIResult:
-    """A humanoid-with-hands trajectory and the object it handles (stored format: module docstring).
-
-    Attributes:
-        robot: registry key of the robot (``"unitree_g1_sharpa_wave"``).
-        method: registry key of the method that made it.
-        clip: clip name (``"s1_cup_drink_1"``).
-        fps: frame rate.
-        q: ``[T, 7 + n]`` configurations (base position, base quaternion wxyz, joints).
-        joint_names: the joints of ``q[:, 7:]``.
-        object_poses: ``[T, 4, 4]`` the object in the robot's world (articulated: its base part);
-            ``object_scale`` its mesh scale (every part's).
-        part_poses: ``[T, P, 4, 4]`` every part in the robot's world, ``part_names`` their names (None:
-            one part, ``object_poses``). :meth:`parts_like` builds them from ``object_poses`` keeping the
-            human's articulation.
-        table_poses: ``[T, 4, 4]`` or None; ``table_scale`` its mesh scale.
-        frames: ``[T]`` input frame of each result frame.
-        timing: ``solve_s``, ``frames``, ``fps`` and more (solve-only, see the module docstring).
-        diagnostics: method statistics (JSON-serializable).
-        meta: settings and provenance (JSON-serializable, relative paths only).
-        extra: further arrays to store (``extra_<name>`` in the npz).
-    """
+    """A humanoid-with-hands trajectory and the object it handles (stored format: module docstring): ``robot``,
+    ``method``, ``clip``, ``fps``, ``q [T, 7 + n]`` (base position, base quaternion wxyz, ``joint_names``), the
+    object, part and table poses and scales, ``frames``, ``timing``, ``diagnostics``, ``meta`` and ``extra`` arrays."""
 
     robot: str
     method: str
@@ -212,8 +178,10 @@ class HOIResult:
     part_names: list[str] | None = None
 
     def __post_init__(self) -> None:
-        self.q = np.asarray(self.q, dtype=np.float64)
-        self.object_poses = np.asarray(self.object_poses, dtype=np.float64)
+        self.q, self.object_poses = (
+            np.asarray(self.q, dtype=np.float64),
+            np.asarray(self.object_poses, dtype=np.float64),
+        )
         n = len(self.q)
         if self.q.ndim != 2 or self.q.shape[1] != 7 + len(self.joint_names):
             raise ValueError(f"q must be [T, 7 + {len(self.joint_names)}], got {self.q.shape}")
@@ -225,59 +193,77 @@ class HOIResult:
                 raise ValueError(f"table_poses must be [{n}, 4, 4], got {self.table_poses.shape}")
         self.frames = np.arange(n) if self.frames is None else np.asarray(self.frames, dtype=np.int64)
         if self.part_poses is None:
-            self.part_poses = self.object_poses[:, None].copy()
-            self.part_names = list(self.part_names or ["object"])[:1]
+            self.part_poses, self.part_names = (
+                self.object_poses[:, None].copy(),
+                list(self.part_names or ["object"])[:1],
+            )
         self.part_poses = np.asarray(self.part_poses, dtype=np.float64)
         if self.part_names is None or self.part_poses.shape != (n, len(self.part_names), 4, 4):
             raise ValueError(f"part_poses {self.part_poses.shape} do not match part_names {self.part_names}")
 
     @staticmethod
     def parts_like(object_poses: np.ndarray, clip: HOIInput, frames: np.ndarray | None = None) -> np.ndarray:
-        """``[T, P, 4, 4]`` part poses that move with ``object_poses`` (the base part) and keep the
-        human's articulation: ``P_k = O_robot O_human^-1 P_k,human``."""
+        """``[T, P, 4, 4]`` part poses that move with ``object_poses`` (the base part) and keep the human's
+        articulation: ``P_k = O_robot O_human^-1 P_k,human``."""
         fr = np.arange(len(object_poses)) if frames is None else np.asarray(frames)
-        Oh = np.asarray(clip.object_poses)[fr]
-        rel = np.linalg.inv(Oh)[:, None] @ clip.part_poses()[fr]
-        return np.asarray(object_poses)[:, None] @ rel
+        return np.asarray(object_poses)[:, None] @ (
+            np.linalg.inv(np.asarray(clip.object_poses)[fr])[:, None] @ clip.part_poses()[fr]
+        )
 
     @property
     def num_frames(self) -> int:
+        """The number of frames."""
         return int(len(self.q))
 
     @property
     def root_pos(self) -> np.ndarray:
+        """``[T, 3]`` base positions."""
         return self.q[:, :3]
 
     @property
     def root_quat(self) -> np.ndarray:
+        """``[T, 4]`` base quaternions (wxyz)."""
         return self.q[:, 3:7]
 
     @property
     def dof_pos(self) -> np.ndarray:
+        """``[T, n]`` joint angles in ``joint_names`` order."""
         return self.q[:, 7:]
 
     def joints(self, names: list[str] | tuple[str, ...]) -> np.ndarray:
         """``[T, len(names)]`` joint angles by name."""
-        idx = [self.joint_names.index(n) for n in names]
-        return self.q[:, 7:][:, idx]
+        return self.q[:, 7:][:, [self.joint_names.index(n) for n in names]]
 
-    # ------------------------------------------------------------------ storage
     def save(self, run_dir: str | os.PathLike[str]) -> Path:
         """Write ``<run_dir>/<clip>.npz`` and ``.json``; returns the npz path."""
         run_dir = Path(run_dir)
         run_dir.mkdir(parents=True, exist_ok=True)
-        info = _jsonable({
-            "format": RESULT_FORMAT, "robot": self.robot, "method": self.method, "clip": self.clip,
-            "fps": float(self.fps), "joint_names": list(self.joint_names), "part_names": list(self.part_names),
-            "object_scale": float(self.object_scale),
-            "table_scale": float(self.table_scale), "timing": self.timing, "diagnostics": self.diagnostics,
-            "meta": self.meta})
+        info = _jsonable(
+            {
+                "format": RESULT_FORMAT,
+                "robot": self.robot,
+                "method": self.method,
+                "clip": self.clip,
+                "fps": float(self.fps),
+                "joint_names": list(self.joint_names),
+                "part_names": list(self.part_names),
+                "object_scale": float(self.object_scale),
+                "table_scale": float(self.table_scale),
+                "timing": self.timing,
+                "diagnostics": self.diagnostics,
+                "meta": self.meta,
+            }
+        )
         check_relative(info["meta"], "meta")
         check_relative(info["diagnostics"], "diagnostics")
-        arrays = {"q": self.q, "object_poses": self.object_poses, "frames": self.frames, "part_poses": self.part_poses}
-        if self.table_poses is not None:
-            arrays["table_poses"] = self.table_poses
-        arrays.update({f"extra_{k}": np.asarray(v) for k, v in self.extra.items()})
+        arrays = {
+            "q": self.q,
+            "object_poses": self.object_poses,
+            "frames": self.frames,
+            "part_poses": self.part_poses,
+            **({} if self.table_poses is None else {"table_poses": self.table_poses}),
+            **{f"extra_{k}": np.asarray(v) for k, v in self.extra.items()},
+        }
         npz = run_dir / f"{self.clip}.npz"
         tmp = npz.with_name(f"{npz.stem}.{os.getpid()}.tmp.npz")
         np.savez_compressed(tmp, **arrays)
@@ -289,20 +275,117 @@ class HOIResult:
     def load(cls, path: str | os.PathLike[str]) -> HOIResult:
         """Read a stored result (``<clip>.npz`` or ``<clip>.json``)."""
         path = Path(path)
-        npz, js = path.with_suffix(".npz"), path.with_suffix(".json")
-        info = json.loads(js.read_text(encoding="utf-8"))
+        info = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
         if info.get("format") != RESULT_FORMAT:
-            raise ValueError(f"{js.name}: not an {RESULT_FORMAT} result")
-        with np.load(npz) as d:
+            raise ValueError(f"{path.with_suffix('.json').name}: not an {RESULT_FORMAT} result")
+        with np.load(path.with_suffix(".npz")) as d:
             arrays = {k: d[k] for k in d.files}
-        return cls(robot=info["robot"], method=info["method"], clip=info["clip"], fps=float(info["fps"]),
-                   q=arrays["q"], joint_names=list(info["joint_names"]), object_poses=arrays["object_poses"],
-                   object_scale=float(info.get("object_scale", 1.0)), table_poses=arrays.get("table_poses"),
-                   table_scale=float(info.get("table_scale", 1.0)), frames=arrays.get("frames"),
-                   timing=dict(info.get("timing", {})), diagnostics=dict(info.get("diagnostics", {})),
-                   meta=dict(info.get("meta", {})),
-                   extra={k[len("extra_"):]: v for k, v in arrays.items() if k.startswith("extra_")},
-                   part_poses=arrays.get("part_poses"), part_names=info.get("part_names"))
+        return cls(
+            robot=info["robot"],
+            method=info["method"],
+            clip=info["clip"],
+            fps=float(info["fps"]),
+            q=arrays["q"],
+            joint_names=list(info["joint_names"]),
+            object_poses=arrays["object_poses"],
+            object_scale=float(info.get("object_scale", 1.0)),
+            table_poses=arrays.get("table_poses"),
+            table_scale=float(info.get("table_scale", 1.0)),
+            frames=arrays.get("frames"),
+            timing=dict(info.get("timing", {})),
+            diagnostics=dict(info.get("diagnostics", {})),
+            meta=dict(info.get("meta", {})),
+            extra={k[6:]: v for k, v in arrays.items() if k.startswith("extra_")},
+            part_poses=arrays.get("part_poses"),
+            part_names=info.get("part_names"),
+        )
 
 
-__all__ = ["RESULT_FORMAT", "SIDES", "HOIInput", "HOIResult", "ObjectPart"]
+@dataclass(frozen=True)
+class SceneMap:
+    """``x -> scale * x + offset`` (human world -> robot world)."""
+
+    scale: float = 1.0
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+    @classmethod
+    def from_clip_params(cls, params: dict | object) -> SceneMap:
+        """The locomotion task's map from its clip parameters (``leg_scale == upper_scale``, ``floor_dz``); non-uniform
+        scaling has no single map and is refused."""
+        get = params.__getitem__ if isinstance(params, dict) else lambda k: getattr(params, k)
+        leg = float(get("leg_scale"))
+        upper = float(get("upper_scale"))
+        dz = float(get("floor_dz"))
+        if abs(leg - upper) > 1e-9:
+            raise ValueError("the scene map needs uniform scaling (leg_scale == upper_scale)")
+        return cls(leg, (0.0, 0.0, -dz))
+
+    def points(self, x: np.ndarray) -> np.ndarray:
+        """Points ``[..., 3]`` moved by the map."""
+        return self.scale * np.asarray(x, dtype=np.float64) + np.asarray(self.offset)
+
+    def poses(self, T: np.ndarray) -> np.ndarray:
+        """Rigid poses ``[..., 4, 4]`` moved by the map (rotation kept, origin mapped)."""
+        out = np.array(T, dtype=np.float64, copy=True)
+        out[..., :3, 3] = self.points(out[..., :3, 3])
+        return out
+
+    def to_dict(self) -> dict:
+        """The map as JSON-ready ``{"scale", "offset"}``."""
+        return {"scale": float(self.scale), "offset": [float(x) for x in self.offset]}
+
+
+def pose_matrix(t: np.ndarray, R: np.ndarray) -> np.ndarray:
+    """``[..., 4, 4]`` from translations ``[..., 3]`` and rotations ``[..., 3, 3]``."""
+    t = np.asarray(t, dtype=np.float64)
+    out = np.zeros(t.shape[:-1] + (4, 4))
+    out[..., :3, :3] = R
+    out[..., :3, 3] = t
+    out[..., 3, 3] = 1.0
+    return out
+
+
+def invert(T: np.ndarray) -> np.ndarray:
+    """Inverse of rigid transforms ``[..., 4, 4]``."""
+    R = np.swapaxes(T[..., :3, :3], -1, -2)
+    return pose_matrix(-np.einsum("...ij,...j->...i", R, T[..., :3, 3]), R)
+
+
+def floating_q(T_palm: np.ndarray, theta: np.ndarray) -> np.ndarray:
+    """Floating-hand configuration ``[T, 6 + n]`` (palm position, rotation vector, joints) of the dexterous task from
+    palm poses ``[T, 4, 4]`` and joint angles."""
+    return np.concatenate(
+        [T_palm[:, :3, 3], Rotation.from_matrix(T_palm[:, :3, :3]).as_rotvec(), np.asarray(theta, dtype=np.float64)],
+        axis=1,
+    )
+
+
+def palm_from_floating(q: np.ndarray) -> np.ndarray:
+    """``[T, 4, 4]`` palm poses of floating-hand configurations ``[T, 6 + n]``."""
+    q = np.asarray(q, dtype=np.float64)
+    return pose_matrix(q[:, :3], Rotation.from_rotvec(q[:, 3:6]).as_matrix())
+
+
+def mirror_pose(T: np.ndarray, hand_mirror: np.ndarray) -> np.ndarray:
+    """A left-hand link pose in the world -> the right-hand link pose in the world reflected by ``MIRROR_X`` (the left
+    hand's mirrored scene of the dexterous task), and back (an involution): ``T' = W T M``."""
+    from extreme_motion_retargeting.datasets.grab import MIRROR_X
+
+    out = np.array(T, dtype=np.float64, copy=True)
+    out[..., :3, :3], out[..., :3, 3] = MIRROR_X @ T[..., :3, :3] @ hand_mirror, T[..., :3, 3] @ MIRROR_X
+    return out
+
+
+__all__ = [
+    "RESULT_FORMAT",
+    "SIDES",
+    "HOIInput",
+    "HOIResult",
+    "ObjectPart",
+    "SceneMap",
+    "floating_q",
+    "invert",
+    "mirror_pose",
+    "palm_from_floating",
+    "pose_matrix",
+]

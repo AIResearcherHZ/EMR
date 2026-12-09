@@ -23,6 +23,12 @@ Per clip the frames are a pytree ``{"poses": [T, m, 7], "params": [T, 3]}``: the
 tracked) and the clip's ``(leg_scale, upper_scale, floor_dz)``, repeated per frame. The scales live
 in the data rather than in the compiled function, so clips of different subjects share one
 compilation and one batch.
+
+On one device, when the floor rows are all floor points and self-collision uses capsules (the
+registered configs), :meth:`LocomotionRetargeter.retarget_frames` skips frax's retargeter and solves
+every clip in one packed ``lax.scan`` over blocks of :attr:`LocomotionRetargeter.TAPE_BLOCK` frames
+(the clips back to back, each started from its own converged first frame): the same tasks and
+constraints as a lean QP per IK step, with one compilation for any set of clips.
 """
 
 from __future__ import annotations
@@ -34,20 +40,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, HumanoidModel, load_humanoid
-from extreme_motion_retargeting.solvers.jax_setup import configure_jax_env
+from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, HumanoidModel, farthest_points, load_humanoid
+from extreme_motion_retargeting.solvers.jax_setup import configure_jax_env, enable_x64
 from extreme_motion_retargeting.tasks.locomotion.config import LocomotionConfig, load_locomotion_config
 from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
-
-configure_jax_env()
-
-import jax  # noqa: E402
-import jax.numpy as jnp  # noqa: E402
-
-jax.config.update("jax_enable_x64", True)
 
 
 @dataclass(frozen=True)
@@ -70,13 +71,17 @@ class ClipParams:
 
 def contact_intervals(mask: np.ndarray, min_frames: int = 1) -> list[tuple[int, int]]:
     """``[start, stop)`` runs of True in a 1-D mask, at least ``min_frames`` long."""
-    m = np.concatenate([[False], np.asarray(mask, dtype=bool), [False]])
-    edges = np.flatnonzero(np.diff(m.astype(np.int8)))
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], np.asarray(mask, dtype=bool), [False]]).astype(np.int8)))
     return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2], strict=True) if b - a >= min_frames]
 
 
-def contact_weights(contact: np.ndarray, min_frames: int = 3, blend_frames: int = 3,
-                    ramp_in_frames: int = 0, gate: np.ndarray | None = None) -> np.ndarray:
+def contact_weights(
+    contact: np.ndarray,
+    min_frames: int = 3,
+    blend_frames: int = 3,
+    ramp_in_frames: int = 0,
+    gate: np.ndarray | None = None,
+) -> np.ndarray:
     """Contact weights ``[T, F]`` in [0, 1] of the contacts of at least ``min_frames`` frames: 1 to
     the end of each contact, then a cosine ramp down over ``blend_frames`` frames after it (so the
     lag the no-slip task builds up is made up once the foot is off the floor). With ``ramp_in_frames``
@@ -87,44 +92,29 @@ def contact_weights(contact: np.ndarray, min_frames: int = 3, blend_frames: int 
     t = len(contact)
     out = np.zeros(contact.shape, dtype=np.float64)
     k = max(blend_frames, 0)
-    down = 0.5 + 0.5 * np.cos(np.pi * (np.arange(k) + 1) / (k + 1))
     r = max(ramp_in_frames, 0)
+    down = 0.5 + 0.5 * np.cos(np.pi * (np.arange(k) + 1) / (k + 1))
     up = 0.5 - 0.5 * np.cos(np.pi * (np.arange(r) + 1) / (r + 1))
     for f in range(contact.shape[1]):
         for a, b in contact_intervals(contact[:, f], min_frames):
             inside = np.ones(b - a)
             n = min(r, b - a)
+            e = min(b + k, t)
             inside[:n] = up[:n]
             if gate is None:
                 w = np.concatenate([inside, down])
             else:
                 g = np.array(gate[a:b, f], dtype=np.float64)
-                g[:int(np.argmax(g))] = 1.0
+                g[: int(np.argmax(g))] = 1.0  # the landing side (before the slowest frame) keeps its weight
                 inside = inside * g
                 w = np.concatenate([inside, inside[-1] * down])
-            e = min(b + k, t)
-            out[a:e, f] = np.maximum(out[a:e, f], w[:e - a])
+            out[a:e, f] = np.maximum(out[a:e, f], w[: e - a])
     return out
-
-
-def farthest_points(points: np.ndarray, k: int) -> np.ndarray:
-    """Indices of ``k`` of ``points [P, 3]`` by farthest-point sampling from the first point (all
-    when ``k`` is 0 or at least ``P``)."""
-    pts = np.asarray(points, dtype=np.float64)
-    if k <= 0 or k >= len(pts):
-        return np.arange(len(pts))
-    idx = [0]
-    d = np.linalg.norm(pts - pts[0], axis=1)
-    for _ in range(k - 1):
-        idx.append(int(np.argmax(d)))
-        d = np.minimum(d, np.linalg.norm(pts - pts[idx[-1]], axis=1))
-    return np.array(idx)
 
 
 def chain_length(points: Sequence[np.ndarray]) -> float:
     """Length of the polyline through ``points``."""
-    pts = np.stack(points)
-    return float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())
+    return float(np.linalg.norm(np.diff(np.stack(points), axis=0), axis=1).sum())
 
 
 class LocomotionRetargeter:
@@ -142,45 +132,71 @@ class LocomotionRetargeter:
         floor: override the config's floor constraint switch.
     """
 
-    def __init__(self, robot: str | HumanoidModel = "unitree_g1", config: LocomotionConfig | str | Path | None = None,
-                 human_model: str = "soma", self_collision: bool = True, spheres: str | None = None,
-                 floor: bool | None = None) -> None:
+    SANITY_CHUNK = 64
+    TAPE_BLOCK = 256
+    INIT_CHUNK = 8
+
+    def __init__(
+        self,
+        robot: str | HumanoidModel = "unitree_g1",
+        config: LocomotionConfig | str | Path | None = None,
+        human_model: str = "soma",
+        self_collision: bool = True,
+        spheres: str | None = None,
+        floor: bool | None = None,
+    ) -> None:
+        configure_jax_env()
+        enable_x64()
         if config is None:
-            name = robot.name if isinstance(robot, HumanoidModel) else HumanoidConfig.load(robot).name
-            config = load_locomotion_config(human_model, name)
+            config = load_locomotion_config(
+                human_model, robot.name if isinstance(robot, HumanoidModel) else HumanoidConfig.load(robot).name
+            )
         elif not isinstance(config, LocomotionConfig):
             config = load_locomotion_config(config)
         extra = config.self_collision.extra_pairs if self_collision else ()
         if isinstance(robot, HumanoidModel):
             have = {tuple(sorted(p)) for p in robot.config.pairs_for(robot.spheres)}
-            # A built model without the config's extra pairs is rebuilt from its config and sphere set.
-            missing = [p for p in extra if tuple(sorted(p)) not in have]
-            rebuild = missing and robot.spheres is not None  # no collision model: the check below raises
-            self.model = load_humanoid(robot.config, robot.spheres, extra_pairs=extra) if rebuild else robot
+            # A built model without the config's extra pairs is rebuilt from its config and sphere set (no
+            # collision model: the check in _build raises).
+            self.model = (
+                load_humanoid(robot.config, robot.spheres, extra_pairs=extra)
+                if (robot.spheres is not None and any(tuple(sorted(p)) not in have for p in extra))
+                else robot
+            )
         else:
             self.model = load_humanoid(robot, spheres, extra_pairs=extra)
         self.config = config
         self.self_collision = bool(self_collision)
         self.floor = config.floor.constraint if floor is None else bool(floor)
-        self._offline: dict[tuple[float, int, int], Any] = {}
+        self._offline = {}
+        self._packed_compiled = {}
         self._build()
 
     # ------------------------------------------------------------------ setup
     def _build(self) -> None:
-        from frax.ik import (
-            DiffIKSolver,
-            FloorConstraint,
-            FrameTask,
-            JointLimits,
-            Retargeter,
-            SelfCollisionConstraint,
-        )
+        from frax.ik import DiffIKSolver, FloorConstraint, FrameTask, JointLimits, Retargeter, SelfCollisionConstraint
         from frax.utils.rotation_utils import quat_wxyz_to_rmat, rmat_to_quat_wxyz
+        from extreme_motion_retargeting.tasks.locomotion.constraints import (
+            AccelSmoothRetargeter,
+            AccelSmoothSolver,
+            LinkPairSelfCollision,
+            LinkPointFloorConstraint,
+            MultiStepRetargeter,
+            PointFloorConstraint,
+            build_noslip_task,
+            resolve_humanoid_limits_and_damping,
+        )
 
-        cfg, model = self.config, self.model
+        cfg = self.config
+        model = self.model
         robot = model.robot
         frames = cfg.frames
-        n = len(frames)
+        n = len(cfg.frames)
+        root = cfg.root_frame
+        if frames[root].robot != model.config.root_link:
+            raise ValueError(
+                f"the 'root' frame tracks {frames[root].robot}, not the root link {model.config.root_link}"
+            )
         # Human joints of the pose array: the tracked frames, then hip-center joints not tracked.
         pos_names = [f.human for f in frames]
         rot_names = [f.rot_joint for f in frames]
@@ -188,27 +204,22 @@ class LocomotionRetargeter:
         self.pose_joints = tuple(pos_names + aux)
         self.pose_rot_joints = tuple(rot_names + aux)
         hip_idx = np.array([self.pose_joints.index(h) for h in cfg.scaling.hip_center])
-        root = cfg.root_frame
-        if frames[root].robot != model.config.root_link:
-            raise ValueError(f"the 'root' frame tracks {frames[root].robot}, not the root link "
-                             f"{model.config.root_link}")
         leg_rows = np.array([i for i, f in enumerate(frames) if f.position == "leg"], dtype=int)
         root_rows = [i for i, f in enumerate(frames) if f.position == "root"]
         rot_offsets = np.stack([f.rot_offset_matrix() for f in frames])
         tfs0 = model.zero_pose_transforms()
         root_tf = tfs0[model.link_joint_index(model.config.root_link)]
-        hip_center = model.link_position(cfg.scaling.robot_hip_center, tfs0)
-        root_offset = root_tf[:3, :3].T @ (root_tf[:3, 3] - hip_center)
-        self.root_offset = root_offset
+        self.root_offset = root_offset = root_tf[:3, :3].T @ (
+            root_tf[:3, 3] - model.link_position(cfg.scaling.robot_hip_center, tfs0)
+        )
         self._root_target_spec = (hip_idx, root, rot_offsets[root], root_offset)
         self._robot_lengths = tuple(
             float(np.mean([chain_length([model.link_position(p, tfs0) for p in c]) for c in spec.robot]))
-            for spec in (cfg.scaling.leg, cfg.scaling.upper))
+            for spec in (cfg.scaling.leg, cfg.scaling.upper)
+        )
 
         def preprocess(frame: dict[str, jax.Array]) -> dict[str, jax.Array]:
-            """Human poses [m, 7] and the clip params -> FrameTask targets (frax's reference keys)."""
-            poses, params = frame["poses"], frame["params"]
-            leg, upper, dz = params[0], params[1], params[2]
+            poses, (leg, upper, dz) = frame["poses"], frame["params"]
             pos = poses[:n, :3]
             rmats = jax.vmap(quat_wxyz_to_rmat)(poses[:n, 3:]) @ rot_offsets
             hips = jnp.mean(poses[hip_idx, :3], axis=0)
@@ -217,277 +228,312 @@ class LocomotionRetargeter:
                 targets = targets.at[i].set(leg * hips + rmats[i] @ root_offset)
             if len(leg_rows):
                 targets = targets.at[leg_rows].set(leg * pos[leg_rows])
-            drop = jnp.zeros(3, dtype=targets.dtype).at[2].set(dz)
-            ref = {"frame_pos": targets - drop, "frame_rmat": rmats}
-            if "contact" in frame:
-                ref["contact"] = frame["contact"]
-            if "root_vel" in frame:
-                ref["root_vel"] = frame["root_vel"]
-            return ref
+            return {
+                "frame_pos": targets.at[:, 2].add(-dz),
+                "frame_rmat": rmats,
+                **{k: frame[k] for k in ("contact", "root_vel") if k in frame},
+            }
 
         def initial_q(frame: dict[str, jax.Array]) -> jax.Array:
-            """The robot's default joints with the root at the first target root pose."""
             ref = preprocess(frame)
-            q = jnp.asarray(robot.default_configuration).at[:3].set(ref["frame_pos"][root])
-            return q.at[3:7].set(rmat_to_quat_wxyz(ref["frame_rmat"][root]))
+            return (
+                jnp.asarray(robot.default_configuration)
+                .at[:3]
+                .set(ref["frame_pos"][root])
+                .at[3:7]
+                .set(rmat_to_quat_wxyz(ref["frame_rmat"][root]))
+            )
 
-        task = FrameTask(
-            robot, [model.link_joint_index(f.robot) for f in frames], gain_pos=cfg.gain, gain_rot=cfg.gain,
-            weight_pos=np.array([f.pos_weight for f in frames]), weight_rot=np.array([f.rot_weight for f in frames]))
-        q_min = np.array(robot.actuated_joint_lower_limits, dtype=float)
-        q_max = np.array(robot.actuated_joint_upper_limits, dtype=float)
-        for name, (lo, hi) in cfg.joint_limit_overrides.items():
-            i = model.joint_index(name) - robot.nv_floating
-            if lo < q_min[i] or hi > q_max[i]:
-                warnings.warn(f"{cfg.name}: the limits of {name} [{lo}, {hi}] exceed the robot's "
-                              f"[{q_min[i]}, {q_max[i]}]", stacklevel=2)
-            q_min[i], q_max[i] = lo, hi
-        self.q_min, self.q_max = q_min, q_max
-        self.sc_offset: np.ndarray | None = None  # zero-pose overlap of each sphere pair (zero_pose_clearance)
+        self._frame_joints = np.array([model.link_joint_index(f.robot) for f in frames], dtype=np.int64)
+        self._w_pos = np.array([f.pos_weight for f in frames], dtype=np.float64)
+        self._w_rot = np.array([f.rot_weight for f in frames], dtype=np.float64)
+        q_min, q_max, v_max_raw, reg = resolve_humanoid_limits_and_damping(model, cfg, warn_limits=True)
+        self.q_min = q_min
+        self.q_max = q_max
+        self.v_max = v_max_raw / cfg.solver.steps_per_frame  # per IK step: each of the steps integrates the frame time
+        self._reg_diag = reg
+        self.sc_offset = None  # zero-pose overlap of each sphere pair (zero_pose_clearance)
         # selection "capsules": the sanity check measures the capsules (the geometry the CBF holds apart), as
         # h + sc_caps_shift = distance - radii - zero-pose overlap of each capsule pair
-        self.sc_caps: Any = None
-        self.sc_caps_shift: Any = 0.0
-        v_max = np.array(robot.actuated_joint_max_velocities, dtype=float)
-        for name, v in cfg.joint_velocity_overrides.items():
-            i = model.joint_index(name) - robot.nv_floating
-            if v > v_max[i]:  # an override may only lower the robot's limit: the actuator cannot go faster
-                warnings.warn(f"{cfg.name}: the velocity override of {name} ({v} rad/s) exceeds the robot's limit "
-                              f"({v_max[i]} rad/s); the robot's limit is used", stacklevel=2)
-                v = v_max[i]
-            v_max[i] = v
-        v_max = v_max / cfg.solver.steps_per_frame  # per frame: each of the steps integrates the frame time
-        self.v_max = v_max
-        constraints: list[Any] = [JointLimits(robot, q_min=q_min, q_max=q_max, v_max=v_max, gain=cfg.joint_limit_gain)]
+        self.sc_caps = None
+        self.sc_caps_shift = 0.0
+        self._sc_correction = None  # the self-collision correction steps (SelfCollisionSpec.correction_steps)
+        constraints: list[Any] = [
+            JointLimits(robot, q_min=q_min, q_max=q_max, v_max=self.v_max, gain=cfg.joint_limit_gain)
+        ]
+
         # Links with floor points in the sphere set (mesh feet): the points replace their spheres in
         # the floor constraint and the sanity checks.
         link_points = model.floor_points() if cfg.floor.link_points and robot.has_collision_data else {}
-        self.floor_point_links: tuple[str, ...] = tuple(link_points)
         # Other links with floor points (floor.constraint.body_points): likewise, a fixed number of rows per link.
         body_points = self.body_floor_points(link_points) if robot.has_collision_data else {}
-        self.body_point_links: tuple[str, ...] = tuple(body_points)
-        self.floor_sphere_idxs: np.ndarray | None = None  # None: every sphere
-        self.floor_point_joints = np.zeros(0, dtype=np.int64)
-        self.floor_points = np.zeros((0, 3))
-        if link_points or body_points:
-            owners = model.sphere_links()
-            replaced = [model.link_joint_index(k) for k in (*link_points, *body_points)]
-            self.floor_sphere_idxs = np.flatnonzero(~np.isin(owners, replaced))
-        if link_points:
-            self.floor_point_joints = np.concatenate([np.full(len(p), model.link_joint_index(k))
-                                                      for k, p in link_points.items()])
-            self.floor_points = np.concatenate(list(link_points.values()))
+        self.floor_point_links = tuple(link_points)
+        self.body_point_links = tuple(body_points)
+        self._link_points_dict = link_points
+        self.floor_sphere_idxs = (
+            np.flatnonzero(
+                ~np.isin(model.sphere_links(), [model.link_joint_index(k) for k in (*link_points, *body_points)])
+            )
+            if (link_points or body_points)
+            else None
+        )
+        self.floor_point_joints = (
+            np.concatenate([np.full(len(p), model.link_joint_index(k)) for k, p in link_points.items()])
+            if link_points
+            else np.zeros(0, dtype=np.int64)
+        )
+        self.floor_points = np.concatenate(list(link_points.values())) if link_points else np.zeros((0, 3))
         # every floor point (feet and other links), for the sanity checks
-        self.sanity_point_joints = np.concatenate([self.floor_point_joints, *(
-            np.full(len(p), model.link_joint_index(k)) for k, p in body_points.items())]).astype(np.int64)
+        self.sanity_point_joints = np.concatenate(
+            [self.floor_point_joints, *(np.full(len(p), model.link_joint_index(k)) for k, p in body_points.items())]
+        ).astype(np.int64)
         self.sanity_points = np.concatenate([self.floor_points, *body_points.values()]).reshape(-1, 3)
+
+        by_j: dict[int, list[np.ndarray]] = {}
+        for k_link, pts_l in (*link_points.items(), *body_points.items()):
+            by_j.setdefault(model.link_joint_index(k_link), []).append(
+                np.asarray(pts_l, dtype=np.float64).reshape(-1, 3)
+            )
+        if by_j:
+            u_j = sorted(by_j)
+            cat = [np.concatenate(by_j[j], axis=0) for j in u_j]
+            pmax = max(len(p) for p in cat)
+            pad_pts = np.zeros((len(u_j), pmax, 3))
+            pad_val = np.zeros((len(u_j), pmax), dtype=bool)
+            for idx_u, p in enumerate(cat):
+                pad_pts[idx_u, : len(p)], pad_val[idx_u, : len(p)] = p, True
+            self._sanity_u_joints = np.asarray(u_j, dtype=np.int64)
+            self._sanity_padded_pts = pad_pts
+            self._sanity_valid = pad_val
+        else:
+            self._sanity_u_joints = np.zeros(0, dtype=np.int64)
+            self._sanity_padded_pts = np.zeros((0, 0, 3))
+            self._sanity_valid = np.zeros((0, 0), dtype=bool)
+
+        self._body_floor_con: LinkPointFloorConstraint | None = None
         if self.floor:
             if not robot.has_collision_data:
                 raise ValueError("the floor constraint needs a collision sphere set")
             if self.floor_sphere_idxs is None or len(self.floor_sphere_idxs):  # every link may have floor points
-                constraints.append(FloorConstraint(robot, sphere_idxs=self.floor_sphere_idxs,
-                                                   max_rows=cfg.floor.max_rows, gain=cfg.floor.gain,
-                                                   margin=cfg.floor.margin))
+                constraints.append(
+                    FloorConstraint(
+                        robot,
+                        sphere_idxs=self.floor_sphere_idxs,
+                        max_rows=cfg.floor.max_rows,
+                        gain=cfg.floor.gain,
+                        margin=cfg.floor.margin,
+                    )
+                )
             if link_points:
-                from extreme_motion_retargeting.tasks.locomotion.constraints import PointFloorConstraint
-
-                constraints.append(PointFloorConstraint(robot, self.floor_point_joints, self.floor_points,
-                                                        max_rows=cfg.floor.point_max_rows, gain=cfg.floor.gain,
-                                                        margin=cfg.floor.margin))
+                constraints.append(
+                    PointFloorConstraint(
+                        robot,
+                        self.floor_point_joints,
+                        self.floor_points,
+                        max_rows=cfg.floor.point_max_rows,
+                        gain=cfg.floor.gain,
+                        margin=cfg.floor.margin,
+                    )
+                )
             if body_points:
-                from extreme_motion_retargeting.tasks.locomotion.constraints import LinkPointFloorConstraint
-
-                constraints.append(LinkPointFloorConstraint(
-                    robot, [model.link_joint_index(k) for k in body_points], list(body_points.values()),
-                    rows_per_link=cfg.floor.body_rows_per_link, gain=cfg.floor.gain, margin=cfg.floor.margin))
+                self._body_floor_con = LinkPointFloorConstraint(
+                    robot,
+                    [model.link_joint_index(k) for k in body_points],
+                    list(body_points.values()),
+                    rows_per_link=cfg.floor.body_rows_per_link,
+                    gain=cfg.floor.gain,
+                    margin=cfg.floor.margin,
+                )
+                constraints.append(self._body_floor_con)
         if self.self_collision:
             if not robot.has_sc_data:
-                raise ValueError("self-collision avoidance (on by default) needs a sphere set and self-collision pairs; "
-                                 "self_collision=False turns it off")
+                raise ValueError(
+                    "self-collision avoidance (on by default) needs a sphere set and self-collision pairs; "
+                    "self_collision=False turns it off"
+                )
             sc = cfg.self_collision
             if sc.selection == "capsules":
-                caps = self.capsule_self_collision()
+                self.sc_caps = caps = self.capsule_self_collision()
                 constraints.append(caps)
-                self.sc_caps = caps
                 # per-pair margin (min(margin, d0) under zero_pose_clearance, whose zero-pose overlap is min(d0, 0))
-                pair_margin = caps.offset - caps.radius[caps.pairs[:, 0]] - caps.radius[caps.pairs[:, 1]]
-                self.sc_caps_shift = (pair_margin - np.minimum(pair_margin, 0.0) if sc.zero_pose_clearance
-                                      else pair_margin)
+                pm = caps.offset - caps.radius[caps.pairs[:, 0]] - caps.radius[caps.pairs[:, 1]]
+                self.sc_caps_shift = pm - np.minimum(pm, 0.0) if sc.zero_pose_clearance else pm
+                if sc.correction_steps > 0:
+                    self._sc_correction = {
+                        "caps": caps,
+                        "frame_joints": self._frame_joints,
+                        "steps": int(sc.correction_steps),
+                        "tol": float(sc.correction_tol),
+                        "dt": 1.0 / float(sc.gain),
+                    }
             elif sc.selection == "links":
-                from extreme_motion_retargeting.tasks.locomotion.constraints import LinkPairSelfCollision
-
-                margin: Any = sc.margin
-                if sc.zero_pose_clearance:
-                    d0 = model.zero_pose_sc_distances()  # frax's self_collision_distances at the default pose
-                    margin = np.minimum(sc.margin, d0)
-                    self.sc_offset = np.minimum(d0, 0.0)
-                constraints.append(LinkPairSelfCollision(robot, max_rows=sc.max_rows, gain=sc.gain, margin=margin,
-                                                         penalty=sc.penalty, pairs_per_link=sc.pairs_per_link,
-                                                         multi_links=sc.multi_links))
+                # frax's self_collision_distances at the default pose
+                d0 = model.zero_pose_sc_distances() if sc.zero_pose_clearance else None
+                self.sc_offset = None if d0 is None else np.minimum(d0, 0.0)
+                constraints.append(
+                    LinkPairSelfCollision(
+                        robot,
+                        max_rows=sc.max_rows,
+                        gain=sc.gain,
+                        margin=sc.margin if d0 is None else np.minimum(sc.margin, d0),
+                        penalty=sc.penalty,
+                        pairs_per_link=sc.pairs_per_link,
+                        multi_links=sc.multi_links,
+                    )
+                )
             else:
-                constraints.append(SelfCollisionConstraint(robot, max_rows=sc.max_rows, gain=sc.gain,
-                                                           margin=sc.margin))
-        regularization = np.full(robot.nv, cfg.damping)
-        for joints, value in cfg.damping_groups.values():
-            regularization[[model.joint_index(j) for j in joints]] = value
-        tasks: list[Any] = [task]
+                constraints.append(SelfCollisionConstraint(robot, max_rows=sc.max_rows, gain=sc.gain, margin=sc.margin))
+
+        tasks: list[Any] = [
+            FrameTask(
+                robot,
+                list(self._frame_joints),
+                gain_pos=cfg.gain,
+                gain_rot=cfg.gain,
+                weight_pos=self._w_pos,
+                weight_rot=self._w_rot,
+            )
+        ]
         cl = cfg.contact_lock
         # the stance task: no-slip rows (no_slip_weight) and / or plant rows (plant_weight); either alone builds it
         self.no_slip = bool(cl.enabled and (cl.no_slip_weight > 0 or cl.plant_weight > 0))
+        self._noslip_task = None
         foot_points = model.floor_points() if self.no_slip else {}
         if self.no_slip and not foot_points:
-            warnings.warn(f"{cfg.name}: the sphere set {model.spheres!r} has no floor points; the no-slip task is "
-                          "left out", stacklevel=2)
+            warnings.warn(
+                f"{cfg.name}: the sphere set {model.spheres!r} has no floor points; the no-slip task is left out",
+                stacklevel=2,
+            )
             self.no_slip = False
         if self.no_slip:
-            from extreme_motion_retargeting.tasks.locomotion.constraints import NoSlipTask
+            if len(foot_points) != len(cl.ankles):
+                raise ValueError(
+                    f"{cfg.name}: no_slip needs floor points on one robot foot per human foot {list(cl.ankles)}; "
+                    f"floor-point links {list(foot_points)}"
+                )
+            self._noslip_task = build_noslip_task(model, foot_points, cl, cfg.gain, cfg.floor.margin)
+            tasks.append(self._noslip_task)
 
-            feet = list(foot_points)
-            if len(feet) != len(cl.ankles):
-                raise ValueError(f"{cfg.name}: no_slip needs floor points on one robot foot per human foot "
-                                 f"{list(cl.ankles)}; floor-point links {feet}")
-            sole = [foot_points[f][farthest_points(foot_points[f], cl.no_slip_points)] for f in feet]
-            tasks.append(NoSlipTask(
-                robot,
-                np.concatenate([np.full(len(p), model.link_joint_index(f)) for f, p in zip(feet, sole, strict=True)]),
-                np.concatenate(sole), np.concatenate([np.full(len(p), i) for i, p in enumerate(sole)]),
-                weight=cl.no_slip_weight, sigma=cl.no_slip_sigma, plant_weight=cl.plant_weight,
-                plant_gain=cfg.gain if cl.plant_gain is None else cl.plant_gain,
-                plant_margin=cfg.floor.margin if cl.plant_margin is None else cl.plant_margin,
-                plant_sigma=cl.plant_sigma))
-        kwargs = {"converge_max_iters": cfg.solver.converge_max_iters, "converge_tol": cfg.solver.converge_tol}
         so = cfg.solver
+        kwargs = {"converge_max_iters": cfg.solver.converge_max_iters, "converge_tol": cfg.solver.converge_tol}
         # SCA-local smoothing acts on the capsule self-collision pairs: none without them (self-collision off or
         # another selection), so it is then left out
         use_sca = so.sca_smooth_weight > 0 and self.sc_caps is not None
         use_cap = so.cap_smooth_weight > 0 or so.cap_smooth_root_weight > 0
+        self._sca_spec = self._vcap_spec = None
         if so.root_smooth_weight > 0 or use_sca or use_cap:
             # velocity reference terms: root_smooth_weight on the root translation (frax's v[:3], world frame; its
-            # reference: see SolverSpec.root_smooth_weight), sca_smooth_* on the joints of nearly touching capsule pairs,
-            # cap_smooth_* on the joints near their speed cap, their chains and the root translation
-            from extreme_motion_retargeting.tasks.locomotion.constraints import AccelSmoothRetargeter, AccelSmoothSolver
-
-            self.solver = AccelSmoothSolver(robot, tasks, constraints, regularization=regularization,
-                                            solver_tol=so.solver_tol,
-                                            accel_weight=np.where(np.arange(robot.nv) < 3, so.root_smooth_weight, 0.0))
-            sca = None
+            # reference: see SolverSpec.root_smooth_weight), sca_smooth_* on the joints of nearly touching capsule
+            # pairs, cap_smooth_* on the joints near their speed cap, their chains and the root translation
+            self.solver = AccelSmoothSolver(
+                robot,
+                tasks,
+                constraints,
+                regularization=reg,
+                solver_tol=so.solver_tol,
+                accel_weight=np.where(np.arange(robot.nv) < 3, so.root_smooth_weight, 0.0),
+            )
+            vm = np.asarray(robot.velocity_mask, dtype=bool)  # [joint, v]; joint i moves coordinate i
+            nf = robot.nv_floating
             if use_sca:
-                caps = self.sc_caps
-                owners = np.asarray(caps.joint_idx)[np.asarray(caps.pairs)]  # [P, 2] frax joint of each capsule
-                vm = np.asarray(robot.velocity_mask, dtype=bool)  # [joint, v]: the coordinates that move each joint
+                # [P, 2] frax joint of each capsule
+                owners = np.asarray(self.sc_caps.joint_idx)[np.asarray(self.sc_caps.pairs)]
                 mask = (vm[owners[:, 0]] | vm[owners[:, 1]]).astype(np.float64)
-                mask[:, :robot.nv_floating] = 0.0  # actuated joints only
-                sca = {"caps": caps, "pair_mask": mask, "weight": so.sca_smooth_weight, "near": so.sca_smooth_near,
-                       "decay": so.sca_smooth_decay}
-            vcap = None
+                mask[:, :nf] = 0.0  # actuated joints only
+                self._sca_spec = {
+                    "caps": self.sc_caps,
+                    "pair_mask": mask,
+                    "weight": so.sca_smooth_weight,
+                    "near": so.sca_smooth_near,
+                    "decay": so.sca_smooth_decay,
+                }
             if use_cap:
-                nf = robot.nv_floating
-                vm = np.asarray(robot.velocity_mask, dtype=bool)  # [joint, v]; joint i moves coordinate i
                 chain = (vm | vm.T).astype(np.float64)  # coordinate i: its ancestors and descendants
-                chain[:nf, :] = 0.0
-                chain[:, :nf] = 0.0
-                vcap = {"v_max": np.concatenate([np.full(nf, np.inf), v_max]), "chain": chain,
-                        "weight": so.cap_smooth_weight, "root_weight": so.cap_smooth_root_weight,
-                        "near": so.cap_smooth_near, "decay": so.cap_smooth_decay}
-            self.retargeter = AccelSmoothRetargeter(self.solver, preprocess, initial_q,
-                                                    steps=cfg.solver.steps_per_frame, sca=sca, vcap=vcap, **kwargs)
+                chain[:nf, :], chain[:, :nf] = 0.0, 0.0
+                self._vcap_spec = {
+                    "v_max": np.concatenate([np.full(nf, np.inf), self.v_max]),
+                    "chain": chain,
+                    "weight": so.cap_smooth_weight,
+                    "root_weight": so.cap_smooth_root_weight,
+                    "near": so.cap_smooth_near,
+                    "decay": so.cap_smooth_decay,
+                }
+            self.retargeter = AccelSmoothRetargeter(
+                self.solver,
+                preprocess,
+                initial_q,
+                steps=so.steps_per_frame,
+                sca=self._sca_spec,
+                vcap=self._vcap_spec,
+                sc_correct=self._sc_correction,
+                **kwargs,
+            )
         else:
-            self.solver = DiffIKSolver(robot, tasks, constraints, regularization=regularization,
-                                       solver_tol=cfg.solver.solver_tol)
-            if cfg.solver.steps_per_frame > 1:
-                from extreme_motion_retargeting.tasks.locomotion.constraints import MultiStepRetargeter
-
-                self.retargeter = MultiStepRetargeter(self.solver, preprocess, initial_q,
-                                                      steps=cfg.solver.steps_per_frame, **kwargs)
-            else:
-                self.retargeter = Retargeter(self.solver, preprocess, initial_q, **kwargs)
+            self.solver = DiffIKSolver(robot, tasks, constraints, regularization=reg, solver_tol=so.solver_tol)
+            self.retargeter = (
+                MultiStepRetargeter(
+                    self.solver,
+                    preprocess,
+                    initial_q,
+                    steps=so.steps_per_frame,
+                    sc_correct=self._sc_correction,
+                    **kwargs,
+                )
+                if so.steps_per_frame > 1 or self._sc_correction is not None
+                else Retargeter(self.solver, preprocess, initial_q, **kwargs)
+            )
         self.preprocess = preprocess
+        self._initial_q = initial_q
+        self._can_use_packed_tape = (
+            not self.floor or (self.floor_sphere_idxs is not None and len(self.floor_sphere_idxs) == 0)
+        ) and (not self.self_collision or self.sc_caps is not None)
 
     def capsule_self_collision(self) -> Any:
         """The self-collision CBF on the capsules of ``self_collision.capsules`` (selection ``"capsules"``): every
         capsule pair of the sphere set's self-collision link pairs plus ``extra_pairs``, without the YAML's
         ``exclude_pairs`` (pairs whose geometry cannot collide but whose capsules can); with
-        ``zero_pose_clearance`` each pair keeps ``min(margin, d0)``, ``d0`` its distance at the default pose."""
-        import yaml
+        ``zero_pose_clearance`` each pair keeps ``min(margin, d0)``, ``d0`` its distance at the default pose, where
+        an overlap (``d0 < 0``) is kept only for links whose collision spheres overlap there too
+        (:func:`~extreme_motion_retargeting.tasks.locomotion.constraints.build_capsule_self_collision`)."""
+        from extreme_motion_retargeting.tasks.locomotion.constraints import build_capsule_self_collision
 
-        from extreme_motion_retargeting.robots.humanoid import resolve_sphere_source
-        from extreme_motion_retargeting.tasks.locomotion.constraints import CapsuleSelfCollision
-
-        sc, model = self.config.self_collision, self.model
-        data = yaml.safe_load(resolve_sphere_source(sc.capsules).read_text(encoding="utf-8"))
-        caps = data["capsules"]
-        exclude = {tuple(sorted(p)) for p in data.get("exclude_pairs") or ()}
-        owner, p0, p1, radius = [], [], [], []
-        index: dict[str, list[int]] = {}
-        for link, cs in caps.items():
-            for c in cs:
-                index.setdefault(link, []).append(len(owner))
-                owner.append(model.link_joint_index(link))
-                p0.append(c["p0"])
-                p1.append(c["p1"])
-                radius.append(c["radius"])
-        link_pairs = {tuple(sorted(p)) for p in (*model.config.pairs_for(model.spheres), *sc.extra_pairs)} - exclude
-        missing = sorted({k for p in link_pairs for k in p if k not in index})
-        if missing:
-            raise ValueError(f"{self.config.name}: no capsules for {missing} in {sc.capsules}")
-        pairs = [(i, j) for a, b in sorted(link_pairs) for i in index[a] for j in index[b]]
-        args = (model.robot, owner, p0, p1, radius, pairs)
-        kwargs = {"max_rows": sc.max_rows, "gain": sc.gain, "penalty": sc.penalty}
-        margin: Any = sc.margin
-        if sc.zero_pose_clearance:
-            zero = CapsuleSelfCollision(*args, **kwargs, margin=0.0)
-            q0 = jnp.asarray(model.robot.default_configuration)
-            d0 = np.asarray(zero.distances(model.robot.joint_to_world_transforms(q0))[0])
-            margin = np.minimum(sc.margin, d0)
-        return CapsuleSelfCollision(*args, **kwargs, margin=margin)
+        return build_capsule_self_collision(self.model, self.config.self_collision, cfg_name=self.config.name)
 
     def body_floor_points(self, exclude: Any = ()) -> dict[str, np.ndarray]:
         """Floor points of the links other than ``exclude`` (the feet) from ``floor.constraint.body_points``:
         ``{link: [P, 3]}`` in link frames (empty when it is off)."""
-        fl = self.config.floor
-        if fl.body_points is None:
+        if self.config.floor.body_points is None:
             return {}
-        import yaml
-
-        from extreme_motion_retargeting.robots.humanoid import resolve_sphere_source
-
-        text = resolve_sphere_source(fl.body_points).read_text(encoding="utf-8")
-        data = yaml.safe_load(text).get("floor_points") or {}
-        links = tuple(data)
-        known = set(self.model.config.link_names)
-        if any(k not in known for k in links):
-            raise ValueError(f"{self.config.name}: body_points links {[k for k in links if k not in known]} are not "
-                             f"links of {self.model.name}")
-        return {k: np.asarray(data[k], dtype=np.float64).reshape(-1, 3) for k in links if k not in exclude}
+        try:
+            return self.model.load_body_floor_points(self.config.floor.body_points, exclude=exclude)
+        except ValueError as exc:
+            raise ValueError(f"{self.config.name}: {exc}") from exc
 
     # ------------------------------------------------------------------ inputs
     def clip_params(self, motion: HumanMotion) -> ClipParams:
         """Uniform scale and floor drop of a motion (see the config docstring): ``leg_scale =
         upper_scale`` = robot (leg + upper) over human (leg + upper) chain length."""
-        cfg = self.config
-        human_leg, human_upper = (
+        hl, hu = (
             float(np.mean([chain_length([motion.rest_point(p) for p in c]) for c in spec.human]))
-            for spec in (cfg.scaling.leg, cfg.scaling.upper))
-        leg = upper = sum(self._robot_lengths) / (human_leg + human_upper)
-        ankle = float(np.mean([motion.rest_height(a) for a in cfg.floor.human_ankles]))
-        dz = leg * (ankle + motion.floor_z) - self.model.config.ankle_height
-        return ClipParams(leg, upper, dz, human_leg, human_upper, ankle)
+            for spec in (self.config.scaling.leg, self.config.scaling.upper)
+        )
+        s = sum(self._robot_lengths) / (hl + hu)
+        ankle = float(np.mean([motion.rest_height(a) for a in self.config.floor.human_ankles]))
+        return ClipParams(s, s, s * (ankle + motion.floor_z) - self.model.config.ankle_height, hl, hu, ankle)
 
     def foot_contacts(self, motion: HumanMotion) -> np.ndarray:
         """Contact labels ``[T, F]`` of the human feet of ``contact_lock`` (see the config)."""
+        from extreme_motion_retargeting.eval.locomotion import human_foot_contacts
+
         cl = self.config.contact_lock
-        ankle = motion.positions[:, motion.indices(cl.ankles)]
-        toe = motion.positions[:, motion.indices(cl.toes)]
-        out = np.zeros(ankle.shape[:2], dtype=bool)
-        for pts in (ankle, toe):
-            floor = np.percentile(pts[..., 2], cl.floor_percentile)
-            vel = np.zeros(pts.shape[:2])
-            if len(pts) > 1:
-                d = np.linalg.norm(np.diff(pts, axis=0), axis=-1) * motion.fps
-                vel[1:-1] = 0.5 * (d[1:] + d[:-1])
-                vel[0], vel[-1] = d[0], d[-1]
-            out |= (pts[..., 2] < floor + cl.height_margin) & (vel < cl.speed_thresh)
-        return out
+        return human_foot_contacts(
+            motion.positions[:, motion.indices(cl.ankles)],
+            motion.positions[:, motion.indices(cl.toes)],
+            motion.fps,
+            cl.height_margin,
+            cl.speed_thresh,
+            cl.floor_percentile,
+        )
 
     def contact_gate(self, motion: HumanMotion) -> np.ndarray | None:
         """Push-off speed gate ``[T, F]`` of the stance weights (``contact_lock.speed_fade`` > 0, default 0.3; None
@@ -515,14 +561,16 @@ class LocomotionRetargeter:
 
     def frames(self, motion: HumanMotion, params: ClipParams | None = None) -> dict[str, np.ndarray]:
         """Solver input of a motion: smoothed poses ``[T, m, 7]`` and params ``[T, 3]``."""
-        poses = motion.poses(self.pose_joints, self.pose_rot_joints)
-        if self.config.arm_frames.enabled:
-            poses = self.with_arm_frames(motion, poses)
-        cl = self.config.contact_lock
-        contact = self.foot_contacts(motion) if cl.enabled else None
-        gate = self.contact_gate(motion) if cl.enabled else None
-        return self.frames_from_poses(poses, motion.fps, params if params is not None else self.clip_params(motion),
-                                      contact=contact, contact_gate=gate)
+        poses = (
+            self.with_arm_frames(motion, motion.poses(self.pose_joints, self.pose_rot_joints))
+            if self.config.arm_frames.enabled
+            else motion.poses(self.pose_joints, self.pose_rot_joints)
+        )
+        enabled = self.config.contact_lock.enabled
+        contact = self.foot_contacts(motion) if enabled else None
+        gate = self.contact_gate(motion) if enabled else None
+        params = params if params is not None else self.clip_params(motion)
+        return self.frames_from_poses(poses, motion.fps, params, contact=contact, contact_gate=gate)
 
     def lock_stance_targets(self, poses: np.ndarray, contact: np.ndarray) -> np.ndarray:
         """``poses`` with each human ankle's horizontal position held during its contacts (``contact_lock``
@@ -538,35 +586,33 @@ class LocomotionRetargeter:
         The fades are quintic smoothsteps; the offsets of neighbouring contacts add up. Only the small stance drift is
         ever added to the human ankle, so the target never runs ahead of a fast swing."""
         cl = self.config.contact_lock
-        k, m = cl.target_lock_frames, cl.target_lock_settle
         out = poses.copy()
-        T = len(poses)
-
-        def ramp(n):
-            x = np.arange(1, n + 1) / (n + 1)
-            return x ** 3 * (10 - 15 * x + 6 * x ** 2)  # quintic smoothstep: no jump in acceleration
-
-        r_k, r_m = ramp(k), ramp(m)
+        t_len = len(poses)
+        k = cl.target_lock_frames
+        m = cl.target_lock_settle
+        # quintic smoothstep: no jump in acceleration
+        r_k, r_m = (
+            x**3 * (10 - 15 * x + 6 * x**2) for x in (np.arange(1, k + 1) / (k + 1), np.arange(1, m + 1) / (m + 1))
+        )
         for f, ankle in enumerate(cl.ankles):
             idx = [i for i, h in enumerate(self.pose_joints) if h == ankle]
             if not idx:
                 continue
             xy = poses[:, idx[0], :2]
-            offset = np.zeros((T, 2))
+            offset = np.zeros((t_len, 2))
             for a, b in contact_intervals(contact[:, f], cl.min_frames):
                 anchor = xy[a:b].mean(axis=0)
-                s0, e = max(a - k, 0), min(b + k, T)
-                offset[s0:a] += r_k[k - (a - s0):, None] * (anchor - xy[a])
-                offset[b:e] += r_k[::-1][:e - b, None] * (anchor - xy[b - 1])
-                follow_in = np.ones(b - a)  # 1 - fade of the motion since touch-down
+                s0 = max(a - k, 0)
+                e = min(b + k, t_len)
                 n = min(m, b - a)
-                follow_in[:n] = 1.0 - r_m[:n]
-                follow_in[n:] = 0.0
-                follow_out = np.zeros(b - a)  # fade-in of the motion up to lift-off
-                n = min(m, b - a)
-                follow_out[b - a - n:] = 1.0 - r_m[:n][::-1]
-                offset[a:b] += (anchor - xy[a:b]) + follow_in[:, None] * (xy[a:b] - xy[a]) \
-                    + follow_out[:, None] * (xy[a:b] - xy[b - 1])
+                offset[s0:a] += r_k[k - (a - s0) :, None] * (anchor - xy[a])
+                offset[b:e] += r_k[::-1][: e - b, None] * (anchor - xy[b - 1])
+                fin = np.zeros(b - a)  # the follow-in weight: 1 - fade of the motion since touch-down
+                fout = np.zeros(b - a)  # the follow-out weight: fade-in of the motion up to lift-off
+                fin[:n], fout[b - a - n :] = 1.0 - r_m[:n], 1.0 - r_m[:n][::-1]
+                offset[a:b] += (
+                    (anchor - xy[a:b]) + fin[:, None] * (xy[a:b] - xy[a]) + fout[:, None] * (xy[a:b] - xy[b - 1])
+                )
             for i in idx:
                 out[:, i, :2] = poses[:, i, :2] + offset
         return out
@@ -578,9 +624,10 @@ class LocomotionRetargeter:
 
         hip_idx, root, rot_offset, root_offset = self._root_target_spec
         poses = np.asarray(poses, dtype=np.float64)
-        hips = poses[:, hip_idx, :3].mean(axis=1)
-        rm = Rotation.from_quat(poses[:, root, 3:7], scalar_first=True).as_matrix() @ rot_offset
-        tgt = params.leg_scale * hips + rm @ root_offset
+        tgt = (
+            params.leg_scale * poses[:, hip_idx, :3].mean(axis=1)
+            + (Rotation.from_quat(poses[:, root, 3:7], scalar_first=True).as_matrix() @ rot_offset) @ root_offset
+        )
         tgt[:, 2] -= params.floor_dz
         return tgt
 
@@ -589,63 +636,74 @@ class LocomotionRetargeter:
         replaced by :func:`~extreme_motion_retargeting.tasks.locomotion.arms.bone_arm_rotations` (on the
         canonical arm direction of ``rest_calibration`` when it is enabled)."""
         from scipy.spatial.transform import Rotation
-
         from extreme_motion_retargeting.tasks.locomotion.arms import bone_arm_rotations
 
-        af, rc = self.config.arm_frames, self.config.rest_calibration
-        poses = np.array(poses, dtype=np.float64, copy=True)
+        af, rc, poses = (
+            self.config.arm_frames,
+            self.config.rest_calibration,
+            np.array(poses, dtype=np.float64, copy=True),
+        )
         for chain in af.chains:
-            reference = rc.bones[chain[0]][1] if rc.enabled and chain[0] in rc.bones else None
-            upper, fore = bone_arm_rotations(motion.rotations, motion.positions, motion.indices(chain),
-                                             af.forward, af.blend_deg, reference=reference)
+            upper, fore = bone_arm_rotations(
+                motion.rotations,
+                motion.positions,
+                motion.indices(chain),
+                af.forward,
+                af.blend_deg,
+                reference=rc.bones[chain[0]][1] if rc.enabled and chain[0] in rc.bones else None,
+            )
             for name, rot in ((chain[0], upper), (chain[1], fore)):
                 for k, rj in enumerate(self.pose_rot_joints):
                     if rj == name:
                         poses[:, k, 3:] = Rotation.from_matrix(rot).as_quat(scalar_first=True)
         return poses
 
-    def frames_from_poses(self, poses: np.ndarray, fps: float, params: ClipParams,
-                          contact: np.ndarray | None = None,
-                          contact_gate: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    def frames_from_poses(
+        self,
+        poses: np.ndarray,
+        fps: float,
+        params: ClipParams,
+        contact: np.ndarray | None = None,
+        contact_gate: np.ndarray | None = None,
+    ) -> dict[str, np.ndarray]:
         """Solver input from raw poses ``[T, m, 7]`` in :attr:`pose_joints` order (smoothed here);
         ``contact [T, F]`` (human foot contact labels) gives the no-slip task its weights, ``contact_gate [T, F]``
         (:meth:`contact_gate`, optional) scales them inside the contacts."""
         from frax.ik import smooth_poses
 
-        cfg = self.config
-        poses = np.asarray(poses, dtype=np.float64)
+        cfg, poses, cl = self.config, np.asarray(poses, dtype=np.float64), self.config.contact_lock
         if cfg.sigma_rot > 0 or cfg.sigma_pos > 0:
             poses = smooth_poses(poses, 1.0 / fps, sigma_pos=cfg.sigma_pos, sigma_rot=cfg.sigma_rot)
-        cl = cfg.contact_lock
         if contact is not None and cl.target_lock_frames > 0:  # contact_lock.target_lock_frames
             poses = self.lock_stance_targets(poses, contact)
         out = {"poses": poses, "params": np.broadcast_to(params.vector(), (len(poses), 3)).copy()}
         if self.no_slip:  # the task's per-step contact weights (none in contact without labels)
-            out["contact"] = (contact_weights(contact, cl.min_frames, cl.blend_frames, cl.ramp_in_frames, contact_gate)
-                              if contact is not None
-                              else np.zeros((len(poses), len(cl.ankles))))
+            out["contact"] = (
+                contact_weights(contact, cl.min_frames, cl.blend_frames, cl.ramp_in_frames, contact_gate)
+                if contact is not None
+                else np.zeros((len(poses), len(cl.ankles)))
+            )
         if cfg.solver.root_smooth_weight > 0:
             # root target velocity (m/s; frame t moves the root from the target of t-1 to t)
-            tgt = self.root_targets(out["poses"], params)
-            vel = np.zeros_like(tgt)
-            vel[1:] = np.diff(tgt, axis=0) * fps
-            out["root_vel"] = vel
+            out["root_vel"] = np.concatenate(
+                [np.zeros((1, 3)), np.diff(self.root_targets(out["poses"], params), axis=0) * fps], axis=0
+            )
         return out
 
     # ------------------------------------------------------------------ solve
-    def offline(self, fps: float, devices: int = 1, bucket: int | None = None):
+    def offline(self, fps: float, devices: int = 1, bucket: int | None = None) -> Any:
         """frax ``OfflineRetargeter`` on the first ``devices`` CPU devices (cached)."""
         from frax.ik import OfflineRetargeter
 
-        bucket = int(bucket if bucket is not None else self.config.solver.bucket)
-        avail = jax.devices("cpu")
+        bucket, avail = int(bucket if bucket is not None else self.config.solver.bucket), jax.devices("cpu")
         if devices > len(avail):
-            raise ValueError(f"{devices} devices requested, JAX has {len(avail)} CPU devices; call "
-                             "solvers.set_cpu_device_count before JAX initialises")
+            raise ValueError(
+                f"{devices} devices requested, JAX has {len(avail)} CPU devices; "
+                "call solvers.set_cpu_device_count before JAX initialises"
+            )
         key = (float(fps), int(devices), bucket)
         if key not in self._offline:
-            self._offline[key] = OfflineRetargeter(self.retargeter, 1.0 / fps, bucket=bucket,
-                                                   devices=avail[:devices])
+            self._offline[key] = OfflineRetargeter(self.retargeter, 1.0 / fps, bucket=bucket, devices=avail[:devices])
         return self._offline[key]
 
     @staticmethod
@@ -660,63 +718,471 @@ class LocomotionRetargeter:
         order = sorted(range(len(clips)), key=lambda i: -lengths[i])
         before = offline.compile_time
         for g in range(0, len(order), n):
-            group = order[g:g + n]
+            group = order[g : g + n]
             length = -(-lengths[group[0]] // offline.bucket) * offline.bucket
-            members = [clips[i] for i in group] + [clips[group[0]]] * (n - len(group))
-            batch = jax.tree.map(lambda *x: np.stack(x), *[_pad_with_last_frame(c, length) for c in members])
+            batch = jax.tree.map(
+                lambda *x: np.stack(x),
+                *[
+                    _pad_with_last_frame(c, length)
+                    for c in ([clips[i] for i in group] + [clips[group[0]]] * (n - len(group)))
+                ],
+            )
             leaves, structure = jax.tree.flatten(batch)
             key = (structure, tuple(x.shape for x in leaves))
             if key not in offline.compiled:
-                start = time.perf_counter()
+                t0 = time.perf_counter()
                 offline.compiled[key] = offline.retarget.lower(batch).compile()
-                offline.compile_time += time.perf_counter() - start
+                offline.compile_time += time.perf_counter() - t0
         return offline.compile_time - before
 
-    def retarget_frames(self, clips: Sequence[dict[str, np.ndarray]], fps: float, devices: int = 1,
-                        bucket: int | None = None) -> tuple[list[np.ndarray], dict[str, float]]:
+    def _get_packed_runner(self, fps: float, sample_clip: dict[str, np.ndarray]) -> tuple[dict[str, Any], float]:
+        """The compiled kernels of the packed solve (cached per frame rate and input keys): ``init`` converges
+        the first frames of :attr:`INIT_CHUNK` clips, ``scan`` runs :attr:`TAPE_BLOCK` frames of the clips laid
+        back to back. Returns them and the compile seconds (0 when cached)."""
+        import elastiqp.jax as eqp
+        from frax.utils.rotation_utils import orientation_error_quat
+        from extreme_motion_retargeting.tasks.locomotion.constraints import (
+            build_sole_floor_specs,
+            k_smallest_1d,
+            sca_activity_xp,
+            sole_floor_rows,
+            vcap_step_xp,
+        )
+
+        keys = tuple(sorted(sample_clip.keys()))
+        cache_key = (float(fps), keys)
+        if cache_key in self._packed_compiled:
+            return self._packed_compiled[cache_key], 0.0
+
+        cfg = self.config
+        robot = self.model.robot
+        so = self.config.solver
+        nv = robot.nv
+        nq = robot.nq
+        n_fr = len(cfg.frames)
+        steps = int(so.steps_per_frame)
+        n_act = robot.nv - robot.nv_floating
+        dt = 1.0 / float(fps)
+        dt_init = 1.0 / float(cfg.gain)
+        gain = float(cfg.gain)
+        jl_gain = float(cfg.joint_limit_gain)
+        fl_gain = float(cfg.floor.gain)
+        fl_margin = float(cfg.floor.margin)
+        root_sm_w = float(so.root_smooth_weight)
+        solver_tol = float(so.solver_tol)
+        v_max_step = self.v_max
+        v_max_init = self.v_max * steps
+        q_min = self.q_min
+        q_max = self.q_max
+        frame_joints = self._frame_joints
+        reg_diag = self._reg_diag
+        wf_np = np.concatenate(
+            [np.repeat(self._w_pos[:, None], 3, 1), np.repeat(self._w_rot[:, None], 3, 1)], axis=1
+        ).reshape(-1)
+        eye_act = np.hstack([np.zeros((n_act, robot.nv_floating)), np.eye(n_act)])
+        G_box = np.vstack([eye_act, -eye_act])
+        foot_specs = (
+            build_sole_floor_specs(self.model, self._link_points_dict)
+            if (self.floor and self._link_points_dict)
+            else []
+        )
+        n_foot_rows = sum(len(ext) + kr for _, ext, _, kr in foot_specs)
+        bcon = self._body_floor_con if self.floor else None
+        sc_con = self.sc_caps if self.self_collision else None
+        k_body = min(12, len(bcon.joint_idx)) if bcon is not None else 0
+        k_sc = min(16, len(sc_con.pairs)) if sc_con is not None else 0
+        noslip = self._noslip_task
+        sca_spec = self._sca_spec
+        vcap_spec = self._vcap_spec
+        n_ineq = 2 * n_act + n_foot_rows + k_body + k_sc
+        diag_idx = np.arange(nv)
+        pen_arr = np.concatenate(
+            [np.full(2 * n_act + n_foot_rows + k_body, 1e6)] + ([np.full(k_sc, float(sc_con.penalty))] if k_sc else [])
+        )
+
+        def lean_step(
+            q_cur: jax.Array,
+            ws_x: jax.Array,
+            ws_z: jax.Array,
+            ref: dict[str, jax.Array],
+            v_max_lim: np.ndarray,
+            step_dt: float,
+            add_root_sm: bool,
+            v_ref_root: jax.Array,
+            lam_base: jax.Array,
+            v_ref_local: jax.Array,
+            act_prev: jax.Array | None,
+            track: bool = True,
+            pre: tuple[jax.Array, ...] | None = None,
+        ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+            # pre: sc_pre(q_cur) when the caller has it (the frame's first step after the correction check)
+            tfs = robot.joint_to_world_transforms(q_cur) if pre is None else pre[0]
+            jv, jw = robot._joint_jacobians(tfs)
+            q_act = q_cur[robot.nq_floating :]
+            vmax_j = jnp.asarray(v_max_lim)
+            G_list = [jnp.asarray(G_box)]
+            h_list = [
+                jnp.concatenate(
+                    [
+                        jnp.minimum(vmax_j, jl_gain * (jnp.asarray(q_max) - q_act)),
+                        -jnp.maximum(-vmax_j, jl_gain * (jnp.asarray(q_min) - q_act)),
+                    ]
+                )
+            ]
+            if foot_specs:
+                gf, hf, _ = sole_floor_rows(tfs, jv, jw, foot_specs, fl_gain, fl_margin)
+                G_list.extend(gf)
+                h_list.extend(hf)
+            if k_body > 0 and bcon is not None:
+                gb, hb = bcon.active_rows(tfs, jv, jw, k_body, fl_gain)
+                G_list.append(gb)
+                h_list.append(hb)
+            act_out = jnp.zeros(nv, dtype=q_cur.dtype) if act_prev is None else act_prev
+            lam_local = lam_base
+            if k_sc > 0 and sc_con is not None:
+                h_sc_all, pa_all, pb_all = sc_con.distances(tfs) if pre is None else pre[1:]
+                if act_prev is not None and sca_spec is not None:
+                    act_out = sca_activity_xp(h_sc_all, act_prev, sca_spec)
+                    lam_local = lam_base + sca_spec["weight"] * act_out
+                h_sck, isc_k = (h_sc_all, slice(None)) if k_sc >= len(sc_con.pairs) else k_smallest_1d(h_sc_all, k_sc)
+                g_sc, h_sc = sc_con._rows_for(tfs, jv, jw, isc_k, h_sck, pa_all, pb_all, float(sc_con.gain))
+                G_list.append(g_sc)
+                h_list.append(h_sc)
+            elif act_prev is not None and sca_spec is not None:
+                lam_local = lam_base + sca_spec["weight"] * act_prev
+
+            tfs_f = tfs[frame_joints]
+            wf = jnp.asarray(wf_np)
+            v_des_f = jnp.concatenate(
+                [
+                    -gain * (tfs_f[:, :3, 3] - ref["frame_pos"]),
+                    -gain * jax.vmap(orientation_error_quat)(tfs_f[:, :3, :3], ref["frame_rmat"]),
+                ],
+                axis=1,
+            ).reshape(-1)
+            wj = wf[:, None] * jnp.concatenate([jv[frame_joints], jw[frame_joints]], axis=1).reshape(6 * n_fr, nv)
+            d_add = jnp.asarray(reg_diag) + lam_local
+            # track False (the self-collision correction step): the tracked links are held where they are
+            c = (-(wj.T @ (wf * v_des_f)) if track else 0.0) - lam_local * v_ref_local
+            if add_root_sm and root_sm_w > 0.0:
+                d_add, c = d_add.at[:3].add(root_sm_w), c.at[:3].add(-root_sm_w * v_ref_root)
+            P = (wj.T @ wj).at[diag_idx, diag_idx].add(d_add)
+            if noslip is not None:
+                P, c = noslip.add_to_qp(
+                    P,
+                    c,
+                    ref["contact"] if "contact" in ref else jnp.zeros(noslip.num_feet, dtype=q_cur.dtype),
+                    tfs,
+                    jv,
+                    jw,
+                )
+            res = eqp.solve(
+                P,
+                c,
+                jnp.concatenate(G_list, axis=0),
+                jnp.concatenate(h_list, axis=0),
+                penalty=jnp.asarray(pen_arr),
+                eps_abs=solver_tol,
+                warm_start=(ws_x, jnp.zeros(0, dtype=q_cur.dtype), ws_z),
+                target_kappa=0.0,
+                ruiz=False,
+            )
+            return robot.integrate(q_cur, res.x, step_dt), res.x, res.z, act_out
+
+        corr = self._sc_correction
+        z3c, znvc = np.zeros(3), np.zeros(nv)
+
+        def sc_pre(q: jax.Array) -> tuple[jax.Array, ...]:
+            """The joint frames and capsule distances of ``q`` (the correction check; the next frame's first step
+            reuses them)."""
+            tfs = robot.joint_to_world_transforms(q)
+            return (tfs, *sc_con.distances(tfs))
+
+        def sc_correct(
+            q: jax.Array, pre: tuple[jax.Array, ...], ws_x: jax.Array, ws_z: jax.Array, ref: dict[str, jax.Array]
+        ) -> tuple[jax.Array, tuple[jax.Array, ...]]:
+            """The self-collision correction steps of a frame (``SelfCollisionSpec.correction_steps``): ``q`` and
+            ``sc_pre(q)`` after them."""
+
+            def fix(qp: tuple[jax.Array, tuple[jax.Array, ...]]) -> tuple[jax.Array, tuple[jax.Array, ...]]:
+                qn = lean_step(
+                    qp[0], ws_x, ws_z, ref, v_max_step, corr["dt"], False, z3c, znvc, znvc, None, False, qp[1]
+                )[0]
+                return qn, sc_pre(qn)
+
+            for _ in range(corr["steps"]):
+                q, pre = jax.lax.cond(pre[1].min() < -corr["tol"], fix, lambda qp: qp, (q, pre))
+            return q, pre
+
+        def carry0(q0: jax.Array, wx0: jax.Array, wz0: jax.Array) -> tuple[Any, ...]:
+            """The scan carry of a clip's first frame (with ``sc_pre(q0)`` under the correction steps)."""
+            z_vp = jnp.zeros((steps, nv), dtype=q0.dtype)
+            z_act = jnp.zeros(nv, dtype=q0.dtype)
+            return (q0, wx0, wz0, z_vp, z_act, z_act) + ((sc_pre(q0),) if corr is not None else ())
+
+        max_init_iters = min(int(so.converge_max_iters), 45)
+        init_tol = float(so.converge_tol)
+
+        def init_fn(batch_firsts: dict[str, jax.Array]) -> tuple[jax.Array, jax.Array, jax.Array]:
+            refs = jax.vmap(self.preprocess)(batch_firsts)
+            q0 = jax.vmap(self._initial_q)(batch_firsts)
+            bsz = q0.shape[0]
+            z3 = jnp.zeros(3)
+            znv = jnp.zeros(nv)
+
+            def body(carry: Any) -> Any:
+                qc, wxc, wzc, done, it = carry
+                qn, vx, vz, _ = jax.vmap(
+                    lambda q, x, z, r: lean_step(q, x, z, r, v_max_init, dt_init, False, z3, znv, znv, None)
+                )(qc, wxc, wzc, refs)
+                return (
+                    jnp.where(done[:, None], qc, qn),
+                    jnp.where(done[:, None], wxc, vx),
+                    jnp.where(done[:, None], wzc, vz),
+                    done | (jnp.max(jnp.abs(vx), axis=-1) <= init_tol),
+                    it + 1,
+                )
+
+            return jax.lax.while_loop(
+                lambda c: (~jnp.all(c[3])) & (c[4] < max_init_iters),
+                body,
+                (q0, jnp.zeros((bsz, nv)), jnp.zeros((bsz, n_ineq)), jnp.zeros(bsz, dtype=bool), jnp.int32(0)),
+            )[:3]
+
+        def scan_fn(
+            init_carry: Any,
+            block_frames: dict[str, jax.Array],
+            is_start: jax.Array,
+            init_q: jax.Array,
+            init_wx: jax.Array,
+            init_wz: jax.Array,
+        ) -> tuple[Any, jax.Array]:
+            def step_fn(carry: Any, xs: Any) -> tuple[Any, jax.Array]:
+                q_c, wx_c, wz_c, v_prev, act_c, vact_c = carry[:6]
+                pre_c = carry[6] if corr is not None else None
+                fr, start_flag, q0_i, wx0_i, wz0_i = xs
+
+                def on_cont(_: None) -> tuple[Any, jax.Array]:
+                    ref = self.preprocess(fr)
+                    vact, lam_cap = (
+                        vcap_step_xp(v_prev, vact_c, vcap_spec, robot.nv_floating)
+                        if vcap_spec is not None
+                        else (vact_c, jnp.zeros(nv, dtype=q_c.dtype))
+                    )
+                    qc = q_c
+                    wxc = wx_c
+                    wzc = wz_c
+                    act = act_c
+                    vs = []
+                    r_vel = ref["root_vel"] if "root_vel" in ref else jnp.zeros(3, dtype=q_c.dtype)
+                    for k in range(steps):
+                        lam_k = (
+                            lam_cap if k == 0 else lam_cap + (sca_spec["weight"] * act if sca_spec is not None else 0.0)
+                        )
+                        qc, wxc, wzc, act_k = lean_step(
+                            qc,
+                            wxc,
+                            wzc,
+                            ref,
+                            v_max_step,
+                            dt,
+                            root_sm_w > 0.0,
+                            r_vel if k == 0 else jnp.zeros(3, dtype=q_c.dtype),
+                            lam_k,
+                            v_prev[k],
+                            act_c if k == 0 else None,
+                            True,
+                            pre_c if k == 0 else None,
+                        )
+                        act = act_k if k == 0 else act
+                        vs.append(wxc)
+                    out = (qc, wxc, wzc, jnp.stack(vs), act, vact)
+                    if corr is not None:
+                        qc, pre_n = sc_correct(qc, sc_pre(qc), wxc, wzc, ref)
+                        out = (qc, *out[1:], pre_n)
+                    return out, qc
+
+                return jax.lax.cond(start_flag, lambda _: (carry0(q0_i, wx0_i, wz0_i), q0_i), on_cont, None)
+
+            return jax.lax.scan(step_fn, init_carry, (block_frames, is_start, init_q, init_wx, init_wz))
+
+        t0 = time.perf_counter()
+        tb = self.TAPE_BLOCK
+        ic = self.INIT_CHUNK
+        c_init = (
+            jax.jit(init_fn)
+            .lower({k: np.broadcast_to(sample_clip[k][:1], (ic, *sample_clip[k].shape[1:])).copy() for k in keys})
+            .compile()
+        )
+        c_scan = (
+            jax.jit(scan_fn)
+            .lower(
+                carry0(jnp.zeros(nq).at[3].set(1.0), jnp.zeros(nv), jnp.zeros(n_ineq)),
+                {k: np.broadcast_to(sample_clip[k][:1], (tb, *sample_clip[k].shape[1:])).copy() for k in keys},
+                np.zeros(tb, dtype=bool),
+                np.zeros((tb, nq)),
+                np.zeros((tb, nv)),
+                np.zeros((tb, n_ineq)),
+            )
+            .compile()
+        )
+        runner = self._packed_compiled[cache_key] = {
+            "init": c_init,
+            "scan": c_scan,
+            "n_ineq": n_ineq,
+            "keys": keys,
+            "carry0": jax.jit(carry0).lower(jnp.zeros(nq).at[3].set(1.0), jnp.zeros(nv), jnp.zeros(n_ineq)).compile(),
+        }
+        return runner, time.perf_counter() - t0
+
+    def _solve_packed_tape(
+        self, clips: list[dict[str, np.ndarray]], fps: float
+    ) -> tuple[list[np.ndarray], dict[str, float]]:
+        """Solve clips with the packed kernels of :meth:`_get_packed_runner` on one device; ``q`` per clip and
+        the timing of :meth:`retarget_frames`."""
+        runner, compile_s = self._get_packed_runner(fps, clips[0])
+        t_start = time.perf_counter()
+        c_init = runner["init"]
+        c_scan = runner["scan"]
+        n_ineq = runner["n_ineq"]
+        keys = runner["keys"]
+        nq = self.model.robot.nq
+        nv = self.model.robot.nv
+        ic = self.INIT_CHUNK
+        tb = self.TAPE_BLOCK
+        init_batches = [
+            c_init({k: np.stack([m[k][0] for m in (sub + [sub[-1]] * (ic - len(sub)))], axis=0) for k in keys})
+            for s in range(0, len(clips), ic)
+            for sub in (clips[s : s + ic],)
+        ]
+        sub_lens = [min(ic, len(clips) - s) for s in range(0, len(clips), ic)]
+        q0s, wx0s, wz0s = (
+            np.concatenate([np.asarray(b[idx])[:ln] for b, ln in zip(init_batches, sub_lens, strict=True)])
+            for idx in range(3)
+        )
+
+        lens = [len(c["poses"]) for c in clips]
+        tot = sum(lens)
+        tot_pad = max(tb, -(-tot // tb) * tb)
+        flat = {
+            k: (np.concatenate([arr, np.repeat(arr[-1:], tot_pad - tot, axis=0)]) if tot_pad > tot else arr)
+            for k in keys
+            for arr in (np.concatenate([c[k] for c in clips]),)
+        }
+        is_start = np.zeros(tot_pad, dtype=bool)
+        init_q = np.zeros((tot_pad, nq))
+        init_wx = np.zeros((tot_pad, nv))
+        init_wz = np.zeros((tot_pad, n_ineq))
+        starts = np.cumsum([0, *lens[:-1]])
+        is_start[starts], init_q[starts], init_wx[starts], init_wz[starts] = True, q0s, wx0s, wz0s
+
+        carry = runner["carry0"](jnp.asarray(q0s[0]), jnp.asarray(wx0s[0]), jnp.asarray(wz0s[0]))
+        q_chunks = []
+        for s in range(0, tot_pad, tb):
+            carry, q_blk = c_scan(
+                carry,
+                {k: flat[k][s : s + tb] for k in keys},
+                is_start[s : s + tb],
+                init_q[s : s + tb],
+                init_wx[s : s + tb],
+                init_wz[s : s + tb],
+            )
+            q_chunks.append(np.asarray(q_blk))
+        q_all = np.concatenate(q_chunks)[:tot]
+        solve_s = max(time.perf_counter() - t_start, 1e-12)
+        return [q_all[st : st + ln] for st, ln in zip(starts, lens, strict=True)], {
+            "compile_s": compile_s,
+            "solve_s": solve_s,
+            "frames": tot,
+            "padded_frames": tot_pad,
+            "fps": tot / solve_s,
+            "devices": 1,
+        }
+
+    def retarget_frames(
+        self, clips: Sequence[dict[str, np.ndarray]], fps: float, devices: int = 1, bucket: int | None = None
+    ) -> tuple[list[np.ndarray], dict[str, float]]:
         """Solve clips of solver input (same fps); returns ``q`` per clip and timing.
 
         Every shape is compiled first; ``solve_s`` is the wall time of the solve alone (padding to
         the bucket included), ``fps`` the clip frames over it.
         """
-        clips = list(clips)
+        clip_list = list(clips)
+        if not clip_list:
+            return [], {"compile_s": 0.0, "solve_s": 0.0, "frames": 0, "padded_frames": 0, "fps": 0.0, "devices": 0}
+        if devices == 1 and self._can_use_packed_tape and len({tuple(sorted(c.keys())) for c in clip_list}) == 1:
+            return self._solve_packed_tape(clip_list, fps)
         offline = self.offline(fps, devices, bucket)
-        compile_s = self._precompile(offline, clips)
-        start = time.perf_counter()
-        qs = offline(clips)
-        solve = max(time.perf_counter() - start, 1e-12)
-        frames = sum(len(c["poses"]) for c in clips)
-        padded = sum(-(-len(c["poses"]) // offline.bucket) * offline.bucket for c in clips)
-        return qs, {"compile_s": compile_s, "solve_s": solve, "frames": frames, "padded_frames": padded,
-                    "fps": frames / solve, "devices": min(devices, len(clips))}
+        compile_s = self._precompile(offline, clip_list)
+        t0 = time.perf_counter()
+        qs = offline(clip_list)
+        solve = max(time.perf_counter() - t0, 1e-12)
+        frames = sum(len(c["poses"]) for c in clip_list)
+        return qs, {
+            "compile_s": compile_s,
+            "solve_s": solve,
+            "frames": frames,
+            "padded_frames": sum(-(-len(c["poses"]) // offline.bucket) * offline.bucket for c in clip_list),
+            "fps": frames / solve,
+            "devices": min(devices, len(clip_list)),
+        }
 
     def retarget(self, motion: HumanMotion, bucket: int | None = None) -> LocomotionResult:
         """Retarget one clip sequentially on one CPU device."""
         return self.retarget_many([motion], devices=1, bucket=bucket)[0]
 
-    def retarget_many(self, motions: Sequence[HumanMotion], devices: int = 1,
-                      bucket: int | None = None) -> list[LocomotionResult]:
+    def retarget_many(
+        self, motions: Sequence[HumanMotion], devices: int = 1, bucket: int | None = None
+    ) -> list[LocomotionResult]:
         """Retarget clips, batched over ``devices`` CPU devices (clips grouped by frame rate).
 
         ``devices = 1`` solves the clips one after the other on one device. The timing of each
         result is the timing of its whole batch call (``batch_*`` keys; ``batch_index`` numbers the
         batches, one per frame rate).
         """
-        results: list[LocomotionResult | None] = [None] * len(motions)
-        by_fps: dict[float, list[int]] = {}
+        results = {}
+        by_fps = {}
         for i, m in enumerate(motions):
             by_fps.setdefault(float(m.fps), []).append(i)
         for batch, (fps, idx) in enumerate(by_fps.items()):
             params = [self.clip_params(motions[i]) for i in idx]
-            clips = [self.frames(motions[i], p) for i, p in zip(idx, params, strict=True)]
-            qs, timing = self.retarget_frames(clips, fps, devices, bucket)
+            qs, timing = self.retarget_frames(
+                [self.frames(motions[i], p) for i, p in zip(idx, params, strict=True)], fps, devices, bucket
+            )
             timing["index"] = batch
             for i, p, q in zip(idx, params, qs, strict=True):
-                results[i] = self._result(motions[i], q, p, timing)
-        return results  # type: ignore[return-value]
+                meta: dict[str, Any] = {
+                    "human_model": motions[i].human_model,
+                    "human_meta": dict(motions[i].meta),
+                    "config": self.config.path,
+                    "robot_config": self.model.config.path,
+                    "spheres": self.model.spheres,
+                    "self_collision": self.self_collision,
+                    "floor_constraint": self.floor,
+                    "clip_params": p.to_dict(),
+                }
+                if self.floor_point_links:
+                    meta["floor_point_links"] = list(self.floor_point_links)
+                if self.body_point_links:
+                    meta["floor_body_point_links"] = list(self.body_point_links)
+                results[i] = LocomotionResult(
+                    self.model.name,
+                    float(motions[i].fps),
+                    np.asarray(q, dtype=np.float64),
+                    list(self.model.joint_names),
+                    self.model.config.root_link,
+                    {f"batch_{k}": float(v) for k, v in timing.items()},
+                    meta,
+                )
+        return [results[i] for i in range(len(motions))]
 
-    def smooth(self, result: LocomotionResult, window: int | None = None, order: int | None = None,
-               envelope_sigma: float | None = None) -> LocomotionResult:
+    def smooth(
+        self,
+        result: LocomotionResult,
+        window: int | None = None,
+        order: int | None = None,
+        envelope_sigma: float | None = None,
+    ) -> LocomotionResult:
         """A smoothed copy of a solved result (optional output filter, off by default; see
         :mod:`extreme_motion_retargeting.tasks.locomotion.postfilter`): a Savitzky-Golay filter of ``window``
         frames on the joints and the root, joints clipped to the config's limits, the solved frames kept where
@@ -730,20 +1196,38 @@ class LocomotionRetargeter:
 
         t0 = time.perf_counter()
         robot = self.model.robot
-        with_lift = self.floor and robot.has_collision_data
-        lowest = (lambda q: self._sanity_per_frame(q, only="lowest")["lowest"]) if with_lift else None
-        with_self = self.sc_caps is not None or robot.has_sc_data
-        self_distance = (lambda q: self._sanity_per_frame(q, only="self_dist")["self_dist"]) if with_self else None
+        lowest = None
+        if self.floor and robot.has_collision_data:
+
+            def lowest(q: np.ndarray) -> np.ndarray:
+                return self._sanity_per_frame(q, only="lowest")["lowest"]
+
+        self_distance = None
+        if self.sc_caps is not None or robot.has_sc_data:
+
+            def self_distance(q: np.ndarray) -> np.ndarray:
+                return self._sanity_per_frame(q, only="self_dist")["self_dist"]
+
         q, stats = postfilter.smooth_trajectory(
-            result.q, self.q_min, self.q_max, lowest, self_distance,
+            result.q,
+            self.q_min,
+            self.q_max,
+            lowest,
+            self_distance,
             max_step=self.v_max * self.config.solver.steps_per_frame / result.fps,  # v_max is per solver step
             window=postfilter.DEFAULT_WINDOW if window is None else window,
             order=postfilter.DEFAULT_ORDER if order is None else order,
-            envelope_sigma=postfilter.DEFAULT_ENVELOPE_SIGMA if envelope_sigma is None else envelope_sigma)
+            envelope_sigma=postfilter.DEFAULT_ENVELOPE_SIGMA if envelope_sigma is None else envelope_sigma,
+        )
         return LocomotionResult(
-            robot=result.robot, fps=result.fps, q=q, joint_names=list(result.joint_names), root_link=result.root_link,
+            robot=result.robot,
+            fps=result.fps,
+            q=q,
+            joint_names=list(result.joint_names),
+            root_link=result.root_link,
             timing={**result.timing, "post_filter_s": time.perf_counter() - t0},
-            meta={**result.meta, "post_filter": {"type": "savgol", **stats}})
+            meta={**result.meta, "post_filter": {"type": "savgol", **stats}},
+        )
 
     def sanity(self, q: np.ndarray, floor_tol: float = 1e-3) -> dict[str, float]:
         """Quick checks of a trajectory with the robot's own model (not the evaluation metrics):
@@ -752,30 +1236,36 @@ class LocomotionRetargeter:
         of the spheres of links that have them) and the share of frames with a sphere more than
         ``floor_tol`` below it, foot end-effector heights, and the
         closest self-collision pair distance when the model has self-collision pairs."""
-        robot = self.model.robot
-        q = np.asarray(q, dtype=np.float64)
-        out: dict[str, float] = {"frames": float(len(q)), "nonfinite": float(np.count_nonzero(~np.isfinite(q)))}
-        joints = q[:, robot.nq_floating:]
-        lo, hi = np.asarray(robot.actuated_joint_lower_limits), np.asarray(robot.actuated_joint_upper_limits)
-        out["limit_violation_robot"] = float(max(0.0, (lo - joints).max(), (joints - hi).max()))
-        out["limit_violation_config"] = float(max(0.0, (self.q_min - joints).max(), (joints - self.q_max).max()))
-        out["root_z_min"], out["root_z_median"], out["root_z_max"] = (float(x) for x in
-                                                                     np.percentile(q[:, 2], [0, 50, 100]))
-        per_frame = self._sanity_per_frame(q)
-        low = per_frame["feet"].min(axis=1)
-        out["foot_ee_z_min"], out["foot_ee_z_p5"], out["foot_ee_z_median"] = (float(x) for x in
-                                                                             np.percentile(low, [0, 5, 50]))
-        if "bottom" in per_frame:
-            bottom = per_frame["bottom"]
-            out["sphere_bottom_min"] = float(bottom.min())
-            out["frames_below_floor"] = float(np.mean(bottom < -floor_tol))
-        if "self_dist" in per_frame:
-            d = per_frame["self_dist"]
-            out["self_collision_min_dist"] = float(d.min())
-            out["frames_self_collision"] = float(np.mean(d < -1e-9))  # 1 nm: round-off at the zero pose
+        robot, q = self.model.robot, np.asarray(q, dtype=np.float64)
+        joints = q[:, robot.nq_floating :]
+        lo = np.asarray(robot.actuated_joint_lower_limits)
+        hi = np.asarray(robot.actuated_joint_upper_limits)
+        rz0, rz50, rz100 = (float(x) for x in np.percentile(q[:, 2], [0, 50, 100]))
+        pf = self._sanity_per_frame(q)
+        fz0, fz5, fz50 = (float(x) for x in np.percentile(pf["feet"].min(axis=1), [0, 5, 50]))
+        out: dict[str, float] = {
+            "frames": float(len(q)),
+            "nonfinite": float(np.count_nonzero(~np.isfinite(q))),
+            "limit_violation_robot": float(max(0.0, (lo - joints).max(), (joints - hi).max())),
+            "limit_violation_config": float(max(0.0, (self.q_min - joints).max(), (joints - self.q_max).max())),
+            "root_z_min": rz0,
+            "root_z_median": rz50,
+            "root_z_max": rz100,
+            "foot_ee_z_min": fz0,
+            "foot_ee_z_p5": fz5,
+            "foot_ee_z_median": fz50,
+        }
+        if "bottom" in pf:
+            out["sphere_bottom_min"], out["frames_below_floor"] = (
+                float(pf["bottom"].min()),
+                float(np.mean(pf["bottom"] < -floor_tol)),
+            )
+        if "self_dist" in pf:
+            out["self_collision_min_dist"], out["frames_self_collision"] = (
+                float(pf["self_dist"].min()),
+                float(np.mean(pf["self_dist"] < -1e-9)),  # 1 nm: round-off at the zero pose
+            )
         return out
-
-    SANITY_CHUNK = 1024
 
     def _sanity_per_frame(self, q: np.ndarray, only: str | None = None) -> dict[str, np.ndarray]:
         """Per-frame quantities of :meth:`sanity`: the two foot end-effector heights ``[T, 2]``, the
@@ -790,71 +1280,87 @@ class LocomotionRetargeter:
         nd = jax.local_device_count()
         kernels = self.__dict__.setdefault("_sanity_kernels", {})
         if only not in kernels:
-            frame_fn = jax.vmap({None: self._sanity_frame, "lowest": self._lowest_frame,
-                                 "self_dist": lambda x: {"self_dist": self._sanity_frame(x)["self_dist"]}}[only])
-            kernels[only] = jax.pmap(frame_fn) if nd > 1 else jax.jit(frame_fn)
+            frame_fn = {None: self._sanity_frame, "lowest": self._lowest_frame, "self_dist": self._self_dist_frame}[
+                only
+            ]
+            kernels[only] = jax.pmap(jax.vmap(frame_fn)) if nd > 1 else jax.jit(jax.vmap(frame_fn))
         kernel = kernels[only]
-        t, c = len(q), self.SANITY_CHUNK
-        block = c * nd
-        parts: list[dict[str, np.ndarray]] = []
+        t = len(q)
+        c = self.SANITY_CHUNK
+        block = self.SANITY_CHUNK * nd
+        parts = []
         for s in range(0, t, block):
-            chunk = q[s:s + block]
-            n = len(chunk)
-            if n < block:
-                chunk = np.concatenate([chunk, np.repeat(chunk[-1:], block - n, axis=0)])
-            if nd > 1:
-                chunk = chunk.reshape(nd, c, -1)
-            res = kernel(jnp.asarray(chunk))
-            parts.append({k: np.asarray(v).reshape(block, *np.shape(v)[2 if nd > 1 else 1:])[:n]
-                          for k, v in res.items()})
+            chunk = q[s : s + block]
+            padded = (
+                np.concatenate([chunk, np.repeat(chunk[-1:], block - len(chunk), axis=0)])
+                if len(chunk) < block
+                else chunk
+            )
+            res = kernel(jnp.asarray(padded.reshape(nd, c, -1) if nd > 1 else padded))
+            parts.append(
+                {
+                    k: np.asarray(v).reshape(block, *np.shape(v)[2 if nd > 1 else 1 :])[: len(chunk)]
+                    for k, v in res.items()
+                }
+            )
         return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
 
     def _sanity_frame(self, q: jax.Array) -> dict[str, jax.Array]:
         robot = self.model.robot
-        out = {"feet": jnp.stack([robot.left_foot_transform(q)[2, 3], robot.right_foot_transform(q)[2, 3]])}
+        tfs = robot.joint_to_world_transforms(q)
+        out = {"feet": jnp.stack([robot._left_foot_transform(tfs)[2, 3], robot._right_foot_transform(tfs)[2, 3]])}
         if robot.has_collision_data:
-            pos = robot.link_collision_positions(q)
-            bottom = pos[..., 2] - jnp.asarray(robot.flat_collision_radii)
-            if self.floor_sphere_idxs is not None:  # mesh feet (other links): their floor points, not their spheres
-                bottom = bottom[self.floor_sphere_idxs]
-                tfs = robot.joint_to_world_transforms(q)[self.sanity_point_joints]
-                pts_z = jnp.einsum("kb,kb->k", tfs[:, 2, :3], jnp.asarray(self.sanity_points)) + tfs[:, 2, 3]
-                bottom = jnp.concatenate([bottom, pts_z])
-            out["bottom"] = bottom.min()
-        if self.sc_caps is not None:
-            h = self.sc_caps.distances(robot.joint_to_world_transforms(q))[0]
-            out["self_dist"] = (h + jnp.asarray(self.sc_caps_shift)).min()
-        elif robot.has_sc_data:
-            d = robot.self_collision_distances(q)
-            out["self_dist"] = (d if self.sc_offset is None else d - jnp.asarray(self.sc_offset)).min()
+            out["bottom"] = self._bottom(tfs)
+        if self.sc_caps is not None or robot.has_sc_data:
+            out["self_dist"] = self._self_dist(tfs)
         return out
 
-    def _lowest_frame(self, q: jax.Array) -> dict[str, jax.Array]:
-        """The ``bottom`` of :meth:`_sanity_frame` alone, about twice as fast on robots with many floor points:
-        each point takes the height row of its link's transform instead of the whole transform."""
+    def _bottom(self, tfs: jax.Array) -> jax.Array:
+        """Lowest collision sphere bottom of a pose (m); the floor points instead of the spheres of their links."""
         robot = self.model.robot
-        bottom = robot.link_collision_positions(q)[..., 2] - jnp.asarray(robot.flat_collision_radii)
         if self.floor_sphere_idxs is None:
-            return {"lowest": bottom.min()}
-        rows = robot.joint_to_world_transforms(q)[:, 2, :][self.sanity_point_joints]  # [K, 4]
-        pts_z = jnp.einsum("kb,kb->k", rows[:, :3], jnp.asarray(self.sanity_points)) + rows[:, 3]
-        return {"lowest": jnp.concatenate([bottom[self.floor_sphere_idxs], pts_z]).min()}
+            return (robot._link_collision_positions(tfs)[..., 2] - jnp.asarray(robot.flat_collision_radii)).min()
+        # mesh feet (other links): their floor points, not their spheres
+        tfs_u = tfs[self._sanity_u_joints]
+        pts_min = jnp.min(
+            jnp.where(
+                self._sanity_valid,
+                tfs_u[:, None, 2, 3] + jnp.einsum("lb,lpb->lp", tfs_u[:, 2, :3], jnp.asarray(self._sanity_padded_pts)),
+                jnp.inf,
+            )
+        )
+        return (
+            jnp.minimum(
+                (robot._link_collision_positions(tfs)[..., 2] - jnp.asarray(robot.flat_collision_radii))[
+                    self.floor_sphere_idxs
+                ].min(),
+                pts_min,
+            )
+            if len(self.floor_sphere_idxs) > 0
+            else pts_min
+        )
 
-    def _result(self, motion: HumanMotion, q: np.ndarray, params: ClipParams,
-                timing: dict[str, float]) -> LocomotionResult:
-        meta = {
-            "human_model": motion.human_model, "human_meta": dict(motion.meta), "config": self.config.path,
-            "robot_config": self.model.config.path, "spheres": self.model.spheres,
-            "self_collision": self.self_collision, "floor_constraint": self.floor, "clip_params": params.to_dict(),
-        }
-        if self.floor_point_links:
-            meta["floor_point_links"] = list(self.floor_point_links)
-        if self.body_point_links:
-            meta["floor_body_point_links"] = list(self.body_point_links)
-        return LocomotionResult(
-            robot=self.model.name, fps=float(motion.fps), q=np.asarray(q, dtype=np.float64),
-            joint_names=list(self.model.joint_names), root_link=self.model.config.root_link,
-            timing={f"batch_{k}": float(v) for k, v in timing.items()}, meta=meta)
+    def _self_dist(self, tfs: jax.Array) -> jax.Array:
+        """Closest self-collision distance of a pose (m; capsules or sphere pairs, zero-pose clearance applied)."""
+        if self.sc_caps is not None:
+            return (self.sc_caps.distances(tfs)[0] + jnp.asarray(self.sc_caps_shift)).min()
+        d = self.model.robot._self_collision_distances(tfs)
+        return (d if self.sc_offset is None else d - jnp.asarray(self.sc_offset)).min()
+
+    def _lowest_frame(self, q: jax.Array) -> dict[str, jax.Array]:
+        """The ``bottom`` of :meth:`_sanity_frame` alone (the floor lift of :meth:`smooth`)."""
+        return {"lowest": self._bottom(self.model.robot.joint_to_world_transforms(q))}
+
+    def _self_dist_frame(self, q: jax.Array) -> dict[str, jax.Array]:
+        """The ``self_dist`` of :meth:`_sanity_frame` alone (the self-collision guard of :meth:`smooth`)."""
+        return {"self_dist": self._self_dist(self.model.robot.joint_to_world_transforms(q))}
 
 
-__all__ = ["ClipParams", "LocomotionRetargeter", "chain_length"]
+__all__ = [
+    "ClipParams",
+    "LocomotionRetargeter",
+    "chain_length",
+    "contact_intervals",
+    "contact_weights",
+    "farthest_points",
+]
