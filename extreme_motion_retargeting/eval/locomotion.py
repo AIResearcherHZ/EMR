@@ -208,7 +208,7 @@ def direction_angle_deg(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 def rotation_angle_deg(ra: np.ndarray, rb: np.ndarray) -> np.ndarray:
     """Geodesic angle (deg) between rotation matrices, ``(..., 3, 3) -> (...)``."""
-    return np.degrees(np.arccos(np.clip((np.einsum("...ij,...ij->...", ra, rb) - 1.0) / 2.0, -1.0, 1.0)))
+    return np.degrees(2.0 * np.arcsin(np.minimum(1.0, np.linalg.norm(ra - rb, axis=(-2, -1)) / (2.0 * np.sqrt(2.0)))))
 
 
 def wrap_angle(a: np.ndarray) -> np.ndarray:
