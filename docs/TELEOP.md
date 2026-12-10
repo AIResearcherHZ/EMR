@@ -25,11 +25,12 @@ Each compiles its fixed-shape `jax.jit` kernels in `warmup()` and does not recom
 | Dexterous | `linker_hand_l20` | 16 (+5 mimic) | LinkerBot Linker Hand L20, one hand or two hands |
 | Dexterous | `linker_hand_o6` | 6 (+5 mimic) | LinkerBot Linker Hand O6, one hand or two hands |
 | Dexterous | `brainco_revo2` | 6 (+5 mimic) | BrainCo Revo2, one hand or two hands |
+| Dexterous | `rp_hand` | 6 (+5 coupled) | RoboParty RP Hand (DH116S), quadratic follower couplings, one hand or two hands |
 
-Wuji Hand 2.2 (`wuji_hand2`) and RoboParty RP Hand (`rp_hand`) are offline only in 0.1.x: the offline
-dexterous retargeter (`scripts/retarget/dexterous.py`) supports them, and they have 21-keypoint specs
-(`HAND_KEYPOINT_SPECS`), but their streaming accuracy and latency have not been measured, so they are not
-in `SHIPPED_DEXTEROUS_ROBOTS` and `scripts/teleop/dexterous.py --robot` does not accept them.
+Wuji Hand 2.2 (`wuji_hand2`) is offline only: the offline
+dexterous retargeter (`scripts/retarget/dexterous.py`) supports it, and it has a 21-keypoint spec
+(`HAND_KEYPOINT_SPECS`), but its streaming accuracy and latency have not been measured, so it is not
+in `SHIPPED_DEXTEROUS_ROBOTS` and `scripts/teleop/dexterous.py --robot` does not accept it.
 
 ## Causality
 
@@ -243,6 +244,11 @@ giving the retargeter only the hand stream, with no object mesh or object pose).
 | `sharpa_wave` | 1.76 / 2.22 | 3.5 |
 | `unitree_dex5` | 1.67 / 2.01 | 3.7 |
 
+`rp_hand` (6 actuated + 5 quadratic coupled joints, 12-DoF QP) runs faster than the 22-DoF `sharpa_wave` on the same
+machine (`scripts/teleop/dexterous.py --synthetic --max-frames 300 --fps 60` on Apple Silicon: `rp_hand` single-hand
+`0.22 ms` p50 and bimanual `0.54 ms` p50, vs `sharpa_wave` `0.32 ms` / `0.71 ms` on the same host; GRAB contact
+accuracy on the benchmark host above has not yet been tabulated alongside the two-row table).
+
 ## Known limitations
 
 - **G1 torso and shoulder capsules.** The torso and shoulder-yaw capsules under-fit the meshes, which is the
@@ -260,6 +266,11 @@ giving the retargeter only the hand stream, with no object mesh or object pose).
   reduce fingertip error and reject spikes.
 - **MANO pads.** The mesh pad heuristic is 4-15 mm from the GRAB contact pads, so MANO mode trails keypoint mode.
 - **Two-hand order.** The right hand is solved first, so a pair of hands in contact is not mirror-symmetric.
+- **Left-hand CAD asymmetry (`rp_hand`, `brainco_revo2`).** As in offline bimanual retargeting, `--side left` and
+  `--bimanual` solve the left hand via the mirrored right-hand URDF so one compiled kernel serves both sides. Where a
+  vendor's native left CAD is not an exact reflection of its right CAD (`rp_hand` differs by up to 2.8 mm at the
+  fingertips, `brainco_revo2` by up to 1.4 mm), leave extra `bimanual_clearance_mm` margin if commanding the physical
+  left hand close to contact.
 
 ## Python quickstart
 

@@ -79,3 +79,4 @@ jobs:
           tests/test_vis_render.py
           tests/test_vis_dexterous_robot.py
           tests/test_vis_robot.py
+          tests/test_dexterous_teleop_inputs.py

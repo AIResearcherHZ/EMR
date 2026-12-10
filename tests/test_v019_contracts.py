@@ -153,7 +153,7 @@ def test_teleop_tables():
 
     assert tuple(SHIPPED_LOCOMOTION_ROBOTS) == HUMANOIDS
     assert tuple(SHIPPED_DEXTEROUS_ROBOTS)[:4] == ("sharpa_wave", "unitree_dex5", "linker_hand_l20", "linker_hand_o6")
-    # Wuji Hand 2.2 and RP Hand: keypoint specs, offline only (docs/TELEOP.md)
+    # Wuji Hand 2.2: keypoint spec, offline only (docs/TELEOP.md); RP Hand: shipped in teleop
     assert {"wuji_hand2", "rp_hand"} <= set(HAND_KEYPOINT_SPECS)
 
 

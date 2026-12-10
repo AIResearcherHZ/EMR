@@ -414,6 +414,11 @@ def test_teleop_docs_gitignore_and_skill_parity() -> None:
     ],
 )
 def test_locomotion_cli_end_to_end(tmp_path: Path, mode: str, extra_flags: tuple[str, ...]) -> None:
+    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
+
+    urdf = HumanoidConfig.load("unitree_g1").urdf_path
+    if not urdf.is_file():
+        pytest.skip(f"unitree_g1 URDF not installed: {urdf}")
     out_dir = tmp_path / f"loco_{mode}"
     cmd = [
         sys.executable,
@@ -456,6 +461,7 @@ def test_locomotion_cli_end_to_end(tmp_path: Path, mode: str, extra_flags: tuple
     [
         ("sharpa_wave", (), "synthetic_right"),
         ("unitree_dex5", ("--bimanual",), "synthetic_bimanual"),
+        ("rp_hand", (), "synthetic_right"),
     ],
 )
 def test_dexterous_cli_end_to_end(
@@ -464,6 +470,11 @@ def test_dexterous_cli_end_to_end(
     extra_flags: tuple[str, ...],
     expected_stem: str,
 ) -> None:
+    from extreme_motion_retargeting.robots.config import RobotConfig
+
+    urdf = RobotConfig.load(robot).urdf_path
+    if not urdf.is_file():
+        pytest.skip(f"{robot} URDF not installed: {urdf}")
     out_dir = tmp_path / f"dex_{robot}"
     cmd = [
         sys.executable,

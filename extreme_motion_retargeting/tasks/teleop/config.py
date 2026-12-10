@@ -172,6 +172,7 @@ SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
     "linker_hand_l20",
     "linker_hand_o6",
     "brainco_revo2",
+    "rp_hand",
 )
 _ROLE_JOINTS: tuple[tuple[FrameRole, frozenset[str]], ...] = (
     ("left_hand", frozenset({"left_wrist", "LeftHand"})),

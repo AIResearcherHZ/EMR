@@ -2,6 +2,18 @@
 
 All notable changes to EMR are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Streaming teleop (dexterous): polynomial joint couplings & RoboParty RP Hand (`rp_hand`)**. The streaming hand
+  kernel (`DexterousTeleopRetargeter`) now evaluates arbitrary-degree polynomial follower laws via Horner's rule,
+  updates the Jacobian chain-rule matrix with configuration-dependent follower derivatives `p'(theta)`, and refines
+  nonlinearly coupled flexion columns in the inline initializer with projected 1-D Gauss-Newton. `rp_hand` (6 actuated
+  + 5 quadratic coupled joints) is now in `SHIPPED_DEXTEROUS_ROBOTS` for single-hand and bimanual streaming
+  (`scripts/teleop/dexterous.py --robot rp_hand`); `DexterousTeleopRetargeter("rp_hand")` no longer raises
+  `ValueError`. Linear-mimic and uncoupled hands remain bit-identical.
+
 ## [0.2.0] - 2026-12-09
 
 The speed release. The solvers, evaluators and loaders were rewritten for speed and the code was cut back, with the

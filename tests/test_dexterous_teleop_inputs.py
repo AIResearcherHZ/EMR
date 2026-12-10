@@ -1,5 +1,5 @@
 """Streaming dexterous teleop (tasks/teleop/dexterous.py, scripts/teleop/dexterous.py): the inputs a stream sends
-(--input-mode, the MANO hand-pose convention, the OakInk2 manifest), the offline-only RP Hand, and the
+(--input-mode, the MANO hand-pose convention, the OakInk2 manifest), RP Hand polynomial coupling support, and the
 acceleration rows that keep the command off the limiter's bang-bang."""
 
 from __future__ import annotations
@@ -12,8 +12,18 @@ import pytest
 
 from extreme_motion_retargeting import paths
 from extreme_motion_retargeting.datasets.grab import MIRROR_X
-from extreme_motion_retargeting.tasks.teleop import DexterousTeleopConfig, HandTeleopFrame
-from extreme_motion_retargeting.tasks.teleop.dexterous import DexterousTeleopRetargeter, teleop_unsupported_reason
+from extreme_motion_retargeting.robots.config import RobotConfig
+from extreme_motion_retargeting.tasks.teleop import (
+    SHIPPED_DEXTEROUS_ROBOTS,
+    DexterousTeleopConfig,
+    HandTeleopFrame,
+)
+from extreme_motion_retargeting.tasks.teleop.dexterous import (
+    DexterousTeleopRetargeter,
+    _fit_poly_flex_jnp,
+    _horner_jnp,
+    teleop_unsupported_reason,
+)
 
 
 def _cli():
@@ -42,23 +52,100 @@ def _episode(T: int = 4, mirrored: bool = False) -> SimpleNamespace:
     return SimpleNamespace(hand=hand, mano_inputs=mano, meta={"mirrored": "x" if mirrored else None})
 
 
-def test_rp_hand_is_offline_only():
-    msg = teleop_unsupported_reason("rp_hand")
-    assert msg is not None and "offline-only" in msg and "scripts/retarget/dexterous.py" in msg
+def test_rp_hand_teleop_support_and_unsupported_reason():
+    assert teleop_unsupported_reason("rp_hand") is None
     assert teleop_unsupported_reason("sharpa_wave") is None
-    with pytest.raises(ValueError, match="offline-only"):
-        DexterousTeleopRetargeter("rp_hand")
+    assert "rp_hand" in SHIPPED_DEXTEROUS_ROBOTS
+
+    wuji_msg = teleop_unsupported_reason("wuji_hand2")
+    assert wuji_msg is not None and "offline-only" in wuji_msg and "scripts/retarget/dexterous.py" in wuji_msg
+
+    humanoid_msg = teleop_unsupported_reason("unitree_g1")
+    assert humanoid_msg is not None and "not a dexterous hand" in humanoid_msg
+
+    with pytest.raises(FileNotFoundError):
+        teleop_unsupported_reason("no_such_hand")
 
 
-def test_cli_rejects_rp_hand_with_the_reason(capsys):
+def test_cli_accepts_rp_hand_and_rejects_unknown_robot(capsys):
     cli = _cli()
-    with pytest.raises(SystemExit):
-        cli.parse_args(["--synthetic", "--robot", "rp_hand"])
-    assert "offline-only" in capsys.readouterr().err
+    assert cli.SHIPPED_DEXTEROUS_ROBOTS == SHIPPED_DEXTEROUS_ROBOTS
+    assert cli.parse_args(["--synthetic", "--robot", "rp_hand"]).robot == "rp_hand"
     with pytest.raises(SystemExit):
         cli.parse_args(["--synthetic", "--robot", "no_such_hand"])
     assert "invalid choice" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        cli.parse_args(["--synthetic", "--robot", "wuji_hand2"])
+    assert "offline-only" in capsys.readouterr().err
     assert cli.parse_args(["--synthetic", "--robot", "linker_hand_o6"]).robot == "linker_hand_o6"
+
+
+def test_fit_poly_flex_matches_offline_fit_column_and_edge_cases():
+    """Asset-free unit test of the inline projected 1-D Gauss-Newton solver on inconsistent targets,
+    joint-limit boundaries, mixed linear/polynomial columns, and degenerate zero-derivative laws."""
+    import jax
+    import jax.numpy as jnp
+
+    from extreme_motion_retargeting.solvers.jax_setup import enable_x64
+    from extreme_motion_retargeting.tasks.dexterous.init import _fit_column
+
+    enable_x64()
+    fit_jit = jax.jit(_fit_poly_flex_jnp)
+
+    rcfg = RobotConfig.load("rp_hand")
+    laws = [((0.0, 1.0), rcfg.joint_coupling[f"finger{k}2"].polycoef) for k in (2, 3, 4, 5)]
+    lo = np.zeros(4, dtype=np.float64)
+    hi = np.array([1.27, 1.25, 1.25, 1.32], dtype=np.float64)
+
+    pf_col = jnp.asarray([c for c in range(4) for _ in range(2)], dtype=jnp.int64)
+    pf_coef_np = np.zeros((8, 3), dtype=np.float64)
+    for c_i, (l0, l1) in enumerate(laws):
+        pf_coef_np[2 * c_i, : len(l0)] = l0
+        pf_coef_np[2 * c_i + 1, : len(l1)] = l1
+    pf_dcoef_np = pf_coef_np[:, 1:] * np.array([1.0, 2.0])
+    pf_coef = jnp.asarray(pf_coef_np)
+    pf_dcoef = jnp.asarray(pf_dcoef_np)
+    lo_j, hi_j = jnp.asarray(lo), jnp.asarray(hi)
+
+    # Inconsistent random (MCP, chord) targets with non-zero residuals + out-of-range targets for clipping.
+    rng = np.random.default_rng(7)
+    n = 500
+    phi = np.zeros((n, 4, 2), dtype=np.float64)
+    phi[:, :, 0] = rng.uniform(-0.3, 1.8, size=(n, 4))
+    phi[:, :, 1] = rng.uniform(-0.3, 2.4, size=(n, 4))
+    ref = np.column_stack(
+        [np.clip(_fit_column(phi, [(c, 0, laws[c][0]), (c, 1, laws[c][1])], iters=25), lo[c], hi[c]) for c in range(4)]
+    )
+    max_err_deg = 0.0
+    for i in range(n):
+        tgt = phi[i].reshape(-1)
+        th0 = np.array(
+            [
+                (laws[c][0][1] * tgt[2 * c] + laws[c][1][1] * (tgt[2 * c + 1] - laws[c][1][0]))
+                / (laws[c][0][1] ** 2 + laws[c][1][1] ** 2)
+                for c in range(4)
+            ],
+            dtype=np.float64,
+        )
+        got = np.asarray(fit_jit(jnp.asarray(th0), pf_col, pf_coef, pf_dcoef, jnp.asarray(tgt), lo_j, hi_j))
+        assert np.all(got >= lo - 1e-12) and np.all(got <= hi + 1e-12)
+        max_err_deg = max(max_err_deg, float(np.degrees(np.max(np.abs(got - ref[i])))))
+    assert max_err_deg < 0.01
+
+    # Mixed linear (col 0 untouched) + polynomial (col 1) + degenerate constant deg=0 / den=0 (col 2).
+    assert np.allclose(np.asarray(_horner_jnp(jnp.asarray([[3.5]]), jnp.asarray([0.7]))), [3.5])
+    mix_col = jnp.asarray([1, 1, 2], dtype=jnp.int64)
+    mix_coef = jnp.asarray([[0.0, 1.0, 0.0], list(laws[0][1]), [0.4, 0.0, 0.0]], dtype=jnp.float64)
+    mix_dcoef = jnp.asarray([[1.0, 0.0], [laws[0][1][1], 2.0 * laws[0][1][2]], [0.0, 0.0]], dtype=jnp.float64)
+    mix_th0 = jnp.asarray([0.42, 0.5, 0.3], dtype=jnp.float64)
+    mix_lo = jnp.asarray([0.0, 0.0, 0.0], dtype=jnp.float64)
+    mix_hi = jnp.asarray([1.0, 1.27, 1.0], dtype=jnp.float64)
+    mix_got = np.asarray(
+        fit_jit(mix_th0, mix_col, mix_coef, mix_dcoef, jnp.asarray([0.8, 1.1, 0.9]), mix_lo, mix_hi)
+    )
+    assert np.all(np.isfinite(mix_got))
+    assert mix_got[0] == pytest.approx(0.42, abs=1e-12)
+    assert mix_got[2] == pytest.approx(0.3, abs=1e-12)
 
 
 def test_cli_input_mode_picks_what_a_dataset_frame_carries():
@@ -134,6 +221,9 @@ def test_mano_frames_follow_the_flat_hand_mean_convention():
 def test_smooth_stream_has_no_bang_bang():
     """Dex5-1 on the synthetic pinch stream: before the acceleration rows 89 % of the frames had a joint flip
     between the two ends of the limiter's acceleration box; now (nearly) none do, the command stays causal."""
+    urdf = RobotConfig.load("unitree_dex5").urdf_path
+    if not urdf.is_file():
+        pytest.skip(f"unitree_dex5 URDF not installed: {urdf}")
     cli = _cli()
     items, fps = cli.generate_synthetic_dexterous_stream(num_frames=120, fps=60.0)
     cfg = DexterousTeleopConfig.from_robot("unitree_dex5", fps=fps)

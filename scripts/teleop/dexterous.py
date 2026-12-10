@@ -22,7 +22,6 @@ retargeter builds the hand with its own MANO model; the datasets' hand poses are
 (``flat_hand_mean=True``), and the retargeter is built in that convention for them. A left hand that the
 dataset loads mirrored has MANO parameters of the mirrored scene only, so it streams its keypoints in both
 modes. ``--npz`` streams send what the file holds; ``--mano-flat-hand-mean`` states the file's MANO convention.
-The RP Hand is offline-only (its polynomial joint couplings): ``--robot rp_hand`` stops with that reason.
 """
 
 from __future__ import annotations
@@ -45,6 +44,7 @@ SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
     "linker_hand_l20",
     "linker_hand_o6",
     "brainco_revo2",
+    "rp_hand",
 )
 
 

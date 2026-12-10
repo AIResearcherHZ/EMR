@@ -137,22 +137,70 @@ def _check_palm(kp: np.ndarray) -> None:
         raise ValueError("keypoints have no palm frame (wrist, index/middle/pinky knuckles collapsed); frame skipped")
 
 
-def teleop_unsupported_reason(robot: str) -> str | None:
-    """Why ``robot`` cannot be teleoperated (None when it can): a hand whose passive joints follow polynomial
-    couplings (``RobotConfig.joint_coupling``, e.g. the RP Hand), which the streaming kinematics, built on linear
-    URDF mimic laws, cannot move. Such a hand is retargeted offline only."""
-    from extreme_motion_retargeting.robots.config import RobotConfig
+def _horner_jnp(coef: jax.Array, x: jax.Array) -> jax.Array:
+    """Evaluate ascending-power polynomials ``sum_k coef[:, k] * x**k`` via Horner's rule."""
+    out = coef[:, -1] + 0.0 * x
+    for k in range(coef.shape[1] - 2, -1, -1):
+        out = out * x + coef[:, k]
+    return out
 
+
+def _fit_poly_flex_jnp(
+    th_flex: jax.Array,
+    pf_col: jax.Array,
+    pf_coef: jax.Array,
+    pf_dcoef: jax.Array,
+    pf_tgt: jax.Array,
+    q_lo_flex: jax.Array,
+    q_hi_flex: jax.Array,
+    iters: int = 10,
+) -> jax.Array:
+    """Refine initial flexion angles for nonlinearly coupled columns via projected 1-D Gauss-Newton.
+
+    Matches :func:`extreme_motion_retargeting.tasks.dexterous.init._fit_column` closely while keeping
+    each iterate inside ``[q_lo_flex, q_hi_flex]`` (the verified monotone domain) and guarding against
+    near-zero derivatives."""
+    th = jnp.clip(th_flex, q_lo_flex, q_hi_flex)
+    for _ in range(iters):
+        th_h = th[pf_col]
+        g_h = _horner_jnp(pf_dcoef, th_h)
+        r_h = _horner_jnp(pf_coef, th_h) - pf_tgt
+        num = jnp.zeros_like(th).at[pf_col].add(g_h * r_h)
+        den = jnp.zeros_like(th).at[pf_col].add(g_h * g_h)
+        th = jnp.clip(th - num / jnp.maximum(den, 1e-12), q_lo_flex, q_hi_flex)
+    return th
+
+
+def teleop_unsupported_reason(robot: str) -> str | None:
+    """Why ``robot`` is not shipped for dexterous teleoperation (``None`` when it is).
+
+    Raises ``FileNotFoundError`` for an unknown robot name (so callers such as the CLI can report an
+    invalid choice); returns a descriptive reason for non-hand robots, hands without a 21-keypoint
+    spec, or offline-only hands outside :data:`SHIPPED_DEXTEROUS_ROBOTS` (e.g. ``wuji_hand2``)."""
+    from extreme_motion_retargeting import params
+    from extreme_motion_retargeting.robots.config import RobotConfig
+    from extreme_motion_retargeting.tasks.teleop.config import HAND_KEYPOINT_SPECS
+
+    entry = params.ROBOTS.get(robot)
+    if entry is not None and entry.kind != "hand":
+        return (
+            f"{robot}: not a dexterous hand (kind={entry.kind!r}); "
+            "use scripts/teleop/locomotion.py for humanoids, or choose one of "
+            f"{', '.join(SHIPPED_DEXTEROUS_ROBOTS)}."
+        )
     rcfg = RobotConfig.load(robot)
-    poly = sorted(n for n, c in rcfg.joint_coupling.items() if any(float(v) != 0.0 for v in c.polycoef[2:]))
-    if not poly:
-        return None
-    return (
-        f"{rcfg.name}: polynomial joint couplings are not supported by teleop ({', '.join(poly)} follow quadratic "
-        "laws; the streaming kinematics move followers by linear URDF mimic laws only). This hand is offline-only: "
-        f"retarget its motions with scripts/retarget/dexterous.py, or teleoperate one of "
-        f"{', '.join(SHIPPED_DEXTEROUS_ROBOTS)}."
-    )
+    if rcfg.name not in HAND_KEYPOINT_SPECS:
+        return (
+            f"{rcfg.name}: no 21-keypoint map is registered for teleop. "
+            f"Supported hands: {', '.join(SHIPPED_DEXTEROUS_ROBOTS)}."
+        )
+    if rcfg.name not in SHIPPED_DEXTEROUS_ROBOTS:
+        return (
+            f"{rcfg.name}: offline-only (streaming accuracy and latency have not been measured); "
+            f"retarget offline with scripts/retarget/dexterous.py, or teleoperate one of "
+            f"{', '.join(SHIPPED_DEXTEROUS_ROBOTS)}."
+        )
+    return None
 
 
 class DexterousTeleopRetargeter:
@@ -193,12 +241,6 @@ class DexterousTeleopRetargeter:
                 robot, side=side, bimanual=bimanual, input_mode=input_mode, **overrides
             )
         self._robot_hand = rh = RobotHand.from_config(cfg.robot, dtype=torch.float64, device="cpu")
-        nonlinear = sorted(j for j, (_, law) in rh.joint_coupling.items() if len(law) > 2 and any(law[2:]))
-        if nonlinear:  # the streaming FK copies linear URDF mimic laws only
-            raise ValueError(
-                teleop_unsupported_reason(cfg.robot)
-                or f"{cfg.robot}: polynomial joint couplings are not supported by teleop: {nonlinear}"
-            )
         self._mano_flat_hand_mean = bool(mano_flat_hand_mean)
         self._nj = int(rh.n_joints)
         self._nv = 6 + int(rh.n_joints)
@@ -311,6 +353,23 @@ class DexterousTeleopRetargeter:
         mult_np = kin._mult.detach().cpu().numpy().copy()
         off_np = kin._offset.detach().cpu().numpy().copy()
         kind_np = kin._kind.detach().cpu().numpy().copy()
+        poly_row_np = np.asarray(kin._poly_rows, dtype=np.int64)
+        has_poly = len(poly_row_np) > 0
+        if has_poly:
+            poly_src_np = kin._poly_src_np.copy()
+            raw_pcoef = kin._poly_coef_np.copy()
+            nz_cols = np.flatnonzero(np.any(raw_pcoef != 0.0, axis=0))
+            p_deg = int(nz_cols[-1]) if len(nz_cols) else 0
+            poly_coef_np = np.ascontiguousarray(raw_pcoef[:, : p_deg + 1])
+            poly_dcoef_np = (
+                np.ascontiguousarray(poly_coef_np[:, 1:] * np.arange(1, p_deg + 1, dtype=np.float64))
+                if p_deg >= 1
+                else np.zeros((len(poly_row_np), 1), dtype=np.float64)
+            )
+        else:
+            poly_src_np = np.zeros(0, dtype=np.int64)
+            poly_coef_np = np.zeros((0, 1), dtype=np.float64)
+            poly_dcoef_np = np.zeros((0, 1), dtype=np.float64)
 
         w_r_np = rh.rest_palm_frame().detach().cpu().double().numpy().copy()
         q_lo_np = self._q_lower.copy()
@@ -319,25 +378,51 @@ class DexterousTeleopRetargeter:
         # Eq. 5 hinges (MCP, PIP, DIP; FUSED_HINGE: a fused finger's PIP, the chord PIP -> tip) by
         # the theta column they drive, as GeometricInitializer groups them. With every flexion joint
         # actuated, three hinges per finger and distinct columns (SHARPA Wave, Dex5-1) each column
-        # copies its hinge; otherwise (URDF mimic followers, fused fingers: Linker Hand) it takes the
-        # least-squares fit of its hinges under their linear laws, theta = flex_w @ phi + flex_b.
+        # copies its hinge; with mimic/coupled followers (Linker Hand, Revo2, RP Hand) it fits the
+        # column by least squares under the linear terms and, when any follower is nonlinear, refines
+        # with 10 projected 1-D Gauss-Newton iterations (approximating GeometricInitializer._fit_column
+        # within <0.01 deg on RP Hand while staying inside [q_lo, q_hi] and guarding den ~ 0).
         fused_np = np.asarray([rh.config.fingers[f].segments == FUSED_SEGMENTS for f in LONG_FINGERS])
-        flex_groups: dict[int, list[tuple[int, float, float]]] = {}
+        flex_groups: dict[int, list[tuple[int, tuple[float, ...]]]] = {}
         for i, fname in enumerate(LONG_FINGERS):
             for h, jname in enumerate(rh.config.fingers[fname].flexion_joints):
                 col, law = rh.joint_coupling[jname]
                 flex_groups.setdefault(int(col), []).append(
-                    (4 * i + (FUSED_HINGE if fused_np[i] and h == 1 else h), float(law[0]), float(law[1]))
+                    (4 * i + (FUSED_HINGE if fused_np[i] and h == 1 else h), tuple(float(v) for v in law))
                 )
         flex_cols_np = np.asarray(sorted(flex_groups), dtype=np.int64)
         flex_w_np = np.zeros((len(flex_cols_np), 4 * len(LONG_FINGERS)))
         flex_b_np = np.zeros(len(flex_cols_np))
+        poly_flex_entries: list[tuple[int, int, tuple[float, ...]]] = []
         for c_i, col in enumerate(flex_cols_np):
             hinges = flex_groups[int(col)]
-            den = sum(c1 * c1 for _, _, c1 in hinges)
-            for idx_h, c0, c1 in hinges:
-                flex_w_np[c_i, idx_h] += c1 / den
-                flex_b_np[c_i] -= c1 * c0 / den
+            den = sum((law[1] if len(law) > 1 else 0.0) ** 2 for _, law in hinges)
+            if den > 1e-12:
+                for idx_h, law in hinges:
+                    c0 = law[0] if len(law) > 0 else 0.0
+                    c1 = law[1] if len(law) > 1 else 0.0
+                    flex_w_np[c_i, idx_h] += c1 / den
+                    flex_b_np[c_i] -= c1 * c0 / den
+            else:
+                flex_b_np[c_i] = 0.5 * (q_lo_np[int(col)] + q_hi_np[int(col)])
+            if any(len(law) > 2 and any(v != 0.0 for v in law[2:]) for _, law in hinges):
+                for idx_h, law in hinges:
+                    poly_flex_entries.append((c_i, idx_h, law))
+        has_poly_flex = len(poly_flex_entries) > 0
+        if has_poly_flex:
+            pf_deg = max(k for _, _, law in poly_flex_entries for k, v in enumerate(law) if v != 0.0)
+            pf_col_np = np.asarray([e[0] for e in poly_flex_entries], dtype=np.int64)
+            pf_hinge_np = np.asarray([e[1] for e in poly_flex_entries], dtype=np.int64)
+            pf_coef_np = np.zeros((len(poly_flex_entries), pf_deg + 1), dtype=np.float64)
+            for r_i, (_, _, law) in enumerate(poly_flex_entries):
+                n_c = min(len(law), pf_deg + 1)
+                pf_coef_np[r_i, :n_c] = law[:n_c]
+            pf_dcoef_np = np.ascontiguousarray(pf_coef_np[:, 1:] * np.arange(1, pf_deg + 1, dtype=np.float64))
+        else:
+            pf_col_np = np.zeros(0, dtype=np.int64)
+            pf_hinge_np = np.zeros(0, dtype=np.int64)
+            pf_coef_np = np.zeros((0, 1), dtype=np.float64)
+            pf_dcoef_np = np.zeros((0, 1), dtype=np.float64)
         fused_bend_np = fused_rest_bends(rh, "decomposed") if fused_np.any() else np.zeros((len(LONG_FINGERS), 2))
         abd_fingers = [f for f in LONG_FINGERS if rh.abduction_joint_index[f]]  # no Eq. 6 term without one
         abd_idx_np = np.asarray([rh.abduction_joint_index[f][0] for f in abd_fingers], dtype=np.int64)
@@ -540,16 +625,77 @@ class DexterousTeleopRetargeter:
             au = _uvec_xp(ar - jnp.dot(ar, fp) * fp, jnp)
             return jnp.stack([fp, au, jnp.cross(fp, au)], axis=-1)
 
+        orig_r_j = jnp.asarray(orig_r_np)
+        orig_p_j = jnp.asarray(orig_p_np)
+        axis_j = jnp.asarray(axis_np)
+        src_j = jnp.asarray(src_np)
+        mult_j = jnp.asarray(mult_np)
+        off_j = jnp.asarray(off_np)
+        rev_j = jnp.asarray(kind_np == 1, dtype=jnp.float64)
+        pris_j = jnp.asarray(kind_np == 2, dtype=jnp.float64)
+        anc_j = jnp.asarray(anc_np)
+        c_act_j = jnp.asarray(c_act_np)
+        if has_poly:
+            poly_row_j = jnp.asarray(poly_row_np)
+            poly_src_j = jnp.asarray(poly_src_np)
+            poly_coef_j = jnp.asarray(poly_coef_np)
+            poly_dcoef_j = jnp.asarray(poly_dcoef_np)
+
+        def fk_rp(tw: jax.Array, rw: jax.Array, th: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+            qj = th[src_j] * mult_j + off_j
+            if has_poly:
+                qj = qj.at[poly_row_j].set(_horner_jnp(poly_coef_j, th[poly_src_j]))
+            r_loc = rodrigues(axis_j * (qj * rev_j)[:, None])
+            q_pr = qj * pris_j
+            rs = [rw]
+            ps = [tw]
+            jps = []
+            jas = []
+            for k, p_idx in enumerate(parents):
+                jf_r = rs[p_idx] @ orig_r_j[k]
+                jf_p = rs[p_idx] @ orig_p_j[k] + ps[p_idx]
+                jps.append(jf_p)
+                ja_k = jf_r @ axis_j[k]
+                jas.append(ja_k)
+                rs.append(jf_r @ r_loc[k])
+                ps.append(jf_p + q_pr[k] * ja_k)
+            return jnp.stack(rs), jnp.stack(ps), jnp.stack(jps), jnp.stack(jas)
+
+        def fk_and_jac(xs: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+            tw = xs[:3]
+            rw = q_to_rmat(xs[3:7])
+            th = xs[7:]
+            c_act = (
+                c_act_j.at[poly_row_j, poly_src_j].set(_horner_jnp(poly_dcoef_j, th[poly_src_j]))
+                if has_poly
+                else c_act_j
+            )
+            r_all, olinks, jorig, jaxis = fk_rp(tw, rw, th)
+            jv_j = anc_j[:, :, None] * (
+                rev_j[None, :, None] * jnp.cross(jaxis[None, :, :], olinks[:, None, :] - jorig[None, :, :])
+                + pris_j[None, :, None] * jaxis[None, :, :]
+            )
+            jv_all = jnp.concatenate(
+                [
+                    jnp.broadcast_to(jnp.eye(3, dtype=th.dtype), (num_links, 3, 3)),
+                    -skew(olinks - tw[None, :]) @ rw[None, :, :],
+                    jnp.einsum("lkd,kn->ldn", jv_j, c_act),
+                ],
+                axis=-1,
+            )
+            jw_all = jnp.concatenate(
+                [
+                    jnp.zeros((num_links, 3, 3), dtype=th.dtype),
+                    jnp.broadcast_to(rw, (num_links, 3, 3)),
+                    jnp.einsum("lkd,kn->ldn", anc_j[:, :, None] * (rev_j[None, :, None] * jaxis[None, :, :]), c_act),
+                ],
+                axis=-1,
+            )
+            return r_all, olinks, jv_all, jw_all
+
+        self._fk_and_jac = fk_and_jac
+
         def step_body(sv: jax.Array, raw_in: jax.Array) -> tuple[jax.Array, jax.Array]:
-            orig_r_j = jnp.asarray(orig_r_np)
-            orig_p_j = jnp.asarray(orig_p_np)
-            axis_j = jnp.asarray(axis_np)
-            src_j = jnp.asarray(src_np)
-            mult_j = jnp.asarray(mult_np)
-            off_j = jnp.asarray(off_np)
-            kind_j = jnp.asarray(kind_np)
-            anc_j = jnp.asarray(anc_np)
-            c_act_j = jnp.asarray(c_act_np)
             q_lo_j = jnp.asarray(q_lo_np)
             q_hi_j = jnp.asarray(q_hi_np)
             mirror_x = jnp.asarray(mirror_x_np)
@@ -821,9 +967,20 @@ class DexterousTeleopRetargeter:
                         ]
                     )
                 )
-            theta_init = theta_init.at[jnp.asarray(flex_cols_np)].set(
-                jnp.asarray(flex_w_np) @ (flex_sign * jnp.stack(flex_rows).reshape(-1)) + jnp.asarray(flex_b_np)
-            )
+            flex_cols_j = jnp.asarray(flex_cols_np)
+            phi_flex = flex_sign * jnp.stack(flex_rows).reshape(-1)
+            th_flex = jnp.asarray(flex_w_np) @ phi_flex + jnp.asarray(flex_b_np)
+            if has_poly_flex:
+                th_flex = _fit_poly_flex_jnp(
+                    th_flex,
+                    jnp.asarray(pf_col_np),
+                    jnp.asarray(pf_coef_np),
+                    jnp.asarray(pf_dcoef_np),
+                    phi_flex[jnp.asarray(pf_hinge_np)],
+                    q_lo_j[flex_cols_j],
+                    q_hi_j[flex_cols_j],
+                )
+            theta_init = theta_init.at[flex_cols_j].set(th_flex)
             if len(abd_fingers):
                 mid_lat = jnp.arcsin(jnp.clip(jnp.dot(bones_h[4 * FINGERS.index("middle") + 1], a_ulnar), -1.0, 1.0))
                 theta_init = theta_init.at[jnp.asarray(abd_idx_np)].set(
@@ -849,58 +1006,7 @@ class DexterousTeleopRetargeter:
                 theta_init = theta_init.at[pinky_cmc_idx].set(
                     0.35 * ss01((0.080 - jnp.linalg.norm(pulp_h[4] - pulp_h[0])) / 0.050)
                 )
-            theta_init, rev, pris = (
-                jnp.clip(theta_init, q_lo_j, q_hi_j),
-                (kind_j == 1).astype(kp.dtype),
-                (kind_j == 2).astype(kp.dtype),
-            )
-
-            def fk_rp(tw: jax.Array, rw: jax.Array, th: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-                qj = th[src_j] * mult_j + off_j
-                r_loc = rodrigues(axis_j * (qj * rev)[:, None])
-                q_pr = qj * pris
-                rs = [rw]
-                ps = [tw]
-                jps = []
-                jas = []
-                for k, p_idx in enumerate(parents):
-                    jf_r = rs[p_idx] @ orig_r_j[k]
-                    jf_p = rs[p_idx] @ orig_p_j[k] + ps[p_idx]
-                    jps.append(jf_p)
-                    ja_k = jf_r @ axis_j[k]
-                    jas.append(ja_k)
-                    rs.append(jf_r @ r_loc[k])
-                    ps.append(jf_p + q_pr[k] * ja_k)
-                return jnp.stack(rs), jnp.stack(ps), jnp.stack(jps), jnp.stack(jas)
-
-            def fk_and_jac(xs: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-                tw = xs[:3]
-                rw = q_to_rmat(xs[3:7])
-                th = xs[7:]
-                r_all, olinks, jorig, jaxis = fk_rp(tw, rw, th)
-                jv_j = anc_j[:, :, None] * (
-                    rev[None, :, None] * jnp.cross(jaxis[None, :, :], olinks[:, None, :] - jorig[None, :, :])
-                    + pris[None, :, None] * jaxis[None, :, :]
-                )
-                jv_all = jnp.concatenate(
-                    [
-                        jnp.broadcast_to(jnp.eye(3, dtype=th.dtype), (num_links, 3, 3)),
-                        -skew(olinks - tw[None, :]) @ rw[None, :, :],
-                        jnp.einsum("lkd,kn->ldn", jv_j, c_act_j),
-                    ],
-                    axis=-1,
-                )
-                jw_all = jnp.concatenate(
-                    [
-                        jnp.zeros((num_links, 3, 3), dtype=th.dtype),
-                        jnp.broadcast_to(rw, (num_links, 3, 3)),
-                        jnp.einsum(
-                            "lkd,kn->ldn", anc_j[:, :, None] * (rev[None, :, None] * jaxis[None, :, :]), c_act_j
-                        ),
-                    ],
-                    axis=-1,
-                )
-                return r_all, olinks, jv_all, jw_all
+            theta_init = jnp.clip(theta_init, q_lo_j, q_hi_j)
 
             knuckle_rest = jnp.asarray(knuckle_rest_np)
             tac_link = jnp.asarray(tac_link_np)

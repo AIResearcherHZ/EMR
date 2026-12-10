@@ -110,9 +110,9 @@ Every task's commands (retargeting, evaluation, videos), its methods and the Pyt
 
 Causal, frame-by-frame retargeters for all twelve humanoids (`full` body poses, `five_point` with or without a
 pelvis position, or pure `four_point` hands + feet only) and for the SHARPA Wave, Unitree Dex5-1, Linker Hand L20,
-Linker Hand O6 and BrainCo Revo2 hands (object-mesh-free 21 keypoints or MANO hand input, one or two hands with self and
-hand-to-hand collision avoidance). Wuji Hand 2.2 and RP Hand are offline only (no streaming teleoperation in 0.1.x). On one CPU core a Unitree G1 step on LAFAN1 takes 1.6-2.1 ms (p50); a hand
-step takes 1.7-1.8 ms single-hand and 3.5-3.7 ms bimanual.
+Linker Hand O6, BrainCo Revo2 and RoboParty RP Hand (object-mesh-free 21 keypoints or MANO hand input, one or two hands with self and
+hand-to-hand collision avoidance). Wuji Hand 2.2 is offline only. On one CPU core a Unitree G1 step on LAFAN1 takes 1.6-2.1 ms (p50); a SHARPA Wave / Dex5-1 hand
+step takes 1.7-1.8 ms single-hand and 3.5-3.7 ms bimanual (6-DoF hands such as `rp_hand` run faster on the same host).
 
 ```bash
 # humanoid: five trackers without a pelvis position, Unitree G1
