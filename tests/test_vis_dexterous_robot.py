@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 
-from extreme_motion_retargeting import params, paths
+from emr import params, paths
 
 
 def _visualizer():

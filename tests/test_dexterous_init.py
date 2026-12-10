@@ -1,4 +1,4 @@
-"""Tests of the App. C geometric initializer (Eqs. 5-9), extreme_motion_retargeting.tasks.dexterous.init."""
+"""Tests of the App. C geometric initializer (Eqs. 5-9), emr.tasks.dexterous.init."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ import numpy as np
 import pytest
 import torch
 
-from extreme_motion_retargeting.geometry.rotations import axis_angle_to_matrix
-from extreme_motion_retargeting.human.regions import FINGERS
-from extreme_motion_retargeting.human.synthetic import build_hand, make_episode
-from extreme_motion_retargeting.tasks.dexterous.init import (
+from emr.geometry.rotations import axis_angle_to_matrix
+from emr.human.regions import FINGERS
+from emr.human.synthetic import build_hand, make_episode
+from emr.tasks.dexterous.init import (
     LONG_FINGERS,
     GeometricInitializer,
     abduction_angles,
@@ -20,13 +20,13 @@ from extreme_motion_retargeting.tasks.dexterous.init import (
     robot_hand_sequence,
     robot_keypoints,
 )
-from extreme_motion_retargeting.tasks.dexterous.thumb_map import (
+from emr.tasks.dexterous.thumb_map import (
     default_thumb_map,
     solve_thumb_lstsq,
     thumb_joint_indices,
 )
-from extreme_motion_retargeting.human.hand import bone_directions_from_keypoints, palm_frames_from_keypoints
-from extreme_motion_retargeting.robots import RobotHand
+from emr.human.hand import bone_directions_from_keypoints, palm_frames_from_keypoints
+from emr.robots import RobotHand
 
 
 @pytest.fixture(scope="module")
@@ -82,7 +82,7 @@ def test_mcp_literal_angle_includes_palm_segment(robot):
 
     At the robot rest pose the palm segment g0 -> knuckle is not collinear with the straight
     finger (in-plane angle beta), so the literal copy returns beta instead of 0 (documented
-    in extreme_motion_retargeting.tasks.dexterous.init); for any pose it equals the robot's own palm-segment angle.
+    in emr.tasks.dexterous.init); for any pose it equals the robot's own palm-segment angle.
     """
     q = np.zeros((1, robot.dof))
     hand = robot_hand_sequence(robot, q)

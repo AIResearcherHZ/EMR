@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.geometry.sphere_fit import (
+from emr.geometry.sphere_fit import (
     CapsulePart,
     FitSettings,
     HullPart,
@@ -135,7 +135,7 @@ def test_fit_script_rejects_write_config_outside_the_config_root(tmp_path):
     robot config refers to the YAML relative to that root)."""
     import importlib.util
 
-    from extreme_motion_retargeting import paths
+    from emr import paths
 
     pytest.importorskip("mujoco")
     spec = importlib.util.spec_from_file_location("fit_collision_spheres",

@@ -10,27 +10,27 @@ import torch
 import trimesh
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import array_cache, paths
-from extreme_motion_retargeting.geometry import cavity as cavity_mod
-from extreme_motion_retargeting.geometry.cavity import FilledSolid, cavity_fill, hand_free_solid, shell_solid
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.tasks.dexterous import interaction_mesh as im_mod
-from extreme_motion_retargeting.tasks.dexterous import object_parts as op_mod
-from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
-from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import (
+from emr import array_cache, paths
+from emr.geometry import cavity as cavity_mod
+from emr.geometry.cavity import FilledSolid, cavity_fill, hand_free_solid, shell_solid
+from emr.robots import RobotHand
+from emr.tasks.dexterous import interaction_mesh as im_mod
+from emr.tasks.dexterous import object_parts as op_mod
+from emr.tasks.dexterous.config import InteractionMeshSettings
+from emr.tasks.dexterous.interaction_mesh import (
     InteractionMeshRetargeter,
     palm_frame,
     sample_object_points,
 )
-from extreme_motion_retargeting.tasks.dexterous.object_parts import (
+from emr.tasks.dexterous.object_parts import (
     ConvexPartsObject,
     cavity_plug_parts,
     load_object_parts,
     mirror_convex_parts_object,
     points_in_object_frame,
 )
-from extreme_motion_retargeting.tasks.hoi import floating as floating_mod
-from extreme_motion_retargeting.tasks.hoi.floating import PRESETS, FloatingHandSolver
+from emr.tasks.hoi import floating as floating_mod
+from emr.tasks.hoi.floating import PRESETS, FloatingHandSolver
 
 
 def _open_cup_mesh() -> trimesh.Trimesh:
@@ -295,7 +295,7 @@ def test_keypoints_fast_idle_bypass_and_strided_delaunay(robot_hand):
 
 
 def test_mirror_convex_parts_object_matches_mirrored_parts():
-    from extreme_motion_retargeting.datasets.grab import MIRROR_X
+    from emr.datasets.grab import MIRROR_X
 
     rng = np.random.default_rng(19)
     T = 10
@@ -322,7 +322,7 @@ def test_mirror_convex_parts_object_matches_mirrored_parts():
 
 
 def test_overlap_mm_palm_sphere_precheck(monkeypatch):
-    import extreme_motion_retargeting.eval.hoi as eval_hoi
+    import emr.eval.hoi as eval_hoi
 
     solver = FloatingHandSolver()
     pr = np.repeat(np.eye(4)[None], 6, 0)

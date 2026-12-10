@@ -46,15 +46,15 @@ Each baseline runs from its own repository in its own environment, outside EMR's
 
 ## Splits
 
-`extreme_motion_retargeting/configs/benchmarks/*.json` (locomotion) and
-`extreme_motion_retargeting/configs/datasets/*.json` (dexterous and HOI) define the clip lists and
+`src/emr/configs/benchmarks/*.json` (locomotion) and
+`src/emr/configs/datasets/*.json` (dexterous and HOI) define the clip lists and
 windows (clip names, and frame windows where a list uses part of a clip), no paths. Splits marked as
 tuning sets are only used to choose EMR's settings; results are scored once on the test splits.
 
 ## Result format
 
 For locomotion, every method's output, EMR's included, is written one `.npz` per clip in the
-method-agnostic format of `extreme_motion_retargeting/eval/formats.py` (`RetargetResult`):
+method-agnostic format of `src/emr/eval/formats.py` (`RetargetResult`):
 
 | key | content |
 |---|---|
@@ -69,7 +69,7 @@ method-agnostic format of `extreme_motion_retargeting/eval/formats.py` (`Retarge
 | `meta_json` | free-form JSON: solve-only time (`solve_s`), settings, notes |
 
 ```python
-from extreme_motion_retargeting.eval.formats import RetargetResult
+from emr.eval.formats import RetargetResult
 
 RetargetResult(method="gmr", robot="unitree_g1", fps=30.0, qpos=qpos, joint_names=names,
                reference="datasets/locomotion/lafan1_soma/walk1_subject1.npz",
@@ -82,18 +82,18 @@ it, and set `reference_start` when it drops leading frames.
 
 The other tasks store their own formats, one file per clip: dexterous runs are the run folders of
 `scripts/retarget/dexterous.py`, and HOI results are `HOIResult` files
-(`extreme_motion_retargeting/tasks/hoi/types.py`, format `emr_hoi_result_v1`).
+(`src/emr/tasks/hoi/types.py`, format `emr_hoi_result_v1`).
 
 ## Scoring
 
 - Locomotion: `scripts/eval/locomotion.py --run NAME=DIR ... --out DIR`; metrics in
-  `extreme_motion_retargeting/eval/locomotion.py`.
+  `src/emr/eval/locomotion.py`.
 - Dexterous: every run of `scripts/retarget/dexterous.py` stores the contact-fidelity metrics of
-  `extreme_motion_retargeting/eval/metrics.py` per clip (via `eval/grab_bench.py`);
+  `src/emr/eval/metrics.py` per clip (via `eval/grab_bench.py`);
   `scripts/eval/compare_dexterous_runs.py` compares run folders.
 - Human-object interaction: `scripts/eval/hoi.py --run NAME=DIR ... --clips LIST --out NAME`;
-  metrics in `extreme_motion_retargeting/eval/hoi.py`, metric groups and gates in
-  `extreme_motion_retargeting/configs/benchmarks/hoi_metrics.json`.
+  metrics in `src/emr/eval/hoi.py`, metric groups and gates in
+  `src/emr/configs/benchmarks/hoi_metrics.json`.
 
 Speed is always reported solve-only: no start-up, compilation, preprocessing or writing. Each
 document states the number of processes, threads or devices; all speeds were measured on one machine

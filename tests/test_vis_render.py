@@ -1,5 +1,5 @@
-"""Tests for extreme_motion_retargeting.vis.render (torch z-buffer rasterizer) and
-extreme_motion_retargeting.vis.video."""
+"""Tests for emr.vis.render (torch z-buffer rasterizer) and
+emr.vis.video."""
 
 import importlib.util
 
@@ -8,8 +8,8 @@ import pytest
 import torch
 import trimesh
 
-from extreme_motion_retargeting.vis.render import Camera, Scene, compose_panels, draw_text, frame_points, look_at
-from extreme_motion_retargeting.vis.video import pad_to_even, write_gif, write_mp4
+from emr.vis.render import Camera, Scene, compose_panels, draw_text, frame_points, look_at
+from emr.vis.video import pad_to_even, write_gif, write_mp4
 
 HAS_FFMPEG = importlib.util.find_spec("imageio_ffmpeg") is not None
 

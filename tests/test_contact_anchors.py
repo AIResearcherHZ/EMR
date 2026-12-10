@@ -5,11 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.contact.anchors import ContactAnchors, extract_anchors, region_activity, region_charts
-from extreme_motion_retargeting.contact.postprocess import PostprocessConfig, postprocess_activity, postprocess_anchors
-from extreme_motion_retargeting.geometry.mesh import point_mesh_distance
-from extreme_motion_retargeting.human.hand import HumanHandSequence
-from extreme_motion_retargeting.human.regions import REGION_INDEX, REGIONS
+from emr.contact.anchors import ContactAnchors, extract_anchors, region_activity, region_charts
+from emr.contact.postprocess import PostprocessConfig, postprocess_activity, postprocess_anchors
+from emr.geometry.mesh import point_mesh_distance
+from emr.human.hand import HumanHandSequence
+from emr.human.regions import REGION_INDEX, REGIONS
 
 LENGTH = 0.030  # tube along +x from the index DIP (x = 0) to the TIP (x = LENGTH)
 RADIUS = 0.008

@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.tasks.hoi.config import FINGER_MODES, FINGER_MODES_0_1, check_finger_mode
+from emr.tasks.hoi.config import FINGER_MODES, FINGER_MODES_0_1, check_finger_mode
 
 
 def test_finger_mode_check() -> None:
@@ -21,7 +21,7 @@ def test_finger_mode_check() -> None:
 
 @pytest.mark.parametrize("mode", ["free", "track", "joint"])
 def test_pipeline_rejects_unsupported_finger_modes(mode: str) -> None:
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.pipeline import HOIPipeline
 
     m = HOIPipeline("unitree_g1_sharpa_wave", {"finger_mode": mode})  # the setting is accepted ...
     with pytest.raises(ValueError, match="finger_mode"):
@@ -32,8 +32,8 @@ def test_frozen_fingers_are_the_hand_stage_fingers() -> None:
     """finger_mode "frozen": the output finger joints are the hand stage's fingers (clipped to the joint limits),
     copied onto both hands' columns; the body solve does not move them."""
     pytest.importorskip("frax")
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-    from extreme_motion_retargeting.tasks.hoi.types import SIDES
+    from emr.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.types import SIDES
 
     m = HOIPipeline("unitree_g1_sharpa_wave", {"finger_mode": "frozen"})
     try:

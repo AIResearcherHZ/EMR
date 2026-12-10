@@ -13,7 +13,7 @@ _SOLIDS: dict = {}
 
 
 def _rel(p: str | Path) -> Path:
-    from extreme_motion_retargeting.paths import resolve_repo_path
+    from emr.paths import resolve_repo_path
 
     return resolve_repo_path(p)
 
@@ -21,7 +21,7 @@ def _rel(p: str | Path) -> Path:
 def _solid_for(ep, args):
     if args.pen_fill != "cavity":
         return None
-    from extreme_motion_retargeting.eval.grab_bench import scoring_solid
+    from emr.eval.grab_bench import scoring_solid
 
     key = id(ep.object_mesh)
     if key not in _SOLIDS:
@@ -33,11 +33,11 @@ def _solid_for(ep, args):
 def run(args) -> None:
     import numpy as np
     import torch
-    from extreme_motion_retargeting.contact import ContactAnchors, anchors_from_source
-    from extreme_motion_retargeting.datasets.grab import load_grab_sequence, read_manifest, resolve_grab_root
-    from extreme_motion_retargeting.eval.bench import BenchClip, evaluate_clip
-    from extreme_motion_retargeting.eval.grab_bench import DEFAULT_MANIFEST, clip_label, grab_contact_source
-    from extreme_motion_retargeting.robots import RobotHand
+    from emr.contact import ContactAnchors, anchors_from_source
+    from emr.datasets.grab import load_grab_sequence, read_manifest, resolve_grab_root
+    from emr.eval.bench import BenchClip, evaluate_clip
+    from emr.eval.grab_bench import DEFAULT_MANIFEST, clip_label, grab_contact_source
+    from emr.robots import RobotHand
 
     os.environ["EMR_CERTIFIED_GEOMETRY"] = "1" if args.mode == "certified" else "0"
     torch.set_num_threads(1)

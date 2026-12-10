@@ -25,11 +25,11 @@ import pytest
 import torch
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.datasets.grab import MIRROR_X
-from extreme_motion_retargeting.paths import ASSETS_DIR
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.robots.config import FUSED_SEGMENTS, SEGMENTS
+from emr import params, paths
+from emr.datasets.grab import MIRROR_X
+from emr.paths import ASSETS_DIR
+from emr.robots import RobotHand
+from emr.robots.config import FUSED_SEGMENTS, SEGMENTS
 
 NAME = "brainco_revo2"
 LONG = ("index", "middle", "ring", "pinky")
@@ -111,7 +111,7 @@ def test_finger_self_margin_is_met_over_the_joint_range():
     """No finger abduction: adjacent fingers flexing together come within 1.5 mm of each other, and the task's
     finger-finger margin (m_self_mm 1.0) is met by every pose in the joint range (adjacent long-finger capsules at
     least 1.26 mm apart over 4,000 random poses), so the self term never pushes the fingers apart."""
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+    from emr.tasks.dexterous.config import load_task_config
 
     robot = _robot()
     m_self = load_task_config(params.task_config_path("dexterous", "mano", NAME)).objective.m_self_mm
@@ -147,7 +147,7 @@ def test_left_vendor_hand_is_the_mirrored_right_hand():
         pytest.skip(REASON)
     import yourdfpy
 
-    from extreme_motion_retargeting.tasks.dexterous.bimanual import left_from_mirrored
+    from emr.tasks.dexterous.bimanual import left_from_mirrored
 
     R = yourdfpy.URDF.load(str(_urdf("right")), load_meshes=False)
     L = yourdfpy.URDF.load(str(_urdf("left")), load_meshes=False)
@@ -171,7 +171,7 @@ def test_left_vendor_hand_is_the_mirrored_right_hand():
 
 
 def test_mirror_tables():
-    from extreme_motion_retargeting.tasks.dexterous.bimanual import LEFT_NEGATED_JOINTS, ROBOT_LOCAL_MIRROR
+    from emr.tasks.dexterous.bimanual import LEFT_NEGATED_JOINTS, ROBOT_LOCAL_MIRROR
 
     np.testing.assert_array_equal(ROBOT_LOCAL_MIRROR[NAME], np.diag([1.0, -1.0, 1.0]))
     assert LEFT_NEGATED_JOINTS.get(NAME, ()) == ()
@@ -185,7 +185,7 @@ def test_frax_adapter_matches_torch_kinematics():
     to central differences through ``integrate``."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.dexterous import model as M
+    from emr.tasks.dexterous import model as M
 
     robot = _robot()
     hm = M.HandModel.from_robot(robot)
@@ -220,7 +220,7 @@ def test_frax_adapter_matches_torch_kinematics():
 def test_thumb_chain_follows_the_kinematics():
     """Eq. 8's thumb chain: the actuated thumb joints (the IP follower through its source), directions of the
     torch kinematics and a Jacobian equal to central differences."""
-    from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbChain
+    from emr.tasks.dexterous.thumb_map import ThumbChain
 
     robot = _robot()
     ch = ThumbChain(robot)
@@ -244,8 +244,8 @@ def test_thumb_chain_follows_the_kinematics():
 def test_initializer_recovers_robot_generated_fingers():
     """App. C on a 'human' built from the robot's own keypoints: the thumb exactly and each fused finger's MCP
     within 1 deg (measured 0.86 deg on the pinky, whose distal link is the most tilted against its MCP plane)."""
-    from extreme_motion_retargeting.tasks.dexterous.init import LONG_FINGERS, GeometricInitializer, robot_hand_sequence
-    from extreme_motion_retargeting.tasks.dexterous.thumb_map import thumb_joint_indices
+    from emr.tasks.dexterous.init import LONG_FINGERS, GeometricInitializer, robot_hand_sequence
+    from emr.tasks.dexterous.thumb_map import thumb_joint_indices
 
     robot = _robot()
     rng = np.random.default_rng(5)
@@ -261,8 +261,8 @@ def test_initializer_recovers_robot_generated_fingers():
 def test_keypoint_maps():
     """The 21-keypoint map (keypoints + object mesh, teleoperation): real links, the teleop spec equal to it,
     keypoint 0 on the root, and each DIP / IP frame on the chord of its fused link."""
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
-    from extreme_motion_retargeting.tasks.teleop.config import HAND_KEYPOINT_SPECS, SHIPPED_DEXTEROUS_ROBOTS
+    from emr.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
+    from emr.tasks.teleop.config import HAND_KEYPOINT_SPECS, SHIPPED_DEXTEROUS_ROBOTS
 
     robot = _robot()
     km, spec = KEYPOINT_MAPS[NAME], HAND_KEYPOINT_SPECS[NAME]
@@ -277,7 +277,7 @@ def test_keypoint_maps():
 
 
 def test_interaction_mesh_root_is_the_wrist_keypoint():
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import InteractionMeshRetargeter
+    from emr.tasks.dexterous.interaction_mesh import InteractionMeshRetargeter
 
     im = InteractionMeshRetargeter(_robot())
     np.testing.assert_array_equal(im.root_kp0, np.zeros(3))
@@ -292,10 +292,10 @@ def test_interaction_mesh_root_is_the_wrist_keypoint():
 def test_registry_and_task_config():
     """Registered for the dexterous task; the task config is the Linker Hand O6 one with the Revo2's thumb map
     (fitted on GRAB s1 clips outside the evaluation manifest) and a 1 mm finger-finger margin."""
-    from extreme_motion_retargeting.datasets.grab import read_manifest
-    from extreme_motion_retargeting.eval.grab_bench import DEFAULT_MANIFEST
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
-    from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbAffineMap
+    from emr.datasets.grab import read_manifest
+    from emr.eval.grab_bench import DEFAULT_MANIFEST
+    from emr.tasks.dexterous.config import load_task_config
+    from emr.tasks.dexterous.thumb_map import ThumbAffineMap
 
     entry = params.ROBOTS[NAME]
     assert entry.kind == "hand" and entry.status == "implemented" and entry.config_path.is_file()
@@ -329,8 +329,8 @@ def _pinch_frames(
     """Keypoints of a synthetic hand closing a thumb-finger pinch (2 mm apart) while the wrist wobbles."""
     from scipy.optimize import minimize
 
-    from extreme_motion_retargeting.human.synthetic import build_hand
-    from extreme_motion_retargeting.tasks.teleop import HandTeleopFrame
+    from emr.human.synthetic import build_hand
+    from emr.tasks.teleop import HandTeleopFrame
 
     hand = build_hand()
     tip = 4 + 4 * finger
@@ -365,8 +365,8 @@ def test_teleop_pinch_mirror_and_two_hands():
     """Object-mesh-free streaming teleoperation: a thumb-index pinch closes to < 3 mm (3x better than the
     open-loop initializer) within the joint limits, the left hand is the right one mirrored, two approaching
     hands keep clear of each other, and MANO input works."""
-    from extreme_motion_retargeting.human.synthetic import build_hand, make_episode
-    from extreme_motion_retargeting.tasks.teleop import DexterousTeleopRetargeter, HandTeleopFrame
+    from emr.human.synthetic import build_hand, make_episode
+    from emr.tasks.teleop import DexterousTeleopRetargeter, HandTeleopFrame
 
     robot = _robot()
     frames = _pinch_frames(1)
@@ -430,8 +430,8 @@ def test_teleop_pinch_mirror_and_two_hands():
 
 def _grab_ok() -> bool:
     try:
-        from extreme_motion_retargeting.datasets.grab import resolve_grab_root
-        from extreme_motion_retargeting.human.mano import resolve_mano_path
+        from emr.datasets.grab import resolve_grab_root
+        from emr.human.mano import resolve_mano_path
 
         parts = os.environ.get("EMR_GRAB_PARTS_DIR")
         return (
@@ -457,8 +457,8 @@ def test_grab_retargeting_one_and_two_hands(tmp_path):
     """scripts/retarget/dexterous.py on GRAB (first 24 frames): Hand mesh + Object mesh and Keypoints + Object
     mesh on one hand (s1/mug_pass_1) and on two hands (s1/flute_offhand_1); every URDF joint (mimic followers
     included) within its limits, App. G contact established, penetration bounded, the two hands apart."""
-    from extreme_motion_retargeting.eval.metrics import ClipMetrics
-    from extreme_motion_retargeting.tasks.dexterous.bimanual import hand_gap_mm
+    from emr.eval.metrics import ClipMetrics
+    from emr.tasks.dexterous.bimanual import hand_gap_mm
 
     spec = importlib.util.spec_from_file_location(
         "emr_revo2_retarget", paths.REPO_ROOT / "scripts" / "retarget" / "dexterous.py"

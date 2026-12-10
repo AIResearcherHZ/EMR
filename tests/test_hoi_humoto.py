@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.datasets import hoi_clips
+from emr.datasets import hoi_clips
 
 SEQ = "drinking_from_mug_with_right_hand-815"
 
@@ -22,8 +22,8 @@ def test_clip_ids() -> None:
 def test_trs_and_kabsch() -> None:
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.datasets.gltf import trs_matrix
-    from extreme_motion_retargeting.datasets.humoto import kabsch, min_rotation
+    from emr.datasets.gltf import trs_matrix
+    from emr.datasets.humoto import kabsch, min_rotation
 
     q = Rotation.from_rotvec([0.1, -0.4, 0.3])
     M = trs_matrix(np.array([1.0, 2.0, 3.0]), q.as_quat(), np.array([2.0, 2.0, 2.0]))
@@ -35,7 +35,7 @@ def test_trs_and_kabsch() -> None:
 
 
 def _raw_or_skip():
-    from extreme_motion_retargeting.datasets import humoto
+    from emr.datasets import humoto
 
     try:
         humoto.glb_path(SEQ)
@@ -59,7 +59,7 @@ def test_read_glb() -> None:
 
 def test_load_converted_clip() -> None:
     _raw_or_skip()
-    from extreme_motion_retargeting.datasets.humoto_hoi import converted_path
+    from emr.datasets.humoto_hoi import converted_path
 
     try:
         converted_path(SEQ)

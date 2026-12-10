@@ -11,8 +11,8 @@ datasets, conversions and splits, how EMR is run and scored, the metrics and the
 > (`release/0.1`) to reproduce the paper exactly.
 
 In the repository: the dataset converters (`scripts/data/locomotion/`), the splits
-(`extreme_motion_retargeting/configs/benchmarks/`), the retargeting entry point
-(`scripts/retarget/locomotion.py`), the metrics (`extreme_motion_retargeting/eval/locomotion.py`)
+(`src/emr/configs/benchmarks/`), the retargeting entry point
+(`scripts/retarget/locomotion.py`), the metrics (`src/emr/eval/locomotion.py`)
 and the scorer (`scripts/eval/locomotion.py`).
 
 ## Getting the data
@@ -52,7 +52,7 @@ writes the root-corrupted copy of a tuning set (robustness tuning only).
 
 ## Splits
 
-Each split is `extreme_motion_retargeting/configs/benchmarks/<name>.json`: `role` (test, tuning or
+Each split is `src/emr/configs/benchmarks/<name>.json`: `role` (test, tuning or
 full), `clips`, and `windows_60fps` {clip: [start, stop)} in 60 fps source frames where a split uses
 part of a clip. Tuning splits are only used to choose EMR's settings; the results are scored once
 on the test splits.
@@ -95,14 +95,14 @@ Setup: `uv sync --python 3.11 --extra eval` and `uv run python scripts/setup/fet
 `scripts/retarget/locomotion.py` reads SMPL-X or SOMA-X `.npz` files or folders (`--motion`;
 relative paths resolve against the repository, then the data root and its `datasets/<task>/`
 folders), picks the registered config of `<body model> -> <robot>`
-(`extreme_motion_retargeting/configs/locomotion/`), and writes `<out-dir>/<clip>.npz` and
+(`src/emr/configs/locomotion/`), and writes `<out-dir>/<clip>.npz` and
 `summary.json` under the outputs root. EMR is run in four settings: the two inputs (SOMA, SMPL-X),
 each without and with self-collision avoidance (on by default; `--no-self-collision` turns it off).
 The paper's main tables report the runs without it; the runs with it are the self-collision
 ablation:
 
 ```bash
-SPLIT=extreme_motion_retargeting/configs/benchmarks/lafan1_unitree40.json
+SPLIT=src/emr/configs/benchmarks/lafan1_unitree40.json
 clips() { uv run python -c "import json, sys; print(' '.join(sys.argv[1] + '/' + c + '.npz' for c in json.load(open('$SPLIT'))['clips']))" "$1"; }
 for ROBOT in unitree_g1 unitree_h2; do
   uv run python scripts/retarget/locomotion.py --robot $ROBOT --motion $(clips lafan1_soma) --devices 4 --no-self-collision --out-dir runs/lafan1_unitree40/$ROBOT/emr_soma
@@ -134,11 +134,11 @@ method's output in the shared result format; `--clips` limits the clips; `--refe
 replaces each clip's human motion with the file of the same stem in that folder (relative to the
 data root; same frames). It writes `<out>/eval.json` (per-clip rows and per-run means over clips)
 and `<out>/eval.md`. The robot is scored on EMR's MuJoCo model of it
-(`extreme_motion_retargeting/eval/robot_model.py`).
+(`src/emr/eval/robot_model.py`).
 
 ## Metrics
 
-All in `extreme_motion_retargeting/eval/locomotion.py` (its docstrings hold the full definitions);
+All in `src/emr/eval/locomotion.py` (its docstrings hold the full definitions);
 the human motion is scaled to the robot by the leg ratio. The main metrics:
 
 - **MPJPE / global MPJPE** (mm): mean position error over 12 limb joints, root-relative and in the

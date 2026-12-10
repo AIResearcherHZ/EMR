@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from extreme_motion_retargeting.paths import OUTPUTS_DIR, show_path
+from emr.paths import OUTPUTS_DIR, show_path
 
 _spec = importlib.util.spec_from_file_location(
     "emr_scripts_visualize_dexterous", Path(__file__).resolve().parent / "dexterous.py"
@@ -80,14 +80,14 @@ def render_clip(label: str, args: argparse.Namespace) -> tuple[str, float, str]:
 def _render(label: str, args: argparse.Namespace) -> Path:
     import numpy as np
     import torch
-    from extreme_motion_retargeting.contact.sources import proximity_contact
-    from extreme_motion_retargeting.datasets.bodies import object_bodies
-    from extreme_motion_retargeting.datasets.grab import MIRROR_X, resolve_grab_root
-    from extreme_motion_retargeting.eval.grab_bench import clip_from_episode, make_grab_clip
-    from extreme_motion_retargeting.human.regions import REGIONS
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.vis import Scene, compose_panels, draw_text, look_at
-    from extreme_motion_retargeting.vis.video import write_mp4
+    from emr.contact.sources import proximity_contact
+    from emr.datasets.bodies import object_bodies
+    from emr.datasets.grab import MIRROR_X, resolve_grab_root
+    from emr.eval.grab_bench import clip_from_episode, make_grab_clip
+    from emr.human.regions import REGIONS
+    from emr.robots import RobotHand
+    from emr.vis import Scene, compose_panels, draw_text, look_at
+    from emr.vis.video import write_mp4
 
     torch.set_num_threads(args.threads)
     run_dir = resolve_dir(args.run_dir)

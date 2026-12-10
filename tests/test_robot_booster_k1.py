@@ -7,9 +7,9 @@ import json
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.paths import check_relative
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
+from emr import params, paths
+from emr.paths import check_relative
+from emr.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 K1_URDF = paths.ASSETS_DIR / "robots/booster_k1/K1_22dof.urdf"
 needs_k1 = pytest.mark.skipif(
@@ -36,8 +36,8 @@ def test_booster_k1_joints_follow_the_urdf_and_t_pose():
 
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
 
     cfg = HumanoidConfig.load("booster_k1")
     root = ET.parse(K1_URDF).getroot()
@@ -108,7 +108,7 @@ def test_booster_k1_fitted_sets_are_relative_and_have_no_overlapping_pairs():
 @needs_k1
 def test_booster_k1_wrist_keypoints_on_the_forearm():
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     cfg = HumanoidConfig.load("booster_k1")
     robot = MjRobotModel(cfg)

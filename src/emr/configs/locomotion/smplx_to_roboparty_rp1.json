@@ -1,0 +1,325 @@
+{
+  "name": "smplx_to_roboparty_rp1",
+  "description": "SMPL-X (with hands) -> RoboParty RP1 (28 DoF: 12 leg, 2 waist, 14 arm) on frax differential IK. Frame table, weights, gains, damping, floor CBF, self-collision capsules and rotation smoothing follow unitree_g1 / agibot_a3: ankle_pitch precedes ankle_roll 18.9 mm above it, so left/right_ankle_roll_link tracks both ankle position (weight 100) and toe (left_foot / right_foot) orientation (weight 10); the wrist rolls, yaws, then pitches, so left/right_wrist_pitch_link is the hand frame; waist_yaw_link (after waist_roll and waist_yaw) tracks spine3. Rotation offsets come from the matching pose 'match_pose': RP1's zero pose stands with straight legs, arms straight down and elbows bent 90 deg forward (every zero-pose link frame aligned with base_link; see tasks/locomotion/offsets.py). Left and right shoulder pitch / yaw and elbow limits follow RP1's mirrored joint axes.",
+  "human_model": "smplx",
+  "robot": "roboparty_rp1",
+  "frames": [
+    {
+      "robot": "base_link",
+      "human": "pelvis",
+      "pos_weight": 50,
+      "rot_weight": 200,
+      "position": "root",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_hip_yaw_link",
+      "human": "left_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_knee_link",
+      "human": "left_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_ankle_roll_link",
+      "human": "left_ankle",
+      "human_rot": "left_foot",
+      "pos_weight": 100,
+      "rot_weight": 10,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_hip_yaw_link",
+      "human": "right_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_knee_link",
+      "human": "right_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_ankle_roll_link",
+      "human": "right_ankle",
+      "human_rot": "right_foot",
+      "pos_weight": 100,
+      "rot_weight": 10,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "waist_yaw_link",
+      "human": "spine3",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_shoulder_yaw_link",
+      "human": "left_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.707106781187, 0.0, -0.707106781187, 0.0],
+      "match_pose": "z-90"
+    },
+    {
+      "robot": "left_elbow_link",
+      "human": "left_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [1.0, 0.0, 0.0, 0.0],
+      "match_pose": "z-90,y-90"
+    },
+    {
+      "robot": "left_wrist_pitch_link",
+      "human": "left_wrist",
+      "pos_weight": 10,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [1.0, 0.0, 0.0, 0.0],
+      "match_pose": "z-90,y-90"
+    },
+    {
+      "robot": "right_shoulder_yaw_link",
+      "human": "right_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, -0.707106781187, 0.0, -0.707106781187],
+      "match_pose": "z90"
+    },
+    {
+      "robot": "right_elbow_link",
+      "human": "right_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, 0.0, 0.0, -1.0],
+      "match_pose": "z90,y90"
+    },
+    {
+      "robot": "right_wrist_pitch_link",
+      "human": "right_wrist",
+      "pos_weight": 10,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, 0.0, 0.0, -1.0],
+      "match_pose": "z90,y90"
+    }
+  ],
+  "scaling": {
+    "note": "one uniform scale for legs and upper body: the robot's leg plus upper-body chain length over the human's",
+    "hip_center": ["left_hip", "right_hip"],
+    "robot_hip_center": ["left_hip_roll_link", "right_hip_roll_link"],
+    "leg": {
+      "robot": [
+        ["left_hip_roll_link", "left_knee_link", "left_ankle_roll_link"],
+        ["right_hip_roll_link", "right_knee_link", "right_ankle_roll_link"]
+      ],
+      "human": [
+        ["left_hip", "left_knee", "left_ankle"],
+        ["right_hip", "right_knee", "right_ankle"]
+      ]
+    },
+    "upper": {
+      "robot": [
+        [
+          ["left_hip_roll_link", "right_hip_roll_link"],
+          "left_shoulder_roll_link",
+          "left_elbow_link",
+          "left_wrist_pitch_link"
+        ],
+        [
+          ["left_hip_roll_link", "right_hip_roll_link"],
+          "right_shoulder_roll_link",
+          "right_elbow_link",
+          "right_wrist_pitch_link"
+        ]
+      ],
+      "human": [
+        [
+          ["left_hip", "right_hip"],
+          "left_shoulder",
+          "left_elbow",
+          "left_wrist"
+        ],
+        [
+          ["left_hip", "right_hip"],
+          "right_shoulder",
+          "right_elbow",
+          "right_wrist"
+        ]
+      ]
+    }
+  },
+  "floor": {
+    "human_ankles": ["left_ankle", "right_ankle"],
+    "note": "targets drop so that the subject's rest-pose ankle height above the sole maps onto the robot's ankle height; stance-foot targets below z = 0 are held up by the floor CBF",
+    "constraint": {
+      "enabled": true,
+      "gain": 30.0,
+      "margin": 0.001,
+      "max_rows": null,
+      "link_points": true,
+      "body_points": {"source": "config:robots/collision/roboparty_rp1_floor_points.yml", "rows_per_link": 4}
+    }
+  },
+  "gain": 30.0,
+  "joint_limits": {
+    "note": "arm limits narrowed against the flipped shoulder branch, following RP1's mirrored joint axes: left_shoulder_pitch_joint backward swing capped at 1.149 rad ([-3.4, 1.149]) and right_shoulder_pitch_joint at -1.149 rad ([-1.149, 3.4]); shoulder yaw axis is [0, 0, -1], so external/internal rotation limits are [-2.0, 1.4] on the left and [-1.4, 2.0] on the right; the elbows cannot hyperextend past 1.7 deg (URDF [-1.6, 1.24] / [-1.24, 1.6]) and keep their URDF ranges.",
+    "velocity_note": "every joint capped at min(URDF, 14.9) rad/s so at 30 fps no joint jumps > 0.5 rad/frame",
+    "velocity_overrides": {
+      "waist_roll_joint": 13.613,
+      "waist_yaw_joint": 13.613,
+      "left_shoulder_pitch_joint": 14.9,
+      "left_shoulder_roll_joint": 14.9,
+      "left_shoulder_yaw_joint": 14.9,
+      "left_elbow_joint": 14.9,
+      "left_wrist_roll_joint": 14.9,
+      "left_wrist_yaw_joint": 14.9,
+      "left_wrist_pitch_joint": 14.9,
+      "right_shoulder_pitch_joint": 14.9,
+      "right_shoulder_roll_joint": 14.9,
+      "right_shoulder_yaw_joint": 14.9,
+      "right_elbow_joint": 14.9,
+      "right_wrist_roll_joint": 14.9,
+      "right_wrist_yaw_joint": 14.9,
+      "right_wrist_pitch_joint": 14.9,
+      "left_hip_pitch_joint": 13.613,
+      "left_hip_roll_joint": 13.613,
+      "left_hip_yaw_joint": 14.9,
+      "left_knee_joint": 13.613,
+      "left_ankle_pitch_joint": 14.9,
+      "left_ankle_roll_joint": 14.9,
+      "right_hip_pitch_joint": 13.613,
+      "right_hip_roll_joint": 13.613,
+      "right_hip_yaw_joint": 14.9,
+      "right_knee_joint": 13.613,
+      "right_ankle_pitch_joint": 14.9,
+      "right_ankle_roll_joint": 14.9
+    },
+    "gain": 10.0,
+    "overrides": {
+      "left_shoulder_pitch_joint": [-3.4, 1.149],
+      "left_shoulder_yaw_joint": [-2.0, 1.4],
+      "right_shoulder_pitch_joint": [-1.149, 3.4],
+      "right_shoulder_yaw_joint": [-1.4, 2.0]
+    }
+  },
+  "damping": {
+    "default": 10.0,
+    "groups": {
+      "shoulder": {
+        "joints": [
+          "left_shoulder_pitch_joint",
+          "left_shoulder_roll_joint",
+          "left_shoulder_yaw_joint",
+          "right_shoulder_pitch_joint",
+          "right_shoulder_roll_joint",
+          "right_shoulder_yaw_joint"
+        ],
+        "value": 1000.0
+      },
+      "wrist": {
+        "joints": [
+          "left_wrist_roll_joint",
+          "left_wrist_yaw_joint",
+          "left_wrist_pitch_joint",
+          "right_wrist_roll_joint",
+          "right_wrist_yaw_joint",
+          "right_wrist_pitch_joint"
+        ],
+        "value": 100.0
+      },
+      "ankle": {
+        "joints": [
+          "left_ankle_pitch_joint",
+          "left_ankle_roll_joint",
+          "right_ankle_pitch_joint",
+          "right_ankle_roll_joint"
+        ],
+        "value": 300.0
+      },
+      "hip": {
+        "joints": [
+          "left_hip_pitch_joint",
+          "left_hip_roll_joint",
+          "left_hip_yaw_joint",
+          "right_hip_pitch_joint",
+          "right_hip_roll_joint",
+          "right_hip_yaw_joint"
+        ],
+        "value": 300.0
+      }
+    }
+  },
+  "self_collision": {
+    "note": "margin 6 mm (G1 / A3: 2 mm): the capsules leave up to 5 mm of the evaluation geometry outside (fit meta max_outside_mm), and RP1's hands hang beside the hip pitch / roll housings, so at 2 mm the hands sank up to 7 mm into the hips (1-10 mm self-penetration in 10% of 100style_tune frames); 6 mm = the 5 mm fit tolerance plus the 1 mm evaluation threshold (tuning splits: 10.1% -> 1.5% of frames, worst 7.0 -> 3.1 mm, MPJPE +0.1 mm)",
+    "max_rows": 32,
+    "gain": 30.0,
+    "margin": 0.006,
+    "selection": "capsules",
+    "capsules": "config:robots/collision/roboparty_rp1_capsules.yml",
+    "zero_pose_clearance": true,
+    "penalty": 1e8
+  },
+  "rest_calibration": {
+    "enabled": true,
+    "bones": {"left_shoulder": ["left_elbow", [1, 0, 0]], "right_shoulder": ["right_elbow", [-1, 0, 0]]}
+  },
+  "arm_frames": {
+    "enabled": true,
+    "blend_deg": 35.0
+  },
+  "contact_lock": {
+    "enabled": true,
+    "target_lock_frames": 8,
+    "target_lock_settle": 5,
+    "no_slip_weight": 200,
+    "no_slip_points": 32,
+    "speed_thresh": 0.45,
+    "ramp_in_frames": 4,
+    "blend_frames": 4,
+    "height_margin": 0.05,
+    "plant_weight": 150,
+    "plant_gain": 15,
+    "plant_sigma": 0.03
+  },
+  "smoothing": {"sigma_rot": 0.05, "sigma_pos": 0.0},
+  "solver": {
+    "solver_tol": 1e-05,
+    "converge_max_iters": 300,
+    "converge_tol": 0.001,
+    "bucket": 1024,
+    "steps_per_frame": 2,
+    "root_smooth_weight": 30000,
+    "sca_smooth_weight": 1000,
+    "sca_smooth_decay": 0.85, "lag_keep": 0.5
+  }
+}

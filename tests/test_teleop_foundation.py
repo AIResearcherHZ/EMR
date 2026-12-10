@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD
-from extreme_motion_retargeting.tasks.teleop import (
+from emr.human.body import HumanMotion
+from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD
+from emr.tasks.teleop import (
     HAND_KEYPOINT_KALMAN,
     HAND_KEYPOINT_SPECS,
     HYBRID_DEXTEROUS_INPUT_FILTER,
@@ -84,7 +84,7 @@ def _synthetic_smplx_motion(num_frames: int = 8) -> HumanMotion:
 
 def test_teleop_import_does_not_load_torch_or_jax() -> None:
     code = (
-        "import sys, extreme_motion_retargeting.tasks.teleop; "
+        "import sys, emr.tasks.teleop; "
         "print(int('torch' in sys.modules), int('jax' in sys.modules))"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
@@ -374,7 +374,7 @@ def test_dexterous_teleop_config_derivation_all_hands(robot: str, bimanual: bool
     assert cfg.thumb_map_path is not None
 
     if cfg.robot_config.urdf_path.is_file():
-        from extreme_motion_retargeting.robots.urdf_fk import KinematicTree
+        from emr.robots.urdf_fk import KinematicTree
 
         kin = KinematicTree.from_urdf(cfg.robot_config.urdf_path)
         known = set(kin.link_names)
@@ -384,7 +384,7 @@ def test_dexterous_teleop_config_derivation_all_hands(robot: str, bimanual: bool
 
 
 def test_hand_keypoint_specs_match_interaction_mesh() -> None:
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
+    from emr.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
 
     assert set(HAND_KEYPOINT_SPECS) == set(KEYPOINT_MAPS)
     for name, spec in HAND_KEYPOINT_SPECS.items():

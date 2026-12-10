@@ -11,7 +11,7 @@ def part_vertices(part):
     """Points whose convex hull is (or, for round parts, closely contains) a part."""
     import numpy as np
 
-    from extreme_motion_retargeting.geometry.sphere_fit import CapsulePart, HullPart, SpherePart, fibonacci_directions
+    from emr.geometry.sphere_fit import CapsulePart, HullPart, SpherePart, fibonacci_directions
 
     if isinstance(part, HullPart):
         return part.vertices
@@ -42,10 +42,10 @@ def main(argv: list[str] | None = None) -> int:
     import numpy as np
     import yaml
 
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel, collision_parts, evaluation_model_path
-    from extreme_motion_retargeting.geometry.sphere_fit import support_points
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
+    from emr import paths
+    from emr.eval.robot_model import MjRobotModel, collision_parts, evaluation_model_path
+    from emr.geometry.sphere_fit import support_points
+    from emr.robots.humanoid import HumanoidConfig
 
     cfg = HumanoidConfig.load(args.robot)
     out, robot = (

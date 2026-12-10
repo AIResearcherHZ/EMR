@@ -13,15 +13,15 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.tasks.locomotion.config import LocomotionConfig, load_locomotion_config
-from extreme_motion_retargeting.tasks.locomotion.offsets import (
+from emr import params, paths
+from emr.human.body import HumanMotion
+from emr.tasks.locomotion.config import LocomotionConfig, load_locomotion_config
+from emr.tasks.locomotion.offsets import (
     SMPLX_TO_WORLD,
     canonical_rotation,
     matching_offsets_wxyz,
 )
-from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
+from emr.tasks.locomotion.result import LocomotionResult
 
 G1_URDF = paths.ASSETS_DIR / "robots/unitree_g1/g1_29dof_rev_1_0.urdf"
 needs_g1 = pytest.mark.skipif(not G1_URDF.is_file(), reason="G1 assets not fetched (scripts/setup/fetch_assets.py)")
@@ -78,7 +78,7 @@ def test_invalid_configs_raise(change, match):
 
 @pytest.fixture(scope="module")
 def g1():
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.humanoid import load_humanoid
 
     return load_humanoid("unitree_g1")
 
@@ -195,7 +195,7 @@ def synthetic_motion(t: int = 40, speed: float = 0.01, swing: float = 0.3) -> Hu
 
 @pytest.fixture(scope="module")
 def engine(g1):
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     return LocomotionRetargeter(g1, CONFIG, self_collision=False)
 
@@ -249,8 +249,8 @@ def test_batch_equals_single_clips(engine):
 
 @needs_g1
 def test_self_collision_and_floor_switches(g1):
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter(g1, CONFIG, self_collision=True)
     names = [type(c).__name__ for c in eng.solver.constraints]
@@ -277,8 +277,8 @@ def test_self_collision_is_the_default(g1):
     --no-self-collision turns it off and --self-collision is still accepted."""
     import importlib.util
 
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr import paths
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter(g1, CONFIG)
     assert eng.self_collision and "CapsuleSelfCollision" in [type(c).__name__ for c in eng.solver.constraints]
@@ -358,7 +358,7 @@ H2_CONFIG = params.task_config_path("locomotion", "smplx", "unitree_h2")
 
 @pytest.fixture(scope="module")
 def h2():
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.humanoid import load_humanoid
 
     return load_humanoid("unitree_h2")
 
@@ -409,7 +409,7 @@ def test_h2_t_pose_targets_match_the_robot_t_pose(h2):
 
 @needs_h2
 def test_h2_engine_runs_on_a_synthetic_clip(h2):
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter(h2, H2_CONFIG, self_collision=False)
     m = synthetic_motion()
@@ -443,8 +443,8 @@ def test_link_pair_selection_takes_the_closest_sphere_pair_per_link_pair(margin)
     import jax
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.locomotion.constraints import LinkPairSelfCollision
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.locomotion.constraints import LinkPairSelfCollision
 
     model = load_humanoid("unitree_g1", spheres="fitted")
     robot = model.robot
@@ -482,8 +482,8 @@ def test_link_pair_selection_takes_the_closest_sphere_pair_per_link_pair(margin)
 def test_zero_pose_clearance_adds_pairs_with_per_sphere_pair_margins():
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
     extra = [["torso_link", "left_shoulder_yaw_link"], ["torso_link", "right_shoulder_yaw_link"]]
@@ -518,7 +518,7 @@ def test_zero_pose_clearance_adds_pairs_with_per_sphere_pair_margins():
 
 
 def test_contact_labels_config_and_weights():
-    from extreme_motion_retargeting.tasks.locomotion.engine import contact_intervals, contact_weights, farthest_points
+    from emr.tasks.locomotion.engine import contact_intervals, contact_weights, farthest_points
 
     assert contact_intervals(np.array([0, 1, 1, 0, 1, 1, 1, 1, 0], bool), min_frames=3) == [(4, 8)]
     assert contact_intervals(np.ones(4, bool)) == [(0, 4)]
@@ -564,7 +564,7 @@ def test_contact_gate_falls_with_the_foot_speed():
     contact weights of the labels alone). Only the config is read, so no robot is built."""
     from types import SimpleNamespace
 
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
     cfg = LocomotionConfig.from_dict(data)
@@ -585,7 +585,7 @@ def test_contact_gate_falls_with_the_foot_speed():
 def test_no_slip_point_weights_follow_the_lowest_points():
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.locomotion.constraints import NoSlipTask
+    from emr.tasks.locomotion.constraints import NoSlipTask
 
     class _Robot:  # point_weights uses no robot data
         pass
@@ -603,7 +603,7 @@ def test_no_slip_holds_the_feet_in_contact(g1):
     """The synthetic subject slides forward with its feet on the floor: with every frame labelled in
     contact, the no-slip task holds the feet back at first (until the legs, reaching back from the
     pelvis, and the foot targets pull them along)."""
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
     data["contact_lock"] = {"enabled": True, "no_slip_weight": 300, "no_slip_points": 16}
@@ -636,7 +636,7 @@ def test_no_slip_holds_the_feet_in_contact(g1):
     assert len(plain.solver.tasks) == 1
     data["contact_lock"] = {"enabled": True, "no_slip_weight": 600}  # the no-slip task alone, no target lock
     with pytest.warns(UserWarning, match="no floor points"):  # the collision-geom sphere set: task left out
-        from extreme_motion_retargeting.robots.humanoid import load_humanoid
+        from emr.robots.humanoid import load_humanoid
 
         old = LocomotionRetargeter(
             load_humanoid("unitree_g1", spheres="fitted_collision_geoms"),
@@ -650,7 +650,7 @@ def test_no_slip_holds_the_feet_in_contact(g1):
 def test_foot_plant_draws_contact_feet_to_the_floor(g1):
     """Targets lifted 4 cm (the subject floats): in contact, the plant rows bring the soles back to
     the floor; without them the feet follow the lifted ankle targets."""
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     def run(plant: float) -> np.ndarray:
         data = json.loads(CONFIG.read_text(encoding="utf-8"))
@@ -671,12 +671,12 @@ def test_foot_plant_draws_contact_feet_to_the_floor(g1):
 
 @needs_g1
 def test_two_steps_per_frame_runs(g1):
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     reg = LocomotionRetargeter(g1, CONFIG, self_collision=False)  # the registered config: two steps per frame, with
     assert type(reg.retargeter).__name__ == "AccelSmoothRetargeter" and reg.retargeter.steps == 2  # root smoothing
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
-    data["solver"] = {**data["solver"], "root_smooth_weight": 0, "sca_smooth_weight": 0}  # plain differential IK
+    data["solver"] = {**data["solver"], "root_smooth_weight": 0, "sca_smooth_weight": 0, "lag_keep": 0}  # plain IK
     eng = LocomotionRetargeter(g1, LocomotionConfig.from_dict(data), self_collision=False)
     assert type(eng.retargeter).__name__ == "MultiStepRetargeter" and eng.retargeter.steps == 2
     data["solver"]["steps_per_frame"] = 1
@@ -692,8 +692,8 @@ def test_two_steps_per_frame_runs(g1):
 def test_h2_mesh_feet_use_floor_points_instead_of_their_spheres(h2):
     """The fitted H2 set lists floor points for the foot meshes: the floor constraint takes them in
     place of the foot spheres (which reach below the sole)."""
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     pts = h2.floor_points()
     feet = ("left_ankle_pitch_link", "right_ankle_pitch_link")
@@ -727,8 +727,8 @@ def test_g1_feet_use_floor_points_of_the_visual_foot_mesh(g1):
     """G1's collision feet are 4 sole spheres of 5 mm; the fitted set lists floor points derived
     from the visual foot mesh, which the floor constraint uses in place of the foot spheres. The
     collision-geom set (``fitted_collision_geoms``) keeps the 4 sole spheres as floor rows."""
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     feet = ("left_ankle_roll_link", "right_ankle_roll_link")
     pts = g1.floor_points()
@@ -756,7 +756,7 @@ def test_g1_feet_use_floor_points_of_the_visual_foot_mesh(g1):
 def test_point_floor_constraint_rows_match_finite_differences(h2):
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.locomotion.constraints import PointFloorConstraint
+    from emr.tasks.locomotion.constraints import PointFloorConstraint
 
     robot = h2.robot
     pts = h2.floor_points()["left_ankle_pitch_link"][:5]
@@ -791,8 +791,8 @@ def test_no_slip_holds_the_weighted_mean_of_each_foot(g1):
     equally low points: the plain mean), weight ``weight * sqrt(contact)``."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.locomotion.constraints import NoSlipTask, point_jacobians
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.constraints import NoSlipTask, point_jacobians
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter(g1, CONFIG, self_collision=False)
     robot = eng.model.robot
@@ -815,7 +815,7 @@ def test_no_slip_qp_terms_of_the_packed_solve_match_the_frax_task(g1):
     the sign of ``Jw x r`` flipped, which pulled the stance feet the wrong way on one device)."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter(g1, CONFIG, self_collision=False)
     task = eng._noslip_task
@@ -841,7 +841,7 @@ def test_stance_target_lock_holds_the_ankle_target():
     the small stance drift is blended in and out, so the target never runs ahead of a fast swing and has no jump."""
     import types
 
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter.__new__(LocomotionRetargeter)
     cl = types.SimpleNamespace(target_lock_frames=6, target_lock_settle=3, ankles=("A",), min_frames=3)
@@ -867,7 +867,7 @@ def test_stance_target_lock_holds_the_ankle_target():
 def test_velocity_override_above_the_urdf_is_clamped():
     """A velocity override may only lower a joint's speed limit: one above the robot's URDF limit warns and the URDF
     limit is used."""
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
     data["joint_limits"]["velocity_overrides"] = {**data["joint_limits"]["velocity_overrides"], "left_knee_joint": 99.0}
@@ -884,7 +884,7 @@ def test_near_cap_smoothing_is_off_by_default_and_spans_the_chain():
     kinematic chain (a knee: its leg) and the root translation takes the largest activity."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter("unitree_g1", CONFIG, self_collision=False)
     assert eng.config.solver.cap_smooth_weight == 0.0 and eng.retargeter.vcap is None
@@ -913,7 +913,7 @@ def test_near_cap_smoothing_is_off_by_default_and_spans_the_chain():
 def test_registered_config_builds_without_self_collision():
     """SCA-local smoothing (solver.sca_smooth_*) needs the capsule self-collision pairs: with self-collision off it
     is left out instead of failing."""
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter("unitree_g1", CONFIG, self_collision=False)
     assert eng.config.solver.sca_smooth_weight > 0 and eng.sc_caps is None

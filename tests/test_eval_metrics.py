@@ -1,4 +1,4 @@
-"""Tests for extreme_motion_retargeting.eval.metrics: App. G metric definitions (Eqs. 15-18) on hand-built cases."""
+"""Tests for emr.eval.metrics: App. G metric definitions (Eqs. 15-18) on hand-built cases."""
 
 import math
 
@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import torch
 import trimesh
-from extreme_motion_retargeting.contact import ContactAnchors
-from extreme_motion_retargeting.eval import (
+from emr.contact import ContactAnchors
+from emr.eval import (
     AnchorFrameRecords,
     ClipMetrics,
     aggregate,
@@ -16,10 +16,10 @@ from extreme_motion_retargeting.eval import (
     format_table,
     link_visual_watertight,
 )
-from extreme_motion_retargeting.eval.metrics import _MeshQuery, _eval_data
-from extreme_motion_retargeting.geometry.mesh import point_mesh_distance
-from extreme_motion_retargeting.human.regions import REGIONS
-from extreme_motion_retargeting.robots import RobotHand
+from emr.eval.metrics import _MeshQuery, _eval_data
+from emr.geometry.mesh import point_mesh_distance
+from emr.human.regions import REGIONS
+from emr.robots import RobotHand
 
 DT = torch.float64
 
@@ -123,7 +123,7 @@ def test_anchor_on_palmar_sample_is_established_correct_in_cone(hand):
 
 def test_contact_at_5mm_rescoring(hand):
     """ClipMetrics.with_delta_c: the same rows re-scored with a 5 mm tolerance (contact@5)."""
-    from extreme_motion_retargeting.eval.metrics import pad_finger_labels
+    from emr.eval.metrics import pad_finger_labels
 
     q = _q(hand, **POSE)
     f, p, n, pal, _, _ = _pad_world(hand, q, "right_index_DP")
@@ -450,7 +450,7 @@ def test_speed_and_consistency_on_trajectory(hand):
 
 def test_penetration_matches_brute_force_on_coarse_mesh():
     """The early-terminated per-frame max of Eq. 18 equals the brute-force max."""
-    from extreme_motion_retargeting.eval import penetration_per_frame
+    from emr.eval import penetration_per_frame
 
     cyl = trimesh.creation.cylinder(radius=0.03, height=0.1, sections=16)  # large triangles
     rng = np.random.default_rng(2)
@@ -473,7 +473,7 @@ def test_penetration_matches_brute_force_on_coarse_mesh():
 def test_certified_paths_match_plain_on_mixed_triangle_sizes(monkeypatch):
     """Radius-grouped distance query and the frame-batched Eq. 18 maximum equal the plain full scan
     bit for bit on a mesh with a few large triangles among many small ones."""
-    from extreme_motion_retargeting.eval import penetration_per_frame
+    from emr.eval import penetration_per_frame
 
     box = trimesh.creation.box(extents=(0.08, 0.05, 0.04))  # 12 large triangles
     ball = trimesh.creation.icosphere(subdivisions=4, radius=0.02)  # small triangles
@@ -496,8 +496,8 @@ def test_certified_paths_match_plain_on_mixed_triangle_sizes(monkeypatch):
 def test_lazy_penetration_orders_by_the_cached_grid_bound(monkeypatch):
     """The certified Eq. 18 maximum visits samples by the cached per-object grid bound (0.1.9's ordering; the exact
     per-sample bound it replaced cost ~2x the scoring time) and still equals the plain full scan, on an open mesh."""
-    from extreme_motion_retargeting.eval import penetration_per_frame
-    from extreme_motion_retargeting.geometry import certified
+    from emr.eval import penetration_per_frame
+    from emr.geometry import certified
 
     monkeypatch.setenv("EMR_GEOMETRY_CACHE", "off")
     cup = trimesh.creation.cylinder(radius=0.03, height=0.08, sections=24)
@@ -625,8 +625,8 @@ def test_eq15_readings_for_inside_anchor_with_dorsal_nearest_sample(hand):
 
 
 def test_inside_test_handles_overlapping_watertight_shells(hand):
-    from extreme_motion_retargeting.eval import penetration_per_frame
-    from extreme_motion_retargeting.eval.metrics import _inside_mesh, _watertight_bodies
+    from emr.eval import penetration_per_frame
+    from emr.eval.metrics import _inside_mesh, _watertight_bodies
 
     # Two overlapping boxes as one watertight mesh with two bodies.
     b1 = trimesh.creation.box((0.04, 0.04, 0.04))
@@ -658,8 +658,8 @@ def test_inside_test_handles_overlapping_watertight_shells(hand):
 
 def test_penetration_from_pseudo_object_field(hand):
     """Eq. 18 against the App. D pseudo-object (video bed of Tab. 6-7) equals the hull mesh."""
-    from extreme_motion_retargeting.eval import penetration_from_field, penetration_per_frame
-    from extreme_motion_retargeting.tasks.dexterous.pseudo_object import PseudoObject
+    from emr.eval import penetration_from_field, penetration_per_frame
+    from emr.tasks.dexterous.pseudo_object import PseudoObject
 
     q = np.repeat(_q(hand), 2, axis=0)
     poses = hand.link_poses(torch.as_tensor(q, dtype=DT))
@@ -696,7 +696,7 @@ def test_penetration_deep_inside_large_object_is_exact_and_fast(hand):
     """Eq. 18 with the whole hand deep inside a large, coarsely tessellated box."""
     import time
 
-    from extreme_motion_retargeting.eval import penetration_per_frame
+    from emr.eval import penetration_per_frame
 
     T = 3
     poses = hand.link_poses(torch.zeros(T, hand.dof, dtype=DT))

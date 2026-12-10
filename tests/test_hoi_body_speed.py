@@ -70,7 +70,7 @@ def _synthetic_frames(stage, T: int = 40) -> dict[str, np.ndarray]:
 @pytest.fixture(scope="module")
 def stage():
     pytest.importorskip("frax")
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
+    from emr.tasks.hoi.body_solver import BodySolver
 
     try:
         return BodySolver("unitree_g1_sharpa_wave", {})
@@ -79,8 +79,8 @@ def stage():
 
 
 def test_block_constants_and_map_count():
-    from extreme_motion_retargeting.solvers.block_programs import map_count
-    from extreme_motion_retargeting.tasks.hoi.body_solver import LIN_BLOCKS
+    from emr.solvers.block_programs import map_count
+    from emr.tasks.hoi.body_solver import LIN_BLOCKS
 
     assert LIN_BLOCKS == (128, 256)
     mc = map_count()
@@ -91,7 +91,7 @@ def test_block_constants_and_map_count():
 
 
 def test_null_vectors_householder_equivalence_and_speed():
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import null_vectors
+    from emr.tasks.hoi.posture_rows import null_vectors
 
     rng = np.random.default_rng(42)
     for shape in ((6, 7), (15, 6, 7), (2, 64, 6, 7)):
@@ -126,7 +126,7 @@ def test_null_vectors_householder_equivalence_and_speed():
 
 
 def test_band_assemble_exact_and_fast():
-    from extreme_motion_retargeting.tasks.hoi.body_solver import _Band
+    from emr.tasks.hoi.body_solver import _Band
 
     rng = np.random.default_rng(7)
     T, n = 120, 35
@@ -145,7 +145,7 @@ def test_reduced_diff_ik_qp_equivalence(stage):
     import jax
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.hoi.body_solver import _frax_parts
+    from emr.tasks.hoi.body_solver import _frax_parts
 
     F = _frax_parts()
     fr = _synthetic_frames(stage, T=8)

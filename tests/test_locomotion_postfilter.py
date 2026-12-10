@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.tasks.locomotion import smooth_trajectory
-from extreme_motion_retargeting.tasks.locomotion.postfilter import DEFAULT_WINDOW
+from emr.tasks.locomotion import smooth_trajectory
+from emr.tasks.locomotion.postfilter import DEFAULT_WINDOW
 
 N = 6
 LOWER, UPPER = np.full(N, -1.0), np.full(N, 1.0)

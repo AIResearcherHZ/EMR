@@ -1,4 +1,4 @@
-"""Fast inside test of open meshes (extreme_motion_retargeting.geometry.mesh.winding_inside) vs. brute force."""
+"""Fast inside test of open meshes (emr.geometry.mesh.winding_inside) vs. brute force."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import pytest
 import torch
 import trimesh
 
-from extreme_motion_retargeting.geometry import certified as C
-from extreme_motion_retargeting.geometry import mesh as M
+from emr.geometry import certified as C
+from emr.geometry import mesh as M
 
 
 def _open_box() -> trimesh.Trimesh:

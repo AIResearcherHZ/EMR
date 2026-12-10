@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.paths import DATA_DIR
+from emr.paths import DATA_DIR
 
 GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "mug_pass_1.npz"
 ROBOTS = {  # robot -> (hand, body config, foot link suffix, head joints held at 0)
@@ -33,8 +33,8 @@ ROBOTS = {  # robot -> (hand, body config, foot link suffix, head joints held at
 @pytest.mark.parametrize("robot", list(ROBOTS))
 def test_robot_settings(robot):
     """The hand and the body config follow the robot id; the other settings are the DEFAULTS on every robot."""
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS, robot_settings
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.config import DEFAULTS, robot_settings
+    from emr.tasks.hoi.pipeline import HOIPipeline
 
     hand, body, _, _ = ROBOTS[robot]
     assert robot_settings(robot) == {"hand": hand, "body_config": body}
@@ -57,14 +57,14 @@ def test_body_config_keeps_hoi_floor_and_self_collision(body):
     root / SCA-local smoothing); the rest is the locomotion config's."""
     import dataclasses
 
-    from extreme_motion_retargeting.tasks.hoi.config import (
+    from emr.tasks.hoi.config import (
         HOI_BODY_CONTACT_LOCK,
         HOI_BODY_SELF_COLLISION,
         HOI_BODY_SOLVER,
         HOI_UNLOCKED_JOINTS,
         load_body_config,
     )
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.config import load_locomotion_config
 
     lcfg, loco = load_body_config(body), load_locomotion_config(*body.split("_to_"))
     assert lcfg.floor.body_points is None and lcfg.self_collision.selection == "links"
@@ -101,8 +101,8 @@ def test_body_stage_robot_geometry(robot):
     mesh) in the torso frame equals MuJoCo's head geom position at a random pose (head joints at 0)."""
     import mujoco
 
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+    from emr.eval.robot_model import MjRobotModel
+    from emr.tasks.hoi.pipeline import HOIPipeline
 
     _, _, foot, head_joints = ROBOTS[robot]
     m = HOIPipeline(robot)
@@ -148,13 +148,13 @@ def test_body_stage_robot_geometry(robot):
 def test_hand_first_short_clip(robot):
     """20 frames of mug_pass_1 on each new robot: finite joints within their limits, the H2 head joints
     at 0, the fingers the floating solution's, the palms near their targets, s = robot leg / human leg."""
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.robots.hoi_robot import hand_joints
-    from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-    from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
-    from extreme_motion_retargeting.tasks.hoi.object_stage import human_leg
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-    from extreme_motion_retargeting.tasks.hoi.types import SIDES
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.robots.hoi_robot import hand_joints
+    from emr.tasks.dexterous.config import SolverConfig
+    from emr.tasks.dexterous.setup import DexterousSetup
+    from emr.tasks.hoi.object_stage import human_leg
+    from emr.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.types import SIDES
 
     hand, body, _, head_joints = ROBOTS[robot]
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-794", max_frames=20)

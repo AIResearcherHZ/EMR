@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import ASSETS_DIR
+from emr.paths import ASSETS_DIR
 
 G1 = "unitree_g1_sharpa_wave"
 H2 = "unitree_h2_sharpa_wave"
@@ -46,7 +46,7 @@ def _chain_forearm(cfg, side, q):
 def test_wrist_chain_frame_reads_the_second_and_third_joint(robot):
     """``frame a = (cos q3 cos q2, -sin q3 cos q2, sin q2)`` for any wrist angles, both sides; G1 / H2 are the
     identity (their limits as before), RP1 turns roll, yaw, pitch."""
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
+    from emr.robots.hoi_robot import HOIRobotConfig
 
     cfg = HOIRobotConfig.load(robot)
     rng = np.random.default_rng(0)
@@ -67,8 +67,8 @@ def test_wrist_chain_frame_reads_the_second_and_third_joint(robot):
 def test_rp1_wrist_angles_and_rows_follow_its_chain():
     """``wrist_angles`` with the chain's frame recovers RP1's yaw / pitch joint angles, and the wrist-range planes
     in that frame hold exactly the joints' box."""
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import wrist_angles, wrist_row_planes
+    from emr.robots.hoi_robot import HOIRobotConfig
+    from emr.tasks.hoi.hand_stage import wrist_angles, wrist_row_planes
 
     cfg = HOIRobotConfig.load(RP1)
     rng = np.random.default_rng(1)
@@ -90,7 +90,7 @@ def test_rp1_wrist_angles_and_rows_follow_its_chain():
 
 @NEEDS_RP1
 def test_forearm_links_reach_the_elbow():
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
+    from emr.robots.hoi_robot import HOIRobotConfig
 
     cfg = HOIRobotConfig.load(RP1)
     assert cfg.forearm_links("left") == (
@@ -120,7 +120,7 @@ def _knee_body(flex_deg: float, T: int = 4) -> SimpleNamespace:
 def test_knee_target_follows_the_joint_sign():
     """A knee whose range lies below zero (RP1's left knee, axis -y: [-2.83, 0.06]) gets the negated flexion; a
     G1 / H2 / RP1-right knee keeps the flexion and its clip."""
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import human_knee_flexion
+    from emr.tasks.hoi.posture_rows import human_knee_flexion
 
     body = _knee_body(40.0)
     q_min, q_max = np.array([-2.83, -0.06]), np.array([0.06, 2.83])  # RP1: left, right
@@ -137,8 +137,8 @@ def test_knee_target_follows_the_joint_sign():
 
 
 def test_merge_q_fills_the_coupled_followers():
-    from extreme_motion_retargeting.robots.hoi_robot import follower_value
-    from extreme_motion_retargeting.tasks.hoi.two_stage import merge_q
+    from emr.robots.hoi_robot import follower_value
+    from emr.tasks.hoi.two_stage import merge_q
 
     T = 3
     body_names = ["hip"]
@@ -167,10 +167,10 @@ def test_rp1_hand_spheres_are_the_robots():
     sphere of the robot is among them."""
     import torch
 
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig, follower_value, hand_followers, hand_links
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import HandStage
+    from emr.robots import RobotHand
+    from emr.robots.hoi_robot import HOIRobotConfig, follower_value, hand_followers, hand_links
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.hoi.hand_stage import HandStage
 
     stage = HandStage(RP1, {"object_parts": GRAB_PARTS})
     cfg = HOIRobotConfig.load(RP1)
@@ -211,8 +211,8 @@ def test_rp1_hand_spheres_are_the_robots():
 def test_no_pairs_between_a_hand_and_its_own_palm_or_forearm(robot):
     import json
 
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig, hand_links
-    from extreme_motion_retargeting.robots.humanoid import resolve_humanoid_config
+    from emr.robots.hoi_robot import HOIRobotConfig, hand_links
+    from emr.robots.humanoid import resolve_humanoid_config
 
     cfg = HOIRobotConfig.load(robot)
     raw = json.loads(resolve_humanoid_config(robot).read_text(encoding="utf-8"))

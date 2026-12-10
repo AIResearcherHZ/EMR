@@ -66,8 +66,8 @@ def check(mesh, parts: list, n: int = 20000) -> dict:
 def main() -> None:
     import trimesh
 
-    from extreme_motion_retargeting.datasets.humoto_hoi import objects_of, read_converted
-    from extreme_motion_retargeting.paths import DATA_DIR, DATASETS
+    from emr.datasets.humoto_hoi import objects_of, read_converted
+    from emr.paths import DATA_DIR, DATASETS
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("sequences", nargs="+", help="converted HUMOTO sequences")

@@ -1,13 +1,13 @@
-"""Forward kinematics of extreme_motion_retargeting.robots.urdf_fk against yourdfpy."""
+"""Forward kinematics of emr.robots.urdf_fk against yourdfpy."""
 
 import numpy as np
 import pytest
 import torch
 import yourdfpy
 
-from extreme_motion_retargeting.geometry.rotations import axis_angle_to_matrix, make_transform
-from extreme_motion_retargeting.paths import ASSETS_DIR
-from extreme_motion_retargeting.robots.urdf_fk import KinematicTree
+from emr.geometry.rotations import axis_angle_to_matrix, make_transform
+from emr.paths import ASSETS_DIR
+from emr.robots.urdf_fk import KinematicTree
 
 URDF = ASSETS_DIR / "robots" / "sharpa_wave" / "right_sharpa_wave.urdf"
 

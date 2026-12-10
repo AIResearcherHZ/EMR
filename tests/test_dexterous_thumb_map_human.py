@@ -6,18 +6,18 @@ import numpy as np
 import pytest
 import torch
 
-from extreme_motion_retargeting.human.synthetic import PRESETS, make_episode
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
-from extreme_motion_retargeting.tasks.dexterous.thumb_map import (
+from emr.human.synthetic import PRESETS, make_episode
+from emr.tasks.dexterous.config import SolverConfig
+from emr.tasks.dexterous.setup import DexterousSetup
+from emr.tasks.dexterous.thumb_map import (
     ThumbAffineMap,
     fit_thumb_map_on_hands,
     human_thumb_data,
     solve_thumb_lstsq,
     thumb_features,
 )
-from extreme_motion_retargeting.tasks.dexterous.init import wrist_rotation
-from extreme_motion_retargeting.robots import RobotHand
+from emr.tasks.dexterous.init import wrist_rotation
+from emr.robots import RobotHand
 
 
 @pytest.fixture(scope="module")

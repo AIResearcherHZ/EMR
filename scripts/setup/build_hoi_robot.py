@@ -9,7 +9,7 @@ from dataclasses import replace
 
 
 def _stock_hand_links(hoi, body_cfg) -> list[str]:
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     body = MjRobotModel(body_cfg)
     m, links, out = body.model, set(body_cfg.link_names), []
@@ -26,7 +26,7 @@ def _stock_hand_links(hoi, body_cfg) -> list[str]:
 def _merge_palm_slabs(hoi, side: str, parts: list, group_m: float) -> list:
     import numpy as np
 
-    from extreme_motion_retargeting.geometry.sphere_fit import HullPart
+    from emr.geometry.sphere_fit import HullPart
 
     if not (slabs := hoi.raw.get("hand_collision", {}).get("convex_slabs", {}).get(hoi.hand_config().palm_link)):
         return parts
@@ -80,11 +80,11 @@ def main(argv: list[str] | None = None) -> int:
     import numpy as np
     import yaml
 
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel, collision_parts
-    from extreme_motion_retargeting.geometry.sphere_fit import FitSettings, fit_link, spheres_overlap
-    from extreme_motion_retargeting.robots.hoi_robot import SIDES, HOIRobotConfig, hand_links
-    from extreme_motion_retargeting.robots.humanoid import (
+    from emr import paths
+    from emr.eval.robot_model import MjRobotModel, collision_parts
+    from emr.geometry.sphere_fit import FitSettings, fit_link, spheres_overlap
+    from emr.robots.hoi_robot import SIDES, HOIRobotConfig, hand_links
+    from emr.robots.humanoid import (
         HumanoidConfig,
         format_config_json,
         resolve_humanoid_config,

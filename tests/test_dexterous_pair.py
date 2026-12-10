@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.tasks.dexterous import bimanual
-from extreme_motion_retargeting.tasks.dexterous import pipeline as pipeline_mod
-from extreme_motion_retargeting.tasks.dexterous.pipeline import KEYPOINTS, DexterousPipeline
+from emr import paths
+from emr.tasks.dexterous import bimanual
+from emr.tasks.dexterous import pipeline as pipeline_mod
+from emr.tasks.dexterous.pipeline import KEYPOINTS, DexterousPipeline
 
 T = 6
 SETTINGS = {
@@ -167,8 +167,8 @@ def test_separate_hands_removes_the_overlap_smoothly():
     frame overlaps after, frames far from the overlap are untouched and the move ramps in and out."""
     import torch
 
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.robots.config import RobotConfig, resolve_config_path
+    from emr.robots import RobotHand
+    from emr.robots.config import RobotConfig, resolve_config_path
 
     cfg = RobotConfig.load(resolve_config_path("linker_hand_l20"))
     if not cfg.urdf_path.is_file():

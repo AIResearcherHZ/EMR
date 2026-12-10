@@ -12,7 +12,7 @@ os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 
 
 def _rel(path: Path) -> str:
-    from extreme_motion_retargeting.paths import DATA_DIR
+    from emr.paths import DATA_DIR
 
     p = Path(os.path.abspath(path))
     return next(
@@ -26,7 +26,7 @@ def _rel(path: Path) -> str:
 
 
 def main() -> None:
-    from extreme_motion_retargeting.datasets import humoto
+    from emr.datasets import humoto
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("sequences", nargs="*", help="sequence names (default: all)")

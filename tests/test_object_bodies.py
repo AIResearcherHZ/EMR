@@ -7,11 +7,11 @@ import torch
 import trimesh
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.contact.sources import BodiesProximityContact, ProximityContact, proximity_contact
-from extreme_motion_retargeting.datasets.arctic import object_body_poses
-from extreme_motion_retargeting.datasets.bodies import RigidBody, object_bodies
-from extreme_motion_retargeting.eval.metrics import bodies_penetration_per_frame, penetration_per_frame
-from extreme_motion_retargeting.tasks.dexterous.object_parts import ConvexPartsObject
+from emr.contact.sources import BodiesProximityContact, ProximityContact, proximity_contact
+from emr.datasets.arctic import object_body_poses
+from emr.datasets.bodies import RigidBody, object_bodies
+from emr.eval.metrics import bodies_penetration_per_frame, penetration_per_frame
+from emr.tasks.dexterous.object_parts import ConvexPartsObject
 
 
 def _poses(T: int, seed: int) -> np.ndarray:

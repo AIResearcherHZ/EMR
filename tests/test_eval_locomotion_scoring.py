@@ -9,9 +9,9 @@ import json
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.eval.formats import RetargetResult
-from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult, load_any
+from emr import paths
+from emr.eval.formats import RetargetResult
+from emr.tasks.locomotion.result import LocomotionResult, load_any
 
 FPS = 30.0
 HAS_MUJOCO = importlib.util.find_spec("mujoco") is not None
@@ -46,9 +46,9 @@ def test_shared_format_and_emr_results_convert_both_ways(tmp_path):
 
 @pytest.mark.skipif(not HAS_MUJOCO or not G1_XML.is_file(), reason="needs the 'eval' extra and the G1 assets")
 def test_evaluator_scores_a_shared_format_result(tmp_path, monkeypatch):
-    from extreme_motion_retargeting.eval import locomotion as M
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.human.soma import SOMA_JOINT_NAMES
+    from emr.eval import locomotion as M
+    from emr.eval.robot_model import MjRobotModel
+    from emr.human.soma import SOMA_JOINT_NAMES
 
     soma_tests = _load_script("tests/test_human_soma.py", "emr_tests_soma")
     evaluator = _load_script("scripts/eval/locomotion.py", "emr_scripts_eval_locomotion")

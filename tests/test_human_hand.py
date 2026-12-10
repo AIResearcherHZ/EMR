@@ -1,4 +1,4 @@
-"""Tests for extreme_motion_retargeting.human.hand (HumanHandSequence and palmar geometry helpers)."""
+"""Tests for emr.human.hand (HumanHandSequence and palmar geometry helpers)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from extreme_motion_retargeting.human.hand import (
+from emr.human.hand import (
     APEX_DISTAL_FRACTION,
     APEX_PLATEAU_TOL,
     PAD_NORMAL_RADIUS,
@@ -18,7 +18,7 @@ from extreme_motion_retargeting.human.hand import (
     pad_apex_index,
     palm_frames_from_keypoints,
 )
-from extreme_motion_retargeting.human.regions import (
+from emr.human.regions import (
     FINGERS,
     INDEX_MCP,
     MIDDLE_MCP,
@@ -29,7 +29,7 @@ from extreme_motion_retargeting.human.regions import (
     WRIST,
     distal_region,
 )
-from extreme_motion_retargeting.human.synthetic import HandShape, build_hand, make_episode
+from emr.human.synthetic import HandShape, build_hand, make_episode
 
 
 @pytest.fixture(scope="module")

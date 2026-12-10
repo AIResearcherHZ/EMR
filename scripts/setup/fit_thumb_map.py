@@ -6,7 +6,7 @@ import argparse
 import time
 from pathlib import Path
 
-from extreme_motion_retargeting.paths import (
+from emr.paths import (
     CACHE_DIR,
     CONFIG_DIR,
     resolve_repo_path,
@@ -16,7 +16,7 @@ from extreme_motion_retargeting.paths import (
 
 DEFAULT_EXCLUDE, DEFAULT_MANIFEST = (
     ("s1/banana_eat_1.npz", "s1/cup_pour_1.npz", "s1/mug_lift.npz"),
-    CONFIG_DIR / "dexterous" / "grab_eval_30.txt",
+    CONFIG_DIR / "datasets" / "grab_manifest.json",
 )
 
 
@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     import torch
 
-    from extreme_motion_retargeting.datasets.grab import (
+    from emr.datasets.grab import (
         list_sequences,
         load_grab_sequence,
         read_manifest,
@@ -75,8 +75,8 @@ def main(argv: list[str] | None = None) -> None:
         select_clips,
         sequence_stats,
     )
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.tasks.dexterous.thumb_map import fit_thumb_map_on_hands
+    from emr.robots import RobotHand
+    from emr.tasks.dexterous.thumb_map import fit_thumb_map_on_hands
 
     root = resolve_grab_root(args.grab_root)
     excluded = {relative_sequence_path(c, root) for c in args.exclude} | {

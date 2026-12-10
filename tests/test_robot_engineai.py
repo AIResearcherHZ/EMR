@@ -19,8 +19,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
+from emr import params, paths
+from emr.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 COMMIT = "c392a4dc95e3666db7fc746f3c4c3cd0e2dedb5e"
 ROBOTS = {
@@ -158,7 +158,7 @@ def test_config_parses_and_is_registered(robot):
         assert params.task_config_path("locomotion", body_model, robot).is_file()
     soma = json.loads(params.task_config_path("locomotion", "soma", robot).read_text(encoding="utf-8"))
     assert soma["base"] == f"locomotion/smplx_to_{robot}.json" and soma["human_model"] == "soma"
-    from extreme_motion_retargeting.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
+    from emr.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
 
     assert robot in SHIPPED_LOCOMOTION_ROBOTS
 
@@ -275,8 +275,8 @@ def test_zero_pose_offsets_and_t_pose(robot):
     _needs_assets(robot)
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
 
     cfg = HumanoidConfig.load(robot)
     model = load_humanoid(robot)
@@ -327,7 +327,7 @@ def test_zero_pose_offsets_and_t_pose(robot):
 def test_evaluation_keypoints_lie_on_the_limb_lines(robot):
     _needs_assets(robot)
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     cfg = HumanoidConfig.load(robot)
     mj = MjRobotModel(cfg)
@@ -381,13 +381,13 @@ def _clip(robot: str, human: str):
     if not src.is_file():
         pytest.skip(f"LAFAN1 {human} clips not found (data/datasets/locomotion/lafan1_{human})")
     if human == "soma":
-        from extreme_motion_retargeting.human.soma import load_soma_npz
+        from emr.human.soma import load_soma_npz
 
         return load_soma_npz(src).slice(0, FRAMES)
     if not (paths.default_body_models_dir() / "smplx" / "SMPLX_NEUTRAL.npz").is_file():
         pytest.skip("SMPL-X body models not found (set EMR_BODY_MODELS_DIR or EMR_DATA_DIR)")
     pytest.importorskip("torch")
-    from extreme_motion_retargeting.human.smplx import load_smplx_npz
+    from emr.human.smplx import load_smplx_npz
 
     return load_smplx_npz(src).slice(0, FRAMES)
 
@@ -397,9 +397,9 @@ def _clip(robot: str, human: str):
 def test_lafan1_clip_retargets_with_self_collision_and_floor(robot, human):
     motion = _clip(robot, human)
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.locomotion import evaluate_trajectory, human_reference
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.eval.locomotion import evaluate_trajectory, human_reference
+    from emr.eval.robot_model import MjRobotModel
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter(robot, human_model=human)
     assert eng.self_collision and eng.floor
@@ -423,9 +423,9 @@ def test_lafan1_clip_retargets_with_self_collision_and_floor(robot, human):
 def test_streaming_teleop_is_causal_fast_and_stays_above_the_floor(robot, mode):
     motion = _clip(robot, "soma")
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.locomotion import foot_lowest
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.tasks.teleop import (
+    from emr.eval.locomotion import foot_lowest
+    from emr.eval.robot_model import MjRobotModel
+    from emr.tasks.teleop import (
         FivePointFrame,
         FourPointFrame,
         FullBodyFrame,

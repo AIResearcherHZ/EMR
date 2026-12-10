@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.human.soma import (
+from emr import paths
+from emr.human.body import HumanMotion
+from emr.human.soma import (
     SOMA_JOINT_NAMES,
     SOMA_PARENTS,
     Y_UP_TO_Z_UP,
@@ -23,7 +23,7 @@ from extreme_motion_retargeting.human.soma import (
     load_soma_npz,
     soma_forward_kinematics,
 )
-from extreme_motion_retargeting.tasks.locomotion.config import (
+from emr.tasks.locomotion.config import (
     LocomotionConfig,
     apply_joint_map,
     load_locomotion_config,
@@ -142,7 +142,7 @@ def test_joint_map_renames_defaulted_fields():
 
 @pytest.fixture(scope="module")
 def g1():
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.humanoid import load_humanoid
 
     return load_humanoid("unitree_g1")
 
@@ -163,8 +163,8 @@ def test_engine_gives_the_same_solve_for_soma_named_joints(g1):
 
     from test_locomotion import synthetic_motion
 
-    from extreme_motion_retargeting.tasks.locomotion.config import RestCalibrationSpec
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.config import RestCalibrationSpec
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     m = synthetic_motion(30)
     smplx = load_locomotion_config("smplx", "unitree_g1")

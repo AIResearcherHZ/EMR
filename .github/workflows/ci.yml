@@ -75,6 +75,7 @@ jobs:
           tests/test_locomotion_capsules.py
           tests/test_locomotion_contact.py
           tests/test_locomotion_eval.py
+          tests/test_locomotion_lag.py
           tests/test_robots_humanoid.py
           tests/test_vis_render.py
           tests/test_vis_dexterous_robot.py

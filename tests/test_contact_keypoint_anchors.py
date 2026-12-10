@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import trimesh
 
-from extreme_motion_retargeting.contact.keypoint_anchors import anchors_from_keypoints
-from extreme_motion_retargeting.human.regions import REGIONS
+from emr.contact.keypoint_anchors import anchors_from_keypoints
+from emr.human.regions import REGIONS
 
 
 def _hand(index_tip_z: float) -> np.ndarray:

@@ -10,8 +10,8 @@ SEQ = "s01/laptop_use_01"
 
 def _arctic_ok() -> bool:
     try:
-        from extreme_motion_retargeting.datasets.arctic import resolve_arctic_root
-        from extreme_motion_retargeting.human.mano import resolve_mano_path
+        from emr.datasets.arctic import resolve_arctic_root
+        from emr.human.mano import resolve_mano_path
 
         p = resolve_mano_path(None)
         root = resolve_arctic_root(None)
@@ -28,11 +28,11 @@ def test_hands_match_arctic_mano_and_touch_the_object(side):
     import smplx
     import torch
 
-    from extreme_motion_retargeting.contact.sources import proximity_contact
-    from extreme_motion_retargeting.datasets.arctic import load_arctic_sequence, resolve_arctic_root
-    from extreme_motion_retargeting.datasets.bodies import object_bodies
-    from extreme_motion_retargeting.datasets.grab import MIRROR_X
-    from extreme_motion_retargeting.human.mano import resolve_mano_path
+    from emr.contact.sources import proximity_contact
+    from emr.datasets.arctic import load_arctic_sequence, resolve_arctic_root
+    from emr.datasets.bodies import object_bodies
+    from emr.datasets.grab import MIRROR_X
+    from emr.human.mano import resolve_mano_path
 
     ep = load_arctic_sequence(SEQ, side=side, window=(100, 160), crop="none")
     assert ep.num_frames == 60 and [b.name for b in ep.object_bodies] == ["bottom", "top"]

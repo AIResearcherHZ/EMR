@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.eval import locomotion as M
+from emr import paths
+from emr.eval import locomotion as M
 
 FPS = 30.0
 IDENTITY = np.array([1.0, 0.0, 0.0, 0.0])
@@ -33,7 +33,7 @@ def model(request):
         pytest.skip("mujoco not installed (optional 'eval' extra)")
     if not _assets(request.param):
         pytest.skip(f"{request.param} assets not fetched")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     return MjRobotModel(request.param)
 
@@ -42,7 +42,7 @@ def model(request):
 def g1():
     if not HAS_MUJOCO or not _assets("unitree_g1"):
         pytest.skip("mujoco or G1 assets missing")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     return MjRobotModel("unitree_g1")
 
@@ -154,7 +154,7 @@ def test_visual_supplement_covers_links_without_collision_geometry(robot, links)
         pytest.skip("mujoco or assets missing")
     import mujoco
 
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel, world_points
+    from emr.eval.robot_model import MjRobotModel, world_points
 
     model = MjRobotModel(robot)
     m, d = model.model, model.data
@@ -183,7 +183,7 @@ def test_supplement_links_add_visual_meshes_next_to_collision_geometry():
     (LimX Oli's feet: a thin sole box); other links keep the default rule (spheres only or nothing)."""
     import mujoco
 
-    from extreme_motion_retargeting.eval.robot_model import supplement_geoms
+    from emr.eval.robot_model import supplement_geoms
 
     m = mujoco.MjModel.from_xml_string("""
     <mujoco><asset><mesh name="m" vertex="0 0 0  .1 0 0  0 .1 0  0 0 .1"/></asset><worldbody>
@@ -209,7 +209,7 @@ def test_supplement_links_add_visual_meshes_next_to_collision_geometry():
 def test_bench_metrics_equal_the_collision_geometry(model):
     """bench_* fields equal the main fields of a model built on the collision geoms with the
     collision geoms' own sole points, so the collision-geometry numbers stay available."""
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     bench = MjRobotModel(model.config, geometry="collision", foot_geometry="collision")
     assert bench.eval_geoms == bench.collision_geoms == model.collision_geoms
@@ -236,7 +236,7 @@ def test_robot_keypoints_match_frax_forward_kinematics(model):
     """The MuJoCo evaluation model and the frax model of the same config agree on the link frames
     (to 1 micrometre: G1's MJCF stores its body quaternions with 6 digits)."""
     pytest.importorskip("frax")
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.humanoid import load_humanoid
 
     frax_model = load_humanoid(model.config.name, spheres="none")
     rng = np.random.default_rng(3)
@@ -257,8 +257,8 @@ def test_floor_points_bound_the_true_foot_from_below(model):
     the foot's lowest point in every orientation."""
     import yaml
 
-    from extreme_motion_retargeting.eval.robot_model import collision_parts
-    from extreme_motion_retargeting.robots.humanoid import resolve_sphere_source
+    from emr.eval.robot_model import collision_parts
+    from emr.robots.humanoid import resolve_sphere_source
 
     cfg = model.config
     data = yaml.safe_load(resolve_sphere_source(cfg.collision_spheres["fitted"]).read_text(encoding="utf-8"))
@@ -282,9 +282,9 @@ def test_fitted_spheres_cover_every_link_of_the_evaluation_geometry(model):
     feet without floor points (none for G1 / H2 now) would be covered within 2 mm."""
     import yaml
 
-    from extreme_motion_retargeting.eval.robot_model import collision_parts
-    from extreme_motion_retargeting.geometry.sphere_fit import coverage_gap, union_surface_samples
-    from extreme_motion_retargeting.robots.humanoid import resolve_sphere_source
+    from emr.eval.robot_model import collision_parts
+    from emr.geometry.sphere_fit import coverage_gap, union_surface_samples
+    from emr.robots.humanoid import resolve_sphere_source
 
     cfg = model.config
     data = yaml.safe_load(resolve_sphere_source(cfg.collision_spheres["fitted"]).read_text(encoding="utf-8"))
@@ -461,7 +461,7 @@ def test_cartesian_jerk_and_fast_motion_mask():
 def test_smplx_pelvis_axes():
     smplx_rest = np.stack([[0, 1, 0], [0, 0, 1], [1, 0, 0]], axis=1).astype(float)
     np.testing.assert_allclose(smplx_rest @ M.SMPLX_TO_PELVIS, np.eye(3), atol=1e-12)
-    from extreme_motion_retargeting.human.smplx import SMPLX_TO_WORLD
+    from emr.human.smplx import SMPLX_TO_WORLD
 
     np.testing.assert_allclose(SMPLX_TO_WORLD @ M.SMPLX_TO_PELVIS, np.eye(3), atol=1e-12)
 
@@ -539,3 +539,28 @@ def test_metrics_import_without_mujoco():
 
     assert "mujoco" not in sys.modules or HAS_MUJOCO
     assert callable(M.evaluate_trajectory)
+
+
+def test_angle_helpers_preserve_small_and_opposite_precision():
+    from emr.tasks.hoi.pipeline import pose_errors
+
+    v = np.array([[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]])
+    np.testing.assert_array_equal(M.direction_angle_deg(v, v), [0.0, 0.0])
+    np.testing.assert_allclose(M.direction_angle_deg(v, -v), [180.0, 180.0], atol=1e-12)
+    dv = np.array([[0.0, 1.0, 0.0], [0.0, 1.0, 1e-10]])
+    np.testing.assert_allclose(
+        M.direction_angle_deg(dv[:1], dv[1:]), [np.degrees(1e-10)], rtol=1e-6, atol=1e-15
+    )
+
+    R = Rotation.from_rotvec([[0.2, -0.5, 0.7], [0.0, 0.0, 1e-10]]).as_matrix()
+    np.testing.assert_array_equal(M.rotation_angle_deg(R, R), [0.0, 0.0])
+    T = np.tile(np.eye(4), (2, 1, 1))
+    T[:, :3, :3] = R
+    T[:, :3, 3] = [[0.1, -0.2, 0.3], [0.0, 0.0, 0.0]]
+    pos_mm, rot_deg = pose_errors(T, T)
+    np.testing.assert_array_equal(pos_mm, [0.0, 0.0])
+    np.testing.assert_array_equal(rot_deg, [0.0, 0.0])
+    T_small = np.eye(4)[None]
+    pos_mm2, rot_deg2 = pose_errors(T[1:], T_small)
+    np.testing.assert_allclose(pos_mm2, [0.0], atol=1e-15)
+    np.testing.assert_allclose(rot_deg2, [np.degrees(1e-10)], rtol=1e-6, atol=1e-15)

@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import DATA_DIR
+from emr.paths import DATA_DIR
 
 GRAB_PARTS = os.environ.get("EMR_GRAB_PARTS_DIR")
 GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.npz"
@@ -41,14 +41,14 @@ def _rot(*xyz):
 
 # ---------------------------------------------------------------------- no data
 def test_palm_frames_are_the_per_frame_palm_frame():
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import palm_frame, palm_frames
+    from emr.tasks.dexterous.interaction_mesh import palm_frame, palm_frames
 
     L = np.random.default_rng(0).normal(size=(16, 21, 3))
     np.testing.assert_allclose(palm_frames(L), np.stack([palm_frame(x) for x in L]), atol=1e-12)
 
 
 def test_unwrap_rotvec_is_the_frame_by_frame_unwrap():
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import unwrap_rotvec
+    from emr.tasks.dexterous.interaction_mesh import unwrap_rotvec
 
     angles = np.linspace(0.0, 5 * np.pi, 90)
     rv = Rotation.from_rotvec(angles[:, None] * np.array([0.6, 0.0, 0.8])).as_rotvec()
@@ -64,7 +64,7 @@ def test_unwrap_rotvec_is_the_frame_by_frame_unwrap():
 
 
 def test_strided_topology_reuses_the_edges_with_each_frames_weights():
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import laplacian_topology, strided_topology
+    from emr.tasks.dexterous.interaction_mesh import laplacian_topology, strided_topology
 
     pts = np.random.default_rng(1).normal(size=(6, 71, 3)) * 0.05
     L1, n1 = strided_topology(pts, 30.0, 1)
@@ -86,7 +86,7 @@ def test_strided_topology_reuses_the_edges_with_each_frames_weights():
 
 
 def test_keyframes_follow_spans_strides_and_curvature():
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import FAR, HELD, NEAR, keyframes
+    from emr.tasks.hoi.hand_stage import FAR, HELD, NEAR, keyframes
 
     T = 30
     cls = np.r_[np.full(10, FAR), np.full(20, HELD)]
@@ -103,7 +103,7 @@ def test_keyframes_follow_spans_strides_and_curvature():
 
 
 def test_interpolate_keeps_a_rigid_hold_in_the_part_frame():
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import interpolate, world_q
+    from emr.tasks.hoi.hand_stage import interpolate, world_q
 
     T, rng = 13, np.random.default_rng(2)
     X = np.tile(np.eye(4), (T, 1, 1))
@@ -127,8 +127,8 @@ def test_interpolate_keeps_a_rigid_hold_in_the_part_frame():
 
 
 def test_wrist_rows_describe_the_urdf_box():
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import wrist_row_planes
+    from emr.robots.hoi_robot import HOIRobotConfig
+    from emr.tasks.hoi.hand_stage import wrist_row_planes
 
     assert not wrist_row_planes(HOIRobotConfig.load(G1).wrist_limits("right"))[2].any()  # G1: no row can bind
     lim = HOIRobotConfig.load(H2).wrist_limits("left")
@@ -142,8 +142,8 @@ def test_wrist_rows_describe_the_urdf_box():
 
 
 def test_wrist_angles_read_the_wrist_chain():
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import wrist_angles
+    from emr.robots.hoi_robot import HOIRobotConfig
+    from emr.tasks.hoi.hand_stage import wrist_angles
 
     Q = HOIRobotConfig.load(H2).mount_transform("right")[:3, :3]
     rng = np.random.default_rng(4)
@@ -159,14 +159,14 @@ def test_wrist_angles_read_the_wrist_chain():
 
 # ---------------------------------------------------------------------- the stage on a clip
 def _stage(robot: str, **kw):
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import HandStage
+    from emr.tasks.hoi.hand_stage import HandStage
 
     return HandStage(robot, {"object_parts": GRAB_PARTS, **kw})
 
 
 @pytest.fixture(scope="module")
 def clip():
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
+    from emr.datasets.hoi_clips import load_hoi_clip
 
     return load_hoi_clip(CUP, max_frames=40)
 
@@ -178,7 +178,7 @@ def h2():
 
 @pytest.fixture(scope="module")
 def h2_plan(h2, clip):
-    from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
+    from emr.tasks.hoi.scene import SceneMap
 
     return h2.solve(clip, SceneMap())
 
@@ -186,7 +186,7 @@ def h2_plan(h2, clip):
 @NEEDS_DATA
 @pytest.mark.parametrize("robot", [G1, H2])
 def test_hand_plan_shapes(robot, clip, h2, h2_plan):
-    from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
+    from emr.tasks.hoi.scene import SceneMap
 
     stage = h2 if robot == H2 else _stage(G1)
     plan = h2_plan if robot == H2 else stage.solve(clip, SceneMap())
@@ -205,9 +205,31 @@ def test_hand_plan_shapes(robot, clip, h2, h2_plan):
 
 
 @NEEDS_DATA
+def test_idle_hand_keeps_the_prior_palm(clip, h2):
+    """cup_drink_1's left hand never comes near the cup: the keypoints preset keeps the free-hand prior's palm and
+    solves the fingers on it, kept as their thumb-to-fingertip distances are nearer the human's (SHARPA Wave);
+    ``idle_bypass`` True keeps the prior whole (hand_first_fast's default)."""
+    from emr.tasks.hoi.scene import SceneMap
+
+    prior, _ = h2._free_hand(clip, "left")
+    d = h2.solve(clip, SceneMap()).diagnostics
+    assert d["left_idle"] and not d["left_idle_bypass"] and d["left_solved_frames"] > 0
+    assert d["left_idle_fingers"] == "solved" and d["left_idle_pinch_mm_solved"] < d["left_idle_pinch_mm_prior"]
+    np.testing.assert_array_equal(h2.last_q["left"][:, :6], prior[:, :6])
+    assert np.abs(h2.last_q["left"][:, 6:] - prior[:, 6:]).max() > 1e-3
+    h2.cfg = {**h2.cfg, "idle_bypass": True}
+    try:
+        d = h2.solve(clip, SceneMap()).diagnostics
+    finally:
+        h2.cfg = {k: v for k, v in h2.cfg.items() if k != "idle_bypass"}
+    assert d["left_idle_bypass"] and d["left_solved_frames"] == 0
+    np.testing.assert_array_equal(h2.last_q["left"], prior)
+
+
+@NEEDS_DATA
 def test_hand_spheres_follow_the_robot_links():
     """The spheres' link frames are the HOI robot's own (frax FK of the whole robot), both sides."""
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.humanoid import load_humanoid
 
     stage = _stage(H2)
     m = load_humanoid(H2, spheres="none")
@@ -238,7 +260,7 @@ def test_hand_spheres_follow_the_robot_links():
 
 @NEEDS_DATA
 def test_wrist_rows_are_off_on_g1_and_change_nothing(clip):
-    from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
+    from emr.tasks.hoi.scene import SceneMap
 
     on, off = _stage(G1, wrist_rows=True), _stage(G1, wrist_rows=False)
     assert on.wrist == {"right": None, "left": None}  # no row of G1's wrist box can bind
@@ -262,8 +284,8 @@ def test_wrist_rows_are_off_on_g1_and_change_nothing(clip):
 def test_wrist_rows_hold_the_box_on_h2(clip, h2, h2_plan):
     """A forearm set so that the free palm's wrist pitch is 1 rad (H2's box: +-0.576): the rows bring every
     frame back into the box."""
-    from extreme_motion_retargeting.tasks.hoi.scene import SceneMap, palm_from_floating
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import wrist_angles
+    from emr.tasks.hoi.scene import SceneMap, palm_from_floating
+    from emr.tasks.hoi.hand_stage import wrist_angles
 
     off = _stage(H2, wrist_rows=False)
     off.solve(clip, SceneMap())
@@ -317,8 +339,8 @@ def test_refit_holds_the_palm_and_reduces_penetration_on_h2(clip, h2, h2_plan):
 def test_keyframes_stay_within_half_a_millimetre_of_the_full_solve():
     """cup_drink_1, the strided topology and keyframes on (the defaults) against every frame solved with a
     Delaunay each: the deepest hand-object penetration of the output differs by at most 0.5 mm."""
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.hoi.scene import SceneMap
 
     cup = load_hoi_clip(CUP)
     deepest = {}
@@ -339,8 +361,8 @@ def test_keyframes_stay_within_half_a_millimetre_of_the_full_solve():
 @NEEDS_DATA
 def test_offline_dexterous_retarget_is_bit_identical(clip):
     from dataclasses import replace
-    from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import InteractionMeshRetargeter
+    from emr.tasks.dexterous.config import InteractionMeshSettings
+    from emr.tasks.dexterous.interaction_mesh import InteractionMeshRetargeter
 
     stage = _stage(G1)
     inp = stage._inputs_of(clip, "right")
@@ -361,9 +383,9 @@ def test_offline_dexterous_retarget_is_bit_identical(clip):
 
 @NEEDS_ARCTIC
 def test_scissors_fast_path_stays_under_five_millimetres():
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi.hand_stage import HandStage
-    from extreme_motion_retargeting.tasks.hoi.scene import SceneMap, palm_from_floating
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.hoi.hand_stage import HandStage
+    from emr.tasks.hoi.scene import SceneMap, palm_from_floating
 
     scissors = load_hoi_clip(SCISSORS)
     stage = HandStage(G1, {"object_parts_arctic": ARCTIC_PARTS})

@@ -20,7 +20,7 @@ import sys
 import pytest
 import yaml
 
-from extreme_motion_retargeting import params, paths
+from emr import params, paths
 
 REPO = paths.REPO_ROOT
 CONFIGS = paths.CONFIG_DIR
@@ -55,7 +55,7 @@ UNSPECIFIED_GROUPS = ("roboparty_rp1", "rp_hand", "engineai_pm01", "engineai_t80
 def test_registry_has_the_23_implemented_robots():
     """The 0.1.9 robots (12 humanoids, 6 hands and 5 HOI humanoids with hands) stay implemented, a later release
     may add robots; every implemented robot's config file exists."""
-    from extreme_motion_retargeting.tasks.hoi import DECOUPLED_ROBOTS, HOI_ROBOTS
+    from emr.tasks.hoi import DECOUPLED_ROBOTS, HOI_ROBOTS
 
     frozen = set(HUMANOIDS) | set(HANDS) | set(HOI_COMBOS)
     keys = params.implemented(params.ROBOTS)
@@ -73,7 +73,7 @@ def test_registry_has_the_23_implemented_robots():
 # --------------------------------------------------------------------------- Python API
 
 API = {
-    "extreme_motion_retargeting.tasks.locomotion": (
+    "emr.tasks.locomotion": (
         "LocomotionRetargeter",
         "LocomotionResult",
         "LocomotionConfig",
@@ -82,14 +82,14 @@ API = {
         "FrameSpec",
     ),
     # the offline dexterous retargeter is DexterousPipeline (there is no DexterousRetargeter)
-    "extreme_motion_retargeting.tasks.dexterous": (
+    "emr.tasks.dexterous": (
         "DexterousPipeline",
         "retarget_clip",
         "FraxSettings",
         "load_task_config",
         "SolverConfig",
     ),
-    "extreme_motion_retargeting.tasks.teleop": (
+    "emr.tasks.teleop": (
         "LocomotionTeleopRetargeter",
         "DexterousTeleopRetargeter",
         "LocomotionTeleopConfig",
@@ -98,7 +98,7 @@ API = {
         "SHIPPED_DEXTEROUS_ROBOTS",
         "HAND_KEYPOINT_SPECS",
     ),
-    "extreme_motion_retargeting.tasks.hoi": (
+    "emr.tasks.hoi": (
         "HOIRetargeter",
         "HOIInput",
         "HOIResult",
@@ -110,10 +110,10 @@ API = {
         "DECOUPLED_ROBOTS",
         "DEFAULT_ROBOT",
     ),
-    "extreme_motion_retargeting.robots": ("RobotConfig", "RobotHand"),
-    "extreme_motion_retargeting.robots.humanoid": ("HumanoidConfig",),
-    "extreme_motion_retargeting.params": ("ROBOTS", "RobotEntry", "implemented", "robot", "task_config_path"),
-    "extreme_motion_retargeting.paths": (
+    "emr.robots": ("RobotConfig", "RobotHand"),
+    "emr.robots.humanoid": ("HumanoidConfig",),
+    "emr.params": ("ROBOTS", "RobotEntry", "implemented", "robot", "task_config_path"),
+    "emr.paths": (
         "ASSETS_DIR",
         "DATA_DIR",
         "CACHE_DIR",
@@ -135,17 +135,17 @@ def test_public_names_resolve(module):
 
 
 def test_hoi_methods_and_the_two_stage_alias():
-    from extreme_motion_retargeting.tasks.hoi import METHODS, get_method
+    from emr.tasks.hoi import METHODS, get_method
 
     assert {"hand_first", "hand_first_fast", "two_stage", "arch_b", "decoupled"} <= set(METHODS)
     assert (
-        METHODS["arch_b"] == METHODS["two_stage"] == "extreme_motion_retargeting.tasks.hoi.two_stage:TwoStagePipeline"
+        METHODS["arch_b"] == METHODS["two_stage"] == "emr.tasks.hoi.two_stage:TwoStagePipeline"
     )
     assert get_method("arch_b") is get_method("two_stage")
 
 
 def test_teleop_tables():
-    from extreme_motion_retargeting.tasks.teleop import (
+    from emr.tasks.teleop import (
         HAND_KEYPOINT_SPECS,
         SHIPPED_DEXTEROUS_ROBOTS,
         SHIPPED_LOCOMOTION_ROBOTS,

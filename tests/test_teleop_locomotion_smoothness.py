@@ -10,9 +10,9 @@ import dataclasses
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.tasks.teleop import (
+from emr import paths
+from emr.human.body import HumanMotion
+from emr.tasks.teleop import (
     FivePointFrame,
     FourPointFrame,
     FullBodyFrame,
@@ -50,7 +50,7 @@ needs_walk = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def walk() -> HumanMotion:
-    from extreme_motion_retargeting.human.soma import load_motion_npz
+    from emr.human.soma import load_motion_npz
 
     return load_motion_npz(_walk_path())
 

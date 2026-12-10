@@ -1,7 +1,7 @@
 [project]
 # The distribution / import name lives here and in the package directory only.
-name = "extreme_motion_retargeting"
-version = "0.2.0"
+name = "emr"
+version = "0.2.1"
 description = "EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands"
 readme = "README.md"
 license = "Apache-2.0"
@@ -46,7 +46,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["extreme_motion_retargeting"]
+packages = ["src/emr"]
 
 [tool.uv]
 required-environments = [

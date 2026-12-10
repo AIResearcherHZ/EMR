@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.paths import CONFIG_DIR
+from emr.paths import CONFIG_DIR
 
 MANIFEST = CONFIG_DIR / "datasets" / "oakink2_sub48.json"
 CLIP_ID = "s01_A007_e87413a2_1647_assemble"  # a two-hand primitive of the manifest
@@ -13,8 +13,8 @@ CLIP_ID = "s01_A007_e87413a2_1647_assemble"  # a two-hand primitive of the manif
 
 def _oakink2_ok() -> bool:
     try:
-        from extreme_motion_retargeting.datasets.oakink2 import read_oakink2_manifest, resolve_oakink2_root
-        from extreme_motion_retargeting.human.mano import resolve_mano_path
+        from emr.datasets.oakink2 import read_oakink2_manifest, resolve_oakink2_root
+        from emr.human.mano import resolve_mano_path
 
         p = resolve_mano_path(None)
         root = resolve_oakink2_root(None)
@@ -32,16 +32,16 @@ def test_hands_match_manotorch_convention_and_touch_the_object(side):
     import smplx
     import torch
 
-    from extreme_motion_retargeting.contact.sources import ProximityContact
-    from extreme_motion_retargeting.datasets.grab import MIRROR_X
-    from extreme_motion_retargeting.datasets.oakink2 import (
+    from emr.contact.sources import ProximityContact
+    from emr.datasets.grab import MIRROR_X
+    from emr.datasets.oakink2 import (
         _quat_wxyz_to_rotvec,
         load_annotation,
         load_oakink2_clip,
         read_oakink2_manifest,
         resolve_oakink2_root,
     )
-    from extreme_motion_retargeting.human.mano import resolve_mano_path
+    from emr.human.mano import resolve_mano_path
 
     clip = {c["id"]: c for c in read_oakink2_manifest(MANIFEST)}[CLIP_ID]
     ep = load_oakink2_clip(clip, side=side)
@@ -72,8 +72,8 @@ def test_hands_match_manotorch_convention_and_touch_the_object(side):
 def test_compact_annotation_cache_matches_the_pickle(tmp_path, monkeypatch):
     """The clip fields cached under CACHE_DIR (first read writes them, the second reads them back)
     equal the pickle's."""
-    import extreme_motion_retargeting.paths as paths
-    from extreme_motion_retargeting.datasets import oakink2 as OK
+    import emr.paths as paths
+    from emr.datasets import oakink2 as OK
 
     monkeypatch.setattr(paths, "CACHE_DIR", tmp_path)
     clip = {c["id"]: c for c in OK.read_oakink2_manifest(MANIFEST)}[CLIP_ID]

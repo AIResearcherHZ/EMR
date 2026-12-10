@@ -12,9 +12,9 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.paths import check_relative
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
+from emr import params, paths
+from emr.paths import check_relative
+from emr.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 ROBOT = "tienkung"
 URDF = paths.ASSETS_DIR / "robots/tienkung/urdf/tiangong3_emr.urdf"
@@ -69,8 +69,8 @@ def test_joints_follow_the_urdf_and_the_derived_urdf_keeps_the_kinematics():
 def test_zero_pose_offsets_and_t_pose():
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
 
     cfg = HumanoidConfig.load(ROBOT)
     model = load_humanoid(ROBOT)

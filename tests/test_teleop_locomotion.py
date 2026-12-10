@@ -8,13 +8,13 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
-from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, canonical_rotation
-from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
-from extreme_motion_retargeting.tasks.teleop import (
+from emr import paths
+from emr.eval.robot_model import MjRobotModel
+from emr.human.body import HumanMotion
+from emr.tasks.locomotion.engine import LocomotionRetargeter
+from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, canonical_rotation
+from emr.tasks.locomotion.result import LocomotionResult
+from emr.tasks.teleop import (
     HYBRID_LOCOMOTION_INPUT_FILTER,
     ROBUST_LOCOMOTION_INPUT_FILTER,
     SHIPPED_LOCOMOTION_ROBOTS,
@@ -28,7 +28,7 @@ from extreme_motion_retargeting.tasks.teleop import (
     TeleopMode,
     load_locomotion_teleop_config,
 )
-from extreme_motion_retargeting.tasks.teleop.locomotion import NullspacePostureTask
+from emr.tasks.teleop.locomotion import NullspacePostureTask
 
 _REST_SMPLX: dict[str, tuple[float, float, float]] = {
     "pelvis": (0.0, 0.92, 0.0),

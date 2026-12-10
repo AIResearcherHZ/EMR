@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from extreme_motion_retargeting import paths
+from emr import paths
 
 
 def _load_harness():

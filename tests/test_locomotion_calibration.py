@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.tasks.locomotion.arms import bone_arm_rotations
-from extreme_motion_retargeting.tasks.locomotion.config import LocomotionConfig, apply_joint_map
+from emr import paths
+from emr.tasks.locomotion.arms import bone_arm_rotations
+from emr.tasks.locomotion.config import LocomotionConfig, apply_joint_map
 
 G1_URDF = paths.ASSETS_DIR / "robots/unitree_g1/g1_29dof_rev_1_0.urdf"
 needs_g1 = pytest.mark.skipif(not G1_URDF.is_file(), reason="G1 assets not fetched (scripts/setup/fetch_assets.py)")
@@ -98,8 +98,8 @@ def test_extra_sphere_pair_rows_of_the_closest_link_pairs():
     import jax
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.locomotion.constraints import LinkPairSelfCollision
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.locomotion.constraints import LinkPairSelfCollision
 
     model = load_humanoid("unitree_g1", spheres="fitted")
     robot = model.robot

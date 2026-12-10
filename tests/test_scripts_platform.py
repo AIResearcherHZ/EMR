@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from extreme_motion_retargeting import _platform, paths
+from emr import _platform, paths
 
 SCRIPTS = paths.REPO_ROOT / "scripts"
 CLI_FOLDERS = ("retarget", "eval", "visualize", "setup", "tools")
@@ -66,8 +66,8 @@ def clip_entries(n: int) -> list[SimpleNamespace]:
 
 @pytest.mark.parametrize(("peak_bytes", "stored"), [(2.5 * 1024 * 1e6, 2.5), (None, None)])
 def test_retarget_hoi_on_one_core_under_windows(monkeypatch, tmp_path, in_process, peak_bytes, stored):
-    from extreme_motion_retargeting.datasets import hoi_clips
-    from extreme_motion_retargeting.tasks import hoi as hoi_task
+    from emr.datasets import hoi_clips
+    from emr.tasks import hoi as hoi_task
 
     cli = load(monkeypatch, "retarget/hoi.py", "emr_test_retarget_hoi")
     saved = []
@@ -94,8 +94,8 @@ def test_retarget_hoi_on_one_core_under_windows(monkeypatch, tmp_path, in_proces
 
 
 def test_eval_hoi_on_one_core_under_windows(monkeypatch, in_process):
-    import extreme_motion_retargeting.datasets.hoi_clips
-    import extreme_motion_retargeting.eval.hoi  # noqa: F401
+    import emr.datasets.hoi_clips
+    import emr.eval.hoi  # noqa: F401
 
     monkeypatch.setattr(sys, "path", list(sys.path))
     retarget_cli = load(monkeypatch, "retarget/hoi.py", "hoi")
@@ -111,7 +111,7 @@ def test_eval_hoi_on_one_core_under_windows(monkeypatch, in_process):
 
 @pytest.fixture
 def hoi_compare(monkeypatch, in_process):
-    from extreme_motion_retargeting.datasets import hoi_clips
+    from emr.datasets import hoi_clips
 
     monkeypatch.setattr(sys, "path", list(sys.path))
     load(monkeypatch, "visualize/hoi.py", "hoi")
@@ -587,7 +587,7 @@ def text_io_without_encoding(tree: ast.AST) -> list[int]:
 
 
 def linux_only(tree: ast.AST) -> list[int]:
-    """Lines that call Linux-only process APIs or tools instead of ``extreme_motion_retargeting._platform``."""
+    """Lines that call Linux-only process APIs or tools instead of ``emr._platform``."""
     lines = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in ("sched_setaffinity", "getrusage"):
@@ -620,3 +620,11 @@ def test_portability_checks_catch_the_old_calls():
                     "    pass\n")
     assert text_io_without_encoding(old) == [5, 7, 8]
     assert linux_only(old) == [1, 2, 3, 4]
+
+
+def test_fit_thumb_map_default_manifest_exists(monkeypatch):
+    from emr.datasets.grab import read_manifest
+
+    mod = load(monkeypatch, "setup/fit_thumb_map.py", "emr_test_fit_thumb_map")
+    assert mod.DEFAULT_MANIFEST.is_file()
+    assert len(read_manifest(mod.DEFAULT_MANIFEST)) > 0

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import ASSETS_DIR
+from emr.paths import ASSETS_DIR
 
 ROBOT = "unitree_g1_sharpa_wave"
 pytestmark = pytest.mark.skipif(
@@ -23,15 +23,15 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def models():
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.robots.hoi_robot import build_mj_model
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.hoi_robot import build_mj_model
+    from emr.robots.humanoid import load_humanoid
 
     return load_humanoid(ROBOT, spheres="none"), build_mj_model(ROBOT)
 
 
 def test_config_and_joint_layout(models):
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig, hand_joints
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
+    from emr.robots.hoi_robot import HOIRobotConfig, hand_joints
+    from emr.robots.humanoid import HumanoidConfig
 
     hm, _ = models
     cfg = HumanoidConfig.load(ROBOT)
@@ -80,7 +80,7 @@ def test_left_hand_is_the_mirrored_right_hand(models):
     right one reflected: T_left = W T_right M."""
     import mujoco
 
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
+    from emr.robots.hoi_robot import HOIRobotConfig
 
     hm, m = models
     hoi = HOIRobotConfig.load(ROBOT)
@@ -126,7 +126,7 @@ def test_left_hand_is_the_mirrored_right_hand(models):
 
 def test_sphere_set_loads():
     pytest.importorskip("yaml")
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid
+    from emr.robots.humanoid import HumanoidConfig, load_humanoid
 
     cfg = HumanoidConfig.load(ROBOT)
     pairs = cfg.pairs_for()

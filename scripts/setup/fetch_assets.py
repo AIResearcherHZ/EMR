@@ -14,8 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from extreme_motion_retargeting._platform import link_or_copy, remove_entry
-from extreme_motion_retargeting.paths import ASSETS_DIR, show_path
+from emr._platform import link_or_copy, remove_entry
+from emr.paths import ASSETS_DIR, show_path
 
 
 @dataclass(frozen=True)

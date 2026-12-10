@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from extreme_motion_retargeting import paths
+from emr import paths
 
 GEOMETRY_MODES, FLOOR_POINT_TOL = ("collision", "collision+visual_supplement", "visual"), 0.0009
 FOOT_DEFAULTS = {
@@ -105,15 +105,15 @@ def main(argv: list[str] | None = None) -> int:
     import numpy as np
     import yaml
 
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel, collision_parts, evaluation_model_path
-    from extreme_motion_retargeting.geometry.sphere_fit import (
+    from emr.eval.robot_model import MjRobotModel, collision_parts, evaluation_model_path
+    from emr.geometry.sphere_fit import (
         FitSettings,
         HullPart,
         fit_link,
         spheres_overlap,
         support_points,
     )
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, format_config_json, resolve_humanoid_config
+    from emr.robots.humanoid import HumanoidConfig, format_config_json, resolve_humanoid_config
 
     cfg_path, cfg = resolve_humanoid_config(args.robot), HumanoidConfig.load(args.robot)
     out = paths.resolve_repo_path(args.out or paths.CONFIG_DIR / "robots" / "collision" / f"{cfg.name}.yml")

@@ -68,13 +68,13 @@ def _probe(dist: str, module: str, details=None) -> Found:
 
 
 def _torch_details(torch) -> dict[str, Any]:
-    from extreme_motion_retargeting._platform import default_torch_device
+    from emr._platform import default_torch_device
 
     return {"cuda": torch.version.cuda, "cuda_available": torch.cuda.is_available(), "device": default_torch_device()}
 
 
 def _jax_details(jax) -> dict[str, Any]:
-    from extreme_motion_retargeting.solvers.jax_setup import enable_x64
+    from emr.solvers.jax_setup import enable_x64
 
     enable_x64()
     return {"backend": jax.default_backend(), "float64": str(jax.dtypes.canonicalize_dtype(float)) == "float64"}
@@ -101,13 +101,13 @@ def nvidia_gpus() -> tuple[str, ...]:
 def probe() -> Environment:
     """Inspect this machine. JAX is set up as EMR's solvers set it up (CPU, float64) before it is imported."""
     try:
-        from extreme_motion_retargeting.solvers.jax_setup import configure_jax_env
+        from emr.solvers.jax_setup import configure_jax_env
 
         configure_jax_env()
     except ImportError:
         pass
     pkgs = {
-        "emr": _probe("extreme_motion_retargeting", "extreme_motion_retargeting"),
+        "emr": _probe("emr", "emr"),
         "torch": _probe("torch", "torch", _torch_details),
         "jax": _probe("jax", "jax", _jax_details),
         "elastiqp": _probe("elastiqp", "elastiqp.jax"),

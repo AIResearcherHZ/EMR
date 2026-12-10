@@ -2,7 +2,7 @@
 
 ``--run NAME=DIR`` (repeatable; DIR relative to the outputs root, e.g. ``hoi/hand_first``) names the result folders of
 ``scripts/retarget/hoi.py``. For every clip of ``--clips`` that a run holds, the input clip is reloaded from its
-dataset (same crop; ``max_frames`` as stored) and scored by :func:`extreme_motion_retargeting.eval.hoi.evaluate_result`;
+dataset (same crop; ``max_frames`` as stored) and scored by :func:`emr.eval.hoi.evaluate_result`;
 the per-clip metrics go to ``DIR/eval/<clip>.json`` (cached: ``--overwrite`` re-scores). The table (one column per
 run, the metric groups of ``--metrics`` and the per-gate pass rates) goes to ``<outputs>/<out>.md`` with the pooled
 numbers in ``<out>.json``; ``--groups`` adds one table per group of the clip list, ``--by-tag`` one per clip tag.
@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from extreme_motion_retargeting._platform import pin_process_to_cores
+from emr._platform import pin_process_to_cores
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -67,7 +67,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def runs_of(args: argparse.Namespace) -> dict[str, Path]:
     """``--run NAME=DIR`` -> {name: folder} (DIR relative to the outputs root)."""
 
-    from extreme_motion_retargeting import paths
+    from emr import paths
 
     out = {}
     for r in args.run:
@@ -80,10 +80,10 @@ def runs_of(args: argparse.Namespace) -> dict[str, Path]:
 def score(args: argparse.Namespace, entries: list) -> None:
     """Score every run's result of every clip into ``DIR/eval/<clip>.json`` (cached unless ``--overwrite``)."""
 
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result, load_metrics_config, to_jsonable
-    from extreme_motion_retargeting.tasks.hoi import HOIResult
+    from emr import paths
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.eval.hoi import build_context, evaluate_result, load_metrics_config, to_jsonable
+    from emr.tasks.hoi import HOIResult
 
     cfg = load_metrics_config(args.metrics)
     runs = runs_of(args)
@@ -133,9 +133,9 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "retarget"))
     from hoi import expand_clips, parse_cores, strip_args
 
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.datasets.hoi_clips import is_clip_list, read_groups
-    from extreme_motion_retargeting.eval.hoi import (
+    from emr import paths
+    from emr.datasets.hoi_clips import is_clip_list, read_groups
+    from emr.eval.hoi import (
         load_metrics_config,
         markdown_table,
         per_clip_table,

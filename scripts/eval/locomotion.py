@@ -32,7 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _out_path(p: str) -> Path:
-    from extreme_motion_retargeting import paths
+    from emr import paths
 
     path = Path(p)
     return path if path.is_absolute() else paths.OUTPUTS_DIR / path
@@ -42,9 +42,9 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
     """The human motion of a result (cached by source); ``reference_dir`` swaps the source for the file of the same stem
     in that folder (format read from the file).
     """
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.human.smplx import load_smplx_npz
-    from extreme_motion_retargeting.human.soma import is_soma_npz, load_soma_npz
+    from emr import paths
+    from emr.human.smplx import load_smplx_npz
+    from emr.human.soma import is_soma_npz, load_soma_npz
 
     hm = dict(meta["human_meta"])
     if hm.get("format") == "auto":
@@ -76,7 +76,7 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
 
 def own_limits(model, run_dir: Path, config_name: str | None, robot: str):
     """The robot limits with the locomotion config's overrides (the limits the solve used)."""
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.config import load_locomotion_config
 
     cfg = None
     for cand in [config_name, str(run_dir / "config.json")] if config_name else [str(run_dir / "config.json")]:
@@ -93,7 +93,7 @@ def own_limits(model, run_dir: Path, config_name: str | None, robot: str):
 
 
 def markdown(title: str, report: dict) -> str:
-    from extreme_motion_retargeting.eval.locomotion import SUMMARY_KEYS, fmt
+    from emr.eval.locomotion import SUMMARY_KEYS, fmt
 
     def speed(t: dict) -> str:
         return (
@@ -134,10 +134,10 @@ def markdown(title: str, report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.eval.locomotion import evaluate_trajectory, human_reference, summarize
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.tasks.locomotion.result import load_any
+    from emr import paths
+    from emr.eval.locomotion import evaluate_trajectory, human_reference, summarize
+    from emr.eval.robot_model import MjRobotModel
+    from emr.tasks.locomotion.result import load_any
 
     paths.use_relative_warning_paths()
     out = _out_path(args.out)

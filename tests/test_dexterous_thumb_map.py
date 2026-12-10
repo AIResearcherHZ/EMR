@@ -1,4 +1,4 @@
-"""Tests of the thumb affine map (App. C, Eq. 8), extreme_motion_retargeting.tasks.dexterous.thumb_map."""
+"""Tests of the thumb affine map (App. C, Eq. 8), emr.tasks.dexterous.thumb_map."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ import numpy as np
 import pytest
 import torch
 
-import extreme_motion_retargeting.tasks.dexterous.thumb_map as tm
-from extreme_motion_retargeting.human.regions import FINGERS
-from extreme_motion_retargeting.paths import check_relative
-from extreme_motion_retargeting.tasks.dexterous.init import robot_hand_sequence, wrist_rotation
-from extreme_motion_retargeting.tasks.dexterous.thumb_map import (
+import emr.tasks.dexterous.thumb_map as tm
+from emr.human.regions import FINGERS
+from emr.paths import check_relative
+from emr.tasks.dexterous.init import robot_hand_sequence, wrist_rotation
+from emr.tasks.dexterous.thumb_map import (
     ThumbAffineMap,
     ThumbChain,
     angle_error_stats,
@@ -27,7 +27,7 @@ from extreme_motion_retargeting.tasks.dexterous.thumb_map import (
     thumb_joint_indices,
     thumb_joint_names,
 )
-from extreme_motion_retargeting.robots import RobotHand
+from emr.robots import RobotHand
 
 
 @pytest.fixture(scope="module")

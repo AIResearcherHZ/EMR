@@ -16,8 +16,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import extreme_motion_retargeting as emr
-from extreme_motion_retargeting import params, paths
+import emr
+from emr import params, paths
 
 
 def test_registry_points_to_existing_configs():
@@ -54,33 +54,33 @@ def test_registry_points_to_existing_configs():
 
 
 def test_robot_config_is_the_registry_config():
-    from extreme_motion_retargeting.robots.config import resolve_config_path
+    from emr.robots.config import resolve_config_path
 
     assert resolve_config_path("sharpa_wave") == params.ROBOTS["sharpa_wave"].config_path
 
 
 def test_import_does_not_pull_in_cem_torch_or_jax():
-    """``import extreme_motion_retargeting`` (and its registry, the task packages' configs) imports
+    """``import emr`` (and its registry, the task packages' configs) imports
     neither torch nor JAX, and
     no module of the package implements CARD's CEM (EMR uses CARD's objective, not its solver)."""
-    code = ("import sys, extreme_motion_retargeting, extreme_motion_retargeting.params, "
-            "extreme_motion_retargeting.tasks.dexterous, extreme_motion_retargeting.solvers, "
-            "extreme_motion_retargeting.tasks.locomotion, extreme_motion_retargeting.human.body; "
+    code = ("import sys, emr, emr.params, "
+            "emr.tasks.dexterous, emr.solvers, "
+            "emr.tasks.locomotion, emr.human.body; "
             "print(int('torch' in sys.modules), int('jax' in sys.modules))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
     assert out == ["0", "0"]
-    names = [m.name for m in pkgutil.walk_packages(emr.__path__, "extreme_motion_retargeting.")]
+    names = [m.name for m in pkgutil.walk_packages(emr.__path__, "emr.")]
     assert not [n for n in names if "cem" in n.rsplit(".", 1)[-1] or "baseline" in n or ".control" in n]
     assert importlib.util.find_spec("card") is None and importlib.util.find_spec("dexret") is None
     # The frax solver module and the setup import without any CEM symbol.
-    from extreme_motion_retargeting.tasks.dexterous import setup, solver
+    from emr.tasks.dexterous import setup, solver
 
     for mod in (setup, solver):
         assert not [k for k in vars(mod) if "CEM" in k or k == "CardRetargeter"]
 
 
 def test_task_config_json_matches_the_dataclass_defaults():
-    from extreme_motion_retargeting.tasks.dexterous.config import (
+    from emr.tasks.dexterous.config import (
         FRAX_VARIANTS,
         SolverConfig,
         frax_settings,
@@ -101,7 +101,7 @@ def test_task_config_json_matches_the_dataclass_defaults():
 
 
 def test_shipped_thumb_map_loads_exactly(tmp_path):
-    from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbAffineMap
+    from emr.tasks.dexterous.thumb_map import ThumbAffineMap
 
     path = paths.CONFIG_DIR / params.THUMB_MAPS[("mano", "sharpa_wave")]
     m = ThumbAffineMap.load(path)
@@ -114,8 +114,8 @@ def test_shipped_thumb_map_loads_exactly(tmp_path):
 
 
 def test_grab_manifest_is_shipped():
-    from extreme_motion_retargeting.datasets.grab import read_manifest
-    from extreme_motion_retargeting.eval.grab_bench import DEFAULT_MANIFEST
+    from emr.datasets.grab import read_manifest
+    from emr.eval.grab_bench import DEFAULT_MANIFEST
 
     seqs = read_manifest(DEFAULT_MANIFEST)
     assert len(seqs) == 100 and len(set(seqs)) == 100 and all(s.startswith("s1/") and s.endswith(".npz") for s in seqs)
@@ -130,7 +130,7 @@ def bare_env(**variables: str) -> dict[str, str]:
 
 
 def test_roots_are_configurable(tmp_path):
-    code = ("from extreme_motion_retargeting import paths as p; "
+    code = ("from emr import paths as p; "
             "print(p.ASSETS_DIR, p.DATA_DIR, p.CACHE_DIR, p.OUTPUTS_DIR, p.default_grab_dir(), p.default_mano_dir(), "
             "sep='|')")
     env = bare_env(EMR_ASSETS_DIR=str(tmp_path / "a"), EMR_DATA_DIR="rel_data", EMR_CACHE_DIR=str(tmp_path / "c"),
@@ -146,7 +146,7 @@ def test_roots_are_configurable(tmp_path):
 
 def test_hoi_retargeter_interface():
     """The HOI task's shared base (tests/test_hoi_base.py has the rest): only the HOI robot is built."""
-    mod = importlib.import_module("extreme_motion_retargeting.tasks.hoi")
+    mod = importlib.import_module("emr.tasks.hoi")
     solver = mod.HOIRetargeter("unitree_g1", hands={"right": "unitree_dex5"})
     x = mod.HOIInput("smplx", 30.0, None, {}, np.zeros((0, 3)), np.zeros((0, 3), int), np.zeros((2, 4, 4)))
     assert x.num_frames == 2
@@ -155,7 +155,7 @@ def test_hoi_retargeter_interface():
 
 
 def test_locomotion_configs_are_registered():
-    from extreme_motion_retargeting.tasks.locomotion import load_locomotion_config
+    from emr.tasks.locomotion import load_locomotion_config
 
     for (human, robot), rel in params.TASKS["locomotion"].configs.items():
         cfg = load_locomotion_config(human, robot)

@@ -1,5 +1,5 @@
 """Tests of the per-clip setup of the dexterous task (DexterousSetup), the post-filter
-and the solver config (extreme_motion_retargeting.tasks.dexterous)."""
+and the solver config (emr.tasks.dexterous)."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ import numpy as np
 import pytest
 import torch
 
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-from extreme_motion_retargeting.tasks.dexterous.filter import savgol_trajectory
-from extreme_motion_retargeting.tasks.dexterous.init import robot_hand_sequence
-from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup, robot_contact_anchors
+from emr.robots import RobotHand
+from emr.tasks.dexterous.config import SolverConfig
+from emr.tasks.dexterous.filter import savgol_trajectory
+from emr.tasks.dexterous.init import robot_hand_sequence
+from emr.tasks.dexterous.setup import DexterousSetup, robot_contact_anchors
 
 # The default thumb map is fitted on synthetic human hands; robot-generated thumbs fall
 # outside its range and the initializer says so. Irrelevant here.
@@ -135,8 +135,8 @@ def test_finger_margin_is_feasible_at_rest(name):
     """A hand without finger abduction cannot spread its fingers: its task config's finger-finger margin is below
     the gap of every pair of adjacent long fingers at rest (a margin the fingers cannot meet keeps the self term
     pushing them apart on every frame); the palm-finger hard-test margin stays m_mm."""
-    from extreme_motion_retargeting import params
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+    from emr import params
+    from emr.tasks.dexterous.config import load_task_config
 
     obj = load_task_config(params.task_config_path("dexterous", "mano", name)).objective
     assert obj.m_self_mm is not None and obj.m_mm == 6.0
@@ -156,8 +156,8 @@ def test_removed_frax_setting_is_accepted_and_ignored(tmp_path):
     import json
     from pathlib import Path
 
-    from extreme_motion_retargeting import params
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+    from emr import params
+    from emr.tasks.dexterous.config import load_task_config
 
     src = Path(params.task_config_path("dexterous", "mano", "sharpa_wave"))
     data = json.loads(src.read_text(encoding="utf-8"))

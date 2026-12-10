@@ -54,8 +54,8 @@ def main() -> None:
     ap.add_argument("--src", required=True, help="folder of SMPL-X npz (relative to the EMR data root)")
     ap.add_argument("--dst", required=True, help="output folder (relative to the EMR data root)")
     args = ap.parse_args()
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.human.smplx import load_smplx_npz
+    from emr import paths
+    from emr.human.smplx import load_smplx_npz
 
     src, dst, summary = paths.DATA_DIR / args.src, paths.DATA_DIR / args.dst, {}
     dst.mkdir(parents=True, exist_ok=True)

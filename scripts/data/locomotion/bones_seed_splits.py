@@ -17,7 +17,7 @@ SUPPORT_RULES = {
     "content_type_of_movement": re.compile(r"climb|vault|flying down", re.I),
     "content_body_position": re.compile(r"on ladder|on a box|sitting on chair|sitting on box", re.I),
 }
-CONFIGS = Path("extreme_motion_retargeting/configs/benchmarks")
+CONFIGS = Path("src/emr/configs/benchmarks")
 
 
 def main() -> None:

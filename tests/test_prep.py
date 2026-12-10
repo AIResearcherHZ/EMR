@@ -1,9 +1,9 @@
-"""Fast clip preparation helpers (extreme_motion_retargeting/prep.py)."""
+"""Fast clip preparation helpers (src/emr/prep.py)."""
 
 import threading
 import time
 
-from extreme_motion_retargeting.prep import Memo, build_lock, reserve
+from emr.prep import Memo, build_lock, reserve
 
 
 def test_reserve_raises_the_size_of_every_memo():

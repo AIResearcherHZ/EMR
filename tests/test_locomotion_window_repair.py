@@ -6,8 +6,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.tasks.locomotion.window_repair import (
+from emr import params, paths
+from emr.tasks.locomotion.window_repair import (
     WindowRepairSettings,
     bspline_basis,
     link_jerks,
@@ -70,9 +70,9 @@ def test_invalid_settings_raise(kwargs, match):
 def test_an_injected_pop_is_repaired_and_nothing_else_changes():
     from test_locomotion import synthetic_motion
 
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.locomotion import window_repair as wr
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.locomotion import window_repair as wr
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter(load_humanoid("unitree_g1"), CONFIG)
     motion = synthetic_motion(80, speed=0.01)

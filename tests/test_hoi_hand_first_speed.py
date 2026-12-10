@@ -7,7 +7,7 @@ import pytest
 def test_band_assembly_matches_dense():
     from scipy.linalg import solveh_banded
 
-    from extreme_motion_retargeting.tasks.hoi.body_solver import _Band
+    from emr.tasks.hoi.body_solver import _Band
 
     rng = np.random.default_rng(0)
     T, n = 7, 5
@@ -34,7 +34,7 @@ def test_band_assembly_matches_dense():
 
 
 def test_row_sums_match_einsum():
-    from extreme_motion_retargeting.tasks.hoi.body_solver import _active_rows, _normal
+    from emr.tasks.hoi.body_solver import _active_rows, _normal
 
     rng = np.random.default_rng(1)
     T = 6
@@ -58,8 +58,8 @@ def test_row_sums_match_einsum():
 def test_lowest_point_from_hull_points():
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.hoi.object_stage import hull_points, lowest_vertices
-    from extreme_motion_retargeting.tasks.hoi.types import ObjectPart
+    from emr.tasks.hoi.object_stage import hull_points, lowest_vertices
+    from emr.tasks.hoi.types import ObjectPart
 
     rng = np.random.default_rng(2)
     v = rng.normal(size=(400, 3)) * np.array([0.05, 0.03, 0.08])
@@ -77,7 +77,7 @@ def test_lowest_point_from_hull_points():
 @pytest.fixture(scope="module")
 def stage():
     pytest.importorskip("frax")
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
+    from emr.tasks.hoi.body_solver import BodySolver
 
     try:
         return BodySolver("unitree_g1_sharpa_wave", {})
@@ -91,7 +91,7 @@ def test_reduced_rows(stage):
 
 
 def test_rest_pose_tables_from_the_cache_are_the_computed_ones(stage, tmp_path, monkeypatch):
-    from extreme_motion_retargeting import array_cache
+    from emr import array_cache
 
     model = stage.model
     robot = model.robot

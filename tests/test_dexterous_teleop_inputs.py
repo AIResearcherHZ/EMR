@@ -10,15 +10,15 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.datasets.grab import MIRROR_X
-from extreme_motion_retargeting.robots.config import RobotConfig
-from extreme_motion_retargeting.tasks.teleop import (
+from emr import paths
+from emr.datasets.grab import MIRROR_X
+from emr.robots.config import RobotConfig
+from emr.tasks.teleop import (
     SHIPPED_DEXTEROUS_ROBOTS,
     DexterousTeleopConfig,
     HandTeleopFrame,
 )
-from extreme_motion_retargeting.tasks.teleop.dexterous import (
+from emr.tasks.teleop.dexterous import (
     DexterousTeleopRetargeter,
     _fit_poly_flex_jnp,
     _horner_jnp,
@@ -86,8 +86,8 @@ def test_fit_poly_flex_matches_offline_fit_column_and_edge_cases():
     import jax
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.solvers.jax_setup import enable_x64
-    from extreme_motion_retargeting.tasks.dexterous.init import _fit_column
+    from emr.solvers.jax_setup import enable_x64
+    from emr.tasks.dexterous.init import _fit_column
 
     enable_x64()
     fit_jit = jax.jit(_fit_poly_flex_jnp)
@@ -169,7 +169,7 @@ def test_cli_input_mode_picks_what_a_dataset_frame_carries():
 def test_cli_finds_oakink2_clips_in_the_manifest(monkeypatch):
     """The OakInk2 manifest is a dict with a clip list (read_oakink2_manifest), not a list of clips."""
     cli = _cli()
-    import extreme_motion_retargeting.datasets.oakink2 as oak
+    import emr.datasets.oakink2 as oak
 
     seen = {}
 
@@ -199,7 +199,7 @@ def test_cli_finds_oakink2_clips_in_the_manifest(monkeypatch):
 def test_mano_frames_follow_the_flat_hand_mean_convention():
     """A MANO frame posed relative to the flat hand (the datasets' convention) gives the hand it was built from
     with mano_flat_hand_mean=True, and is several cm off at the fingertips with the MANO default."""
-    from extreme_motion_retargeting.human.mano import ManoAdapter, resolve_mano_path
+    from emr.human.mano import ManoAdapter, resolve_mano_path
 
     try:
         model = resolve_mano_path(None)

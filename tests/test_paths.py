@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-from extreme_motion_retargeting._platform import link_or_copy
-from extreme_motion_retargeting.paths import check_relative, relative_to_root
+from emr._platform import link_or_copy
+from emr.paths import check_relative, relative_to_root
 
 
 @pytest.fixture

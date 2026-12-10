@@ -35,6 +35,12 @@ SOMA files are recognised by content; SMPL-X files are AMASS-style `.npz`. Each 
 robot's base pose and joint positions per frame (`q`: base position, base wxyz quaternion, the joints
 in `joint_names` order).
 
+Every registered locomotion config enables tracking-error inertia (`solver.lag_keep: 0.5`, code default `0`; HOI's
+body pass keeps `0`): each frame's tracking targets retain half of the error left at the end of the previous frame
+(faded to `0` on planted stance legs and the root), with task weights scaled so a steady error pulls as before. Links
+held back by self-collision, a speed cap or a stance ramp catch up smoothly instead of popping in one frame (`lag_keep:
+0` restores the exact pre-0.2.1 solve).
+
 `--window-repair` (off by default) removes most of the one-frame pops that the per-frame solve cannot avoid: when
 a constraint switches on between two frames (crossed feet meeting, a joint reaching its speed cap or its limit), a
 link can jump 100-350 mm in one frame. The repair re-solves a 21-frame window around each pop as one problem, with
@@ -57,8 +63,8 @@ records it in `meta["post_filter"]`.
 In Python:
 
 ```python
-from extreme_motion_retargeting.human.soma import load_soma_npz
-from extreme_motion_retargeting.tasks.locomotion import LocomotionRetargeter
+from emr.human.soma import load_soma_npz
+from emr.tasks.locomotion import LocomotionRetargeter
 
 motion = load_soma_npz("path/to/clip.npz")
 engine = LocomotionRetargeter("unitree_g1")
@@ -117,8 +123,8 @@ Methods (`--methods`):
 In Python:
 
 ```python
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.tasks.dexterous import DexterousPipeline, clip_object
+from emr.robots import RobotHand
+from emr.tasks.dexterous import DexterousPipeline, clip_object
 
 robot = RobotHand.from_config("sharpa_wave")
 # clip: hand, contact anchors, object mesh and poses (e.g. eval.grab_bench.make_grab_clip)

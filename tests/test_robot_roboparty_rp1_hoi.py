@@ -20,8 +20,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import params
-from extreme_motion_retargeting.paths import ASSETS_DIR, DATA_DIR
+from emr import params
+from emr.paths import ASSETS_DIR, DATA_DIR
 
 ROBOT = "roboparty_rp1_rp_hand"
 VENDOR = ASSETS_DIR / "robots" / "roboparty_rp1" / "urdf" / "rp1_hand.urdf"
@@ -42,8 +42,8 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def models():
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig, build_mj_model
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.hoi_robot import HOIRobotConfig, build_mj_model
+    from emr.robots.humanoid import load_humanoid
 
     return HOIRobotConfig.load(ROBOT), load_humanoid(ROBOT, spheres="none"), build_mj_model(ROBOT)
 
@@ -53,8 +53,8 @@ def vendor():
     """``rp1_hand.urdf`` as a kinematic tree whose ten followers move by the quadratic laws."""
     import torch
 
-    from extreme_motion_retargeting.robots.config import JointCoupling, RobotConfig
-    from extreme_motion_retargeting.robots.urdf_fk import KinematicTree
+    from emr.robots.config import JointCoupling, RobotConfig
+    from emr.robots.urdf_fk import KinematicTree
 
     laws = RobotConfig.load("rp_hand").joint_coupling
     coupling = {
@@ -113,9 +113,9 @@ def _set_qpos(m, d, names, q, base=(0.0, 0.0, 0.0), quat=(1.0, 0.0, 0.0, 0.0)) -
 
 # ----------------------------------------------------------------------------- registry and layout
 def test_registry_and_joint_layout(models):
-    from extreme_motion_retargeting.robots.hoi_robot import hand_joints
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
-    from extreme_motion_retargeting.tasks.hoi import DECOUPLED_ROBOTS, HOI_ROBOTS
+    from emr.robots.hoi_robot import hand_joints
+    from emr.robots.humanoid import HumanoidConfig
+    from emr.tasks.hoi import DECOUPLED_ROBOTS, HOI_ROBOTS
 
     hoi, hm, m = models
     assert params.ROBOTS[ROBOT].status == "implemented" and params.ROBOTS[ROBOT].config_path.is_file()
@@ -205,7 +205,7 @@ def test_linear_mimic_would_misplace_the_fingertips(vendor):
     the quadratic laws at random poses (the same c0, c1; the x^2 term dropped)."""
     import torch
 
-    from extreme_motion_retargeting.robots.urdf_fk import KinematicTree
+    from emr.robots.urdf_fk import KinematicTree
 
     linear = KinematicTree.from_urdf(VENDOR, dtype=torch.float64)
     tips = {k: v for k, v in _tips().items() if "_tip_" in k}
@@ -228,8 +228,8 @@ def test_mujoco_carries_the_quadratic_laws(models, vendor):
     import mujoco
     import torch
 
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.robots.hoi_robot import follower_value, hand_followers
+    from emr.robots import RobotHand
+    from emr.robots.hoi_robot import follower_value, hand_followers
 
     hoi, hm, m = models
     laws = hoi.hand_config().joint_coupling
@@ -266,8 +266,8 @@ def test_followers_are_a_no_op_for_hands_without_them():
     Dex5-1 (their HOI paths are unchanged), whose HOI hand joints are exactly their actuated joints."""
     import torch
 
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig, hand_followers, hand_joints
+    from emr.robots import RobotHand
+    from emr.robots.hoi_robot import HOIRobotConfig, hand_followers, hand_joints
 
     rp = RobotHand.from_config("rp_hand", dtype=torch.float64)
     laws = rp.config.joint_coupling
@@ -325,7 +325,7 @@ def test_visual_meshes_and_pelvis_geometry():
     visual meshes (the renderer draws them), and the evaluator adds the pelvis's visual meshes (base_link has
     no collision geometry) as RP1's own evaluation config does (``visual_supplement``)."""
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     hoi = MjRobotModel(ROBOT)
     body = MjRobotModel("roboparty_rp1")
@@ -349,8 +349,8 @@ def test_visual_meshes_and_pelvis_geometry():
 # ----------------------------------------------------------------------------- spheres and HOI settings
 def test_sphere_set_loads():
     pytest.importorskip("yaml")
-    from extreme_motion_retargeting.robots.hoi_robot import hand_links
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid
+    from emr.robots.hoi_robot import hand_links
+    from emr.robots.humanoid import HumanoidConfig, load_humanoid
 
     cfg = HumanoidConfig.load(ROBOT)
     assert cfg.sphere_source() == "config:robots/collision/roboparty_rp1_rp_hand.yml"
@@ -367,14 +367,14 @@ def test_sphere_set_loads():
 def test_hoi_settings():
     import dataclasses
 
-    from extreme_motion_retargeting.tasks.hoi.config import (
+    from emr.tasks.hoi.config import (
         DEFAULTS,
         HOI_BODY_SELF_COLLISION,
         load_body_config,
         robot_settings,
         torso_link,
     )
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.pipeline import HOIPipeline
 
     assert robot_settings(ROBOT) == {"hand": "rp_hand", "body_config": "smplx_to_roboparty_rp1"}
     lcfg = load_body_config("smplx_to_roboparty_rp1")
@@ -394,8 +394,8 @@ def test_hoi_settings():
 def test_decoupled_takes_the_robots_body_and_hand():
     """``decoupled`` on RP1 solves RP1's body and the RP Hand; on G1 + SHARPA Wave its settings are its DEFAULTS
     as before; the other robots are still refused."""
-    from extreme_motion_retargeting.tasks.hoi import DEFAULT_ROBOT, DECOUPLED_ROBOTS, HOIRetargeter
-    from extreme_motion_retargeting.tasks.hoi.decoupled import DEFAULTS, DecoupledMethod
+    from emr.tasks.hoi import DEFAULT_ROBOT, DECOUPLED_ROBOTS, HOIRetargeter
+    from emr.tasks.hoi.decoupled import DEFAULTS, DecoupledMethod
 
     assert DECOUPLED_ROBOTS == (DEFAULT_ROBOT, ROBOT)
     assert DecoupledMethod(DEFAULT_ROBOT).config == DEFAULTS
@@ -419,10 +419,10 @@ def test_evaluator_scores_a_still_robot():
     """RP1 standing at its zero pose next to the human's object path: the evaluator runs with the RP Hand's
     finger parts, the followers counted as hand joints (28 body joints), and no head geom (RP1 has none)."""
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.datasets.grab_hoi import load_grab_hoi
-    from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
-    from extreme_motion_retargeting.tasks.hoi import HOIResult
+    from emr.datasets.grab_hoi import load_grab_hoi
+    from emr.eval.hoi import build_context, evaluate_result
+    from emr.robots.humanoid import HumanoidConfig
+    from emr.tasks.hoi import HOIResult
 
     clip = load_grab_hoi("s1/cup_drink_1", max_frames=12)
     T = clip.num_frames
@@ -455,12 +455,12 @@ def test_hand_first_short_clip():
     """20 frames of mug_pass_1 (floating palms from the dexterous initializer, so no hand solve is compiled):
     q is 7 + 50, finite and within the limits, the actuated fingers are the floating solution's (a coupled source
     clipped to the hand's coupled range) and every follower sits on its quadratic law."""
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.robots.hoi_robot import follower_value, hand_followers
-    from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-    from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-    from extreme_motion_retargeting.tasks.hoi.types import SIDES
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.robots.hoi_robot import follower_value, hand_followers
+    from emr.tasks.dexterous.config import SolverConfig
+    from emr.tasks.dexterous.setup import DexterousSetup
+    from emr.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.types import SIDES
 
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-794", max_frames=20)
     m = HOIPipeline(ROBOT)

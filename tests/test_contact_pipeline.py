@@ -5,15 +5,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.contact import (
+from emr.contact import (
     ContactPipelineConfig,
     PostprocessConfig,
     PrecomputedContact,
     anchors_from_source,
 )
-from extreme_motion_retargeting.geometry.mesh import point_mesh_distance
-from extreme_motion_retargeting.human.regions import FINGER_REGIONS, region_finger
-from extreme_motion_retargeting.human.synthetic import PRESETS, make_episode
+from emr.geometry.mesh import point_mesh_distance
+from emr.human.regions import FINGER_REGIONS, region_finger
+from emr.human.synthetic import PRESETS, make_episode
 
 HELD_PHASES = ("hold", "lift", "hold_lifted", "lower")
 CASES = [(p, "binary", "video") for p in PRESETS] + [(p, "pressure", "pressure") for p in PRESETS]

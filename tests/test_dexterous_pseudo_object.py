@@ -8,10 +8,10 @@ import torch
 import trimesh
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.contact.anchors import ContactAnchors
-from extreme_motion_retargeting.human.hand import HumanHandSequence
-from extreme_motion_retargeting.human.regions import REGIONS, distal_region, region_index
-from extreme_motion_retargeting.tasks.dexterous.pseudo_object import MeshObjectSDF, PseudoObject
+from emr.contact.anchors import ContactAnchors
+from emr.human.hand import HumanHandSequence
+from emr.human.regions import REGIONS, distal_region, region_index
+from emr.tasks.dexterous.pseudo_object import MeshObjectSDF, PseudoObject
 
 # A flat right-hand keypoint layout in its own frame: wrist at 0, fingers along +x, the
 # index knuckle at +y (W = identity for these keypoints).
@@ -195,8 +195,8 @@ def test_mesh_sdf_sphere_float32():
 
 
 def test_pseudo_excluded_constant_is_the_default_rule():
-    from extreme_motion_retargeting.human.regions import PALM_REGIONS
-    from extreme_motion_retargeting.tasks.dexterous.pseudo_object import PSEUDO_EXCLUDED
+    from emr.human.regions import PALM_REGIONS
+    from emr.tasks.dexterous.pseudo_object import PSEUDO_EXCLUDED
 
     assert set(PSEUDO_EXCLUDED) == set(PALM_REGIONS) and "pinky_base" in PSEUDO_EXCLUDED
 

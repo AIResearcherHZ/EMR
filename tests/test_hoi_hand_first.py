@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import DATA_DIR
+from emr.paths import DATA_DIR
 
 GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "mug_pass_1.npz"
 
@@ -18,10 +18,10 @@ GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "mug_pass_1.npz
 def test_registered_and_settings_checked():
     import importlib.util
 
-    from extreme_motion_retargeting.paths import REPO_ROOT
-    from extreme_motion_retargeting.tasks import hoi
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS, HOIConfig
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+    from emr.paths import REPO_ROOT
+    from emr.tasks import hoi
+    from emr.tasks.hoi.config import DEFAULTS, HOIConfig
+    from emr.tasks.hoi.pipeline import HOIPipeline
 
     assert hoi.get_method("hand_first") is HOIPipeline
     assert HOIConfig().to_dict() == DEFAULTS
@@ -38,7 +38,7 @@ def test_registered_and_settings_checked():
 
 def _box_clip(T=40):
     """A 10 x 6 x 4 cm box resting on a table top at z = 0.9 for 20 frames, then lifted and turned."""
-    from extreme_motion_retargeting.tasks.hoi.scene import pose_matrix
+    from emr.tasks.hoi.scene import pose_matrix
 
     v = np.array([[x, y, z] for x in (-0.05, 0.05) for y in (-0.03, 0.03) for z in (-0.02, 0.02)])
     t = np.zeros((T, 3))
@@ -61,8 +61,8 @@ def _box_clip(T=40):
 
 
 def test_place_object_maps_the_lowest_point():
-    from extreme_motion_retargeting.tasks.hoi.object_stage import lowest_points, moved, place_object
-    from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
+    from emr.tasks.hoi.object_stage import lowest_points, moved, place_object
+    from emr.tasks.hoi.scene import SceneMap
 
     clip = _box_clip()
     scene = SceneMap(0.8, (0.0, 0.0, -0.05))
@@ -96,7 +96,7 @@ def test_place_object_maps_the_lowest_point():
 
 
 def test_target_blends():
-    from extreme_motion_retargeting.tasks.hoi.object_stage import contact_blend, distance_blend
+    from emr.tasks.hoi.object_stage import contact_blend, distance_blend
 
     m = np.zeros(30, bool)
     m[10:15] = True
@@ -109,7 +109,7 @@ def test_target_blends():
 
 
 def test_smooth_off_contact_keeps_contact_frames():
-    from extreme_motion_retargeting.tasks.hoi.object_stage import smooth_off_contact
+    from emr.tasks.hoi.object_stage import smooth_off_contact
 
     rng = np.random.default_rng(0)
     T = 60
@@ -137,17 +137,17 @@ def test_hand_first_on_grab_clip():
     """Whole method on mug_pass_1 with the dexterous initializer's palms as stage 2: the robot palm
     reaches its object-relative target on contact frames, joints stay in their limits, the smoothed
     body passes the smoothness gates, the object rests on the scaled table."""
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.robots.hoi_robot import hand_joints
-    from extreme_motion_retargeting.tasks.hoi.object_stage import human_leg
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-    from extreme_motion_retargeting.tasks.hoi.types import SIDES
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.robots.hoi_robot import hand_joints
+    from emr.tasks.hoi.object_stage import human_leg
+    from emr.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.types import SIDES
 
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-794")
     m = HOIPipeline()
     m._setup()
-    from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-    from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
+    from emr.tasks.dexterous.config import SolverConfig
+    from emr.tasks.dexterous.setup import DexterousSetup
 
     init = DexterousSetup(m._hand, SolverConfig()).initializer
     floating = {s: np.asarray(init.initialize(clip.dexterous[s].hand), dtype=np.float64) for s in SIDES}
@@ -186,10 +186,10 @@ def test_hand_first_on_grab_clip():
 
 
 def test_cached_sphere_table_matches_direct_build(tmp_path, monkeypatch):
-    from extreme_motion_retargeting import array_cache
-    from extreme_motion_retargeting.tasks.hoi import body_solver
-    from extreme_motion_retargeting.tasks.hoi.config import load_body_config
-    from extreme_motion_retargeting.tasks.locomotion import LocomotionRetargeter
+    from emr import array_cache
+    from emr.tasks.hoi import body_solver
+    from emr.tasks.hoi.config import load_body_config
+    from emr.tasks.locomotion import LocomotionRetargeter
 
     s = body_solver.BodySolver("unitree_g1_sharpa_wave", {})
     hoi_loco = LocomotionRetargeter(

@@ -1,11 +1,11 @@
-"""Tests for extreme_motion_retargeting.geometry.rotations (Eq. 7, Eq. 11 helpers)."""
+"""Tests for emr.geometry.rotations (Eq. 7, Eq. 11 helpers)."""
 
 import math
 
 import pytest
 import torch
 
-from extreme_motion_retargeting.geometry.rotations import (
+from emr.geometry.rotations import (
     axis_angle_chart_difference,
     axis_angle_nearest,
     axis_angle_to_matrix,

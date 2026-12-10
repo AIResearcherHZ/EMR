@@ -1,4 +1,4 @@
-"""Certified shortcuts (extreme_motion_retargeting.geometry.certified) give the exact code's answers.
+"""Certified shortcuts (emr.geometry.certified) give the exact code's answers.
 
 Distance bounds must bracket the exact distance; the contact mask and Eq. 18 built on them
 must equal the plain exact computations (``EMR_CERTIFIED_GEOMETRY=0``) bit for bit, for
@@ -13,10 +13,10 @@ import numpy as np
 import pytest
 import trimesh
 
-from extreme_motion_retargeting.contact.sources import ProximityContact
-from extreme_motion_retargeting.eval.metrics import penetration_per_frame
-from extreme_motion_retargeting.geometry import certified as C
-from extreme_motion_retargeting.geometry import mesh as M
+from emr.contact.sources import ProximityContact
+from emr.eval.metrics import penetration_per_frame
+from emr.geometry import certified as C
+from emr.geometry import mesh as M
 
 
 def _sphere() -> trimesh.Trimesh:
@@ -117,7 +117,7 @@ def _rotation(rng) -> np.ndarray:
 
 @pytest.mark.parametrize("name", list(MESHES))
 def test_contact_mask_equals_thresholded_signed_distance(monkeypatch, name):
-    monkeypatch.setattr("extreme_motion_retargeting.contact.sources._QUERY_CHUNK", 512)
+    monkeypatch.setattr("emr.contact.sources._QUERY_CHUNK", 512)
     m = MESHES[name]()
     rng = np.random.default_rng(3)
     T = 6
@@ -193,7 +193,7 @@ def test_winding_cap_matches_brute_force_outside_box(make):
 @pytest.mark.parametrize("name", list(MESHES))
 def test_mesh_query_ball_distance_identical(monkeypatch, name):
     """Eq. 17 / 18 distances: the centroid-ball candidates give the full scan's values exactly."""
-    from extreme_motion_retargeting.eval.metrics import _MeshQuery
+    from emr.eval.metrics import _MeshQuery
 
     m = MESHES[name]()
     pts = _points(m, n=2000, seed=11)
@@ -270,7 +270,7 @@ def test_contact_mask_follows_trimesh_distance_on_fine_mesh(monkeypatch):
 
 @pytest.mark.parametrize("name", list(MESHES))
 def test_upper_grid_bounds_distance(name):
-    from extreme_motion_retargeting.eval.metrics import _MeshQuery
+    from emr.eval.metrics import _MeshQuery
 
     m = MESHES[name]()
     q = _MeshQuery(np.asarray(m.vertices), np.asarray(m.faces))
@@ -394,8 +394,8 @@ def test_chain_band_streamed_equals_collected(monkeypatch) -> None:
     import numpy as np
     import trimesh
 
-    from extreme_motion_retargeting.geometry import mesh as gm
-    from extreme_motion_retargeting.geometry.certified import ChainRegions, winding_cap
+    from emr.geometry import mesh as gm
+    from emr.geometry.certified import ChainRegions, winding_cap
 
     m = trimesh.creation.box(extents=(0.24, 0.34, 0.008))  # a board: long thin triangles
     monkeypatch.setattr(gm, "SUBDIVIDE_FACE_BUDGET", 0)

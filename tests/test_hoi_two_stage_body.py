@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.paths import DATA_DIR
+from emr.paths import DATA_DIR
 
 GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1"
 grab = pytest.mark.skipif(not (GRAB / "mug_pass_1.npz").is_file(), reason="GRAB s1 is not available")
@@ -22,7 +22,7 @@ CUP = "grab:s1/cup_drink_1@132-1018"
 
 
 def test_reduce_spheres_cover_the_spheres():
-    from extreme_motion_retargeting.tasks.hoi.body_solver import reduce_spheres
+    from emr.tasks.hoi.body_solver import reduce_spheres
 
     rng = np.random.default_rng(0)
     T = 5
@@ -40,19 +40,19 @@ def test_reduce_spheres_cover_the_spheres():
 def _plan(robot: str, clip, scene):
     """A ``HandPlan``-shaped plan from the dexterous initializer's floating hands, assembled as the ``two_stage``
     stand-in hand stage does (``hand_spheres`` left empty: the body solver takes the HOI model's)."""
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
-    from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-    from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
-    from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver
-    from extreme_motion_retargeting.tasks.hoi.object_stage import (
+    from emr.robots.hoi_robot import HOIRobotConfig
+    from emr.tasks.dexterous.config import SolverConfig
+    from emr.tasks.dexterous.setup import DexterousSetup
+    from emr.tasks.hoi.floating import FloatingHandSolver
+    from emr.tasks.hoi.object_stage import (
         contact_blend,
         distance_blend,
         hand_object_distance,
         smooth_off_contact,
         smooth_poses,
     )
-    from extreme_motion_retargeting.tasks.hoi.scene import mirror_pose, palm_from_floating
-    from extreme_motion_retargeting.tasks.hoi.types import SIDES
+    from emr.tasks.hoi.scene import mirror_pose, palm_from_floating
+    from emr.tasks.hoi.types import SIDES
 
     hoi = HOIRobotConfig.load(robot)
     init = DexterousSetup(FloatingHandSolver(hoi.hand, release=False, robot=robot).hand, SolverConfig()).initializer
@@ -90,7 +90,7 @@ def _plan(robot: str, clip, scene):
 
 
 def _case(robot: str, clip_id: str):
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
+    from emr.datasets.hoi_clips import load_hoi_clip
 
     clip = load_hoi_clip(clip_id)
     scene, params = _scene(robot, clip)
@@ -99,12 +99,12 @@ def _case(robot: str, clip_id: str):
 
 def _scene(robot: str, clip):
     """``hand_first``'s scene map and clip parameters (robot leg / human leg, floor drop from the rest ankle height)."""
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.hoi.config import load_body_config, robot_settings
-    from extreme_motion_retargeting.tasks.hoi.object_stage import human_leg
-    from extreme_motion_retargeting.tasks.hoi.scene import SceneMap
-    from extreme_motion_retargeting.tasks.locomotion.engine import ClipParams, chain_length
+    from emr.robots.hoi_robot import HOIRobotConfig
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.hoi.config import load_body_config, robot_settings
+    from emr.tasks.hoi.object_stage import human_leg
+    from emr.tasks.hoi.scene import SceneMap
+    from emr.tasks.locomotion.engine import ClipParams, chain_length
 
     lcfg = load_body_config(robot_settings(robot)["body_config"])
     body = load_humanoid(HOIRobotConfig.load(robot).body, spheres="none")
@@ -121,7 +121,7 @@ def _scene(robot: str, clip):
 
 @pytest.fixture(scope="module")
 def g1():
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
+    from emr.tasks.hoi.body_solver import BodySolver
 
     return BodySolver(G1, {})
 
@@ -136,7 +136,7 @@ def mug(g1):
 def test_sweep_is_causal(g1, mug):
     """Frame t of the sweep depends on frames <= t only: moving the palm targets from frame k on leaves every
     earlier frame bit-identical and changes the later ones."""
-    from extreme_motion_retargeting.tasks.hoi.body_solver import palm_targets
+    from emr.tasks.hoi.body_solver import palm_targets
 
     clip, scene, params, plan, _ = mug
     obj = g1.object_model(clip, plan, scene, params)
@@ -176,13 +176,13 @@ def test_held_object_follows_the_palm(g1, mug):
 def test_object_gate_is_exact_without_head_phases(mug):
     """Gated (``lax.cond``) and always-evaluated object rows give the same trajectory, bit for bit, on a clip
     without head or table phases."""
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
+    from emr.tasks.hoi.body_solver import BodySolver
 
     clip, scene, params, plan, res = mug
     ungated = BodySolver(G1, {"object_gate": False})
     obj = ungated.object_model(clip, plan, scene, params)
     assert not (obj.head > 0).any()
-    from extreme_motion_retargeting.tasks.hoi.body_solver import palm_targets
+    from emr.tasks.hoi.body_solver import palm_targets
 
     fr = ungated.frames(clip, scene, params, plan, obj, palm_targets(plan, obj.placed))
     if fr["obj_gate"].any():  # table phases: the rows act there, so only frames before the first gate compare
@@ -195,7 +195,7 @@ def test_object_gate_is_exact_without_head_phases(mug):
 
 
 def _gated(clip, scene, params, plan):
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver, palm_targets
+    from emr.tasks.hoi.body_solver import BodySolver, palm_targets
 
     s = BodySolver(G1, {"object_gate": True})
     obj = s.object_model(clip, plan, scene, params)
@@ -224,7 +224,7 @@ def test_object_stays_out_of_the_head(g1):
 
 
 def _torso(solver, q):
-    from extreme_motion_retargeting.solvers.block_programs import RowProgram
+    from emr.solvers.block_programs import RowProgram
 
     robot, j = solver.robot, solver.torso_joint
     return np.asarray(RowProgram(lambda x: robot.joint_to_world_transforms(x)[j], (np.zeros(robot.nq),))(q))
@@ -243,7 +243,7 @@ def test_resting_object_stays_still_and_body_is_feasible(g1, mug):
 
 
 def test_head_spheres_excluded_from_object_body_pairs(g1):
-    from extreme_motion_retargeting.tasks.hoi.body_solver import SC_FAR
+    from emr.tasks.hoi.body_solver import SC_FAR
 
     tb = g1.table
     P = g1.head["planes"]
@@ -263,7 +263,7 @@ def test_head_spheres_excluded_from_object_body_pairs(g1):
 def test_min_gap_matches_hard_rows(g1):
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.hoi.body_solver import palm_targets
+    from emr.tasks.hoi.body_solver import palm_targets
 
     clip, scene, params, plan = _case(G1, CUP)
     obj = g1.object_model(clip, plan, scene, params)
@@ -280,7 +280,7 @@ def test_min_gap_matches_hard_rows(g1):
 def test_h2_forearm_term_reduces_outside_box():
     """H2 (wrist pitch +-33 deg): the forearm rows toward the human forearm, turned into the palm target's wrist box,
     lower the share of hand-frames whose palm target the wrist cannot reach."""
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver, settings
+    from emr.tasks.hoi.body_solver import BodySolver, settings
 
     assert float(settings("unitree_h2_dex5")["forearm_weight"]) > 0
     clip, scene, params, plan = _case(H2, MUG)

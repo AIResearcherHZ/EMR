@@ -14,8 +14,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.paths import ASSETS_DIR, DATA_DIR
+from emr import paths
+from emr.paths import ASSETS_DIR, DATA_DIR
 
 GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.npz"
 NEEDS_G1_SHARPA = pytest.mark.skipif(
@@ -43,9 +43,9 @@ def _harness():
 
 
 def test_registry():
-    from extreme_motion_retargeting.tasks import hoi
-    from extreme_motion_retargeting.tasks.hoi import pipeline_b, two_stage
-    from extreme_motion_retargeting.tasks.hoi.two_stage import TwoStagePipeline
+    from emr.tasks import hoi
+    from emr.tasks.hoi import pipeline_b, two_stage
+    from emr.tasks.hoi.two_stage import TwoStagePipeline
 
     assert hoi.get_method("two_stage") is TwoStagePipeline and TwoStagePipeline.name == "two_stage"
     assert hoi.get_method("arch_b") is TwoStagePipeline  # compatibility alias
@@ -57,8 +57,8 @@ def test_registry():
 
 
 def test_settings_round_trip():
-    from extreme_motion_retargeting.tasks.hoi.body_solver import settings
-    from extreme_motion_retargeting.tasks.hoi.config import (
+    from emr.tasks.hoi.body_solver import settings
+    from emr.tasks.hoi.config import (
         ARCH_B_DEFAULTS,
         ARCH_B_TO_HAND_FIRST,
         DEFAULTS,
@@ -70,7 +70,7 @@ def test_settings_round_trip():
     )
 
     # the names up to 0.1.8 are aliases, also where they were importable from before (pipeline_b, body_solver)
-    from extreme_motion_retargeting.tasks.hoi import body_solver, pipeline_b
+    from emr.tasks.hoi import body_solver, pipeline_b
 
     assert ArchBConfig is TwoStageConfig and ARCH_B_DEFAULTS is TWO_STAGE_DEFAULTS
     assert ARCH_B_TO_HAND_FIRST is TWO_STAGE_TO_HAND_FIRST
@@ -93,11 +93,43 @@ def test_settings_round_trip():
     assert settings("unitree_h2_dex5", {**cfg.to_dict(), "forearm_weight": 2.0})["forearm_weight"] == 2.0
 
 
+def test_acceleration_cap_rows_match_the_dense_rows():
+    """The refine's acceleration-cap rows on the active (frame, column) entries: their band is the lower band of the
+    dense ``sum w (d d^T)`` (``d`` the second-difference row of one column) and their gradient term is
+    ``-sum w (a - target) d``; with no entry active the band is returned as it is."""
+    import scipy.sparse as sp
+
+    from emr.tasks.hoi.body_solver import _Band, _cap_rows
+
+    rng = np.random.default_rng(3)
+    T, n = 9, 8
+    band = _Band(T, n)
+    D = sp.diags([np.ones(T - 2), -2 * np.ones(T - 2), np.ones(T - 2)], [0, 1, 2], shape=(T - 2, T))
+    cols = np.array([0, 1, 2, 6, 7])
+    on = rng.random((T - 2, len(cols))) < 0.4
+    ac = rng.normal(size=(T - 2, len(cols)))
+    tgt, w2 = 0.3 * np.sign(ac), rng.uniform(1.0, 2.0, len(cols))
+    static = rng.normal(size=(band.u + 1, T * n))
+    ab, g = _cap_rows(band, static, D, cols, on, ac, tgt, w2)
+    H, gd, Dd = np.zeros((T * n, T * n)), np.zeros(T * n), D.toarray()
+    for t, j in zip(*np.nonzero(on), strict=True):
+        row = np.zeros(T * n)
+        row[np.arange(T) * n + cols[j]] = Dd[t]
+        H += w2[j] * np.outer(row, row)
+        gd -= w2[j] * (ac[t, j] - tgt[t, j]) * row
+    lower = np.zeros_like(H)
+    for d in range(band.u + 1):
+        lower[np.arange(d, T * n), np.arange(T * n - d)] = (ab - static)[d, : T * n - d]
+    np.testing.assert_allclose(lower, np.tril(H), atol=1e-12)
+    np.testing.assert_allclose(g, gd, atol=1e-12)
+    assert _cap_rows(band, static, D, cols, np.zeros_like(on), ac, tgt, w2) == (static, 0.0)
+
+
 def test_body_settings_read_the_old_robot_key(monkeypatch):
     """A robot JSON written before 0.1.9 names the per-robot body overrides ``arch_b_body``; it is still read, and
     ``two_stage_body`` wins when both are present."""
-    from extreme_motion_retargeting.robots import hoi_robot
-    from extreme_motion_retargeting.tasks.hoi import body_solver
+    from emr.robots import hoi_robot
+    from emr.tasks.hoi import body_solver
 
     real = hoi_robot.HOIRobotConfig.load("unitree_h2_dex5")
     assert body_solver.ROBOT_KEY in real.raw and body_solver.LEGACY_ROBOT_KEY not in real.raw
@@ -122,15 +154,15 @@ def _poses(rng, n):
 
 
 def test_plan_helpers_and_merge():
-    from extreme_motion_retargeting.tasks.hoi.body_solver import palm_targets
-    from extreme_motion_retargeting.tasks.hoi.two_stage import (
+    from emr.tasks.hoi.body_solver import palm_targets
+    from emr.tasks.hoi.two_stage import (
         merge_q,
         plan_floating_q,
         plan_targets,
         pose_errors,
         refit_fingers,
     )
-    from extreme_motion_retargeting.tasks.hoi.scene import mirror_pose, palm_from_floating
+    from emr.tasks.hoi.scene import mirror_pose, palm_from_floating
 
     rng = np.random.default_rng(0)
     T, P = 5, 2
@@ -186,7 +218,7 @@ def test_plan_helpers_and_merge():
 def _g1_wrist_case(mj, hoi_cfg, T=6, yaw_extra=0.0, yaw_q=None):
     """A result at the zero pose whose palm targets need wrist yaw ``yaw_extra`` past the achieved wrist's,
     and a human whose forearms lie along the robot's."""
-    from extreme_motion_retargeting.tasks.hoi import HOIResult
+    from emr.tasks.hoi import HOIResult
 
     names = list(mj.joint_names)
     q = np.zeros((T, 7 + len(names)))
@@ -223,8 +255,8 @@ def _g1_wrist_case(mj, hoi_cfg, T=6, yaw_extra=0.0, yaw_q=None):
 @NEEDS_G1_SHARPA
 def test_wrist_bound_diagnostic():
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
+    from emr.eval.robot_model import MjRobotModel
+    from emr.robots.hoi_robot import HOIRobotConfig
 
     wrist_bound = _harness().wrist_bound
     mj, hoi_cfg = MjRobotModel("unitree_g1_sharpa_wave"), HOIRobotConfig.load("unitree_g1_sharpa_wave")
@@ -250,10 +282,10 @@ def test_wrist_bound_diagnostic():
 @pytest.mark.parametrize("robot", ["unitree_g1_sharpa_wave", "unitree_h2_sharpa_wave"])
 def test_two_stage_end_to_end(robot, tmp_path):
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip, parse_clip_id
-    from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
-    from extreme_motion_retargeting.tasks.hoi import RESULT_FORMAT, HOIResult, HOIRetargeter
+    from emr.datasets.hoi_clips import load_hoi_clip, parse_clip_id
+    from emr.eval.hoi import build_context, evaluate_result
+    from emr.robots.humanoid import HumanoidConfig
+    from emr.tasks.hoi import RESULT_FORMAT, HOIResult, HOIRetargeter
 
     clip = load_hoi_clip(parse_clip_id("grab:s1/cup_drink_1@132-1018"), max_frames=40)
     rt = HOIRetargeter(robot, method="two_stage", config={"object_parts": str(GRAB_PARTS)})

@@ -290,7 +290,7 @@ def ensure_pinned_single_thread(args: argparse.Namespace) -> int | None:
     for k, v in target_env.items():
         os.environ.setdefault(k, v)
     if core is not None:
-        from extreme_motion_retargeting._platform import pin_process_to_cores
+        from emr._platform import pin_process_to_cores
 
         pin_process_to_cores([core])
     return core
@@ -390,8 +390,8 @@ def _wrap_attrs(pairs: list[tuple[Any, str, str]], rec: SubstageRecorder):
 
 def instrumenter(method: Any, rec: SubstageRecorder) -> Any:
     """The deep-profile hooks of a method instance: ``hand_first``'s sub-stages, ``two_stage``'s stages, or none."""
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-    from extreme_motion_retargeting.tasks.hoi.two_stage import TwoStagePipeline
+    from emr.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.two_stage import TwoStagePipeline
 
     if isinstance(method, HOIPipeline):
         method._setup()
@@ -406,7 +406,7 @@ def instrumenter(method: Any, rec: SubstageRecorder) -> Any:
             rec,
         )
     if isinstance(method, TwoStagePipeline):
-        from extreme_motion_retargeting.tasks.hoi import two_stage as ts_mod
+        from emr.tasks.hoi import two_stage as ts_mod
 
         method._setup()
         return _wrap_attrs(
@@ -645,7 +645,7 @@ def format_markdown_report(report: dict[str, Any]) -> str:
 
 
 def resolve_output_stem(out_arg: str) -> Path:
-    from extreme_motion_retargeting import paths
+    from emr import paths
 
     p = Path(out_arg)
     p = p.with_suffix("") if p.suffix in (".json", ".md") else p
@@ -663,10 +663,10 @@ def main(argv: list[str] | None = None) -> int:
     import torch
 
     torch.set_num_threads(1)
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting._platform import peak_rss_gb
-    from extreme_motion_retargeting.datasets.hoi_clips import expand, load_hoi_clip
-    from extreme_motion_retargeting.eval.hoi import (
+    from emr import paths
+    from emr._platform import peak_rss_gb
+    from emr.datasets.hoi_clips import expand, load_hoi_clip
+    from emr.eval.hoi import (
         build_context,
         evaluate_result,
         load_metrics_config,
@@ -675,9 +675,9 @@ def main(argv: list[str] | None = None) -> int:
         summarize,
         to_jsonable,
     )
-    from extreme_motion_retargeting.solvers.block_programs import map_count, map_limit
-    from extreme_motion_retargeting.tasks.hoi import HOIRetargeter
-    from extreme_motion_retargeting.tasks.hoi.floating import PARTS_SETTINGS
+    from emr.solvers.block_programs import map_count, map_limit
+    from emr.tasks.hoi import HOIRetargeter
+    from emr.tasks.hoi.floating import PARTS_SETTINGS
 
     paths.use_relative_warning_paths()
     loadavg_start = list(os.getloadavg()) if hasattr(os, "getloadavg") else []
@@ -832,8 +832,8 @@ def main(argv: list[str] | None = None) -> int:
         }
     wrist = None
     if args.wrist_bound:
-        from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-        from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
+        from emr.eval.robot_model import MjRobotModel
+        from emr.robots.hoi_robot import HOIRobotConfig
 
         wrist = wrist_bound(
             final_results,

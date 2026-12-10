@@ -119,7 +119,7 @@ declared patch release (with the same file hashes when upstream merely moved).
 
 ## Shipped with the package (tracked configs)
 
-| Path (under `extreme_motion_retargeting/configs/`) | What | How to rebuild |
+| Path (under `src/emr/configs/`) | What | How to rebuild |
 |---|---|---|
 | `robots/sharpa_wave.json` | SHARPA Wave config: finger chains, semantic map, pad links (no metric values) | hand-written |
 | `dexterous/mano_to_sharpa_wave.json` | CARD Tab. 5 objective weights, except w_self 45 and w_theta 1000, and the frax `fast`, `surface` and `surface_strict` presets | `tasks.dexterous.config.task_config_dict` (the dataclass defaults plus those two weights, tested) |
@@ -154,7 +154,7 @@ declared patch release (with the same file hashes when upstream merely moved).
 | `dexterous/thumb_maps/linker_hand_l20_grab_s1.json`, `dexterous/thumb_maps/linker_hand_o6_grab_s1.json` | the same fit for the Linker Hand L20 (held-out error 3.9 deg mean) and O6 (2.1 deg) | `scripts/setup/fit_thumb_map.py --robot linker_hand_<l20,o6> --hand-template subject --out ...` |
 | `robots/brainco_revo2.json` | BrainCo Revo2 config: two-segment fingers (`FUSED_SEGMENTS`) on the derived URDF, semantic map, URDF mimic laws as the couplings (the middle / ring / pinky MCP ranges end where their PIP followers reach their limits), distal pads with their tactile pad links, the thumb's middle link out of the palm test | hand-written |
 | `dexterous/mano_to_brainco_revo2.json` | the Linker Hand O6 objective and frax settings with the Revo2 thumb map and a 1 mm finger-finger self margin (`m_self_mm`: adjacent fingers flexing together come within 1.5 mm of each other and their shells never touch) | copied from `mano_to_linker_hand_o6.json` with the robot's thumb map and `m_self_mm` |
-| `dexterous/thumb_maps/brainco_revo2_grab_s1.json` | the same fit for the BrainCo Revo2 (held-out error 3.6 deg mean) | `scripts/setup/fit_thumb_map.py --robot brainco_revo2 --exclude-manifest extreme_motion_retargeting/configs/datasets/grab_manifest.json --hand-template subject --out ...` |
+| `dexterous/thumb_maps/brainco_revo2_grab_s1.json` | the same fit for the BrainCo Revo2 (held-out error 3.6 deg mean) | `scripts/setup/fit_thumb_map.py --robot brainco_revo2 --exclude-manifest src/emr/configs/datasets/grab_manifest.json --hand-template subject --out ...` |
 | `datasets/grab_manifest.json` | the 100 GRAB evaluation clips | `datasets.grab.build_manifest` (rule `select_clips`: right-hand contact >= 1 s, round-robin over objects in SHA-1 order) |
 | `datasets/grab_dev22.json` | a 22-clip subset of the GRAB 100 evaluation manifest for quick comparisons (`scripts/eval/compare_dexterous_runs.py --subset`) | fixed list |
 

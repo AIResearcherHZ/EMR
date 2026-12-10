@@ -17,10 +17,10 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
-from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, canonical_rotation
+from emr import params, paths
+from emr.human.body import HumanMotion
+from emr.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
+from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, canonical_rotation
 
 ROBOT = "fourier_n1"
 URDF = paths.ASSETS_DIR / "robots/fourier_n1/urdf/N1_raw.urdf"
@@ -103,7 +103,7 @@ def test_collision_sets_are_relative_and_cover_the_links():
 def test_locomotion_config_tracks_no_hand_frame():
     """The wrist yaw sits mid-forearm and the hand is a ball, so the offline config drives the arms
     from the human shoulder and elbow rotations only; teleop adds position-only hand targets."""
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.config import load_locomotion_config
 
     for human in ("smplx", "soma"):
         cfg = load_locomotion_config(params.task_config_path("locomotion", human, ROBOT))
@@ -144,8 +144,8 @@ T_POSE = {"left_shoulder_roll_joint": np.pi / 2, "right_shoulder_roll_joint": -n
 
 @needs_assets
 def test_zero_pose_offsets_and_t_pose():
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import matching_offsets_wxyz
 
     cfg = HumanoidConfig.load(ROBOT)
     model = load_humanoid(ROBOT)
@@ -194,7 +194,7 @@ def test_zero_pose_offsets_and_t_pose():
 @needs_assets
 def test_evaluation_keypoints_lie_on_the_limb_planes():
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     cfg = HumanoidConfig.load(ROBOT)
     robot = MjRobotModel(cfg)
@@ -295,7 +295,7 @@ def n1():
 def offline(n1):
     """The registered SMPL-X config (self-collision capsules and floor on) on the synthetic subject, sliding
     at 0.6 m/s: faster than the contact labels' 0.45 m/s, so the stance lock stays off."""
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     engine = LocomotionRetargeter(n1, params.task_config_path("locomotion", "smplx", ROBOT))
     motion = synthetic_motion()
@@ -330,8 +330,8 @@ def test_soma_config_gives_the_smplx_solve(n1, offline):
     """The SOMA config is the SMPL-X config with the human joints renamed and the rest calibration off:
     on the renamed subject it gives the uncalibrated SMPL-X solve exactly (and the calibrated one up to
     rounding, the synthetic subject's rest arms being canonical)."""
-    from extreme_motion_retargeting.tasks.locomotion.config import RestCalibrationSpec, load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.config import RestCalibrationSpec, load_locomotion_config
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     _, motion, cal = offline
     smplx = load_locomotion_config("smplx", ROBOT)
@@ -348,8 +348,8 @@ def test_soma_config_gives_the_smplx_solve(n1, offline):
 @needs_assets
 def test_mujoco_evaluation_of_the_offline_solve(offline):
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.locomotion import evaluate_trajectory, human_reference
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.locomotion import evaluate_trajectory, human_reference
+    from emr.eval.robot_model import MjRobotModel
 
     _, motion, res = offline
     model = MjRobotModel(ROBOT)
@@ -368,7 +368,7 @@ def test_mujoco_evaluation_of_the_offline_solve(offline):
 @needs_assets
 @pytest.mark.parametrize("mode", ["full", "five_point", "four_point"])
 def test_teleop_streams_in_every_mode(mode):
-    from extreme_motion_retargeting.tasks.teleop import (
+    from emr.tasks.teleop import (
         SHIPPED_LOCOMOTION_ROBOTS,
         FivePointFrame,
         FourPointFrame,

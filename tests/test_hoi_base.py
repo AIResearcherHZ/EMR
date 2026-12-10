@@ -11,11 +11,11 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import DATA_DIR, check_relative
+from emr.paths import DATA_DIR, check_relative
 
 
 def _result(T=5, n=3, **kw):
-    from extreme_motion_retargeting.tasks.hoi import HOIResult
+    from emr.tasks.hoi import HOIResult
 
     q = np.zeros((T, 7 + n))
     q[:, 3] = 1.0
@@ -32,7 +32,7 @@ def _result(T=5, n=3, **kw):
 
 
 def test_result_roundtrip(tmp_path):
-    from extreme_motion_retargeting.tasks.hoi import RESULT_FORMAT, HOIResult
+    from emr.tasks.hoi import RESULT_FORMAT, HOIResult
 
     r = _result(
         table_poses=np.tile(np.eye(4), (5, 1, 1)),
@@ -64,12 +64,12 @@ def test_result_roundtrip(tmp_path):
 
 
 def test_method_registry():
-    from extreme_motion_retargeting.tasks import hoi
+    from emr.tasks import hoi
 
     assert hoi.get_method("decoupled").__name__ == "DecoupledMethod"
     with pytest.raises(KeyError):
         hoi.get_method("nope")
-    hoi.register_method("dummy_test", "extreme_motion_retargeting.tasks.hoi.decoupled:DecoupledMethod")
+    hoi.register_method("dummy_test", "emr.tasks.hoi.decoupled:DecoupledMethod")
     try:
         assert hoi.HOIRetargeter(method="dummy_test").method_name == "dummy_test"
     finally:
@@ -79,7 +79,7 @@ def test_method_registry():
 
 
 def test_scene_helpers():
-    from extreme_motion_retargeting.tasks.hoi.scene import (
+    from emr.tasks.hoi.scene import (
         SceneMap,
         floating_q,
         invert,
@@ -105,8 +105,8 @@ def test_scene_helpers():
 
 
 def test_clip_lists():
-    from extreme_motion_retargeting.datasets.grab_hoi import clip_name, read_clip_list, sequence_of
-    from extreme_motion_retargeting.datasets.hoi_clips import expand, parse_clip_id, read_clip_entries, read_groups
+    from emr.datasets.grab_hoi import clip_name, read_clip_list, sequence_of
+    from emr.datasets.hoi_clips import expand, parse_clip_id, read_clip_entries, read_groups
 
     g22, t4, b4 = (read_clip_list(n) for n in ("hoi_grab22", "hoi_tune4", "hoi_bimanual4"))
     assert len(g22) == len(set(g22)) == 22 and len(t4) == 4 and len(b4) == 4
@@ -140,7 +140,7 @@ def test_clip_lists():
 
 
 def test_parts_in_results(tmp_path):
-    from extreme_motion_retargeting.tasks.hoi import HOIInput, HOIResult, ObjectPart
+    from emr.tasks.hoi import HOIInput, HOIResult, ObjectPart
 
     T = 4
     rng = np.random.default_rng(0)
@@ -176,7 +176,7 @@ def test_parts_in_results(tmp_path):
 
 def test_object_sdf_box():
     trimesh = pytest.importorskip("trimesh")
-    from extreme_motion_retargeting.eval.hoi import ObjectSDF, box_sdf
+    from emr.eval.hoi import ObjectSDF, box_sdf
 
     box = trimesh.creation.box(extents=(0.1, 0.06, 0.04))
     sdf = ObjectSDF.build(np.asarray(box.vertices), np.asarray(box.faces), cavity=False, cache=False)
@@ -214,7 +214,7 @@ def test_object_sdf_hand_free_cavity():
     the cavity stays solid, so a link pushed through the wall where the human is not still scores
     deep; a human hand that only sank through the wall leaves no pocket."""
     pytest.importorskip("trimesh")
-    from extreme_motion_retargeting.eval.hoi import ObjectSDF, load_metrics_config, pocket_params
+    from emr.eval.hoi import ObjectSDF, load_metrics_config, pocket_params
 
     kw = pocket_params(load_metrics_config()["thresholds"])  # the evaluator's seed / radius
     assert kw["pocket_seed_m"] == pytest.approx(3e-3) and kw["pocket_radius_m"] == pytest.approx(10e-3)
@@ -239,7 +239,7 @@ def test_object_sdf_hand_free_cavity():
 
 
 def test_metric_config_summary_and_gates():
-    from extreme_motion_retargeting.eval.hoi import (
+    from emr.eval.hoi import (
         check_gates,
         load_metrics_config,
         markdown_table,
@@ -247,7 +247,7 @@ def test_metric_config_summary_and_gates():
         per_clip_table,
         summarize,
     )
-    from extreme_motion_retargeting.eval.hoi import _runs
+    from emr.eval.hoi import _runs
 
     cfg = load_metrics_config()
     keys = [r["key"] for g in cfg["groups"] for r in g["rows"]]
@@ -335,7 +335,7 @@ def test_eval_object_scale_guard():
     the opt-out keeps them."""
     import warnings
 
-    from extreme_motion_retargeting.eval.hoi import (
+    from emr.eval.hoi import (
         guard_object_scale,
         human_scene_rows,
         load_metrics_config,
@@ -407,11 +407,11 @@ GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.np
 @pytest.mark.skipif(not GRAB.is_file(), reason="GRAB s1 is not available")
 def test_grab_hoi_loader_and_evaluator():
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.datasets.grab import MIRROR_X
-    from extreme_motion_retargeting.datasets.grab_hoi import load_grab_hoi
-    from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
-    from extreme_motion_retargeting.tasks.hoi import HOIResult
+    from emr.datasets.grab import MIRROR_X
+    from emr.datasets.grab_hoi import load_grab_hoi
+    from emr.eval.hoi import build_context, evaluate_result
+    from emr.robots.humanoid import HumanoidConfig
+    from emr.tasks.hoi import HOIResult
 
     clip = load_grab_hoi("s1/eyeglasses_wear_1", max_frames=12)
     T = clip.num_frames
@@ -452,7 +452,7 @@ def test_grab_hoi_loader_and_evaluator():
     # object scale != 1: the human-scene rows NaN (warned), the robot-scene rows and gates as with the opt-out
     from dataclasses import replace
 
-    from extreme_motion_retargeting.eval.hoi import human_scene_rows, load_metrics_config, to_jsonable
+    from emr.eval.hoi import human_scene_rows, load_metrics_config, to_jsonable
 
     with pytest.warns(UserWarning, match=f"{clip.name}: object_scale 0.83 != 1"):
         guarded = evaluate_result(replace(res, object_scale=0.83), clip, ctx, f1=False)
@@ -474,7 +474,7 @@ ARCTIC = DATA_DIR / "raw_datasets" / "dexterous" / "arctic" / "raw_seqs" / "s01"
 def test_arctic_hoi_loader():
     """ARCTIC whole body: two parts with the articulation, no table, SMPL-X wrists on the MANO wrists
     (the first load extracts the anchors, minutes; cached under the cache root afterwards)."""
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
+    from emr.datasets.hoi_clips import load_hoi_clip
 
     clip = load_hoi_clip("arctic:s01/box_use_01", max_frames=12)
     assert clip.name == "arctic_s01_box_use_01" and clip.articulated and clip.part_names == ["bottom", "top"]
@@ -522,12 +522,12 @@ def test_oracle_contact_matches_dexterous(clip_id, side):
     measure depth in the filled solid minus the human hand's pocket, so they are at least the
     ``_filled`` rows (the dexterous Contact@M/PN definition, ``eval/hoi.py::_contact_pen``)."""
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result, glue_object_to_hand
-    from extreme_motion_retargeting.eval.metrics import evaluate_trajectory, pad_finger_labels
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
-    from extreme_motion_retargeting.tasks.hoi import HOIResult
-    from extreme_motion_retargeting.tasks.hoi.decoupled import DecoupledMethod
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.eval.hoi import build_context, evaluate_result, glue_object_to_hand
+    from emr.eval.metrics import evaluate_trajectory, pad_finger_labels
+    from emr.robots.humanoid import HumanoidConfig
+    from emr.tasks.hoi import HOIResult
+    from emr.tasks.hoi.decoupled import DecoupledMethod
 
     clip = load_hoi_clip(clip_id, max_frames=45)
     dex = clip.dexterous[side]
@@ -582,9 +582,9 @@ def test_floating_hand_helper():
     """tasks/hoi/floating.py: the dexterous solve of one hand as every HOI method takes it (palm in the
     contacted part's frame, fingers), the left palm mirrored back into the real scene, and a preset
     that needs the object refused without its parts."""
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver
-    from extreme_motion_retargeting.tasks.hoi.scene import mirror_pose, palm_from_floating
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.hoi.floating import FloatingHandSolver
+    from emr.tasks.hoi.scene import mirror_pose, palm_from_floating
 
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-794", max_frames=30)
     solver = FloatingHandSolver(object_parts=str(PARTS_DIRS["grab"]))
@@ -608,8 +608,8 @@ def test_floating_hand_helper():
 def test_floating_hand_keypoints_preset():
     """tasks/hoi/floating.py preset "keypoints" (the dexterous task's Keypoints + Object mesh method):
     the same FloatingHand fields as "surface", a shorter solve, no coupled pass (reported instead)."""
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.hoi.floating import FloatingHandSolver
 
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-794", max_frames=30)
     solver = FloatingHandSolver(object_parts=str(PARTS_DIRS["grab"]))
@@ -640,8 +640,8 @@ def test_floating_hand_surface_idle_hand():
     near the object (cup_drink_1's left hand): the surface polish skips every frame as far
     (surface_skip_far_mm) and the solve keeps the trajectory instead of failing when the
     information-weighted polish selects no frame."""
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.hoi.floating import FloatingHandSolver
 
     clip = load_hoi_clip("grab:s1/cup_drink_1@132-1018", max_frames=20)
     fh = FloatingHandSolver(object_parts=str(PARTS_DIRS["grab"])).solve(clip, "left", "surface")
@@ -655,7 +655,7 @@ def test_floating_hand_overlap():
     """eval/hoi.py floating_hand_overlap: two floating hands at the same palm pose overlap deeply,
     one metre apart they do not (the evaluator's hand-hand pairs, mj_geomDistance)."""
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.hoi import build_context, floating_hand_overlap
+    from emr.eval.hoi import build_context, floating_hand_overlap
 
     ctx = build_context()
     n = len(ctx.hand_robot.joint_names)
@@ -671,7 +671,7 @@ def test_floating_hand_overlap():
 def test_f1_human_contact_cache_retains_both_sides():
     trimesh = pytest.importorskip("trimesh")
     from types import SimpleNamespace
-    from extreme_motion_retargeting.eval.hoi import _contact_f1, _human_contact_sets
+    from emr.eval.hoi import _contact_f1, _human_contact_sets
 
     obj_mesh = trimesh.creation.icosphere(subdivisions=2, radius=0.02)
     hand_mesh = trimesh.creation.icosphere(subdivisions=1, radius=0.015)
@@ -711,7 +711,7 @@ def test_mj_frames_culling_matches_brute_force_on_a_rotated_object():
     (a transposed object rotation once reported 15 mm hand penetration where the samples had 3 mm)."""
     trimesh = pytest.importorskip("trimesh")
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.hoi import ObjectSDF, _eval_mj_frames, build_context
+    from emr.eval.hoi import ObjectSDF, _eval_mj_frames, build_context
 
     ctx = build_context()
     mj, d = ctx.mj, ctx.mj.data
@@ -743,7 +743,7 @@ def test_eval_mesh_memo_key_includes_the_faces():
     winding-flipped mesh with the same vertices gets its own entry."""
     from types import SimpleNamespace
 
-    from extreme_motion_retargeting.eval.hoi import _mesh_digest
+    from emr.eval.hoi import _mesh_digest
 
     v = np.random.default_rng(0).standard_normal((200, 3))
     f = np.random.default_rng(1).integers(0, 200, size=(300, 3))

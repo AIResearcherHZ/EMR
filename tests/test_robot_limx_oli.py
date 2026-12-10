@@ -16,8 +16,8 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
+from emr import params, paths
+from emr.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 ROBOT = "limx_oli"
 COMMIT = "cfbacf6a8bf0e52f7fac98dcd34eedac0b9e9d30"  # limxdynamics/humanoid-description, pinned in fetch_assets.py
@@ -48,7 +48,7 @@ def _loco(human: str = "smplx") -> dict:
 
 # ------------------------------------------------------------------------ configs (no assets needed)
 def test_config_parses_and_is_registered():
-    from extreme_motion_retargeting.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
+    from emr.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
 
     cfg = HumanoidConfig.load(ROBOT)
     assert cfg.path == "robots/limx_oli.json" and params.ROBOTS[ROBOT].config_path.is_file()
@@ -172,8 +172,8 @@ def test_joints_and_limits_follow_the_urdf():
 def test_zero_pose_offsets_and_t_pose():
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
 
     cfg = HumanoidConfig.load(ROBOT)
     model = load_humanoid(ROBOT)
@@ -223,7 +223,7 @@ def test_zero_pose_offsets_and_t_pose():
 @needs_assets
 def test_evaluation_model_scores_the_visual_feet_and_keypoints_lie_on_the_limb_planes():
     mujoco = pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     cfg = HumanoidConfig.load(ROBOT)
     robot = MjRobotModel(cfg)
@@ -276,7 +276,7 @@ def oli():
 
 @pytest.fixture(scope="module")
 def engines(oli):
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     return {human: LocomotionRetargeter(oli, params.task_config_path("locomotion", human, ROBOT))
             for human in ("smplx", "soma")}
@@ -296,7 +296,7 @@ def _check_solve(engine, motion, res) -> dict:
 @functools.cache
 def _mj_robot():
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     return MjRobotModel(ROBOT)
 
@@ -311,7 +311,7 @@ def _trajectory(res):
 
 
 def _evaluate(motion, res) -> dict:
-    from extreme_motion_retargeting.eval.locomotion import evaluate_trajectory, human_reference
+    from emr.eval.locomotion import evaluate_trajectory, human_reference
 
     robot = _mj_robot()
     row, _ = evaluate_trajectory(robot, human_reference(motion), res.root_pos, res.root_quat, _dof_pos(robot, res),
@@ -327,7 +327,7 @@ def test_synthetic_clip_smplx_and_soma_with_self_collision_and_floor(engines):
     from test_locomotion import synthetic_motion
     from test_human_soma import _rename
 
-    from extreme_motion_retargeting.eval.locomotion import foot_lowest
+    from emr.eval.locomotion import foot_lowest
 
     m = synthetic_motion(40, speed=0.02)
     out = {}
@@ -352,7 +352,7 @@ def test_synthetic_clip_smplx_and_soma_with_self_collision_and_floor(engines):
 @needs_assets
 @needs_soma_data
 def test_lafan1_soma_walk(engines):
-    from extreme_motion_retargeting.human.soma import load_soma_npz
+    from emr.human.soma import load_soma_npz
 
     motion = load_soma_npz(LAFAN1_SOMA).slice(0, 150)
     res = engines["soma"].retarget(motion, bucket=64)
@@ -366,7 +366,7 @@ def test_lafan1_soma_walk(engines):
 @needs_assets
 @needs_smplx_data
 def test_lafan1_smplx_walk(engines):
-    from extreme_motion_retargeting.human.smplx import load_smplx_npz
+    from emr.human.smplx import load_smplx_npz
 
     motion = load_smplx_npz(LAFAN1_SMPLX).slice(0, 150)
     res = engines["smplx"].retarget(motion, bucket=64)
@@ -386,7 +386,7 @@ def test_streaming_teleop_modes(mode):
     while streaming, hands on their targets, feet above the floor."""
     from test_teleop_locomotion import _articulated_smplx_motion, _calibrate, _stream
 
-    from extreme_motion_retargeting.tasks.teleop import LocomotionTeleopRetargeter
+    from emr.tasks.teleop import LocomotionTeleopRetargeter
 
     motion = _articulated_smplx_motion(36, fps=60.0)
     retargeter = LocomotionTeleopRetargeter(ROBOT, mode=mode, human_model="smplx")
@@ -415,8 +415,8 @@ def test_streaming_teleop_modes(mode):
 @needs_assets
 @needs_soma_data
 def test_streaming_teleop_lafan1_soma_full_body():
-    from extreme_motion_retargeting.human.soma import load_soma_npz
-    from extreme_motion_retargeting.tasks.teleop import FullBodyFrame, LocomotionTeleopRetargeter
+    from emr.human.soma import load_soma_npz
+    from emr.tasks.teleop import FullBodyFrame, LocomotionTeleopRetargeter
 
     motion = load_soma_npz(LAFAN1_SOMA).slice(0, 90)
     retargeter = LocomotionTeleopRetargeter(ROBOT, mode="full", human_model="soma")
@@ -436,7 +436,7 @@ def test_zero_pose_capsule_overlap_is_kept_only_where_the_links_touch():
     """``zero_pose_clearance``: a capsule pair overlapping at the zero pose keeps that overlap as its allowed minimum
     only when the links' collision spheres overlap there too (the hand really touches the hip); the wrist_pitch
     capsule overlaps the hip capsules at the zero pose with the meshes 20-25 mm apart, so it may touch, not overlap."""
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     eng = LocomotionRetargeter(ROBOT, human_model="soma")
     caps, model = eng.sc_caps, eng.model

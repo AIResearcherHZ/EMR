@@ -9,13 +9,13 @@ import numpy as np
 import pytest
 from scipy.spatial import cKDTree
 
-from extreme_motion_retargeting.paths import DATA_DIR, REPO_ROOT
+from emr.paths import DATA_DIR, REPO_ROOT
 
 GRAB_CUP = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "cup_drink_1.npz"
 
 
 def test_hoi_config_defaults_and_fast_preset():
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS, HOIConfig
+    from emr.tasks.hoi.config import DEFAULTS, HOIConfig
 
     cfg = HOIConfig()
     assert cfg.to_dict() == DEFAULTS
@@ -49,8 +49,8 @@ def test_hoi_config_defaults_and_fast_preset():
 
 
 def test_hand_first_fast_registry_and_cli():
-    from extreme_motion_retargeting.tasks import hoi
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIFastPipeline, HOIPipeline
+    from emr.tasks import hoi
+    from emr.tasks.hoi.pipeline import HOIFastPipeline, HOIPipeline
 
     assert "hand_first_fast" in hoi.METHODS
     cls = hoi.get_method("hand_first_fast")
@@ -75,8 +75,8 @@ def test_hand_first_fast_registry_and_cli():
 
 
 def test_vertex_tree_memo_across_clips_and_distinct_meshes(monkeypatch):
-    from extreme_motion_retargeting.tasks.hoi import object_stage
-    from extreme_motion_retargeting.tasks.hoi.types import ObjectPart
+    from emr.tasks.hoi import object_stage
+    from emr.tasks.hoi.types import ObjectPart
 
     rng = np.random.default_rng(12)
     T = 16
@@ -138,8 +138,8 @@ def test_vertex_tree_memo_across_clips_and_distinct_meshes(monkeypatch):
 def test_retarget_program_release_and_fast_solver_config(monkeypatch):
     import jax
 
-    from extreme_motion_retargeting.tasks.hoi import pipeline as pipe_mod
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIFastPipeline, HOIPipeline
+    from emr.tasks.hoi import pipeline as pipe_mod
+    from emr.tasks.hoi.pipeline import HOIFastPipeline, HOIPipeline
 
     calls = {"release": 0, "jax_clear": 0}
     m = HOIPipeline.__new__(HOIPipeline)
@@ -167,11 +167,11 @@ def test_retarget_program_release_and_fast_solver_config(monkeypatch):
 
 @pytest.mark.skipif(not GRAB_CUP.is_file(), reason="GRAB s1 is not available")
 def test_hand_first_fast_end_to_end_on_grab_head_clip(tmp_path):
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-    from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
-    from extreme_motion_retargeting.tasks.hoi import HOIResult, get_method
-    from extreme_motion_retargeting.tasks.hoi.types import SIDES
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.dexterous.config import SolverConfig
+    from emr.tasks.dexterous.setup import DexterousSetup
+    from emr.tasks.hoi import HOIResult, get_method
+    from emr.tasks.hoi.types import SIDES
 
     clip = load_hoi_clip("grab:s1/cup_drink_1@132-1018")
     fast_cls = get_method("hand_first_fast")
@@ -197,8 +197,8 @@ def test_hand_first_fast_end_to_end_on_grab_head_clip(tmp_path):
 
 def test_smooth_elbow_hold_iters_reaches_the_body_solver():
     """hand_first's smooth_elbow_hold_iters is the body solver's refine_elbow_hold_iters (it was a silent no-op)."""
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BODY_DEFAULTS, settings
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.body_solver import BODY_DEFAULTS, settings
+    from emr.tasks.hoi.pipeline import HOIPipeline
 
     robot = "unitree_g1_sharpa_wave"
     assert (

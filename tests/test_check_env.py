@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-from extreme_motion_retargeting import paths
+from emr import paths
 
 SCRIPT = paths.REPO_ROOT / "scripts" / "setup" / "check_env.py"
 

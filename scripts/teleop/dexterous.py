@@ -1,12 +1,12 @@
 """Streaming object-mesh-free dexterous hand teleoperation CLI and replay benchmark.
 
 Streams single-hand or bimanual human hand frames through
-:class:`extreme_motion_retargeting.tasks.teleop.DexterousTeleopRetargeter` using 21-keypoint or
+:class:`emr.tasks.teleop.DexterousTeleopRetargeter` using 21-keypoint or
 MANO hand inputs, proximity-gated thumb-to-finger pinch objectives, pad-normal alignment, and
 self / bimanual collision avoidance (no object mesh or object pose required).
 
 Writes ``<out-dir>/<clip>.npz`` and ``<out-dir>/summary.json`` containing
-:class:`~extreme_motion_retargeting.tasks.teleop.LatencyStats`, fingertip and pinch errors in
+:class:`~emr.tasks.teleop.LatencyStats`, fingertip and pinch errors in
 millimetres, and clearance metrics.
 
 Examples::
@@ -36,7 +36,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from extreme_motion_retargeting import paths
+from emr import paths
 
 SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
     "sharpa_wave",
@@ -51,7 +51,7 @@ SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
 def _unsupported_robot(robot: str) -> str:
     """The message for a ``--robot`` outside :data:`SHIPPED_DEXTEROUS_ROBOTS`: why a known hand cannot be
     teleoperated, else the list of choices."""
-    from extreme_motion_retargeting.tasks.teleop.dexterous import teleop_unsupported_reason
+    from emr.tasks.teleop.dexterous import teleop_unsupported_reason
 
     try:
         reason = teleop_unsupported_reason(robot)
@@ -146,7 +146,7 @@ def generate_synthetic_dexterous_stream(
     """A synthetic pinch (close and open) hand keypoint stream (no MANO model or dataset)."""
     import numpy as np
     from scipy.spatial.transform import Rotation
-    from extreme_motion_retargeting.tasks.teleop.types import HandTeleopFrame
+    from emr.tasks.teleop.types import HandTeleopFrame
 
     if num_frames < 1:
         raise ValueError("num_frames must be >= 1")
@@ -198,7 +198,7 @@ def _episode_to_frames(ep: Any, *, side: str, input_mode: str):
     dataset has one). A left hand loaded mirrored has MANO parameters of the mirrored scene only and sends its
     keypoints (in the world) in both modes."""
     import numpy as np
-    from extreme_motion_retargeting.tasks.teleop.types import HandTeleopFrame
+    from emr.tasks.teleop.types import HandTeleopFrame
 
     unmirror = side == "left" and ep.meta.get("mirrored") == "x"
     kp_all = np.asarray(ep.hand.keypoints, dtype=np.float64) @ (np.diag([-1.0, 1.0, 1.0]) if unmirror else np.eye(3))
@@ -239,7 +239,7 @@ def _load_dataset_stream(args: argparse.Namespace):
     contact_hands = "both" if args.bimanual else args.side
     episodes = {}
     if args.dataset == "grab":
-        from extreme_motion_retargeting.datasets.grab import load_grab_sequence
+        from emr.datasets.grab import load_grab_sequence
 
         episodes = {
             s: load_grab_sequence(
@@ -254,7 +254,7 @@ def _load_dataset_stream(args: argparse.Namespace):
             for s in sides
         }
     elif args.dataset == "arctic":
-        from extreme_motion_retargeting.datasets.arctic import load_arctic_sequence
+        from emr.datasets.arctic import load_arctic_sequence
 
         episodes = {
             s: load_arctic_sequence(
@@ -268,7 +268,7 @@ def _load_dataset_stream(args: argparse.Namespace):
             for s in sides
         }
     else:
-        from extreme_motion_retargeting.datasets.oakink2 import load_oakink2_clip, read_oakink2_manifest
+        from emr.datasets.oakink2 import load_oakink2_clip, read_oakink2_manifest
 
         manifest_path = paths.CONFIG_DIR / "datasets" / "oakink2_sub48.json"
         entries = read_oakink2_manifest(manifest_path)
@@ -296,7 +296,7 @@ def _load_dataset_stream(args: argparse.Namespace):
 
 def _load_npz_stream(args: argparse.Namespace):
     import numpy as np
-    from extreme_motion_retargeting.tasks.teleop.types import HandTeleopFrame
+    from emr.tasks.teleop.types import HandTeleopFrame
 
     candidates = (args.npz, paths.resolve_repo_path(args.npz), paths.resolve_data_path(args.npz))
     resolved = next((c for c in candidates if c.is_file()), None)
@@ -378,7 +378,7 @@ def load_dexterous_stream(args: argparse.Namespace):
 
 def build_dexterous_config(args: argparse.Namespace, fps: float):
     """The dexterous teleop config of the CLI arguments."""
-    from extreme_motion_retargeting.tasks.teleop import DexterousTeleopConfig
+    from emr.tasks.teleop import DexterousTeleopConfig
 
     overrides: dict[str, Any] = {
         "fps": float(fps),
@@ -427,8 +427,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     import numpy as np
-    from extreme_motion_retargeting.solvers import configure_jax_env
-    from extreme_motion_retargeting.tasks.teleop import DexterousTeleopRetargeter
+    from emr.solvers import configure_jax_env
+    from emr.tasks.teleop import DexterousTeleopRetargeter
 
     configure_jax_env()
     paths.use_relative_warning_paths()

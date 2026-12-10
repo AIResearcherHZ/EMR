@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import yaml
 
-from extreme_motion_retargeting import paths
+from emr import paths
 
 pytest.importorskip("mujoco")
 

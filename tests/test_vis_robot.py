@@ -9,7 +9,7 @@ import importlib.util
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import paths
+from emr import paths
 
 HAS_MUJOCO = importlib.util.find_spec("mujoco") is not None
 HAS_FFMPEG = importlib.util.find_spec("imageio_ffmpeg") is not None
@@ -20,7 +20,7 @@ MODELS = {"unitree_g1": "robots/unitree_g1/g1_29dof_rev_1_0.xml", "unitree_h2": 
 def model(request):
     if not HAS_MUJOCO or not (paths.ASSETS_DIR / MODELS[request.param]).is_file():
         pytest.skip("mujoco or robot assets missing")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     return MjRobotModel(request.param)
 
@@ -34,7 +34,7 @@ def _standing(model, t: int = 2):
 def test_visual_view_draws_every_visual_link(model):
     """The default view draws the visual meshes (with their own triangles) of every link, the
     visual-only ones and the feet included; the collision view draws the evaluation geometry."""
-    from extreme_motion_retargeting.vis.robot import RobotRenderer
+    from emr.vis.robot import RobotRenderer
 
     m = model.model
     vis = RobotRenderer(model, 64, 48)
@@ -53,7 +53,7 @@ def test_visual_view_draws_every_visual_link(model):
 
 
 def test_views_render_different_images(model):
-    from extreme_motion_retargeting.vis.robot import RobotRenderer
+    from emr.vis.robot import RobotRenderer
 
     root, quat, q = _standing(model, 1)
     imgs = {}
@@ -70,7 +70,7 @@ def test_views_render_different_images(model):
 @pytest.mark.skipif(not HAS_FFMPEG, reason="imageio-ffmpeg not installed")
 @pytest.mark.parametrize("flag", [[], ["--collision"]])
 def test_script_writes_a_video_in_both_views(model, tmp_path, flag):
-    from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
+    from emr.tasks.locomotion.result import LocomotionResult
 
     spec = importlib.util.spec_from_file_location("emr_scripts_visualize_locomotion",
                                                   paths.REPO_ROOT / "scripts" / "visualize" / "locomotion.py")
@@ -90,7 +90,7 @@ def test_script_writes_a_video_in_both_views(model, tmp_path, flag):
 def test_floor_pattern_is_fixed_in_the_world():
     """Regression: tiles were coloured by their index in the patch, so the checkerboard flipped
     whenever the patch (which follows the root) moved by an odd number of tiles."""
-    from extreme_motion_retargeting.vis.robot import _floor
+    from emr.vis.robot import _floor
 
     def colour_at(center, x, y):
         v, f, c = _floor(np.asarray(center, float))

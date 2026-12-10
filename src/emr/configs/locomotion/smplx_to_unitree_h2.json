@@ -1,0 +1,309 @@
+{
+  "name": "smplx_to_unitree_h2",
+  "description": "SMPL-X (with hands) -> Unitree H2 31 DoF on frax differential IK. The G1 config's frame table, weights, gains, damping, floor CBF, self-collision rows and rotation smoothing, with H2's links: H2's ankle rolls before it pitches and its foot link (ankle_pitch_link) sits 3.73 cm medially of the ankle, so the feet are two frames: the ankle_roll_link origin tracks the SMPL-X ankle position (weight 50) and ankle_pitch_link the toe (left_foot / right_foot) orientation (weight 10). Rotation offsets from the matching pose 'match_pose' (H2's zero pose stands like G1's: straight legs, arms down, elbows bent 90 deg forward; see tasks/locomotion/offsets.py). The head joints are not tracked. Scales and the floor drop are computed per subject from the SMPL-X rest pose.",
+  "human_model": "smplx",
+  "robot": "unitree_h2",
+  "frames": [
+    {
+      "robot": "pelvis",
+      "human": "pelvis",
+      "weight_note": "pelvis rotation weight 200 and ankle position weight 50 (G1: 100)",
+      "pos_weight": 50,
+      "rot_weight": 200,
+      "position": "root",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_hip_yaw_link",
+      "human": "left_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_knee_link",
+      "human": "left_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_ankle_roll_link",
+      "human": "left_ankle",
+      "pos_weight": 50,
+      "rot_weight": 0,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_ankle_pitch_link",
+      "human": "left_ankle",
+      "human_rot": "left_foot",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_hip_yaw_link",
+      "human": "right_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_knee_link",
+      "human": "right_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_ankle_roll_link",
+      "human": "right_ankle",
+      "pos_weight": 50,
+      "rot_weight": 0,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_ankle_pitch_link",
+      "human": "right_ankle",
+      "human_rot": "right_foot",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "torso_link",
+      "human": "spine3",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_shoulder_yaw_link",
+      "human": "left_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.707106781187, 0.0, -0.707106781187, 0.0],
+      "match_pose": "z-90"
+    },
+    {
+      "robot": "left_elbow_link",
+      "human": "left_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [1.0, 0.0, 0.0, 0.0],
+      "match_pose": "z-90,y-90"
+    },
+    {
+      "robot": "left_wrist_yaw_link",
+      "human": "left_wrist",
+      "pos_weight": 10,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [1.0, 0.0, 0.0, 0.0],
+      "match_pose": "z-90,y-90"
+    },
+    {
+      "robot": "right_shoulder_yaw_link",
+      "human": "right_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, -0.707106781187, 0.0, -0.707106781187],
+      "match_pose": "z90"
+    },
+    {
+      "robot": "right_elbow_link",
+      "human": "right_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, 0.0, 0.0, -1.0],
+      "match_pose": "z90,y90"
+    },
+    {
+      "robot": "right_wrist_yaw_link",
+      "human": "right_wrist",
+      "pos_weight": 10,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, 0.0, 0.0, -1.0],
+      "match_pose": "z90,y90"
+    }
+  ],
+  "scaling": {
+    "note": "one uniform scale for legs and upper body: the robot's leg plus upper-body chain length over the human's, the scale the evaluation applies to the human",
+    "hip_center": ["left_hip", "right_hip"],
+    "robot_hip_center": ["left_hip_pitch_link", "right_hip_pitch_link"],
+    "leg": {
+      "robot": [
+        ["left_hip_pitch_link", "left_knee_link", "left_ankle_roll_link"],
+        ["right_hip_pitch_link", "right_knee_link", "right_ankle_roll_link"]
+      ],
+      "human": [
+        ["left_hip", "left_knee", "left_ankle"],
+        ["right_hip", "right_knee", "right_ankle"]
+      ]
+    },
+    "upper": {
+      "robot": [
+        [
+          ["left_hip_pitch_link", "right_hip_pitch_link"],
+          "left_shoulder_roll_link",
+          "left_elbow_link",
+          "left_wrist_yaw_link"
+        ],
+        [
+          ["left_hip_pitch_link", "right_hip_pitch_link"],
+          "right_shoulder_roll_link",
+          "right_elbow_link",
+          "right_wrist_yaw_link"
+        ]
+      ],
+      "human": [
+        [
+          ["left_hip", "right_hip"],
+          "left_shoulder",
+          "left_elbow",
+          "left_wrist"
+        ],
+        [
+          ["left_hip", "right_hip"],
+          "right_shoulder",
+          "right_elbow",
+          "right_wrist"
+        ]
+      ]
+    }
+  },
+  "floor": {
+    "human_ankles": ["left_ankle", "right_ankle"],
+    "note": "targets drop so that the subject's rest-pose ankle height above the sole maps onto the robot's ankle height; stance-foot targets that lie below z = 0 are held up by the floor CBF",
+    "constraint": {
+      "enabled": true,
+      "gain": 30.0,
+      "margin": 0.001,
+      "max_rows": null,
+      "link_points": true,
+      "body_points": {"source": "config:robots/collision/unitree_h2_floor_points.yml", "rows_per_link": 4},
+      "note": "margin 1 mm; max_rows null: every collision sphere is a CBF row; body_points: every link other than the feet is kept above the floor by the 4 lowest of its floor points per step (support points of its render geometry, scripts/setup/fit_floor_points.py), not by its spheres, which miss what only the visual meshes have (e.g. the knee shells); link_points: the foot meshes are kept above the floor by their floor points (hull vertices that bound the foot from below in every orientation, listed in the fitted YAML), not by their spheres, which reach below the sole and would hold it above the floor"
+    }
+  },
+  "gain": 30.0,
+  "joint_limits": {
+    "note": "arm limits narrowed against the second shoulder / elbow solution, as GMR / frax do for G1: H2's shoulder pitch spans 255 deg and its elbow extends 86 deg past straight, so (pitch, yaw, elbow) has a flipped branch. Shoulder pitch backward swing capped at 1.149 rad, shoulder yaw at G1's narrowed range, elbow extension at 1.7 rad (7 deg past straight, H2's zero pose bends the elbow 90 deg); all within H2's URDF limits. The joint speed limits bound each frame: each of the IK steps of a frame gets the limit divided by steps_per_frame",
+    "velocity_note": "every joint at min(URDF, 14.9) rad/s (the head joints keep their 10 rad/s): at 30 fps no joint turns more than 0.5 rad in a frame (NMR's joint-jump threshold)",
+    "velocity_overrides": {"left_hip_pitch_joint": 14.9, "left_hip_roll_joint": 14.9, "left_hip_yaw_joint": 14.9, "left_knee_joint": 14.9, "left_ankle_roll_joint": 14.9, "left_ankle_pitch_joint": 14.9, "right_hip_pitch_joint": 14.9, "right_hip_roll_joint": 14.9, "right_hip_yaw_joint": 14.9, "right_knee_joint": 14.9, "right_ankle_roll_joint": 14.9, "right_ankle_pitch_joint": 14.9, "waist_yaw_joint": 14.9, "waist_roll_joint": 14.9, "waist_pitch_joint": 14.9, "head_pitch_joint": 10.0, "head_yaw_joint": 10.0, "left_shoulder_pitch_joint": 14.9, "left_shoulder_roll_joint": 14.9, "left_shoulder_yaw_joint": 14.9, "left_elbow_joint": 14.9, "left_wrist_roll_joint": 14.9, "left_wrist_pitch_joint": 14.9, "left_wrist_yaw_joint": 14.9, "right_shoulder_pitch_joint": 14.9, "right_shoulder_roll_joint": 14.9, "right_shoulder_yaw_joint": 14.9, "right_elbow_joint": 14.9, "right_wrist_roll_joint": 14.9, "right_wrist_pitch_joint": 14.9, "right_wrist_yaw_joint": 14.9},
+    "gain": 10.0,
+    "overrides": {
+      "left_shoulder_pitch_joint": [-2.618, 1.149],
+      "left_shoulder_yaw_joint": [-1.4, 2.0],
+      "left_elbow_joint": [-0.986, 1.7],
+      "right_shoulder_pitch_joint": [-2.618, 1.149],
+      "right_shoulder_yaw_joint": [-2.0, 1.4],
+      "right_elbow_joint": [-0.986, 1.7],
+      "head_pitch_joint": [0.0, 0.0],
+      "head_yaw_joint": [0.0, 0.0]
+    },
+    "head_note": "the head joints are held at 0 (limits [0, 0]): no human joint drives them, so without a lock the self-collision and floor constraints turned the head (up to 100 deg yaw on 35-46 % of LAFAN1 frames) instead of moving the arm; locked, the arm resolves hand-head contacts and the full-set metrics are unchanged"
+  },
+  "damping": {
+    "default": 10.0,
+    "groups": {
+      "shoulder": {
+        "joints": [
+          "left_shoulder_pitch_joint",
+          "left_shoulder_roll_joint",
+          "left_shoulder_yaw_joint",
+          "right_shoulder_pitch_joint",
+          "right_shoulder_roll_joint",
+          "right_shoulder_yaw_joint"
+        ],
+        "value": 1000.0
+      },
+      "wrist": {
+        "joints": [
+          "left_wrist_roll_joint",
+          "left_wrist_pitch_joint",
+          "left_wrist_yaw_joint",
+          "right_wrist_roll_joint",
+          "right_wrist_pitch_joint",
+          "right_wrist_yaw_joint"
+        ],
+        "value": 100.0
+      },
+      "ankle": {
+        "joints": [
+          "left_ankle_pitch_joint",
+          "left_ankle_roll_joint",
+          "right_ankle_pitch_joint",
+          "right_ankle_roll_joint"
+        ],
+        "value": 300.0,
+        "note": "ankle pitch and roll damping smooths the feet"
+      },
+      "hip": {
+        "joints": [
+          "left_hip_pitch_joint",
+          "left_hip_roll_joint",
+          "left_hip_yaw_joint",
+          "right_hip_pitch_joint",
+          "right_hip_roll_joint",
+          "right_hip_yaw_joint"
+        ],
+        "value": 300.0
+      }
+    },
+    "note": "H2 adds hip damping: with the knee flexed and the hip rolled out by about 50 deg (lying, kneeling, kicking) its hip pitch / roll / yaw pass close to a singular configuration, where the IK could otherwise switch hip branches in one frame"
+  },
+  "self_collision": {
+    "max_rows": 32,
+    "gain": 30.0,
+    "margin": 0.002,
+    "selection": "capsules",
+    "capsules": "config:robots/collision/unitree_h2_capsules.yml",
+    "zero_pose_clearance": true,
+    "penalty": 1e8,
+    "note": "capsule CBF (tasks/locomotion/constraints.py, scripts/setup/fit_collision_capsules.py): one capsule per link, two on the hands, feet and torso, mirror-symmetric (--mirror), the knee capsules fitted around the knee shells too (--supplement-links: they are visual-only meshes, the knee link has none of its own), every radius 5 mm smaller than the geometry's bounding capsule (like the sphere sets' under-coverage: capsules that contain the geometry stop a fast hand early, which shows as jerk); exclude_pairs in the YAML; the 32 closest capsule pairs per step (closed-form segment distance); margin 2 mm (sphere-pair rows on the fitted spheres need 6 mm, where the thigh spheres leave the hip_yaw mesh uncovered). In the paper's ablation the capsules keep the self-penetration under 1 cm like sphere-pair rows on the fitted spheres (selection \"links\"), at 2.5-2.7x their speed"
+  },
+
+  "rest_calibration": {
+    "enabled": true,
+    "bones": {"left_shoulder": ["left_elbow", [1, 0, 0]], "right_shoulder": ["right_elbow", [-1, 0, 0]]},
+    "note": "the SMPL-X template rest pose is not the canonical T-pose the rotation offsets assume (its upper arms hang below level, its forearms are slightly bent), so the arm frames are built on the canonical upper-arm direction and the subject's rest bones. SOMA's rest pose is canonical; its configs turn this off"
+  },
+  "arm_frames": {
+    "enabled": true,
+    "blend_deg": 35.0,
+    "note": "upper-arm and forearm targets from the bones and the elbow plane (tasks/locomotion/arms.py) instead of the human joint rotations, whose split of the arm twist between shoulder and elbow the robot arm cannot follow"
+  },
+  "contact_lock": {"enabled": true, "target_lock_frames": 8, "target_lock_settle": 5, "no_slip_weight": 150,
+                   "no_slip_points": 32, "speed_thresh": 0.45, "ramp_in_frames": 4,
+                   "blend_frames": 4, "height_margin": 0.05, "plant_weight": 100, "plant_gain": 10, "plant_sigma": 0.03,
+                   "note": "stance target lock: in each contact of a human foot (ankle or toe within 5 cm of the clip's floor level and slower than 0.45 m/s) the ankle position target holds the contact's mean horizontal position; the anchor's offset from the human ankle is faded in over the 8 frames before the contact and out over the 8 after it, and over the first / last 5 contact frames the target still follows the ankle, fading out / in, so it comes to rest and leaves with continuous velocity (no per-step snap); target_lock_frames 0 turns it off. In contact the no-slip stance task holds the horizontal velocity of the robot foot's bearing area (32 floor points per foot) near zero at a moderate weight (no_slip_weight 150, G1: 200: under 200 H2's hands and feet jerked 1.55x / 1.27x as much as the human's on SOMA 100STYLE / LAFAN1, at 150 1.18x / 1.06x with feet sliding 17 % / 12 % faster in contact; 100 sped the sliding up by 51 % / 32 %, and lowering plant_weight to 50 left the feet hovering in 2.8 % of 100STYLE frames instead of 0.25 %; higher weights bring back a per-step leg snap 4 frames after lift-off, where its weight finishes ramping down), and the foot's bearing points are drawn to the floor (plant_*, which keeps the feet from hovering in contact); both weights ramp up over 4 frames at touch-down and down over 4 after lift-off"},
+  "smoothing": {"sigma_rot": 0.05, "sigma_pos": 0.0},
+  "solver": {"solver_tol": 1e-05, "converge_max_iters": 300, "converge_tol": 0.001, "bucket": 1024, "steps_per_frame": 2,
+             "root_smooth_weight": 30000, "sca_smooth_weight": 1000, "sca_smooth_decay": 0.85, "lag_keep": 0.5,
+             "note": "two differential-IK steps per frame reduce the one-step linearization error of the floor and self-collision CBFs; every collision sphere and floor point is a floor row (max_rows null). root_smooth_*: the root's linear velocity is drawn to the root target's own velocity (weight 3e4), which removes the root jitter without amplifying the sway; sca_smooth_*: joint acceleration smoothing (weight 1e3) only on the joints of a self-collision pair within 1 cm, decaying by 0.85 per frame after it; a weight of 0 turns either smoothing off. lag_keep: each frame's tracking targets keep this share (0.5) of the tracking error left at the end of the frame before (a stance leg's links and the root only as far as the foot is off the floor), so a link a constraint held back catches up over a few frames instead of in one; the task weights are scaled so a steady error pulls as before; 0 is frax's one-frame catch-up"}
+}

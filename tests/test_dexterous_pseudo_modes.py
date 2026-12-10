@@ -9,19 +9,19 @@ import torch
 import trimesh
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.geometry.convex_sdf import ConvexHullSDF
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-from extreme_motion_retargeting.tasks.dexterous.init import robot_hand_sequence
-from extreme_motion_retargeting.tasks.dexterous.pseudo_object import (
+from emr.geometry.convex_sdf import ConvexHullSDF
+from emr.tasks.dexterous.config import SolverConfig
+from emr.tasks.dexterous.init import robot_hand_sequence
+from emr.tasks.dexterous.pseudo_object import (
     DEFAULT_MIN_INRADIUS,
     LocalPseudoObject,
     PseudoObject,
     build_pseudo_object,
     hull_inradius,
 )
-from extreme_motion_retargeting.tasks.dexterous.result import solver_diagnostics
-from extreme_motion_retargeting.tasks.dexterous.setup import robot_contact_anchors
-from extreme_motion_retargeting.robots import RobotHand
+from emr.tasks.dexterous.result import solver_diagnostics
+from emr.tasks.dexterous.setup import robot_contact_anchors
+from emr.robots import RobotHand
 
 pytestmark = pytest.mark.filterwarnings("ignore:.*thumb map's training range.*:RuntimeWarning")
 REGIONS = ("thumb_distal", "index_distal", "middle_distal", "index_middle")
@@ -310,8 +310,8 @@ def test_solver_diagnostics_with_human_depth():
 
 
 def test_metrics_store_shell_and_cavity_separately():
-    from extreme_motion_retargeting.eval.metrics import ClipMetrics, aggregate, evaluate_trajectory
-    from extreme_motion_retargeting.geometry.cavity import cavity_fill
+    from emr.eval.metrics import ClipMetrics, aggregate, evaluate_trajectory
+    from emr.geometry.cavity import cavity_fill
 
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
     T = 3
@@ -348,7 +348,7 @@ def test_metrics_store_shell_and_cavity_separately():
 
 
 def test_human_eq18_on_a_synthetic_clip():
-    from extreme_motion_retargeting.eval.bench import human_eq18, make_clip
+    from emr.eval.bench import human_eq18, make_clip
 
     clip = make_clip("tripod_sphere", 0, "pressure", frames=slice(40, 46))
     out = human_eq18(clip)

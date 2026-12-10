@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from extreme_motion_retargeting._platform import pin_process_to_cores, pinned_command
+from emr._platform import pin_process_to_cores, pinned_command
 
 _hoi_spec = importlib.util.spec_from_file_location(
     "emr_scripts_visualize_hoi", Path(__file__).resolve().parent / "hoi.py"
@@ -46,7 +46,7 @@ def parse_cores(text: str | None) -> list[int]:
 
 
 def resolve(p: str | Path) -> Path:
-    from extreme_motion_retargeting import paths
+    from emr import paths
 
     return Path(p) if Path(p).is_absolute() else paths.OUTPUTS_DIR / p
 
@@ -98,10 +98,10 @@ class ClipComparison:
     ):
         import numpy as np
         from scipy.spatial import cKDTree
-        from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-        from extreme_motion_retargeting.eval.hoi import ObjectSDF
-        from extreme_motion_retargeting.tasks.hoi import HOIResult
-        from extreme_motion_retargeting.vis.robot import RobotRenderer
+        from emr.datasets.hoi_clips import load_hoi_clip
+        from emr.eval.hoi import ObjectSDF
+        from emr.tasks.hoi import HOIResult
+        from emr.vis.robot import RobotRenderer
 
         self.runs = []
         for label, res_path, ev_path in runs:
@@ -204,7 +204,7 @@ class ClipComparison:
         and grids).
         """
         import numpy as np
-        from extreme_motion_retargeting.eval.hoi import build_context
+        from emr.eval.hoi import build_context
 
         _, r, _ = self.runs[k]
         if r.robot not in self._ctx:
@@ -230,7 +230,7 @@ class ClipComparison:
 
     @staticmethod
     def _label(img, dist):
-        from extreme_motion_retargeting.vis.render import draw_text
+        from emr.vis.render import draw_text
 
         txt, h, img = (
             "   ".join(f"{s} {1e3 * v:.0f} mm" for s, v in zip("RL", dist, strict=True)),
@@ -242,7 +242,7 @@ class ClipComparison:
 
     def frame(self, t: int, width: int | None = None, height: int | None = None, note: str = ""):
         import numpy as np
-        from extreme_motion_retargeting.vis.render import compose_panels, look_at
+        from emr.vis.render import compose_panels, look_at
 
         def close_cam(target, d, dist: float):
             return look_at(target + dist * d, target, (0.0, 0.0, 1.0), 40.0, 0.02)
@@ -300,9 +300,9 @@ def render_clip(clip_id: str | None, clip_name: str | None, run_specs: list[str]
     """Render one clip in this (worker) process; returns ``(label, seconds, mp4 path or error)``."""
     import numpy as np
     from PIL import Image
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.vis.render import draw_text
-    from extreme_motion_retargeting.vis.video import write_mp4
+    from emr import paths
+    from emr.vis.render import draw_text
+    from emr.vis.video import write_mp4
 
     cmp = ClipComparison(
         clip_id,
@@ -389,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
             print(render_clip(None, None, args.run, out_dir, args))
             return 0
         raise SystemExit("give --clips (a clip list or clip ids) with --run label=DIR")
-    from extreme_motion_retargeting.datasets.hoi_clips import expand
+    from emr.datasets.hoi_clips import expand
 
     entries, cores = expand(args.clips), parse_cores(args.cores)
     todo = [

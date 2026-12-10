@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import array_cache, paths
-from extreme_motion_retargeting.array_cache import array_key, cached_arrays
+from emr import array_cache, paths
+from emr.array_cache import array_key, cached_arrays
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ def test_broken_file_and_switch(cache_dir, monkeypatch):
 
 def test_pad_shape_operators_from_the_cache(cache_dir):
     pytest.importorskip("frax")
-    from extreme_motion_retargeting.tasks.dexterous.model import cached_pad_shape_operators, pad_shape_operators
+    from emr.tasks.dexterous.model import cached_pad_shape_operators, pad_shape_operators
 
     rng = np.random.default_rng(1)
     pts = rng.normal(size=(3, 40, 3)) * 0.01

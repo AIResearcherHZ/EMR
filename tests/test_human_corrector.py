@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from extreme_motion_retargeting.human.corrector import (
+from emr.human.corrector import (
     SMPLX22_NAMES,
     SMPLX22_PARENTS,
     CorrectorConfig,
     correct_smplx22_joints,
     reconstruct_smplx22_to_soma,
 )
-from extreme_motion_retargeting.human.soma import load_soma_npz
+from emr.human.soma import load_soma_npz
 
 
 def _synthetic_smplx22(T: int = 90, fps: float = 30.0) -> np.ndarray:

@@ -1,10 +1,10 @@
-"""Tests for extreme_motion_retargeting.human.regions (region vocabulary and keypoint tables)."""
+"""Tests for emr.human.regions (region vocabulary and keypoint tables)."""
 
 from __future__ import annotations
 
 import pytest
 
-from extreme_motion_retargeting.human import regions as R
+from emr.human import regions as R
 
 
 def test_region_vocabulary() -> None:

@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.human.smplx import (
+from emr import paths
+from emr.human.body import HumanMotion
+from emr.human.smplx import (
     SMPLX_JOINT_NAMES,
     SMPLX_TO_WORLD,
     SMPLXParams,
@@ -161,7 +161,7 @@ GRAB_SEQ = paths.default_grab_dir() / "s1" / "apple_lift.npz"
 
 @pytest.mark.skipif(not (GRAB_SEQ.is_file() and _has_model("male")), reason="GRAB s1 / SMPL-X male not found")
 def test_grab_body_fullpose_equals_official_pca_path():
-    from extreme_motion_retargeting.datasets.grab import load_grab_npz, read_grab_body
+    from emr.datasets.grab import load_grab_npz, read_grab_body
 
     p = read_grab_body("s1/apple_lift", target_fps=30.0)
     assert p.gender == "male" and p.fps == 30.0 and p.v_template.shape == (10475, 3) and p.flat_hand_mean

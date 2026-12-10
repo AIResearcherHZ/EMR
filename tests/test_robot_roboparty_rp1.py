@@ -13,8 +13,8 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
+from emr import params, paths
+from emr.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 ROBOT = "roboparty_rp1"
 URDF = paths.ASSETS_DIR / "robots/roboparty_rp1/urdf/rp1.urdf"
@@ -45,7 +45,7 @@ def test_config_parses_and_is_registered():
         assert params.task_config_path("locomotion", body_model, ROBOT).is_file()
     soma = json.loads(params.task_config_path("locomotion", "soma", ROBOT).read_text())
     assert soma["base"] == "locomotion/smplx_to_roboparty_rp1.json" and soma["human_model"] == "soma"
-    from extreme_motion_retargeting.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
+    from emr.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
 
     assert ROBOT in SHIPPED_LOCOMOTION_ROBOTS
 
@@ -113,8 +113,8 @@ def test_joints_and_limits_follow_the_urdf():
 def test_zero_pose_offsets_and_t_pose():
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
 
     cfg = HumanoidConfig.load(ROBOT)
     model = load_humanoid(ROBOT)
@@ -166,7 +166,7 @@ def test_zero_pose_offsets_and_t_pose():
 @needs_assets
 def test_evaluation_keypoints_lie_on_the_limb_planes():
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     cfg = HumanoidConfig.load(ROBOT)
     robot = MjRobotModel(cfg)
@@ -199,10 +199,10 @@ def test_streaming_teleop_is_causal_fast_and_safe(mode):
     pytest.importorskip("mujoco")
     import dataclasses
 
-    from extreme_motion_retargeting.eval.locomotion import foot_lowest
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.human.soma import load_soma_npz
-    from extreme_motion_retargeting.tasks.teleop import (
+    from emr.eval.locomotion import foot_lowest
+    from emr.eval.robot_model import MjRobotModel
+    from emr.human.soma import load_soma_npz
+    from emr.tasks.teleop import (
         FivePointFrame,
         FourPointFrame,
         FullBodyFrame,

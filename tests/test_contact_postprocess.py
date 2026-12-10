@@ -7,8 +7,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.contact._segments import fill_runs, run_bounds, runs, segment_moving_average
-from extreme_motion_retargeting.contact.postprocess import (
+from emr.contact._segments import fill_runs, run_bounds, runs, segment_moving_average
+from emr.contact.postprocess import (
     PostprocessConfig,
     apply_pre_roll,
     postprocess_activity,
@@ -114,9 +114,9 @@ def test_default_sync_keeps_anchors_on_the_object() -> None:
     anchors up to 40 mm off the cylinder (pressure contact), and the App. D pseudo-object
     built from them swallowed the demonstrating hand by ~20 mm.
     """
-    from extreme_motion_retargeting.contact import PrecomputedContact, anchors_from_source
-    from extreme_motion_retargeting.human.synthetic import make_episode
-    from extreme_motion_retargeting.tasks.dexterous.pseudo_object import PseudoObject
+    from emr.contact import PrecomputedContact, anchors_from_source
+    from emr.human.synthetic import make_episode
+    from emr.tasks.dexterous.pseudo_object import PseudoObject
 
     ep = make_episode("power_cylinder", seed=0, contact_mode="pressure")
     anchors = anchors_from_source(ep.hand, PrecomputedContact(ep.weights, kind="pressure"))

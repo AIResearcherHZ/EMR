@@ -5,14 +5,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.contact.sources import (
+from emr.contact.sources import (
     DEFAULT_PROXIMITY_THRESHOLD,
     GRAB_PROXIMITY_THRESHOLD,
     ContactSource,
     PrecomputedContact,
     ProximityContact,
 )
-from extreme_motion_retargeting.human.synthetic import make_episode
+from emr.human.synthetic import make_episode
 
 
 @pytest.fixture(scope="module")
@@ -50,7 +50,7 @@ def test_proximity_matches_analytic_distance(pinch_episode) -> None:
 
 
 def test_proximity_chunking_does_not_change_distances(pinch_episode, monkeypatch) -> None:
-    import extreme_motion_retargeting.contact.sources as sources
+    import emr.contact.sources as sources
 
     ep = pinch_episode
     src = ProximityContact(ep.object_mesh, ep.object_poses)

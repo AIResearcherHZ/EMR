@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.tasks.locomotion.arms import bone_arm_rotations
-from extreme_motion_retargeting.tasks.locomotion.config import (
+from emr.tasks.locomotion.arms import bone_arm_rotations
+from emr.tasks.locomotion.config import (
     ArmFramesSpec,
     LocomotionConfig,
     apply_joint_map,
@@ -92,6 +92,6 @@ def test_arm_frames_config_defaults_validation_and_joint_map():
 def cfg_dict() -> dict:
     import json
 
-    from extreme_motion_retargeting import paths
+    from emr import paths
 
     return json.loads((paths.CONFIG_DIR / "locomotion" / "smplx_to_unitree_g1.json").read_text(encoding="utf-8"))

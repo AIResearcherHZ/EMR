@@ -5,7 +5,7 @@ description: Help a user install, run, understand and extend EMR (Efficient and 
 
 # EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands
 
-EMR is a Python package (`extreme_motion_retargeting/`) with command-line scripts (`scripts/`). Every
+EMR is a Python package (`src/emr/`) with command-line scripts (`scripts/`). Every
 optimization runs on frax (JAX kinematics, QPs solved by ElastiQP) on the CPU in float64; no GPU.
 
 | Task | Human input | Robots (`--robot`) | Script |
@@ -55,7 +55,7 @@ flag.
 - **Paths.** Roots come from environment variables with repository-relative defaults:
   `EMR_ASSETS_DIR` (`assets/`), `EMR_DATA_DIR` (`data/`), `EMR_CACHE_DIR` (`cache/`),
   `EMR_OUTPUTS_DIR` (`outputs/`), and per dataset `EMR_GRAB_DIR`, `EMR_ARCTIC_DIR`,
-  `EMR_OAKINK2_DIR`, `EMR_MANO_DIR`, `EMR_BODY_MODELS_DIR` (see `extreme_motion_retargeting/paths.py`).
+  `EMR_OAKINK2_DIR`, `EMR_MANO_DIR`, `EMR_BODY_MODELS_DIR` (see `src/emr/paths.py`).
   Point them at the user's data instead of copying data around. Stored results keep paths relative to
   these roots.
 - **Settings.** Defaults are in code and configs; change them from the command line:

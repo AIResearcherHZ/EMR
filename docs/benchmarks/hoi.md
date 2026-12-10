@@ -14,13 +14,13 @@ Objects are always used at their real size (scale 1.0) by every method.
 > body solver, so its numbers differ slightly from the paper tables; use `v0.1.9.2` (`release/0.1`)
 > to reproduce the paper exactly.
 
-In the repository: the clip loader (`extreme_motion_retargeting/datasets/hoi_clips.py`), the clip
-lists (`extreme_motion_retargeting/configs/datasets/hoi_*.json`), the methods
-(`extreme_motion_retargeting/tasks/hoi/`), the robots (`extreme_motion_retargeting/robots/hoi_robot.py`
+In the repository: the clip loader (`src/emr/datasets/hoi_clips.py`), the clip
+lists (`src/emr/configs/datasets/hoi_*.json`), the methods
+(`src/emr/tasks/hoi/`), the robots (`src/emr/robots/hoi_robot.py`
 and `configs/robots/unitree_{g1,h2}_{sharpa_wave,dex5}.json`), the entry point
-(`scripts/retarget/hoi.py`), the evaluator (`extreme_motion_retargeting/eval/hoi.py`,
+(`scripts/retarget/hoi.py`), the evaluator (`src/emr/eval/hoi.py`,
 `scripts/eval/hoi.py`) and its metric configuration
-(`extreme_motion_retargeting/configs/benchmarks/hoi_metrics.json`).
+(`src/emr/configs/benchmarks/hoi_metrics.json`).
 
 ## Robots
 
@@ -116,12 +116,12 @@ Results go to `<outputs>/hoi/<method><tag>/<clip>.npz/.json` (`HOIResult`, forma
 solve-only timing). `--robot` takes the four registry keys above; `--set key=value` overrides a
 method setting.
 
-The other registered method (`extreme_motion_retargeting/tasks/hoi/__init__.py`) is the ablation
+The other registered method (`src/emr/tasks/hoi/__init__.py`) is the ablation
 `decoupled` (`--method decoupled`): the locomotion solve for the body and the floating-hand solve for
 the fingers, without coupling; it is built for `unitree_g1_sharpa_wave` only.
 
 `hand_first_fast` (`--method hand_first_fast`; its settings are `HOIConfig.fast()` in
-`extreme_motion_retargeting/tasks/hoi/config.py`) runs the same cascade with cheaper settings: the
+`src/emr/tasks/hoi/config.py`) runs the same cascade with cheaper settings: the
 Keypoints + Object mesh hands with fewer iterations, their topology rebuilt every 4th frame and no
 solve for a hand that never comes near the object; two IK steps per frame; two smoothing iterations;
 the tracking pass only where the smoothed trajectory breaks a hard row; one head re-push round; and
@@ -129,7 +129,7 @@ no overlap between the two hands' collision spheres. On one core it is about 2x 
 `hand_first` (3.7x faster solve / 13.4x faster warm wall time than before the speed-up), with no core
 metric more than 5 % worse on `hoi_smoke6` ([Speed](#speed)). The paper's numbers are `hand_first`.
 
-`two_stage` (`--method two_stage`, alias `arch_b`; `extreme_motion_retargeting/tasks/hoi/two_stage.py`) is the lean
+`two_stage` (`--method two_stage`, alias `arch_b`; `src/emr/tasks/hoi/two_stage.py`) is the lean
 two-stage HOI redesign, on all four robots, with its own settings (`TwoStageConfig` in
 `tasks/hoi/config.py`, 57 against `hand_first`'s 100). Its hand stage (`HandStage`,
 `tasks/hoi/hand_stage.py`) solves both floating hands with the Keypoints + Object mesh method on

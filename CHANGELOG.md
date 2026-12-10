@@ -2,17 +2,60 @@
 
 All notable changes to EMR are documented in this file.
 
-## [Unreleased]
+## [0.2.1] - 2026-12-10
+
+### Breaking
+
+- **Package layout & import name (`src/emr/`)**: renamed the Python distribution and importable package from
+  `extreme_motion_retargeting` to `emr` under a standard `src/emr/` layout (`import emr`; `pyproject.toml`
+  `name = "emr"`). Update existing imports from `extreme_motion_retargeting.*` to `emr.*` and re-run `uv sync`.
 
 ### Added
 
-- **Streaming teleop (dexterous): polynomial joint couplings & RoboParty RP Hand (`rp_hand`)**. The streaming hand
+- **Streaming teleop (dexterous): polynomial joint couplings & RoboParty RP Hand (`rp_hand`)** (#5). The streaming hand
   kernel (`DexterousTeleopRetargeter`) now evaluates arbitrary-degree polynomial follower laws via Horner's rule,
   updates the Jacobian chain-rule matrix with configuration-dependent follower derivatives `p'(theta)`, and refines
   nonlinearly coupled flexion columns in the inline initializer with projected 1-D Gauss-Newton. `rp_hand` (6 actuated
   + 5 quadratic coupled joints) is now in `SHIPPED_DEXTEROUS_ROBOTS` for single-hand and bimanual streaming
   (`scripts/teleop/dexterous.py --robot rp_hand`); `DexterousTeleopRetargeter("rp_hand")` no longer raises
   `ValueError`. Linear-mimic and uncoupled hands remain bit-identical.
+- **Locomotion: tracking-error inertia (`solver.lag_keep`)**. Set to `0.5` in all twelve registered humanoid configs
+  (code default `0`; HOI's body pass keeps `0`). Each frame's tracking targets keep half of the error left at the end
+  of the previous frame (with task weights scaled by `1 / sqrt(1 - c)` and stance chains faded by `1 - contact_weight`),
+  so links held back by self-collision, speed caps or stance ramps catch up smoothly instead of popping in one frame.
+  On the 206-clip held-out split across six humanoids: large pops **-45 %**, visible jitter **-26 %**, joint jerk
+  **-8 %**, tracking error (MPJPE / limb direction) unchanged, foot skate +3 %, solve time +3 %. Setting `lag_keep: 0`
+  restores the former solve bit-identically.
+- **Locomotion: second on-demand self-collision correction step** (`self_collision.correction_steps` default `2`). Runs
+  only when the first linear correction step leaves a capsule overlap past `correction_tol` (0.5 mm), closing residual
+  deep crossings (e.g. Booster T1 `CrossOver_SW` overlapping frames `3 → 0`).
+- **Dexterous: opt-in keypoint contact weighting** (`InteractionMeshSettings.contact_weight`, default `0` = off).
+
+### Changed
+
+- **HOI: banded active-set acceleration caps in body refine** (`refine_acc_cap=7` rad/s², `refine_pelvis_acc_cap=1.5`
+  m/s², `refine_acc_cap_scale=6`; off in `hand_first_fast`). Brings worst-clip body joint acceleration p99 below the
+  `10.3` rad/s² gate across every robot and method (H2 `13.5 → 8.5` rad/s², H2 `hand_first` / `two_stage` pass rates
+  `5/8 → 6/8`, H2 Dex5 `two_stage` `4/8 → 6/8`, RP1 `4/6 → 5/6`), keeping contact within 0.5 points.
+- **HOI: idle-hand finger solve on the prior palm** (`idle_bypass="auto"`, `idle_keyframe_stride=4`). A hand that never
+  approaches the object keeps the free-hand prior's palm and solves only its fingers on strided keyframes (keeping them
+  where pinch accuracy beats the prior; `hand_first_fast` keeps the prior directly). Idle-hand pinch error falls from
+  `16–17 mm` to `3.9–4.5 mm` on SHARPA Wave and Dex5-1 (RP Hand keeps its nearer `5.9 mm` prior), avoiding full-solve
+  finger jitter at ~0.06 s/clip.
+
+### Fixed
+
+- **Dexterous (Wuji Hand 2.2): convex-parts projection penetration drift & duplicate JIT compile**. Replaced fixed
+  160-sample truncation with 32 spatially compact sample groups and bounding-sphere depth bounds, restored 4 rows per
+  pair and 128 penetration rows, and typed the projector warm-up to eliminate a hidden second compile inside the first
+  clip. Pooled GRAB 10-clip penetration: `0.311 → 0.270 mm`, max `1.73 → 1.13 mm` (`0.1.9.2`: `0.262 / 1.22`);
+  ARCTIC 3-clip bimanual: `0.141 → 0.037 mm`, max `4.75 → 1.19 mm`, at `0.2.0` projection speed (`0.97–1.07x`) and
+  `0.000 s` cross-object recompile. All other six hands are unchanged.
+- **Setup (`scripts/setup/fit_thumb_map.py`)**: default `--exclude-manifest` now points to the shipped
+  `configs/datasets/grab_manifest.json` instead of a non-existent path.
+- **Cross-platform angle helpers**: replaced `arccos` near `±1` with cancellation-free `arctan2` / Frobenius `arcsin`
+  forms in `emr/eval/locomotion.py:direction_angle_deg` and `emr/tasks/hoi/pipeline.py:pose_errors` to avoid ARM64
+  float64 precision loss.
 
 ## [0.2.0] - 2026-12-09
 

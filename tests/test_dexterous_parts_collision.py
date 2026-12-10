@@ -1,5 +1,5 @@
 """Tests for simulator-aligned convex-hull collision, convex-parts SDF grids and clearance projection
-(:mod:`extreme_motion_retargeting.tasks.dexterous.parts_collision`)."""
+(:mod:`emr.tasks.dexterous.parts_collision`)."""
 
 from __future__ import annotations
 
@@ -7,27 +7,32 @@ import warnings
 from dataclasses import replace
 
 import numpy as np
+import pytest
 import torch
 import trimesh
 
-from extreme_motion_retargeting import array_cache
-from extreme_motion_retargeting.eval.bench import cut_clip, make_clip
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig, frax_settings
-from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
-from extreme_motion_retargeting.tasks.dexterous.object_parts import ConvexPartsObject
-from extreme_motion_retargeting.tasks.dexterous.parts_collision import (
+from emr import array_cache
+from emr.eval.bench import cut_clip, make_clip
+from emr.robots import RobotHand
+from emr.tasks.dexterous.config import SolverConfig, frax_settings
+from emr.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
+from emr.tasks.dexterous.object_parts import ConvexPartsObject
+from emr.tasks.dexterous.parts_collision import (
+    DENSE_GROUPS,
     _prepare_part_frames,
     _prepare_part_statics,
     bidirectional_rows,
     exit_planes,
+    group_spheres,
+    pair_candidates,
     part_outer_geometry,
     parts_sdf_grid,
     robot_hull_collision,
+    spatial_groups,
 )
 
-from extreme_motion_retargeting.tasks.dexterous import model as M  # configures JAX first
-from extreme_motion_retargeting.tasks.dexterous import solver as FS
+from emr.tasks.dexterous import model as M  # configures JAX first
+from emr.tasks.dexterous import solver as FS
 
 import jax
 import jax.numpy as jnp
@@ -151,6 +156,84 @@ def test_bidirectional_rows_jacobian_matches_jvp():
         assert rel < 1e-6
 
 
+def test_spatial_groups_are_compact_equal_blocks():
+    rng = np.random.default_rng(0)
+    pts, mask = rng.uniform(-0.02, 0.02, (2, 96, 3)), np.ones((2, 96), bool)
+    mask[1, 70:] = False
+    order = spatial_groups(pts, mask, 8)
+    for r in range(2):
+        assert sorted(order[r]) == list(range(96))
+        blocks = order[r].reshape(8, 12)
+        sizes = [int(mask[r][b].sum()) for b in blocks]
+        assert max(sizes) - min(sizes) <= 1 and sum(sizes) == int(mask[r].sum())
+        spread = np.mean([np.ptp(pts[r][b[mask[r][b]]], axis=0).max() for b in blocks])
+        assert spread < 0.6 * np.ptp(pts[r][mask[r]], axis=0).max()  # blocks are local, not random subsets
+    with pytest.raises(ValueError):
+        spatial_groups(pts, mask, 7)
+    ordered = np.take_along_axis(pts, order[..., None], 1), np.take_along_axis(mask, order, 1)
+    cen, rad, near = (np.asarray(a) for a in group_spheres(*ordered, 8))
+    p, m = ordered[0].reshape(2, 8, 12, 3), ordered[1].reshape(2, 8, 12)
+    d = np.linalg.norm(p - cen[:, :, None], axis=-1)
+    assert np.all(np.where(m, d, 0.0) <= rad[..., None] + 1e-12) and np.all(np.take_along_axis(m, near[..., None], 2))
+    n = rng.standard_normal((5, 3))
+    n /= np.linalg.norm(n, axis=1, keepdims=True)  # unit normals: a plane value changes at most 1:1 with distance
+    low = np.max(cen @ n.T + 0.01, -1) - rad
+    assert np.all(np.where(m, np.max(p @ n.T + 0.01, -1), np.inf) >= low[..., None] - 1e-12)
+
+
+def test_pair_candidates_keep_the_deepest_sample():
+    """The rows on a frame's candidates (every sample of the groups whose bounding spheres reach deepest, one sample of
+    each other group) find the same deepest point as testing every sample, and their Jacobian matches the JVP."""
+    robot = RobotHand.from_config("wuji_hand2")
+    hc = robot_hull_collision(robot, KEYPOINT_MAPS["wuji_hand2"].collision_excluded)
+    hm = M.HandModel.from_robot(robot).with_surface(hc["surf_local"], hc["surf_link"])
+    fm = FS.FastModel(hm)
+    order = spatial_groups(np.asarray(hc["geom_pts"]), np.asarray(hc["geom_mask"]), 32)
+    hg = {
+        **hc,
+        "geom_pts": np.take_along_axis(np.asarray(hc["geom_pts"]), order[..., None], 1),
+        "geom_mask": np.take_along_axis(np.asarray(hc["geom_mask"]), order, 1),
+    }
+    b1 = _box([-0.018, -0.018, -0.018], [0.018, 0.018, 0.018])
+    spike = np.array([[0.0, 0.0, 0.028], [-0.01, -0.01, -0.01], [0.01, -0.01, -0.01], [0.0, 0.012, -0.01]])
+    cobj = ConvexPartsObject([b1, spike], np.eye(4)[None])
+    P_pad, statics = _prepare_part_statics(cobj, n_samples=128, groups=32)
+    Rp, tp, part_ok = _prepare_part_frames(cobj, 1, P_pad)
+    q0 = np.zeros(6 + hm.n_joints)
+    q0[6:] = 0.3 * (hm.q_lower + hm.q_upper)
+    x0 = M.card_to_x(jnp.asarray(q0))
+    P0 = np.asarray(hm.poses(x0))
+    gl = int(hc["geom_link"][3])
+    gc_w = P0[gl, :3, :3] @ hc["geom_center"][3] + P0[gl, :3, 3]
+    Rp_j, pok_j = jnp.asarray(Rp[0]), jnp.asarray(part_ok[0])
+    for off in ([0.0, 0.0, 0.012], [0.0, 0.0, 0.026], [0.02, -0.004, 0.0]):  # deep, shallow, side
+        tp_j = jnp.asarray(tp[0]).at[0].set(gc_w + np.array(off)).at[1].set(gc_w + np.array([0.004, -0.003, 0.002]))
+        sel = pair_candidates(fm, hg, x0, Rp_j, tp_j, pok_j, *statics[:5], 16, 32)
+        dense = DENSE_GROUPS
+        assert sel[3].shape == sel[5].shape == (16, 32 + dense * 12)  # 384 hull samples: 32 groups of 12
+        assert sel[4].shape == sel[6].shape == (16, 32 + dense * 4)  # 128 part samples: 32 groups of 4
+        assert all(
+            len(set(np.asarray(c)[np.asarray(m)].tolist())) == int(np.sum(m))
+            for c, m in zip(sel[3], sel[5], strict=True)
+        )
+
+        def rows(x, s=sel, t=tp_j):
+            return bidirectional_rows(
+                fm, hg, x, Rp_j, t, pok_j, *statics, n_pairs=16, rows_per_dir=3, max_rows=64, select=s
+            )
+
+        full, cand = (
+            bidirectional_rows(fm, hg, x0, Rp_j, tp_j, pok_j, *statics, n_pairs=16, rows_per_dir=3, max_rows=64),
+            rows(x0),
+        )
+        assert float(cand[4]) == float(full[4])
+    assert float(full[4]) < 0.0
+    mask, v = np.asarray(cand[2]), jnp.asarray(np.random.default_rng(3).standard_normal(hm.nv) * 1e-3)
+    _, dphi = jax.jvp(lambda eps: rows(hm.robot.integrate(x0, eps * v, 1.0))[0], (0.0,), (1.0,))
+    err = np.max(np.abs(np.asarray(cand[1] @ v)[mask] + np.asarray(dphi)[mask]))
+    assert err / max(np.linalg.norm(np.asarray(dphi)[mask]), 1e-12) < 1e-6
+
+
 def test_wuji_parts_projection_caps_penetration():
     full = make_clip("tripod_sphere", 0, "pressure")
     ep, anchors = cut_clip(full.episode, full.anchors, slice(24, 34))
@@ -171,12 +254,15 @@ def test_wuji_parts_projection_caps_penetration():
     )
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        res = FS.FraxRetargeter(robot, SolverConfig(), settings=st).retarget(clip.hand, clip.anchors, obj)
+        ret = FS.FraxRetargeter(robot, SolverConfig(), settings=st)
+        res = ret.retarget(clip.hand, clip.anchors, obj)
     lo, hi = robot.q_lower.numpy(), robot.q_upper.numpy()
     assert np.isfinite(res.q).all()
     assert (res.q[:, 6:] >= lo - 1e-9).all() and (res.q[:, 6:] <= hi + 1e-9).all()
     pp = res.diagnostics["parts_project"]
     assert pp["depth_mm_max_after"] <= 0.75
+    # the warm-up compiled the one program the passes run: no second compile inside the timed projection
+    assert ret._project and all(progs["chunk"]._cache_size() == 1 for progs in ret._project.values())
 
 
 def test_exit_planes_skip_internal_seams(tmp_path, monkeypatch):
@@ -201,9 +287,9 @@ def test_exit_planes_skip_internal_seams(tmp_path, monkeypatch):
 def test_fast_path_primitives_match_references():
     import elastiqp.jax as eqp
     import torch
-    from extreme_motion_retargeting.contact.anchor_depth import _eval_grid_np
-    from extreme_motion_retargeting.human.penetration_fix import ObjectSDFGrid
-    from extreme_motion_retargeting.tasks.dexterous import surface_polish as SP
+    from emr.contact.anchor_depth import _eval_grid_np
+    from emr.human.penetration_fix import ObjectSDFGrid
+    from emr.tasks.dexterous import surface_polish as SP
 
     rng = np.random.default_rng(7)
     A = rng.standard_normal((12, 8))

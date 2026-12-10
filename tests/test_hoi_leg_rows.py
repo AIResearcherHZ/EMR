@@ -10,14 +10,14 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import DATA_DIR
+from emr.paths import DATA_DIR
 
 GRAB = DATA_DIR / "raw_datasets" / "dexterous" / "grab" / "s1" / "mug_pass_1.npz"
 
 
 @pytest.fixture(scope="module")
 def stage():
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
+    from emr.tasks.hoi.body_solver import BodySolver
 
     return BodySolver("unitree_g1_sharpa_wave", {})
 
@@ -49,8 +49,8 @@ OFF = {"smooth_pelvis_point": "pelvis_joint", "smooth_w_knee_deg": 0.0}  # both 
 
 def test_off_settings_add_nothing():
     """With both row groups off: no extra smoothing inputs, no rows."""
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import leg_smooth_frames as smooth_frames
+    from emr.tasks.hoi.config import DEFAULTS
+    from emr.tasks.hoi.posture_rows import leg_smooth_frames as smooth_frames
 
     body = _leg_body(20.0)
     names = ["left_knee_joint", "right_knee_joint"]
@@ -62,7 +62,7 @@ def test_off_settings_add_nothing():
 
 
 def test_flexion_straight_and_30_deg():
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import human_knee_flexion
+    from emr.tasks.hoi.posture_rows import human_knee_flexion
 
     np.testing.assert_allclose(human_knee_flexion(_leg_body(0.0), sigma_frames=0), 0.0, atol=1e-7)
     np.testing.assert_allclose(np.degrees(human_knee_flexion(_leg_body(30.0), sigma_frames=2)), 30.0, atol=1e-6)
@@ -83,7 +83,7 @@ def test_flexion_straight_and_30_deg():
 def test_flexion_uses_the_hip_lateral_axis():
     """A hip frame turned about z (the body faces another way) changes the plane, not the flexion of a
     leg bent in that plane; a degenerate hip frame falls back to the pelvis lateral axis."""
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import human_knee_flexion
+    from emr.tasks.hoi.posture_rows import human_knee_flexion
 
     b = _leg_body(25.0)
     Rz = Rotation.from_rotvec([0.0, 0.0, 0.7]).as_matrix()
@@ -99,7 +99,7 @@ def test_g1_knee_zero_is_sagittally_straight(stage):
     sagittal flexion equals the knee angle (so the human's flexion is the knee joint's target)."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import sagittal_flexion
+    from emr.tasks.hoi.posture_rows import sagittal_flexion
 
     r, m = stage.robot, stage.model
     names = list(stage.joint_names)
@@ -118,7 +118,7 @@ def test_g1_knee_zero_is_sagittally_straight(stage):
 
 
 def test_rows_vanish_at_weight_zero_and_add_up():
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import add_hip_centre_rows, add_knee_rows
+    from emr.tasks.hoi.posture_rows import add_hip_centre_rows, add_knee_rows
 
     rng = np.random.default_rng(1)
     T, n = 6, 9
@@ -147,9 +147,9 @@ def test_hip_centre_target_is_the_root_target_minus_offset(stage):
     import jax
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import hip_centre_xy
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.posture_rows import hip_centre_xy
 
     clip = load_hoi_clip("grab:s1/mug_pass_1@132-194")
     m = HOIPipeline()

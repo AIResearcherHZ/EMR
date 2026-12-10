@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import torch
 
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-from extreme_motion_retargeting.tasks.dexterous.costs import (
+from emr.tasks.dexterous.config import SolverConfig
+from emr.tasks.dexterous.costs import (
     FrameTargets,
     evaluate_costs,
     force_priority,
@@ -15,9 +15,9 @@ from extreme_motion_retargeting.tasks.dexterous.costs import (
     pad_fractions,
     region_fractions,
 )
-from extreme_motion_retargeting.tasks.dexterous.init import robot_hand_sequence
-from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup, robot_contact_anchors
-from extreme_motion_retargeting.robots import RobotHand
+from emr.tasks.dexterous.init import robot_hand_sequence
+from emr.tasks.dexterous.setup import DexterousSetup, robot_contact_anchors
+from emr.robots import RobotHand
 
 REGIONS = ("thumb_distal", "index_distal", "middle_distal", "index_middle")
 FORCES = {"thumb_distal": 4.0, "index_distal": 2.0, "middle_distal": 2.0, "index_middle": 1.0}

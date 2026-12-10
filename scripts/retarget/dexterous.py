@@ -21,7 +21,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from extreme_motion_retargeting.paths import (
+from emr.paths import (
     CONFIG_DIR,
     OUTPUTS_DIR,
     resolve_repo_path,
@@ -304,7 +304,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def aggregate(xs):
     """Pool clip metrics; rates are fractions in [0, 1], distances in mm."""
-    from extreme_motion_retargeting.eval import aggregate as agg
+    from emr.eval import aggregate as agg
 
     return agg(xs)
 
@@ -349,7 +349,7 @@ def bimanual_summary(
     one hand at a time.
     """
     import numpy as np
-    from extreme_motion_retargeting.tasks.dexterous.bimanual import hand_gap_mm
+    from emr.tasks.dexterous.bimanual import hand_gap_mm
 
     out = [
         "",
@@ -456,12 +456,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     import numpy as np
     import torch
-    from extreme_motion_retargeting import params
-    from extreme_motion_retargeting.contact.pipeline import ContactPipelineConfig
-    from extreme_motion_retargeting.contact.postprocess import PostprocessConfig
-    from extreme_motion_retargeting.datasets.grab import read_manifest, resolve_grab_root, resolved_hand_template
-    from extreme_motion_retargeting.eval.bench import human_eq18, to_jsonable
-    from extreme_motion_retargeting.eval.grab_bench import (
+    from emr import params
+    from emr.contact.pipeline import ContactPipelineConfig
+    from emr.contact.postprocess import PostprocessConfig
+    from emr.datasets.grab import read_manifest, resolve_grab_root, resolved_hand_template
+    from emr.eval.bench import human_eq18, to_jsonable
+    from emr.eval.grab_bench import (
         GRAB_CACHE_VERSION,
         RESULT_VERSION,
         clip_from_episode,
@@ -473,13 +473,13 @@ def main(argv: list[str] | None = None) -> None:
         select_sequences,
         settings_key,
     )
-    from extreme_motion_retargeting.geometry.cavity import CAVITY_FILL_VERSION
-    from extreme_motion_retargeting.human.mano import resolve_mano_path
-    from extreme_motion_retargeting.prep import FAST_PREP_ENV
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.solvers.jax_setup import PROGRAMS
-    from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings, load_task_config
-    from extreme_motion_retargeting.tasks.dexterous.pipeline import KEYPOINTS, DexterousPipeline, clip_object
+    from emr.geometry.cavity import CAVITY_FILL_VERSION
+    from emr.human.mano import resolve_mano_path
+    from emr.prep import FAST_PREP_ENV
+    from emr.robots import RobotHand
+    from emr.solvers.jax_setup import PROGRAMS
+    from emr.tasks.dexterous.config import InteractionMeshSettings, load_task_config
+    from emr.tasks.dexterous.pipeline import KEYPOINTS, DexterousPipeline, clip_object
 
     if args.fast_prep:
         os.environ[FAST_PREP_ENV] = "1"
@@ -492,11 +492,11 @@ def main(argv: list[str] | None = None) -> None:
         )
     cfg, arctic, oakink2 = solver_config(args, task.objective), args.dataset == "arctic", args.dataset == "oakink2"
     if arctic:
-        from extreme_motion_retargeting.datasets.arctic import load_arctic_sequence, resolve_arctic_root
+        from emr.datasets.arctic import load_arctic_sequence, resolve_arctic_root
 
         root = resolve_arctic_root(args.arctic_root)
     elif oakink2:
-        from extreme_motion_retargeting.datasets.oakink2 import (
+        from emr.datasets.oakink2 import (
             load_oakink2_clip,
             read_oakink2_manifest,
             resolve_oakink2_root,
@@ -543,7 +543,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.anchor_source != "mesh":
         settings.update(anchor_source=args.anchor_source)
     if args.fix_penetration:
-        from extreme_motion_retargeting.human.penetration_fix import PenetrationFixSettings
+        from emr.human.penetration_fix import PenetrationFixSettings
 
         settings.update(penetration_fix=PenetrationFixSettings().to_dict())
     if args.sides != ["right"]:
@@ -704,8 +704,8 @@ def main(argv: list[str] | None = None) -> None:
                 clip, obj, by_name, load_s = paired
             solver_anchors = solver_hand = None
             if args.fix_penetration:
-                from extreme_motion_retargeting.eval.grab_bench import default_cache_dir
-                from extreme_motion_retargeting.human.penetration_fix import fixed_episode
+                from emr.eval.grab_bench import default_cache_dir
+                from emr.human.penetration_fix import fixed_episode
 
                 cache = None if args.no_anchor_cache else default_cache_dir()
                 ep_fix, fix_report = fixed_episode(clip.episode, cache_dir=None if cache is None else cache / "sdf")
@@ -727,7 +727,7 @@ def main(argv: list[str] | None = None) -> None:
                 )
                 solver_anchors, solver_hand = fixed.anchors, fixed.hand
             if args.anchor_source == "keypoints":
-                from extreme_motion_retargeting.contact.keypoint_anchors import anchors_from_keypoints
+                from emr.contact.keypoint_anchors import anchors_from_keypoints
 
                 solver_anchors = anchors_from_keypoints(
                     clip.hand.keypoints, clip.episode.object_mesh, clip.episode.object_poses, fps=clip.hand.fps
@@ -788,7 +788,7 @@ def main(argv: list[str] | None = None) -> None:
                     arrays.update(r.metrics.to_npz_dict(f"metrics_{m}_"))
                 arrays[f"q_{m}_raw"], arrays[f"q_{m}_init"] = r.info["q_raw"], r.info["q_init"]
             if side == "left":
-                from extreme_motion_retargeting.tasks.dexterous.bimanual import left_from_mirrored
+                from emr.tasks.dexterous.bimanual import left_from_mirrored
 
                 for m, r in runs.items():
                     arrays[f"q_{m}_left_robot"] = left_from_mirrored(r.q, args.robot, list(robot.joint_names))

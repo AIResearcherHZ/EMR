@@ -16,10 +16,10 @@ import numpy as np
 import pytest
 import torch
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.paths import ASSETS_DIR
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.robots.config import FUSED_SEGMENTS, FingerConfig, JointCoupling, RobotConfig
+from emr import params, paths
+from emr.paths import ASSETS_DIR
+from emr.robots import RobotHand
+from emr.robots.config import FUSED_SEGMENTS, FingerConfig, JointCoupling, RobotConfig
 
 RIGHT_URDF = ASSETS_DIR / "robots" / "rp_hand_emr" / "DH116S-R000-A1" / "rp_hand_right_emr.urdf"
 VENDOR = ASSETS_DIR / "robots" / "rp_hand"
@@ -167,8 +167,8 @@ def test_left_hand_keeps_the_joint_angles():
     """The left robot is the right one mirrored across its base y axis with the same joint angles."""
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.datasets.grab import MIRROR_X
-    from extreme_motion_retargeting.tasks.dexterous.bimanual import ROBOT_LOCAL_MIRROR, left_from_mirrored
+    from emr.datasets.grab import MIRROR_X
+    from emr.tasks.dexterous.bimanual import ROBOT_LOCAL_MIRROR, left_from_mirrored
 
     np.testing.assert_array_equal(ROBOT_LOCAL_MIRROR["rp_hand"], np.diag([1.0, -1.0, 1.0]))
     rng = np.random.default_rng(2)
@@ -202,7 +202,7 @@ def test_frax_adapter_matches_torch_kinematics(robot):
     import jax.numpy as jnp
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.dexterous import model as M
+    from emr.tasks.dexterous import model as M
 
     hm = M.HandModel.from_robot(robot)
     rb = hm.robot
@@ -235,7 +235,7 @@ def test_frax_adapter_matches_torch_kinematics(robot):
 def test_thumb_chain_follows_the_coupling(robot):
     """Eq. 8's thumb chain (2 actuated thumb joints, the IP coupled): directions of the torch kinematics
     and a Jacobian equal to central differences."""
-    from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbChain
+    from emr.tasks.dexterous.thumb_map import ThumbChain
 
     ch = ThumbChain(robot)
     assert ch.joint_names == ["finger11", "finger12"]
@@ -258,13 +258,13 @@ def test_thumb_chain_follows_the_coupling(robot):
 def test_initializer_recovers_robot_generated_fingers(robot):
     """App. C on a 'human' built from the robot's own keypoints: the fused fingers' MCP + PIP fit
     (Gauss-Newton on the quadratic PIP law, rest bends removed) returns the robot's MCP angles."""
-    from extreme_motion_retargeting.tasks.dexterous.init import (
+    from emr.tasks.dexterous.init import (
         LONG_FINGERS,
         GeometricInitializer,
         fused_rest_bends,
         robot_hand_sequence,
     )
-    from extreme_motion_retargeting.tasks.dexterous.thumb_map import thumb_joint_indices
+    from emr.tasks.dexterous.thumb_map import thumb_joint_indices
 
     beta = np.degrees(fused_rest_bends(robot))
     assert np.all((beta[:, 0] > 8.0) & (beta[:, 0] < 12.0)) and np.all((beta[:, 1] > 4.0) & (beta[:, 1] < 11.0))
@@ -282,7 +282,7 @@ def test_initializer_recovers_robot_generated_fingers(robot):
 def test_interaction_mesh_keypoint_map(robot):
     """The keypoints + object mesh map: 21 robot links, the root first, each DIP frame on the chord
     from its PIP to its fingertip."""
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
+    from emr.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
 
     km = KEYPOINT_MAPS["rp_hand"]
     assert km.links[0] == robot.link_names[0] and all(l in robot.link_index for l in km.links)
@@ -301,8 +301,8 @@ def test_registry_and_task_config():
     """Registered for the dexterous task; the task config is the Dex5-1 one with the RP Hand thumb map,
     fitted on GRAB s1 clips outside the evaluation manifest, and a finger-finger margin the hand can meet (it has no
     finger abduction)."""
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
-    from extreme_motion_retargeting.tasks.dexterous.thumb_map import ThumbAffineMap
+    from emr.tasks.dexterous.config import load_task_config
+    from emr.tasks.dexterous.thumb_map import ThumbAffineMap
 
     entry = params.ROBOTS["rp_hand"]
     assert entry.kind == "hand" and entry.status == "implemented" and entry.config_path.is_file()
@@ -315,8 +315,8 @@ def test_registry_and_task_config():
     assert rp.frax == dex5.frax and rp.default_variant == dex5.default_variant
     m = ThumbAffineMap.load(thumb)
     assert m.joint_names == ["finger11", "finger12"] and m.A.shape == (2, 12)
-    from extreme_motion_retargeting.datasets.grab import read_manifest
-    from extreme_motion_retargeting.eval.grab_bench import DEFAULT_MANIFEST
+    from emr.datasets.grab import read_manifest
+    from emr.eval.grab_bench import DEFAULT_MANIFEST
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

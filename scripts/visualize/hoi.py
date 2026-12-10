@@ -16,7 +16,7 @@ OBJECT_COLOR, TABLE_COLOR, HAND_COLOR, HUMAN_COLOR = (
 
 def camera_for(pelvis, obj, distance: float):
     import numpy as np
-    from extreme_motion_retargeting.vis.render import look_at
+    from emr.vis.render import look_at
 
     f = obj[:2] - pelvis[:2]
     f = f / max(np.linalg.norm(f), 1e-6)
@@ -43,8 +43,8 @@ def add_rigid(sc, v, f, T, s: float, c) -> None:
 def build_hoi_human_scene(clip, ft: int, sk, par, child):
     """Scene of the human at frame ``ft``: floor, skeleton, hand meshes, the object parts and the table."""
     import numpy as np
-    from extreme_motion_retargeting.vis.render import Scene
-    from extreme_motion_retargeting.vis.robot import _floor
+    from emr.vis.render import Scene
+    from emr.vis.robot import _floor
 
     hs = Scene(background=(1.0, 1.0, 1.0))
     fv, ff, fc = _floor(clip.body.positions[ft, 0])
@@ -64,8 +64,8 @@ def build_hoi_human_scene(clip, ft: int, sk, par, child):
 
 def build_hoi_robot_scene(clip, res, rend, dof_t, t: int, obj_color=OBJECT_COLOR):
     """Scene of the robot at frame ``t`` of result ``res``: floor, robot meshes and the object."""
-    from extreme_motion_retargeting.vis.render import Scene
-    from extreme_motion_retargeting.vis.robot import _floor
+    from emr.vis.render import Scene
+    from emr.vis.robot import _floor
 
     rend.model.set_qpos(res.q[t, :3], res.q[t, 3:7], dof_t)
     rs = Scene(background=(1.0, 1.0, 1.0))
@@ -107,12 +107,12 @@ def main(argv: list[str] | None = None) -> int:
         ap.add_argument(flag, **kw)
     args = ap.parse_args(argv)
     import torch
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi import HOIResult
-    from extreme_motion_retargeting.vis.render import compose_panels
-    from extreme_motion_retargeting.vis.robot import RobotRenderer
-    from extreme_motion_retargeting.vis.video import write_mp4
+    from emr import paths
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.hoi import HOIResult
+    from emr.vis.render import compose_panels
+    from emr.vis.robot import RobotRenderer
+    from emr.vis.video import write_mp4
 
     def out_path(p: str) -> Path:
         return Path(p) if Path(p).is_absolute() else paths.OUTPUTS_DIR / p

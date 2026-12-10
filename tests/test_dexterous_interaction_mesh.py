@@ -8,16 +8,17 @@ import torch
 import trimesh
 from scipy.spatial import Delaunay
 
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import (
+from emr.robots import RobotHand
+from emr.tasks.dexterous.interaction_mesh import (
     InteractionMeshRetargeter,
     _all_pairs_sq_distance,
+    keypoint_row_weights,
     laplacian_topology,
     nearest_sq_distance,
     palm_frame,
     sample_object_points,
 )
-from extreme_motion_retargeting.tasks.dexterous.object_parts import ConvexPartsObject
+from emr.tasks.dexterous.object_parts import ConvexPartsObject
 
 
 def test_laplacian_matches_the_tetrahedra_reference():
@@ -172,8 +173,8 @@ def test_keypoint_prior_hands_its_unclipped_solve_to_frax():
     filtered solve before the clip (``info["q_init"]``), as it did before the clip existed."""
     from types import SimpleNamespace
 
-    from extreme_motion_retargeting.tasks.dexterous.interaction_mesh import InteractionMeshResult
-    from extreme_motion_retargeting.tasks.dexterous.pipeline import DexterousPipeline
+    from emr.tasks.dexterous.interaction_mesh import InteractionMeshResult
+    from emr.tasks.dexterous.pipeline import DexterousPipeline
 
     filtered = np.zeros((2, 8))
     filtered[0, 6] = 1.017
@@ -204,3 +205,33 @@ def test_keypoint_prior_hands_its_unclipped_solve_to_frax():
         SimpleNamespace(keypoints=solver), clip, SimpleNamespace(info=dict), score=False
     )
     assert run.info["q_init"] is clipped
+
+
+def _cube_planes(n_frames: int, half: float = 0.02) -> dict:
+    """One axis-aligned cube of half-size ``half`` at the origin (plus one padded, unused part) as
+    :meth:`InteractionMeshRetargeter.part_planes` lays it out."""
+    eq = np.array(
+        [[1, 0, 0, -half], [-1, 0, 0, -half], [0, 1, 0, -half], [0, -1, 0, -half], [0, 0, 1, -half], [0, 0, -1, -half]],
+        float,
+    )
+    planes = np.zeros((n_frames, 2, 6, 4))
+    planes[..., 3] = -1e3
+    planes[:, 0] = eq
+    return {"planes": planes, "part_ok": np.tile([1.0, 0.0], (n_frames, 1))}
+
+
+def test_keypoint_row_weights_favour_keypoints_at_the_object():
+    lm = np.full((3, 21, 3), 0.5)  # frame 0: every keypoint far from the cube
+    lm[1, 4] = [0.02, 0.0, 0.0]  # frame 1: the thumb tip on a face
+    lm[2, 4], lm[2, 8] = [0.025, 0.0, 0.0], [0.0, 0.0, 0.021]  # frame 2: 5 mm and 1 mm off the cube
+    planes, n_rows = _cube_planes(3), 71
+    np.testing.assert_array_equal(keypoint_row_weights(lm, planes, 0.0, 0.01, n_rows), 1.0)
+    raw = keypoint_row_weights(lm, planes, 5.0, 0.01, n_rows, normalize=False)
+    assert raw.shape == (3, n_rows)
+    np.testing.assert_allclose(raw[0], 1.0, atol=1e-12)  # exp(-480) vanishes
+    assert raw[1, 4] == pytest.approx(np.sqrt(6.0)) and raw[2, 8] > raw[2, 4] > 1.0
+    np.testing.assert_array_equal(raw[:, 21:], 1.0)  # object samples' rows keep weight 1
+    w = keypoint_row_weights(lm, planes, 5.0, 0.01, n_rows)
+    np.testing.assert_allclose((w**2).mean(-1), 1.0, atol=1e-12)  # the term's total weight is kept
+    np.testing.assert_allclose(w[0], 1.0, atol=1e-12)
+    np.testing.assert_allclose(w[1] / w[1, 0], raw[1] / raw[1, 0], atol=1e-12)  # ratios as without normalising

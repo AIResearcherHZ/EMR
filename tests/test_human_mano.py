@@ -1,4 +1,4 @@
-"""Tests for extreme_motion_retargeting.human.mano.
+"""Tests for emr.human.mano.
 
 The real-model test runs only when ``$EMR_MANO_DIR`` points to a directory holding
 ``MANO_RIGHT.pkl``. The adapter logic is also tested against a MANO-like stand-in built from
@@ -15,7 +15,7 @@ import torch
 from scipy.spatial.transform import Rotation
 import trimesh
 
-from extreme_motion_retargeting.human.mano import (
+from emr.human.mano import (
     KEYPOINT_FROM_MANO,
     MANO_DIR_ENV,
     MANO_FINGER_ORDER,
@@ -23,9 +23,9 @@ from extreme_motion_retargeting.human.mano import (
     ManoAdapter,
     resolve_mano_path,
 )
-from extreme_motion_retargeting.geometry.mesh import points_inside_mesh
-from extreme_motion_retargeting.human.regions import FINGERS, NUM_REGIONS, REGION_INDEX, TIP_KEYPOINTS, distal_region
-from extreme_motion_retargeting.human.synthetic import build_hand
+from emr.geometry.mesh import points_inside_mesh
+from emr.human.regions import FINGERS, NUM_REGIONS, REGION_INDEX, TIP_KEYPOINTS, distal_region
+from emr.human.synthetic import build_hand
 
 
 def _mano_available() -> bool:
@@ -49,7 +49,7 @@ def test_tables() -> None:
 
 
 def test_missing_model_raises(tmp_path, monkeypatch) -> None:
-    import extreme_motion_retargeting.paths as paths
+    import emr.paths as paths
 
     monkeypatch.delenv(MANO_DIR_ENV, raising=False)
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "no_data")  # the default <data>/body_models is missing

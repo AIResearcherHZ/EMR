@@ -8,13 +8,13 @@ import torch
 from scipy.optimize import minimize
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.datasets.grab import MIRROR_X
-from extreme_motion_retargeting.human.regions import TIP_KEYPOINTS
-from extreme_motion_retargeting.human.synthetic import SyntheticHand, build_hand, make_episode
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.robots.config import RobotConfig
-from extreme_motion_retargeting.tasks.dexterous.bimanual import LEFT_NEGATED_JOINTS
-from extreme_motion_retargeting.tasks.teleop import (
+from emr.datasets.grab import MIRROR_X
+from emr.human.regions import TIP_KEYPOINTS
+from emr.human.synthetic import SyntheticHand, build_hand, make_episode
+from emr.robots import RobotHand
+from emr.robots.config import RobotConfig
+from emr.tasks.dexterous.bimanual import LEFT_NEGATED_JOINTS
+from emr.tasks.teleop import (
     HAND_KEYPOINT_KALMAN,
     HYBRID_DEXTEROUS_INPUT_FILTER,
     ROBUST_DEXTEROUS_INPUT_FILTER,
@@ -616,7 +616,7 @@ def test_polynomial_coupling_fk_jacobian_and_initializer_rp_hand() -> None:
     import jax
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.dexterous.init import LONG_FINGERS, robot_hand_sequence
+    from emr.tasks.dexterous.init import LONG_FINGERS, robot_hand_sequence
 
     _require_hand_asset("rp_hand")
     rh = RobotHand.from_config("rp_hand", dtype=torch.float64)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.eval.formats import FORMAT, RetargetResult, is_result_file, load_result
+from emr.eval.formats import FORMAT, RetargetResult, is_result_file, load_result
 
 
 def _qpos(t: int, n: int) -> np.ndarray:

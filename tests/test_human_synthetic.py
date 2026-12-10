@@ -1,4 +1,4 @@
-"""Tests for extreme_motion_retargeting.human.synthetic (procedural hand and scripted grasp episodes)."""
+"""Tests for emr.human.synthetic (procedural hand and scripted grasp episodes)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.human.hand import compute_vertex_normals
-from extreme_motion_retargeting.human.regions import FINGERS, NUM_REGIONS, REGION_INDEX, REGIONS
-from extreme_motion_retargeting.human.synthetic import (
+from emr.human.hand import compute_vertex_normals
+from emr.human.regions import FINGERS, NUM_REGIONS, REGION_INDEX, REGIONS
+from emr.human.synthetic import (
     PRESETS,
     AnalyticObject,
     HandShape,

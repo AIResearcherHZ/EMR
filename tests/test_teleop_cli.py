@@ -14,11 +14,11 @@ from typing import Any
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import paths
-from extreme_motion_retargeting.datasets.grab import MIRROR_X
-from extreme_motion_retargeting.human.hand import palm_frames_from_keypoints
-from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
-from extreme_motion_retargeting.tasks.teleop import (
+from emr import paths
+from emr.datasets.grab import MIRROR_X
+from emr.human.hand import palm_frames_from_keypoints
+from emr.tasks.locomotion.result import LocomotionResult
+from emr.tasks.teleop import (
     SHIPPED_DEXTEROUS_ROBOTS,
     SHIPPED_LOCOMOTION_ROBOTS,
     CalibrationData,
@@ -234,7 +234,7 @@ def test_synthetic_dexterous_generator_and_npz_loader(tmp_path: Path) -> None:
 
 
 def test_cli_pipeline_output_contract_with_stub_retargeters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import extreme_motion_retargeting.tasks.teleop as teleop_pkg
+    import emr.tasks.teleop as teleop_pkg
 
     class StubLocomotionRetargeter:
         def __init__(self, robot: str = "unitree_g1", config: Any = None, **_: Any) -> None:
@@ -414,7 +414,7 @@ def test_teleop_docs_gitignore_and_skill_parity() -> None:
     ],
 )
 def test_locomotion_cli_end_to_end(tmp_path: Path, mode: str, extra_flags: tuple[str, ...]) -> None:
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
+    from emr.robots.humanoid import HumanoidConfig
 
     urdf = HumanoidConfig.load("unitree_g1").urdf_path
     if not urdf.is_file():
@@ -470,7 +470,7 @@ def test_dexterous_cli_end_to_end(
     extra_flags: tuple[str, ...],
     expected_stem: str,
 ) -> None:
-    from extreme_motion_retargeting.robots.config import RobotConfig
+    from emr.robots.config import RobotConfig
 
     urdf = RobotConfig.load(robot).urdf_path
     if not urdf.is_file():

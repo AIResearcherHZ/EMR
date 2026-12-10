@@ -1,13 +1,13 @@
 """Streaming humanoid locomotion teleoperation CLI and replay benchmark.
 
 Streams human body motion frame-by-frame through
-:class:`extreme_motion_retargeting.tasks.teleop.LocomotionTeleopRetargeter` in either ``full``
+:class:`emr.tasks.teleop.LocomotionTeleopRetargeter` in either ``full``
 (whole-body joint poses) or ``five_point`` (hands, feet, chest, pelvis rotation, with optional
 ``--omit-root-pos`` pelvis position inference) mode.
 
-Writes ``<out-dir>/<clip>.npz`` (:class:`~extreme_motion_retargeting.tasks.locomotion.LocomotionResult`,
+Writes ``<out-dir>/<clip>.npz`` (:class:`~emr.tasks.locomotion.LocomotionResult`,
 compatible with ``scripts/visualize/locomotion.py`` and ``scripts/eval/locomotion.py``) and
-``<out-dir>/summary.json`` containing :class:`~extreme_motion_retargeting.tasks.teleop.LatencyStats`
+``<out-dir>/summary.json`` containing :class:`~emr.tasks.teleop.LatencyStats`
 and end-effector tracking accuracy.
 
 Examples::
@@ -30,7 +30,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from extreme_motion_retargeting import paths
+from emr import paths
 
 SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
     "unitree_g1",
@@ -127,8 +127,8 @@ def generate_synthetic_locomotion_motion(num_frames: int = 60, fps: float = 60.0
     """A short synthetic SMPL-X-like walk (no body model or dataset needed)."""
     import numpy as np
     from scipy.spatial.transform import Rotation
-    from extreme_motion_retargeting.human.body import HumanMotion
-    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD
+    from emr.human.body import HumanMotion
+    from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD
 
     if num_frames < 1:
         raise ValueError("num_frames must be >= 1")
@@ -219,7 +219,7 @@ def _resolve_motion_file(spec: str) -> Path:
 
 def _load_human_motion_archive(path: Path):
     import numpy as np
-    from extreme_motion_retargeting.human.body import HumanMotion
+    from emr.human.body import HumanMotion
 
     with np.load(path, allow_pickle=False) as a:
         if not {"human_model", "fps", "joint_names", "parents", "positions", "rotations", "rest_positions"}.issubset(
@@ -249,14 +249,14 @@ def load_input_motion(args: argparse.Namespace):
             fps=args.fps if args.fps is not None else 60.0,
         ), "synthetic"
     if args.grab is not None:
-        from extreme_motion_retargeting.datasets.grab import load_grab_body
+        from emr.datasets.grab import load_grab_body
 
         motion = load_grab_body(
             args.grab, args.grab_root, target_fps=args.fps if args.fps is not None else 30.0, model_dir=args.body_models
         )
         clip_name = "grab_" + args.grab.replace("/", "_").removesuffix(".npz")
     elif args.lafan1 is not None:
-        from extreme_motion_retargeting.human.soma import load_motion_npz
+        from emr.human.soma import load_motion_npz
 
         stem = args.lafan1.removesuffix(".npz")
         candidates = (f"lafan1_soma/{stem}.npz", f"lafan1_smplx/{stem}.npz", args.lafan1)
@@ -273,7 +273,7 @@ def load_input_motion(args: argparse.Namespace):
         if archived is not None:
             motion = archived
         else:
-            from extreme_motion_retargeting.human.soma import load_motion_npz
+            from emr.human.soma import load_motion_npz
 
             motion = load_motion_npz(resolved, model_dir=args.body_models)
         clip_name = resolved.stem
@@ -286,7 +286,7 @@ def load_input_motion(args: argparse.Namespace):
 
 def build_stream_frames(motion, *, mode: str, omit_root_pos: bool):
     """Per-frame teleop inputs of a motion for ``mode`` (full body, five or four trackers)."""
-    from extreme_motion_retargeting.tasks.teleop.types import FivePointFrame, FourPointFrame, FullBodyFrame
+    from emr.tasks.teleop.types import FivePointFrame, FourPointFrame, FullBodyFrame
 
     if mode == "full":
         return [FullBodyFrame.from_motion(motion, t) for t in range(motion.num_frames)]
@@ -301,7 +301,7 @@ def build_stream_frames(motion, *, mode: str, omit_root_pos: bool):
 
 def build_teleop_config(args: argparse.Namespace, human_model: str):
     """The teleop config of the CLI arguments."""
-    from extreme_motion_retargeting.tasks.teleop import LocomotionTeleopConfig
+    from emr.tasks.teleop import LocomotionTeleopConfig
 
     overrides: dict[str, Any] = {
         "self_collision": bool(args.self_collision),
@@ -320,7 +320,7 @@ def build_teleop_config(args: argparse.Namespace, human_model: str):
 def build_offline_weights_config(teleop_cfg):
     """The offline locomotion config with the frames and weights of a teleop config (for
     the ``--offline`` comparison)."""
-    from extreme_motion_retargeting.tasks.teleop import TeleopFrameSpec, classify_frame_role
+    from emr.tasks.teleop import TeleopFrameSpec, classify_frame_role
 
     base = teleop_cfg.base_config
     frames = []
@@ -461,7 +461,7 @@ def summarize_ee_errors(steps: Sequence[Any], cfg) -> dict[str, Any]:
 
 def _run_stream(cfg, motion, frames: Sequence[Any], *, omit_root_pos: bool, calibration=None):
     import numpy as np
-    from extreme_motion_retargeting.tasks.teleop import LatencyStats, LocomotionTeleopRetargeter
+    from emr.tasks.teleop import LatencyStats, LocomotionTeleopRetargeter
 
     rt = LocomotionTeleopRetargeter(cfg.robot, config=cfg, calibration=calibration)
     cal = (
@@ -488,8 +488,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     import numpy as np
-    from extreme_motion_retargeting.solvers import configure_jax_env
-    from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
+    from emr.solvers import configure_jax_env
+    from emr.tasks.locomotion.result import LocomotionResult
 
     configure_jax_env()
     paths.use_relative_warning_paths()
@@ -507,7 +507,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     comparison = None
     if args.compare_offline:
-        from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+        from emr.tasks.locomotion.engine import LocomotionRetargeter
 
         offline_cfg = build_offline_weights_config(cfg)
         q_off, steps_off, stats_off, _ = _run_stream(

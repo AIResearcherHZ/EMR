@@ -8,14 +8,14 @@ import pytest
 
 jax = pytest.importorskip("jax")
 
-from extreme_motion_retargeting.solvers.jax_setup import configure_jax_env, enable_x64  # noqa: E402
+from emr.solvers.jax_setup import configure_jax_env, enable_x64  # noqa: E402
 
 configure_jax_env()
 enable_x64()
 
 import jax.numpy as jnp  # noqa: E402
 
-from extreme_motion_retargeting.solvers.block_programs import MapProgram, RowProgram, ScanProgram  # noqa: E402
+from emr.solvers.block_programs import MapProgram, RowProgram, ScanProgram  # noqa: E402
 
 LENGTHS = (1, 5, 8, 9, 23)  # below, at and above the block size of 8, and several blocks
 
@@ -121,7 +121,7 @@ def test_map_program_with_several_block_sizes():
 def test_program_cache_drops_the_least_recently_used(monkeypatch):
     """Over the mapping budget, make_room drops the oldest third of the droppable programs; under it,
     none; without a mapping count, all but ``max_droppable``."""
-    from extreme_motion_retargeting.solvers import block_programs as bp
+    from emr.solvers import block_programs as bp
 
     count = [0]
     monkeypatch.setattr(bp, "map_count", lambda: count[0])
@@ -145,7 +145,7 @@ def test_program_cache_drops_the_least_recently_used(monkeypatch):
 
 
 def test_map_budget_follows_the_machine_limit(monkeypatch):
-    from extreme_motion_retargeting.solvers import block_programs as bp
+    from emr.solvers import block_programs as bp
 
     monkeypatch.setattr(bp, "map_limit", lambda: 262_144)
     assert bp.ProgramCache(lambda key: True).map_budget == 262_144 - bp.MAP_RESERVE

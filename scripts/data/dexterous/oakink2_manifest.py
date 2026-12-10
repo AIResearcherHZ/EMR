@@ -8,14 +8,14 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from extreme_motion_retargeting.datasets.oakink2 import (
+from emr.datasets.oakink2 import (
     OAKINK2_SOURCE_FPS,
     load_annotation,
     object_mesh_path,
     read_primitives,
     resolve_oakink2_root,
 )
-from extreme_motion_retargeting.paths import resolve_repo_path, show_path
+from emr.paths import resolve_repo_path, show_path
 
 GROUPS = (("rh_main", ("right",)), ("lh_main", ("left",)), ("bh_main", ("right", "left")))
 

@@ -7,9 +7,9 @@ import pytest
 import scipy.sparse as sp
 from scipy.optimize import lsq_linear
 
-from extreme_motion_retargeting.contact import force_balance as fb
-from extreme_motion_retargeting.contact.anchors import ContactAnchors, extract_anchors, region_activity
-from extreme_motion_retargeting.contact.force_balance import (
+from emr.contact import force_balance as fb
+from emr.contact.anchors import ContactAnchors, extract_anchors, region_activity
+from emr.contact.force_balance import (
     BalanceConfig,
     balance_forces,
     force_weighted_centroid,
@@ -18,8 +18,8 @@ from extreme_motion_retargeting.contact.force_balance import (
     nonnegative_lsq,
     pressure_forces,
 )
-from extreme_motion_retargeting.contact.postprocess import PostprocessConfig, postprocess_activity
-from extreme_motion_retargeting.human.synthetic import make_episode
+from emr.contact.postprocess import PostprocessConfig, postprocess_activity
+from emr.human.synthetic import make_episode
 
 X = np.array([1.0, 0.0, 0.0])
 PINCH = ([[-0.02, 0, 0], [0.02, 0, 0]], [X, -X])  # antipodal: thumb pushes +x, index pushes -x

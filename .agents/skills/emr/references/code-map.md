@@ -1,6 +1,6 @@
 # EMR code map
 
-Paths are relative to the repository root; the package is `extreme_motion_retargeting/` (written `emr/`
+Paths are relative to the repository root; the package is `src/emr/` (written `emr/`
 below). Every module starts with a docstring that explains it in detail.
 
 ## Shared

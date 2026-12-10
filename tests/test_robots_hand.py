@@ -1,4 +1,4 @@
-"""Tests for extreme_motion_retargeting.robots.hand_model.RobotHand and the derived SHARPA Wave pad geometry."""
+"""Tests for emr.robots.hand_model.RobotHand and the derived SHARPA Wave pad geometry."""
 
 import dataclasses
 from concurrent.futures import ThreadPoolExecutor
@@ -7,15 +7,15 @@ import numpy as np
 import pytest
 import torch
 import trimesh
-from extreme_motion_retargeting.geometry.mesh import point_mesh_distance
-from extreme_motion_retargeting.geometry.rotations import (
+from emr.geometry.mesh import point_mesh_distance
+from emr.geometry.rotations import (
     axis_angle_to_matrix,
     invert_transform,
     make_transform,
     transform_points,
 )
-from extreme_motion_retargeting.robots import FINGERS, SEGMENTS, RobotConfig, RobotHand
-from extreme_motion_retargeting.robots.pad_geometry import HandGeometry, cache_key
+from emr.robots import FINGERS, SEGMENTS, RobotConfig, RobotHand
+from emr.robots.pad_geometry import HandGeometry, cache_key
 
 DT = torch.float64
 REGIONS = [f"{f}_{s}" for f in FINGERS for s in SEGMENTS] + ["palm", "upper_palm", "pinky_base"]
@@ -463,7 +463,7 @@ def test_gpu_matches_cpu(hand: RobotHand) -> None:
 def _derive_dex5():
     import importlib.util
 
-    from extreme_motion_retargeting.paths import REPO_ROOT
+    from emr.paths import REPO_ROOT
 
     spec = importlib.util.spec_from_file_location("emr_derive_dex5", REPO_ROOT / "scripts" / "setup" / "derive_dex5.py")
     mod = importlib.util.module_from_spec(spec)
@@ -475,7 +475,7 @@ def test_derive_dex5_fixes_vendor_joints_and_caps_both_hands(tmp_path) -> None:
     """scripts/setup/derive_dex5.py on the vendor Dex5-1 URDFs: the left ring abduction joint is named Roll_41L,
     no joint keeps a zero effort or velocity (Roll_41R / Roll_51R had velocity 0), and both hands get the five
     fingertip caps on the palmar side (+y of the distal links, from the distal joints' axes and limits)."""
-    from extreme_motion_retargeting.paths import ASSETS_DIR
+    from emr.paths import ASSETS_DIR
 
     src = ASSETS_DIR / "robots" / "unitree_dex5"
     if not (src / "Dex5-URDF-L" / "Dex5-URDF-L.urdf").is_file():

@@ -10,8 +10,8 @@ import json
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
+from emr import params, paths
+from emr.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
 
 ROBOT = "agibot_x2"
 X2_URDF = paths.ASSETS_DIR / "robots/agibot_x2/X2-Ultra.urdf"
@@ -94,8 +94,8 @@ def test_agibot_x2_joints_follow_the_urdf():
 def test_agibot_x2_offsets_and_t_pose(human):
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
 
     model = load_humanoid(ROBOT)
     tfs = np.asarray(model.zero_pose_transforms())

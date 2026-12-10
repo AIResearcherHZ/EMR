@@ -1,4 +1,4 @@
-"""extreme_motion_retargeting.tasks.dexterous.object_parts: the real object as convex parts.
+"""emr.tasks.dexterous.object_parts: the real object as convex parts.
 
 Plane reduction (outer approximation within its reported error), the depth of the union of
 parts against a hand-computed box, the JAX object value used by the frax solver against the
@@ -14,13 +14,13 @@ import pytest
 import torch
 import trimesh
 
-from extreme_motion_retargeting.eval.bench import cut_clip, evaluate_clip, make_clip
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-from extreme_motion_retargeting.tasks.dexterous.object_parts import ConvexPartsObject, reduced_part_planes
+from emr.eval.bench import cut_clip, evaluate_clip, make_clip
+from emr.robots import RobotHand
+from emr.tasks.dexterous.config import SolverConfig
+from emr.tasks.dexterous.object_parts import ConvexPartsObject, reduced_part_planes
 
-from extreme_motion_retargeting.tasks.dexterous import model as M  # configures JAX first
-from extreme_motion_retargeting.tasks.dexterous import solver as FS
+from emr.tasks.dexterous import model as M  # configures JAX first
+from emr.tasks.dexterous import solver as FS
 
 import jax.numpy as jnp
 
@@ -125,8 +125,8 @@ def test_episode_with_parts_selected_per_frame():
 def test_reduced_parts_from_the_cache_are_the_computed_ones(tmp_path, monkeypatch):
     """The parts' reduced planes read from the disk cache equal :func:`reduced_part_planes` bit for bit;
     parts with fewer than 4 distinct vertices are left out; another ``max_planes`` is another entry."""
-    from extreme_motion_retargeting import array_cache
-    from extreme_motion_retargeting.tasks.dexterous.object_parts import reduced_part_planes, reduced_parts
+    from emr import array_cache
+    from emr.tasks.dexterous.object_parts import reduced_part_planes, reduced_parts
 
     monkeypatch.setattr(array_cache, "array_cache_dir", lambda: tmp_path / "derived")
     rng = np.random.default_rng(0)
@@ -155,7 +155,7 @@ def test_merged_equations_matches_the_greedy_scan():
     if kept, drops every later facet within the tolerance of it), in the same order."""
     from scipy.spatial import ConvexHull
 
-    from extreme_motion_retargeting.tasks.dexterous.object_parts import _merged_equations
+    from emr.tasks.dexterous.object_parts import _merged_equations
 
     def greedy(eq, tol=1e-9):
         keep = np.ones(len(eq), bool)

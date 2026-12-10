@@ -339,12 +339,12 @@ def rest_positions(path: Path) -> dict[str, np.ndarray]:
 
 def read_windows(split: str) -> dict[str, list[int]]:
     """``{clip: [start, stop)}`` (60 fps source frames) of a split: a name in
-    ``extreme_motion_retargeting/configs/benchmarks/`` or a JSON path.
+    ``src/emr/configs/benchmarks/`` or a JSON path.
     """
     p = (
         Path(split)
         if Path(split).suffix
-        else roots.REPO_ROOT / "extreme_motion_retargeting" / "configs" / "benchmarks" / f"{split}.json"
+        else roots.REPO_ROOT / "src" / "emr" / "configs" / "benchmarks" / f"{split}.json"
     )
     d = json.loads(p.read_text(encoding="utf-8"))
     w = d.get("windows_60fps")
@@ -1241,7 +1241,7 @@ def main_bones_seed_smplx(argv: list[str] | None = None) -> None:
         p = (
             Path(args.split)
             if Path(args.split).suffix
-            else roots.REPO_ROOT / "extreme_motion_retargeting" / "configs" / "benchmarks" / f"{args.split}.json"
+            else roots.REPO_ROOT / "src" / "emr" / "configs" / "benchmarks" / f"{args.split}.json"
         )
         moves += json.loads(p.read_text(encoding="utf-8"))["clips"]
     if not moves:
@@ -1356,8 +1356,8 @@ def main_bones_seed_smplx(argv: list[str] | None = None) -> None:
 
 def main_caltennis_soma(argv: list[str] | None = None) -> None:
     """Convert HuggingFace CalTennis 3D stroke joints (nosuke113/caltennis-human-stroke-joints) to EMR SOMA .npz."""
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.human.corrector import (
+    from emr import paths
+    from emr.human.corrector import (
         SMPLX22_NAMES,
         CorrectorConfig,
         correct_smplx22_joints,

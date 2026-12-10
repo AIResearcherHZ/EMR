@@ -1,5 +1,5 @@
-"""Tests for the cavity filling of open thin-walled meshes (extreme_motion_retargeting.geometry.cavity) and its use
-in Eq. 18 (extreme_motion_retargeting.eval.metrics.evaluate_trajectory(penetration_solid=...))."""
+"""Tests for the cavity filling of open thin-walled meshes (emr.geometry.cavity) and its use
+in Eq. 18 (emr.eval.metrics.evaluate_trajectory(penetration_solid=...))."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import pytest
 import torch
 import trimesh
 
-from extreme_motion_retargeting.contact import ContactAnchors
-from extreme_motion_retargeting.eval.metrics import evaluate_trajectory, penetration_per_frame
-from extreme_motion_retargeting.geometry.cavity import FilledSolid, cavity_fill, penetration_solid_per_frame
+from emr.contact import ContactAnchors
+from emr.eval.metrics import evaluate_trajectory, penetration_per_frame
+from emr.geometry.cavity import FilledSolid, cavity_fill, penetration_solid_per_frame
 
 R_OUT, R_IN, HEIGHT, FLOOR = 0.040, 0.036, 0.100, 0.004
 
@@ -86,8 +86,8 @@ def test_a_stale_cavity_fill_cache_entry_is_rebuilt(cup: trimesh.Trimesh, cup_so
                                                      tmp_path: Path) -> None:
     """0.2.0 development builds sampled shells more coarsely than 0.1.9 (cavity depths moved by up to 0.4 mm) and
     wrote version-2 entries: the version must be past 2, and an entry of another version is never reused."""
-    from extreme_motion_retargeting.eval import grab_bench
-    from extreme_motion_retargeting.geometry.cavity import CAVITY_FILL_VERSION
+    from emr.eval import grab_bench
+    from emr.geometry.cavity import CAVITY_FILL_VERSION
 
     assert CAVITY_FILL_VERSION >= 3
     stale = cup_solid.to_npz_dict()
@@ -108,7 +108,7 @@ def test_a_stale_cavity_fill_cache_entry_is_rebuilt(cup: trimesh.Trimesh, cup_so
 
 
 def test_evaluate_trajectory_scores_the_filled_solid(cup: trimesh.Trimesh, cup_solid: FilledSolid) -> None:
-    from extreme_motion_retargeting.robots import RobotHand
+    from emr.robots import RobotHand
 
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
     q = torch.zeros(1, robot.dof)
@@ -132,8 +132,8 @@ def test_evaluate_trajectory_scores_the_filled_solid(cup: trimesh.Trimesh, cup_s
 def test_cavity_fill_keeps_the_uniform_subdivision(monkeypatch, cup: trimesh.Trimesh) -> None:
     """The shell sampling of the cavity fill does not follow geometry.mesh's budget (lowered to 1.5M triangles in
     0.2.0): with that budget at 0 the shell is still the uniform-subdivision one, as in 0.1.9."""
-    from extreme_motion_retargeting.geometry import cavity as C
-    from extreme_motion_retargeting.geometry import mesh as M
+    from emr.geometry import cavity as C
+    from emr.geometry import mesh as M
 
     lo, ref = C._shell_solid(cup, 2e-3)  # 2 mm voxels: the paths still differ (~300 voxels), 4x faster
     monkeypatch.setattr(M, "SUBDIVIDE_FACE_BUDGET", 0)
@@ -145,7 +145,7 @@ def test_cavity_fill_keeps_the_uniform_subdivision(monkeypatch, cup: trimesh.Tri
 def test_cavity_fill_grid_sampling_path(monkeypatch, cup: trimesh.Trimesh, cup_solid: FilledSolid) -> None:
     """The bounded sampling path (forced) rasterizes the same closed shell: the cup still gets
     filled, to within a voxel of the uniform-subdivision solid."""
-    from extreme_motion_retargeting.geometry import cavity as C
+    from emr.geometry import cavity as C
 
     monkeypatch.setattr(C, "CAVITY_SUBDIVIDE_BUDGET", 0)
     grid = cavity_fill(cup)

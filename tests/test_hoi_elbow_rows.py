@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 
 @pytest.fixture(scope="module")
 def stage():
-    from extreme_motion_retargeting.tasks.hoi.body_solver import BodySolver
+    from emr.tasks.hoi.body_solver import BodySolver
 
     return BodySolver("unitree_g1_sharpa_wave", {})
 
@@ -35,8 +35,8 @@ FINAL = {"smooth_w_elbow_cm": 0.0}  # the smoothing without elbow rows (the othe
 
 
 def test_final_settings_add_nothing(stage):
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import elbow_smooth_frames as smooth_frames, rows_on
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS
+    from emr.tasks.hoi.posture_rows import elbow_smooth_frames as smooth_frames, rows_on
+    from emr.tasks.hoi.config import DEFAULTS
 
     assert rows_on(DEFAULTS)  # on by default
     assert not rows_on({**DEFAULTS, **FINAL})
@@ -57,7 +57,7 @@ def test_null_vector_keeps_the_palm_and_row_jacobian_matches_fd(stage):
     ``(J_E - J_S) d`` predicts."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import (
+    from emr.tasks.hoi.posture_rows import (
         ARM_SIDES,
         PALM_SIDES,
         arm_columns,
@@ -107,7 +107,7 @@ def test_null_vector_keeps_the_palm_and_row_jacobian_matches_fd(stage):
 
 
 def test_normal_equations_equal_dense_rows():
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import add_elbow_rows, null_vectors, residuals
+    from emr.tasks.hoi.posture_rows import add_elbow_rows, null_vectors, residuals
 
     rng = np.random.default_rng(1)
     T, n = 3, 20
@@ -141,7 +141,7 @@ def test_normal_equations_equal_dense_rows():
 
 def test_torso_target_transfer():
     """The human direction in the human torso frame lands at the same torso coordinates on the robot."""
-    from extreme_motion_retargeting.tasks.hoi.posture_rows import target_dirs
+    from emr.tasks.hoi.posture_rows import target_dirs
 
     rng = np.random.default_rng(2)
     T = 4

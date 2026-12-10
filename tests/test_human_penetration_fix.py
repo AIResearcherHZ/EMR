@@ -9,7 +9,7 @@ import pytest
 import torch
 import trimesh
 
-from extreme_motion_retargeting.human.penetration_fix import ObjectSDFGrid, PenetrationFixSettings, fixed_episode
+from emr.human.penetration_fix import ObjectSDFGrid, PenetrationFixSettings, fixed_episode
 
 
 def test_sdf_grid_of_a_box():
@@ -32,8 +32,8 @@ def test_cached_grid_round_trip(tmp_path):
 
 def _grab_ok() -> bool:
     try:
-        from extreme_motion_retargeting.datasets.grab import resolve_grab_root
-        from extreme_motion_retargeting.human.mano import resolve_mano_path
+        from emr.datasets.grab import resolve_grab_root
+        from emr.human.mano import resolve_mano_path
 
         return (resolve_grab_root(None) / "s1" / "train_play_1.npz").is_file() and resolve_mano_path(None).is_file()
     except Exception:
@@ -42,7 +42,7 @@ def _grab_ok() -> bool:
 
 @pytest.mark.skipif(not _grab_ok(), reason="needs GRAB s1 and MANO")
 def test_fix_reduces_hand_object_penetration(tmp_path):
-    from extreme_motion_retargeting.datasets.grab import load_grab_sequence, resolve_grab_root
+    from emr.datasets.grab import load_grab_sequence, resolve_grab_root
 
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore")

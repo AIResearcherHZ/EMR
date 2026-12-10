@@ -1,4 +1,4 @@
-"""extreme_motion_retargeting._platform: each OS branch, with the OS faked through ``sys.platform`` and stand-in
+"""emr._platform: each OS branch, with the OS faked through ``sys.platform`` and stand-in
 ``fcntl`` / ``msvcrt`` / ``resource`` / ``WinDLL``, and on the real OS where the test runs."""
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from extreme_motion_retargeting import _platform
-from extreme_motion_retargeting._platform import (
+from emr import _platform
+from emr._platform import (
     default_torch_device,
     ffmpeg_concat_entry,
     file_lock,
@@ -356,7 +356,7 @@ def test_default_torch_device_never_mps(monkeypatch):
 
 
 def test_import_pulls_in_neither_torch_nor_jax():
-    code = ("import sys, extreme_motion_retargeting._platform; "
+    code = ("import sys, emr._platform; "
             "print(int('torch' in sys.modules), int('jax' in sys.modules))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
     assert out == ["0", "0"]

@@ -11,8 +11,8 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from extreme_motion_retargeting._platform import ffmpeg_concat_entry
-from extreme_motion_retargeting.paths import OUTPUTS_DIR, REPO_ROOT, resolve_repo_path, show_path
+from emr._platform import ffmpeg_concat_entry
+from emr.paths import OUTPUTS_DIR, REPO_ROOT, resolve_repo_path, show_path
 
 LABELS = {
     "contact_frax": "Hand mesh only",
@@ -38,7 +38,7 @@ COMMON_CLI = (
     (
         "--oakink2-manifest",
         dict(
-            default="extreme_motion_retargeting/configs/datasets/oakink2_sub48.json",
+            default="src/emr/configs/datasets/oakink2_sub48.json",
             help="OakInk2 manifest the runs used (repository-relative)",
         ),
     ),
@@ -90,7 +90,7 @@ def check_run_dir(parser: argparse.ArgumentParser, spec: str) -> Path:
 def load_stored(path: Path, methods: list[str]):
     """Trajectories, anchors and per-frame established-anchor counts of a stored run."""
     import numpy as np
-    from extreme_motion_retargeting.contact.anchors import ContactAnchors
+    from emr.contact.anchors import ContactAnchors
 
     with np.load(path) as data:
         keys = {m: f"q_{m}" if f"q_{m}" in data.files else None for m in methods}
@@ -140,7 +140,7 @@ def run_robot(settings: dict) -> str:
     if settings.get("robot"):
         return str(settings["robot"])
     if settings.get("task_config"):
-        from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+        from emr.tasks.dexterous.config import load_task_config
 
         return load_task_config(resolve_repo_path(settings["task_config"])).robot
     return "sharpa_wave"
@@ -163,12 +163,12 @@ def load_episode(
     """The source episode of clip ``seq`` (GRAB, ARCTIC or OakInk2) with the run's settings ``st``."""
     fps, pad_s, crop = st.get("fps", 30.0), st.get("contact_pad_s", 0.5), st.get("crop", "contact")
     if dataset == "oakink2":
-        from extreme_motion_retargeting.datasets.oakink2 import load_oakink2_clip, read_oakink2_manifest
+        from emr.datasets.oakink2 import load_oakink2_clip, read_oakink2_manifest
 
         entry = {c["id"]: c for c in read_oakink2_manifest(resolve_repo_path(args.oakink2_manifest))}[seq]
         return load_oakink2_clip(entry, args.oakink2_root, mano_dir=args.mano_dir, fps=fps, pad_s=pad_s, side=side)
     if dataset == "arctic":
-        from extreme_motion_retargeting.datasets.arctic import load_arctic_sequence
+        from emr.datasets.arctic import load_arctic_sequence
 
         return load_arctic_sequence(
             seq,
@@ -180,7 +180,7 @@ def load_episode(
             side=side,
             contact_hands=contact_hands,
         )
-    from extreme_motion_retargeting.datasets.grab import load_grab_sequence, resolve_grab_root
+    from emr.datasets.grab import load_grab_sequence, resolve_grab_root
 
     return load_grab_sequence(
         seq,
@@ -208,13 +208,13 @@ def render_clip(label: str, args: argparse.Namespace) -> tuple[str, float, str]:
 def _render(label: str, args: argparse.Namespace) -> Path:
     import numpy as np
     import torch
-    from extreme_motion_retargeting.contact.sources import ProximityContact, proximity_contact
-    from extreme_motion_retargeting.datasets.bodies import object_bodies
-    from extreme_motion_retargeting.eval.bench import cut_clip
-    from extreme_motion_retargeting.human.regions import REGIONS
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.vis import Scene, compose_panels, draw_text, look_at
-    from extreme_motion_retargeting.vis.video import write_mp4
+    from emr.contact.sources import ProximityContact, proximity_contact
+    from emr.datasets.bodies import object_bodies
+    from emr.eval.bench import cut_clip
+    from emr.human.regions import REGIONS
+    from emr.robots import RobotHand
+    from emr.vis import Scene, compose_panels, draw_text, look_at
+    from emr.vis.video import write_mp4
 
     torch.set_num_threads(args.threads)
     run_dir = resolve_dir(args.run_dir)

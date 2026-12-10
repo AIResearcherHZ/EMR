@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.paths import ASSETS_DIR, DATA_DIR
+from emr.paths import ASSETS_DIR, DATA_DIR
 
 ROBOTS = ("unitree_g1_sharpa_wave", "unitree_g1_dex5", "unitree_h2_sharpa_wave", "unitree_h2_dex5")
 BODY_DOF = {"unitree_g1": 29, "unitree_h2": 31}
@@ -28,8 +28,8 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module", params=ROBOTS)
 def robot(request):
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig, build_mj_model
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.hoi_robot import HOIRobotConfig, build_mj_model
+    from emr.robots.humanoid import load_humanoid
 
     name = request.param
     hoi = HOIRobotConfig.load(name)
@@ -42,8 +42,8 @@ def _fk(hm, q_body_hand: np.ndarray, base=(0.0, 0.0, 1.0), quat=(1.0, 0, 0, 0)) 
 
 
 def test_layout_and_stock_hands_removed(robot):
-    from extreme_motion_retargeting.robots.hoi_robot import hand_joints
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
+    from emr.robots.hoi_robot import hand_joints
+    from emr.robots.humanoid import HumanoidConfig
 
     name, hoi, hm, m = robot
     body = HumanoidConfig.load(hoi.body)
@@ -56,7 +56,7 @@ def test_layout_and_stock_hands_removed(robot):
     assert list(left) == [hoi.left_name(n) for n in right]
     import torch
 
-    from extreme_motion_retargeting.robots import RobotHand
+    from emr.robots import RobotHand
 
     assert set(right) == set(RobotHand.from_config(hoi.hand, dtype=torch.float64).joint_names)
     urdf = hm.config.urdf_path.read_text(encoding="utf-8")
@@ -69,7 +69,7 @@ def test_layout_and_stock_hands_removed(robot):
 
 def test_body_links_equal_the_body_urdf(robot):
     """Every body link of the composed robot sits where the body robot alone puts it."""
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.humanoid import load_humanoid
 
     name, hoi, hm, _ = robot
     body = load_humanoid(hoi.body, spheres="none")
@@ -158,7 +158,7 @@ def test_left_hand_is_the_mirrored_right_hand(robot):
 
 
 def _hand_link_names(hoi):
-    from extreme_motion_retargeting.robots.hoi_robot import hand_links
+    from emr.robots.hoi_robot import hand_links
 
     return hand_links(hoi, "right")
 
@@ -194,7 +194,7 @@ def test_frax_matches_mujoco(robot):
 def test_dex5_mount_puts_the_connector_on_the_flange():
     """The Dex5 wrist connector centre (bottom face of base_link00) lands on the wrist flange point
     (G1: 41.5 mm along the forearm; H2: the right_hand_link origin), its axis along the forearm."""
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
+    from emr.robots.hoi_robot import HOIRobotConfig
 
     flange = {"unitree_g1_dex5": [0.0415, 0.0, 0.0], "unitree_h2_dex5": [0.05824125, 0.0, -0.00017221]}
     for name, p in flange.items():
@@ -210,9 +210,9 @@ def test_dex5_left_hand_against_the_vendor_left_urdf(name):
     LEFT_NEGATED_JOINTS negated (link origins; the vendor's two hands differ by up to 0.3 mm)."""
     import yourdfpy
 
-    from extreme_motion_retargeting.robots.hoi_robot import HOIRobotConfig
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
-    from extreme_motion_retargeting.tasks.dexterous.bimanual import LEFT_NEGATED_JOINTS
+    from emr.robots.hoi_robot import HOIRobotConfig
+    from emr.robots.humanoid import load_humanoid
+    from emr.tasks.dexterous.bimanual import LEFT_NEGATED_JOINTS
 
     left_urdf = ASSETS_DIR / "robots" / "unitree_dex5_emr" / "Dex5-URDF-L" / "dex5_left_emr.urdf"
     if not left_urdf.is_file():
@@ -248,7 +248,7 @@ def test_dex5_left_hand_against_the_vendor_left_urdf(name):
 
 def test_sphere_sets_load():
     pytest.importorskip("yaml")
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid
+    from emr.robots.humanoid import HumanoidConfig, load_humanoid
 
     for name in ROBOTS:
         cfg = HumanoidConfig.load(name)
@@ -267,10 +267,10 @@ def test_evaluator_scores_every_robot(name):
     """A robot standing still at its zero pose next to the human's object path: the evaluator runs
     (contact, dexterous rows with the robot's hand maps, body, feet, head) and the numbers are sane."""
     pytest.importorskip("mujoco")
-    from extreme_motion_retargeting.datasets.grab_hoi import load_grab_hoi
-    from extreme_motion_retargeting.eval.hoi import build_context, evaluate_result
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
-    from extreme_motion_retargeting.tasks.hoi import HOIResult
+    from emr.datasets.grab_hoi import load_grab_hoi
+    from emr.eval.hoi import build_context, evaluate_result
+    from emr.robots.humanoid import HumanoidConfig
+    from emr.tasks.hoi import HOIResult
 
     clip = load_grab_hoi("s1/cup_drink_1", max_frames=12)
     T = clip.num_frames
@@ -301,7 +301,7 @@ def test_evaluator_scores_every_robot(name):
 
 def test_velocity_limit_zero_means_not_given(tmp_path):
     """A URDF ``velocity="0"`` (or negative) is "not given", like a missing one: no limit (inf)."""
-    from extreme_motion_retargeting.eval.robot_model import velocity_limits_from_urdf
+    from emr.eval.robot_model import velocity_limits_from_urdf
 
     joints = {
         "a": '<limit lower="-1" upper="1" effort="1" velocity="2.5"/>',
@@ -325,8 +325,8 @@ def test_velocity_limit_zero_means_not_given(tmp_path):
 def test_dex5_unset_velocity_limits_are_not_limits(name):
     """The vendor Dex5-1 URDF writes velocity="0" on Roll_41R / Roll_51R: the evaluator reads no limit
     there (inf) instead of flagging every frame that moves them; every other joint keeps its positive limit."""
-    from extreme_motion_retargeting.eval.robot_model import velocity_limits_from_urdf
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
+    from emr.eval.robot_model import velocity_limits_from_urdf
+    from emr.robots.humanoid import HumanoidConfig
 
     cfg = HumanoidConfig.load(name)
     v = velocity_limits_from_urdf(cfg.urdf_path, cfg.joint_names)

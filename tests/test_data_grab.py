@@ -1,5 +1,5 @@
-"""Tests for the GRAB loader (extreme_motion_retargeting.datasets.grab) and the GRAB bench
-(extreme_motion_retargeting.eval.grab_bench).
+"""Tests for the GRAB loader (emr.datasets.grab) and the GRAB bench
+(emr.eval.grab_bench).
 
 Unit tests write tiny GRAB-format sequences (nested dicts pickled into ``.npz``, as in the
 official release) to ``tmp_path`` and use a MANO-like stand-in built from the synthetic hand,
@@ -22,9 +22,9 @@ import torch
 import trimesh
 from scipy.spatial.transform import Rotation
 
-import extreme_motion_retargeting.datasets.grab as grab
-from extreme_motion_retargeting.contact import ContactAnchors
-from extreme_motion_retargeting.datasets.grab import (
+import emr.datasets.grab as grab
+from emr.contact import ContactAnchors
+from emr.datasets.grab import (
     GRAB_DIR_ENV,
     GrabEpisode,
     SelectionRule,
@@ -41,13 +41,13 @@ from extreme_motion_retargeting.datasets.grab import (
     sequence_stats,
     write_manifest,
 )
-from extreme_motion_retargeting.eval.bench import cut_clip
-from extreme_motion_retargeting.eval.grab_bench import GRAB_MODE, clip_label, make_grab_clip
-from extreme_motion_retargeting.eval.metrics import AnchorFrameRecords, ClipMetrics, aggregate
-from extreme_motion_retargeting.human.mano import MANO_DIR_ENV, MANO_FINGER_ORDER, ManoAdapter
-from extreme_motion_retargeting.human.regions import FINGERS, TIP_KEYPOINTS
-from extreme_motion_retargeting.human.synthetic import build_hand
-from extreme_motion_retargeting.paths import check_relative
+from emr.eval.bench import cut_clip
+from emr.eval.grab_bench import GRAB_MODE, clip_label, make_grab_clip
+from emr.eval.metrics import AnchorFrameRecords, ClipMetrics, aggregate
+from emr.human.mano import MANO_DIR_ENV, MANO_FINGER_ORDER, ManoAdapter
+from emr.human.regions import FINGERS, TIP_KEYPOINTS
+from emr.human.synthetic import build_hand
+from emr.paths import check_relative
 
 T_SRC = 48  # source frames at 120 fps
 OBJ = "ball"
@@ -157,7 +157,7 @@ def grab_root(tmp_path: Path) -> Path:
 
 
 def test_root_from_argument_and_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import extreme_motion_retargeting.paths as paths
+    import emr.paths as paths
 
     monkeypatch.delenv(GRAB_DIR_ENV, raising=False)
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "no_data")  # no GRAB folder at the default place
@@ -321,7 +321,7 @@ def test_mano_adapter_template_arguments(adapter: ManoAdapter) -> None:
 
 
 class RecordingAdapter(ManoAdapter):
-    """Stand-in for extreme_motion_retargeting.human.mano.ManoAdapter in grab._default_adapter (no MANO file)."""
+    """Stand-in for emr.human.mano.ManoAdapter in grab._default_adapter (no MANO file)."""
 
     calls: list[np.ndarray | None] = []
 
@@ -335,7 +335,7 @@ class RecordingAdapter(ManoAdapter):
 
 def test_default_adapter_with_subject_template(grab_root: Path, tmp_path_factory,
                                                monkeypatch: pytest.MonkeyPatch) -> None:
-    import extreme_motion_retargeting.human.mano as mano_mod
+    import emr.human.mano as mano_mod
 
     model_file = tmp_path_factory.mktemp("mano") / "MANO_RIGHT.pkl"
     model_file.write_bytes(b"stand-in")
@@ -534,8 +534,8 @@ def test_clip_metrics_npz_roundtrip(tmp_path: Path) -> None:
 
 
 def test_grab_clip_penetration_fill(grab_root: Path, adapter: ManoAdapter, tmp_path_factory) -> None:
-    from extreme_motion_retargeting.eval.bench import evaluate_clip
-    from extreme_motion_retargeting.eval.grab_bench import SOLID_CACHE_SUBDIR
+    from emr.eval.bench import evaluate_clip
+    from emr.eval.grab_bench import SOLID_CACHE_SUBDIR
 
     cache = tmp_path_factory.mktemp("cache")
     # The ball is solid: no cavity, the shell alone scores Eq. 18.
@@ -548,7 +548,7 @@ def test_grab_clip_penetration_fill(grab_root: Path, adapter: ManoAdapter, tmp_p
                             min_cavity_ratio=0.0)
     assert forced.penetration_solid is not None and forced.episode.meta["object_open_cavity"]
     assert forced.episode.meta["penetration_source"] == "mesh+cavity_fill"
-    from extreme_motion_retargeting.robots import RobotHand
+    from emr.robots import RobotHand
 
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
     q = np.zeros((forced.num_frames, robot.dof))
@@ -561,7 +561,7 @@ def test_grab_clip_penetration_fill(grab_root: Path, adapter: ManoAdapter, tmp_p
 
 
 def test_runner_resume_key_and_template_check(tmp_path: Path) -> None:
-    from extreme_motion_retargeting.eval.grab_bench import code_fingerprint, load_clip, path_digest, settings_key
+    from emr.eval.grab_bench import code_fingerprint, load_clip, path_digest, settings_key
 
     base = {"version": 3, "pen_fill": "cavity", "grab_root": path_digest(tmp_path / "grab"),
             "mano_model": path_digest(tmp_path / "mano" / "MANO_RIGHT.pkl"), "code": code_fingerprint()}
@@ -632,7 +632,7 @@ def test_real_conventions() -> None:
     # shape: a few mm of hand-size error); the transposed rotation does not.
     assert np.median(d_grab) < 5.5 and np.median(d_other) > 1.5 * np.median(d_grab)
     # flat_hand_mean=False would add the MANO mean pose and move the fingers away.
-    from extreme_motion_retargeting.human.mano import ManoAdapter as _Adapter
+    from emr.human.mano import ManoAdapter as _Adapter
 
     curled = _Adapter(os.environ[MANO_DIR_ENV], flat_hand_mean=False)
     with pytest.raises(ValueError, match="flat_hand_mean"):
@@ -643,7 +643,7 @@ def test_real_conventions() -> None:
 def test_real_fullpose_matches_pca() -> None:
     import smplx
 
-    from extreme_motion_retargeting.human.mano import resolve_mano_path
+    from emr.human.mano import resolve_mano_path
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -663,10 +663,10 @@ def test_real_fullpose_matches_pca() -> None:
 
 @real
 def test_real_end_to_end_short_clip(tmp_path: Path) -> None:
-    from extreme_motion_retargeting.eval.bench import evaluate_clip
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-    from extreme_motion_retargeting.tasks.dexterous.solver import FraxRetargeter
+    from emr.eval.bench import evaluate_clip
+    from emr.robots import RobotHand
+    from emr.tasks.dexterous.config import SolverConfig
+    from emr.tasks.dexterous.solver import FraxRetargeter
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -696,8 +696,8 @@ def test_real_per_frame_hull_leaves_the_human_hand_shallower(tmp_path: Path) -> 
     """Why the solver uses the per-frame hull, on real data (no solve): App. D's whole-clip hull
     holds the demonstrating hand deep inside it, the per-frame hull much less, and every per-frame
     hull is thick enough for the 3 mm hard test to act (inradius >= delta_max)."""
-    from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
-    from extreme_motion_retargeting.tasks.dexterous.pseudo_object import (
+    from emr.tasks.dexterous.config import SolverConfig
+    from emr.tasks.dexterous.pseudo_object import (
         LocalPseudoObject,
         PseudoObject,
         build_pseudo_object,

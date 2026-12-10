@@ -5,13 +5,13 @@ Inputs (any mix of one body model):
 * ``--motion``: AMASS-like SMPL-X ``.npz`` files or SOMA-X ``.npz`` animations, or directories of
   them (as given, else relative to the repository, else to the data root ``EMR_DATA_DIR`` and its
   ``datasets/<task>/`` folders, e.g. ``lafan1_smplx``); the format is read from each file (see
-  :func:`extreme_motion_retargeting.human.smplx.read_smplx_npz`,
-  :func:`extreme_motion_retargeting.human.soma.load_soma_npz`);
+  :func:`emr.human.smplx.read_smplx_npz`,
+  :func:`emr.human.soma.load_soma_npz`);
 * ``--grab``: GRAB sequences (``s1/apple_lift``), full body with hands from ``body.params`` and the
   subject template, subsampled to 30 fps (``--grab-fps``).
 
 Each clip is run through the body model's forward kinematics (hand joints kept), scaled per subject
-to the robot and retargeted by :class:`extreme_motion_retargeting.tasks.locomotion.LocomotionRetargeter`
+to the robot and retargeted by :class:`emr.tasks.locomotion.LocomotionRetargeter`
 with the registered config of ``<body model> -> <robot>`` (or ``--config``). ``--devices N`` batches the
 clips over N CPU devices with frax's ``OfflineRetargeter`` (more cores, more frames per second); with
 one device the clips are solved one after the other. Self-collision avoidance is on by default
@@ -22,7 +22,7 @@ one device the clips are solved one after the other. Self-collision avoidance is
 ``--smooth-output`` (off by default) filters each solved trajectory before it is written, for playback and
 demo videos: a Savitzky-Golay filter of ``--smooth-window`` frames (default 9: 0.3 s at 30 fps) on the joints
 and the root, joints clipped to their limits, and a smooth root lift that keeps the robot's lowest floor point
-no lower than in the solved trajectory (:mod:`extreme_motion_retargeting.tasks.locomotion.postfilter`). It
+no lower than in the solved trajectory (:mod:`emr.tasks.locomotion.postfilter`). It
 removes one-frame jerks at foot contact changes at the price of a little tracking accuracy; without the flag
 the output is the solved trajectory, unchanged. The filter is not part of the solve time.
 
@@ -30,11 +30,11 @@ the output is the solved trajectory, unchanged. The filter is not part of the so
 per-frame solve cannot avoid (a self-collision row switching on at a cross-step, a joint at its speed cap): a
 smooth correction of the window minimises tracking error plus acceleration and jerk, with joint limits, joint
 speed limits, floor and self-collision as constraints over the whole window
-(:mod:`extreme_motion_retargeting.tasks.locomotion.window_repair`). Frames outside the repaired windows are
+(:mod:`emr.tasks.locomotion.window_repair`). Frames outside the repaired windows are
 unchanged; a window whose limits, floor or self-collision would be worse than the solve's is kept as solved.
 It runs before ``--smooth-output`` and is not part of the solve time (``window_repair`` in summary.json).
 
-Writes ``<out-dir>/<clip>.npz`` (:class:`~extreme_motion_retargeting.tasks.locomotion.LocomotionResult`:
+Writes ``<out-dir>/<clip>.npz`` (:class:`~emr.tasks.locomotion.LocomotionResult`:
 ``q`` = base position, base wxyz quaternion, joints in ``joint_names`` order) and
 ``<out-dir>/summary.json`` (timing and quick sanity checks per clip). ``--out-dir`` is relative to the
 outputs root (``EMR_OUTPUTS_DIR``, default ``outputs/``) unless absolute.
@@ -119,16 +119,16 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--smooth-window must be odd and >= 3")
     # JAX: CPU, float64, single-threaded XLA, N CPU devices; before JAX initialises.
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    from extreme_motion_retargeting.solvers import configure_jax_env, set_cpu_device_count
+    from emr.solvers import configure_jax_env, set_cpu_device_count
 
     configure_jax_env()
     n_dev = set_cpu_device_count(args.devices)
     import torch
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.datasets.grab import load_grab_body
-    from extreme_motion_retargeting.human.soma import load_motion_npz
-    from extreme_motion_retargeting.tasks.locomotion.config import resolve_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr import paths
+    from emr.datasets.grab import load_grab_body
+    from emr.human.soma import load_motion_npz
+    from emr.tasks.locomotion.config import resolve_locomotion_config
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     torch.set_num_threads(max(1, min(args.devices, 4)))
     paths.use_relative_warning_paths()
@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     total_s = time.perf_counter() - t0
     repair_s = 0.0
     if args.window_repair:  # after the solve, before --smooth-output; not in the solve time
-        from extreme_motion_retargeting.tasks.locomotion.window_repair import window_repair
+        from emr.tasks.locomotion.window_repair import window_repair
 
         t0 = time.perf_counter()
         results = [window_repair(eng, r, eng.frames(m)) for r, m in zip(results, motions, strict=True)]

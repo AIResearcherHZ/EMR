@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting.tasks.hoi.body_solver import BODY_DEFAULTS
-from extreme_motion_retargeting.tasks.hoi.config import HOI_BODY_CONTACT_LOCK, HOIConfig, TwoStageConfig
-from extreme_motion_retargeting.tasks.hoi.object_model import rest_hold
+from emr.tasks.hoi.body_solver import BODY_DEFAULTS
+from emr.tasks.hoi.config import HOI_BODY_CONTACT_LOCK, HOIConfig, TwoStageConfig
+from emr.tasks.hoi.object_model import rest_hold
 
 G1 = "unitree_g1_sharpa_wave"
 JITTER_KEYS = (
@@ -78,8 +78,8 @@ def test_former_behaviour_reachable_with_switches_off() -> None:
 def test_body_solver_settings_per_method() -> None:
     """hand_first hands its jitter settings to the body solver; two_stage keeps the former stance hold, limit clip
     and linear rest-hold ramp, with the projection median of BODY_DEFAULTS."""
-    from extreme_motion_retargeting.tasks.hoi.body_solver import settings
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIFastPipeline, HOIPipeline
+    from emr.tasks.hoi.body_solver import settings
+    from emr.tasks.hoi.pipeline import HOIFastPipeline, HOIPipeline
 
     two = settings(G1, TwoStageConfig.from_dict(None, robot=G1).to_dict())
     assert {k: two[k] for k in JITTER_KEYS} == {

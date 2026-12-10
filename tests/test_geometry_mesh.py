@@ -1,13 +1,13 @@
-"""Tests for extreme_motion_retargeting.geometry.mesh, extreme_motion_retargeting.geometry.convex_sdf and
-extreme_motion_retargeting.geometry.segments."""
+"""Tests for emr.geometry.mesh, emr.geometry.convex_sdf and
+emr.geometry.segments."""
 
 import numpy as np
 import pytest
 import torch
 import trimesh
 
-from extreme_motion_retargeting.geometry.convex_sdf import ConvexHullSDF
-from extreme_motion_retargeting.geometry.mesh import (
+from emr.geometry.convex_sdf import ConvexHullSDF
+from emr.geometry.mesh import (
     point_mesh_distance,
     points_inside_mesh,
     sample_surface,
@@ -16,8 +16,8 @@ from extreme_motion_retargeting.geometry.mesh import (
     voxel_downsample_indices,
     watertight_bodies,
 )
-from extreme_motion_retargeting.geometry.segments import point_segment_distance, segment_segment_distance
-from extreme_motion_retargeting.paths import ASSETS_DIR
+from emr.geometry.segments import point_segment_distance, segment_segment_distance
+from emr.paths import ASSETS_DIR
 
 MESH_DIR = ASSETS_DIR / "robots" / "sharpa_wave" / "meshes"
 
@@ -192,7 +192,7 @@ def test_solid_union_falls_back_with_warning(monkeypatch) -> None:
 def test_convex_hull_outer_approximation_contains_the_hull():
     """A plane-capped hull keeps at most the cap, contains every hull vertex, touches the hull on every
     plane, and never lowers the plane bound (so a gap test against it is conservative)."""
-    from extreme_motion_retargeting.geometry.convex_sdf import ConvexHullSDF
+    from emr.geometry.convex_sdf import ConvexHullSDF
 
     rng = np.random.default_rng(0)
     pts = rng.normal(size=(400, 3)) * np.array([0.03, 0.02, 0.01])

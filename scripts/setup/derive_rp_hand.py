@@ -8,8 +8,8 @@ import json
 import re
 from pathlib import Path
 
-from extreme_motion_retargeting._platform import link_or_copy
-from extreme_motion_retargeting.paths import ASSETS_DIR
+from emr._platform import link_or_copy
+from emr.paths import ASSETS_DIR
 
 _spec = importlib.util.spec_from_file_location(
     "emr_setup_urdf_derive", Path(__file__).resolve().parent / "_urdf_derive.py"

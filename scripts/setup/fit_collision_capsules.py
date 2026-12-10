@@ -10,7 +10,7 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.spatial import ConvexHull, cKDTree
 
-from extreme_motion_retargeting.geometry.sphere_fit import CapsulePart, HullPart, SpherePart, fibonacci_directions
+from emr.geometry.sphere_fit import CapsulePart, HullPart, SpherePart, fibonacci_directions
 
 TWO_RATIO, PAIR_SAMPLES, PAIR_TREE_DISTANCE, TWO_LINKS, SPLIT_AXES, SHRINK_MM = (
     0.8,
@@ -483,14 +483,14 @@ def main(argv: list[str] | None = None) -> int:
     TWO_RATIO = args.two_ratio
     import yaml
 
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.eval.robot_model import (
+    from emr import paths
+    from emr.eval.robot_model import (
         MjRobotModel,
         collision_parts,
         evaluation_model_path,
         supplement_geoms,
     )
-    from extreme_motion_retargeting.robots.humanoid import HumanoidConfig
+    from emr.robots.humanoid import HumanoidConfig
 
     cfg = HumanoidConfig.load(args.robot)
     out, robot = (

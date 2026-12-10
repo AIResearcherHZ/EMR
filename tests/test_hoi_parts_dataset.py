@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver, parts_setting
+from emr.tasks.hoi.floating import FloatingHandSolver, parts_setting
 
 
 def test_parts_setting() -> None:
@@ -46,8 +46,8 @@ def test_floating_needs_humoto_parts() -> None:
 
 
 def test_methods_accept_humoto_parts() -> None:
-    from extreme_motion_retargeting.tasks.hoi.config import DEFAULTS as HF
-    from extreme_motion_retargeting.tasks.hoi.pipeline import HOIPipeline
+    from emr.tasks.hoi.config import DEFAULTS as HF
+    from emr.tasks.hoi.pipeline import HOIPipeline
 
     assert "object_parts_humoto" in HF
     m = HOIPipeline("unitree_g1_sharpa_wave", {"object_parts_humoto": "humoto_parts"})

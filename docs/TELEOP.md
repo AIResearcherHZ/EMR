@@ -1,6 +1,6 @@
 # Streaming teleoperation
 
-`extreme_motion_retargeting.tasks.teleop` holds two causal, frame-by-frame retargeters: `LocomotionTeleopRetargeter`
+`emr.tasks.teleop` holds two causal, frame-by-frame retargeters: `LocomotionTeleopRetargeter`
 for whole-body humanoid teleoperation and `DexterousTeleopRetargeter` for robot hands. Both run in float64 on the CPU.
 Each compiles its fixed-shape `jax.jit` kernels in `warmup()` and does not recompile while streaming.
 
@@ -186,7 +186,7 @@ presets can be passed as keyword overrides:
   keypoint filtering.
 
 ```python
-from extreme_motion_retargeting.tasks.teleop import (
+from emr.tasks.teleop import (
     HYBRID_DEXTEROUS_INPUT_FILTER,
     HYBRID_LOCOMOTION_INPUT_FILTER,
     DexterousTeleopRetargeter,
@@ -278,7 +278,7 @@ accuracy on the benchmark host above has not yet been tabulated alongside the tw
 
 ```python
 import numpy as np
-from extreme_motion_retargeting.tasks.teleop import (
+from emr.tasks.teleop import (
     FivePointFrame,
     LocomotionTeleopRetargeter,
     Pose,
@@ -315,7 +315,7 @@ print(f"compile={compile_s:.2f}s, p50={stats.p50_ms:.2f}ms ({stats.hz:.1f}Hz)")
 
 ```python
 import numpy as np
-from extreme_motion_retargeting.tasks.teleop import (
+from emr.tasks.teleop import (
     DexterousTeleopRetargeter,
     HandTeleopFrame,
 )

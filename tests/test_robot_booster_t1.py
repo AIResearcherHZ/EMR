@@ -20,10 +20,10 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.human.body import HumanMotion
-from extreme_motion_retargeting.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
-from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, canonical_rotation
+from emr import params, paths
+from emr.human.body import HumanMotion
+from emr.robots.humanoid import HumanoidConfig, load_humanoid, resolve_sphere_source
+from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, canonical_rotation
 
 ROBOT = "booster_t1"
 T1_URDF = paths.ASSETS_DIR / "robots/booster_t1/T1_29dof.urdf"
@@ -48,7 +48,7 @@ def _mirror(name: str) -> str:
 
 # ------------------------------------------------------------------------------------------- configs (no assets)
 def test_booster_t1_config_parses():
-    from extreme_motion_retargeting.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
+    from emr.tasks.teleop import SHIPPED_LOCOMOTION_ROBOTS
 
     cfg = HumanoidConfig.load(ROBOT)
     assert cfg.path == "robots/booster_t1.json" and cfg.urdf == "robots/booster_t1/T1_29dof.urdf"
@@ -117,7 +117,7 @@ def test_booster_t1_capsules_and_floor_points_cover_the_links():
 
 
 def test_booster_t1_locomotion_configs():
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.config import load_locomotion_config
 
     raw = json.loads(params.task_config_path("locomotion", "smplx", ROBOT).read_text(encoding="utf-8"))
     ov = raw["joint_limits"]["overrides"]
@@ -139,7 +139,7 @@ def test_booster_t1_locomotion_configs():
 
 
 def test_booster_t1_teleop_configs_have_every_role():
-    from extreme_motion_retargeting.tasks.teleop import load_locomotion_teleop_config
+    from emr.tasks.teleop import load_locomotion_teleop_config
 
     for human in ("smplx", "soma"):
         for mode in TELEOP_MODES:
@@ -218,8 +218,8 @@ def test_booster_t1_fitted_spheres_do_not_overlap_at_zero_pose():
 
 @needs_t1
 def test_booster_t1_offsets_follow_matching_pose_and_t_pose():
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import matching_offsets_wxyz
 
     model = load_humanoid(ROBOT, spheres="none")
     tfs = model.zero_pose_transforms()
@@ -251,7 +251,7 @@ def test_booster_t1_offsets_follow_matching_pose_and_t_pose():
 @needs_t1
 @needs_mujoco
 def test_booster_t1_evaluation_keypoints_lie_on_the_limb_planes():
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.robot_model import MjRobotModel
 
     cfg = HumanoidConfig.load(ROBOT)
     robot = MjRobotModel(cfg)
@@ -330,8 +330,8 @@ def spine_subject(t: int = 40, speed: float = 0.01, swing: float = 0.3, lean_deg
 
 @pytest.fixture(scope="module")
 def t1_engines():
-    from extreme_motion_retargeting.tasks.locomotion.config import RestCalibrationSpec, load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.config import RestCalibrationSpec, load_locomotion_config
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     model = load_humanoid(ROBOT)
     smplx = load_locomotion_config("smplx", ROBOT)
@@ -380,8 +380,8 @@ def test_booster_t1_retargets_smplx_and_soma_with_self_collision_and_floor(t1_en
 @needs_t1
 @needs_mujoco
 def test_booster_t1_mujoco_evaluation_of_a_retargeted_clip(synthetic_results):
-    from extreme_motion_retargeting.eval.locomotion import evaluate_trajectory, human_reference
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
+    from emr.eval.locomotion import evaluate_trajectory, human_reference
+    from emr.eval.robot_model import MjRobotModel
 
     m, res, _ = synthetic_results
     model = MjRobotModel(ROBOT)
@@ -395,7 +395,7 @@ def test_booster_t1_mujoco_evaluation_of_a_retargeted_clip(synthetic_results):
 # ------------------------------------------------------------------------------- streaming teleoperation
 @pytest.fixture(scope="module")
 def t1_checker():
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     return LocomotionRetargeter(ROBOT, human_model="smplx")
 
@@ -405,7 +405,7 @@ def t1_checker():
 def test_booster_t1_streaming_teleop(mode, t1_checker):
     from test_teleop_locomotion import _articulated_smplx_motion, _assert_safe, _calibrate, _stream
 
-    from extreme_motion_retargeting.tasks.teleop import LocomotionTeleopRetargeter
+    from emr.tasks.teleop import LocomotionTeleopRetargeter
 
     motion = _articulated_smplx_motion(60, fps=60.0, squat_depth=0.08, reach_amp=0.35, wrist_rot_deg=20.0)
     retargeter = LocomotionTeleopRetargeter(ROBOT, mode=mode, human_model="smplx")
@@ -432,7 +432,7 @@ def test_booster_t1_teleop_rejects_a_wrist_flip():
     """A 2-frame 20 cm hand jump with a 180 deg wrist flip barely moves the T1 hand under the robust input filter."""
     from test_teleop_locomotion import _articulated_smplx_motion, _calibrate, _edit_frame, _right_hand_pos, _stream
 
-    from extreme_motion_retargeting.tasks.teleop import ROBUST_LOCOMOTION_INPUT_FILTER, LocomotionTeleopRetargeter
+    from emr.tasks.teleop import ROBUST_LOCOMOTION_INPUT_FILTER, LocomotionTeleopRetargeter
 
     motion = _articulated_smplx_motion(80, fps=60.0)
     frames = _stream(motion, "five_point", True)
@@ -458,7 +458,7 @@ def _lafan1(human: str, clip: str, frames: int) -> HumanMotion:
         pytest.skip(f"LAFAN1 {human} clip not found under the data root: {paths.show_path(path)}")
     if human == "smplx" and not (paths.default_body_models_dir() / "smplx").is_dir():
         pytest.skip("SMPL-X body models not found (EMR_BODY_MODELS_DIR)")
-    from extreme_motion_retargeting.human.soma import load_motion_npz
+    from emr.human.soma import load_motion_npz
 
     return load_motion_npz(path).slice(0, frames)
 
@@ -467,9 +467,9 @@ def _lafan1(human: str, clip: str, frames: int) -> HumanMotion:
 @needs_mujoco
 @pytest.mark.parametrize("human", ["soma", "smplx"])
 def test_booster_t1_lafan1_walk_retargets_cleanly(human):
-    from extreme_motion_retargeting.eval.locomotion import evaluate_trajectory, human_reference
-    from extreme_motion_retargeting.eval.robot_model import MjRobotModel
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.eval.locomotion import evaluate_trajectory, human_reference
+    from emr.eval.robot_model import MjRobotModel
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     motion = _lafan1(human, "walk1_subject1", 150)
     res = LocomotionRetargeter(ROBOT, human_model=human).retarget(motion, bucket=64)
@@ -488,7 +488,7 @@ def test_booster_t1_lafan1_walk_retargets_cleanly(human):
 def test_booster_t1_lafan1_streaming_teleop(mode, t1_checker):
     from test_teleop_locomotion import _assert_safe
 
-    from extreme_motion_retargeting.tasks.teleop import (
+    from emr.tasks.teleop import (
         FivePointFrame,
         FourPointFrame,
         FullBodyFrame,
@@ -521,7 +521,7 @@ def test_booster_t1_lafan1_streaming_teleop(mode, t1_checker):
 def test_booster_t1_lafan1_fast_turns_keep_the_feet_above_the_floor(t1_checker):
     """The fight clip turns fast enough to drive T1's hips to their speed limit; with 3 QP substeps a foot corner went
     4.2 mm below the floor at frame 3224, with T1's 6 (LOCOMOTION_SUBSTEPS) it stays within the 1 mm tolerance."""
-    from extreme_motion_retargeting.tasks.teleop import FullBodyFrame, LocomotionTeleopRetargeter
+    from emr.tasks.teleop import FullBodyFrame, LocomotionTeleopRetargeter
 
     motion = _lafan1("soma", "fight1_subject2", 3300)
     retargeter = LocomotionTeleopRetargeter(ROBOT, mode="full", human_model="soma")

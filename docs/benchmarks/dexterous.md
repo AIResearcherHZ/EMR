@@ -14,10 +14,10 @@ always used at their real size.
 > numbers differ slightly from the paper tables; use `v0.1.9.2` (`release/0.1`) to reproduce the
 > paper exactly.
 
-In the repository: the dataset loaders (`extreme_motion_retargeting/datasets/`), the clip lists
-(`extreme_motion_retargeting/configs/datasets/`), the retargeting entry point
-(`scripts/retarget/dexterous.py`), the contact anchors (`extreme_motion_retargeting/contact/`), the
-metrics of CARD's App. G (CARD: arXiv 2610.36539; `extreme_motion_retargeting/eval/`) and the run
+In the repository: the dataset loaders (`src/emr/datasets/`), the clip lists
+(`src/emr/configs/datasets/`), the retargeting entry point
+(`scripts/retarget/dexterous.py`), the contact anchors (`src/emr/contact/`), the
+metrics of CARD's App. G (CARD: arXiv 2610.36539; `src/emr/eval/`) and the run
 comparison (`scripts/eval/compare_dexterous_runs.py`).
 
 ## Getting the data
@@ -52,7 +52,7 @@ shells derived from the vendor URDFs; [docs/ASSETS.md](../ASSETS.md)).
 
 ## Clip lists
 
-All in `extreme_motion_retargeting/configs/datasets/`. Clips are cropped to the hand's contact
+All in `src/emr/configs/datasets/`. Clips are cropped to the hand's contact
 window +- 0.5 s and run at 30 fps. Left hands are mirrored into right-hand episodes (clip
 `<clip>_left`, object `<object>_mirrored`), solved and scored as such.
 
@@ -121,7 +121,7 @@ M="--methods contact_surface interaction_mesh"
 uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts $GRAB_PARTS $M --out-dir outputs/dexterous/grab100
 # GRAB two-hand
 uv run python scripts/retarget/dexterous.py --hand-template subject --object-parts $GRAB_PARTS $M \
-    --manifest extreme_motion_retargeting/configs/datasets/grab_bimanual_s1.json --sides right left --out-dir outputs/dexterous/grab_bimanual
+    --manifest src/emr/configs/datasets/grab_bimanual_s1.json --sides right left --out-dir outputs/dexterous/grab_bimanual
 # ARCTIC (default: the s01 "use" list), both hands
 uv run python scripts/retarget/dexterous.py --dataset arctic --hand-template auto --object-parts $ARCTIC_PARTS $M \
     --sides right left --out-dir outputs/dexterous/arctic
@@ -153,12 +153,12 @@ clips (the anchors and initial poses of all runs are checked to be identical):
 uv run python scripts/eval/compare_dexterous_runs.py \
     --run "surface=outputs/dexterous/grab100/grab_runs:contact_surface" \
     --run "keypoints=outputs/dexterous/grab100/grab_runs:interaction_mesh" \
-    --subset dev22=extreme_motion_retargeting/configs/datasets/grab_dev22.json --out outputs/dexterous/grab100/compare
+    --subset dev22=src/emr/configs/datasets/grab_dev22.json --out outputs/dexterous/grab100/compare
 ```
 
 The metrics beyond App. G (Contact@M/PN, contact F1, hand shape, wrist pose, self-penetration,
 smoothness) are computed by a benchmark scorer that is not part of this repository. The HOI
-evaluator (`extreme_motion_retargeting/eval/hoi.py`) implements Contact@M/PN, F1@5 and the
+evaluator (`src/emr/eval/hoi.py`) implements Contact@M/PN, F1@5 and the
 hand-shape errors with the same definitions.
 
 ## Metrics
@@ -184,7 +184,7 @@ in each hand's own palm frame (keypoints 0 / 5 / 9), with the palm length as uni
 - **Smoothness**: joint acceleration RMS and wrist angular acceleration RMS (rad/s², clip median).
 
 The App. G metrics stored by every run (contact rate, correct region, correct pad, in-cone, gap
-Eq. 17, penetration Eq. 18) are in `extreme_motion_retargeting/eval/metrics.py` and
+Eq. 17, penetration Eq. 18) are in `src/emr/eval/metrics.py` and
 `eval/grab_bench.py`.
 
 ## Speed

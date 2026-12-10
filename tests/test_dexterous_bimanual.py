@@ -13,10 +13,10 @@ import pytest
 import torch
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.datasets.grab import MIRROR_X, swap_hand_labels
-from extreme_motion_retargeting.paths import ASSETS_DIR
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.tasks.dexterous.bimanual import hand_gap_mm, left_from_mirrored
+from emr.datasets.grab import MIRROR_X, swap_hand_labels
+from emr.paths import ASSETS_DIR
+from emr.robots import RobotHand
+from emr.tasks.dexterous.bimanual import hand_gap_mm, left_from_mirrored
 
 RIGHT_URDF = ASSETS_DIR / "robots" / "sharpa_wave" / "right_sharpa_wave.urdf"
 LEFT_URDF = ASSETS_DIR / "robots" / "sharpa_wave" / "left" / "left_sharpa_wave.urdf"
@@ -164,8 +164,8 @@ def test_swap_hand_labels():
 
 def _grab_ok() -> bool:
     try:
-        from extreme_motion_retargeting.datasets.grab import resolve_grab_root
-        from extreme_motion_retargeting.human.mano import resolve_mano_path
+        from emr.datasets.grab import resolve_grab_root
+        from emr.human.mano import resolve_mano_path
 
         return (resolve_grab_root(None) / "s1" / "teapot_pass_1.npz").is_file() and resolve_mano_path(None).with_name(
             "MANO_LEFT.pkl"
@@ -179,8 +179,8 @@ def test_left_grab_hand_mirrors_the_left_mano_hand():
     import smplx
     import trimesh
 
-    from extreme_motion_retargeting.datasets.grab import load_grab_npz, load_grab_sequence, resolve_grab_root
-    from extreme_motion_retargeting.human.mano import resolve_mano_path
+    from emr.datasets.grab import load_grab_npz, load_grab_sequence, resolve_grab_root
+    from emr.human.mano import resolve_mano_path
 
     root = resolve_grab_root(None)
     with warnings.catch_warnings():

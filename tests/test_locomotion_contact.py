@@ -8,8 +8,8 @@ import json
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.tasks.locomotion.config import LocomotionConfig
+from emr import params, paths
+from emr.tasks.locomotion.config import LocomotionConfig
 
 G1_URDF = paths.ASSETS_DIR / "robots/unitree_g1/g1_29dof_rev_1_0.urdf"
 needs_g1 = pytest.mark.skipif(not G1_URDF.is_file(), reason="G1 assets not fetched (scripts/setup/fetch_assets.py)")
@@ -20,7 +20,7 @@ CAPSULES = "config:robots/collision/unitree_g1_capsules.yml"
 
 @pytest.fixture(scope="module")
 def g1():
-    from extreme_motion_retargeting.robots.humanoid import load_humanoid
+    from emr.robots.humanoid import load_humanoid
 
     return load_humanoid("unitree_g1")
 
@@ -56,7 +56,7 @@ def test_link_point_floor_rows_are_each_links_lowest_points(g1):
     """Each link's ``rows_per_link`` lowest points, ``h = z - margin``, with the point Jacobians' z rows."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.locomotion.constraints import LinkPointFloorConstraint
+    from emr.tasks.locomotion.constraints import LinkPointFloorConstraint
 
     robot = g1.robot
     rng = np.random.default_rng(1)
@@ -84,7 +84,7 @@ def test_capsule_rows_are_the_closest_capsule_pairs_with_their_distance_jacobian
     ``max_rows`` smallest of them, and the rows are its gradient."""
     import jax.numpy as jnp
 
-    from extreme_motion_retargeting.tasks.locomotion.constraints import CapsuleSelfCollision
+    from emr.tasks.locomotion.constraints import CapsuleSelfCollision
 
     robot = g1.robot
     rng = np.random.default_rng(2)
@@ -137,7 +137,7 @@ def test_body_points_and_capsules_parse_and_are_the_default():
 def test_engine_with_body_points_and_capsules(g1):
     """``body_points``: the spheres of the file's links leave the sphere floor rows for their points (rows per link);
     ``capsules``: the capsule CBF replaces the sphere-pair one, with every capsule pair of the link pairs."""
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     base = json.loads(CONFIG.read_text(encoding="utf-8"))
     spheres = json.loads(json.dumps(base))  # the sphere alternatives: sphere floor rows and the sphere link-pair SCA
@@ -179,14 +179,14 @@ def test_self_collision_correction_step_closes_an_overlap_and_leaves_a_clear_pos
     import jax.numpy as jnp
     from frax.ik.solver import SolverState
 
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
     from test_locomotion import synthetic_motion
 
     cfg = LocomotionConfig.from_dict(json.loads(CONFIG.read_text(encoding="utf-8")))
-    assert (cfg.self_collision.correction_steps, cfg.self_collision.correction_tol) == (1, 5e-4)
+    assert (cfg.self_collision.correction_steps, cfg.self_collision.correction_tol) == (2, 5e-4)
     eng = LocomotionRetargeter(g1, cfg, self_collision=True)
     spec = eng._sc_correction
-    assert spec["steps"] == 1 and spec["dt"] == 1.0 / cfg.self_collision.gain and spec["caps"] is eng.sc_caps
+    assert spec["steps"] == 2 and spec["dt"] == 1.0 / cfg.self_collision.gain and spec["caps"] is eng.sc_caps
     robot = g1.robot
 
     def h_min(q):
@@ -222,9 +222,9 @@ def test_booster_t1_side_cross_over_feet_do_not_overlap():
 
     import jax
 
-    from extreme_motion_retargeting.human.soma import load_motion_npz
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.engine import LocomotionRetargeter
+    from emr.human.soma import load_motion_npz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.engine import LocomotionRetargeter
 
     motion = load_motion_npz(CROSSOVER)
     cfg = load_locomotion_config("soma", "booster_t1")

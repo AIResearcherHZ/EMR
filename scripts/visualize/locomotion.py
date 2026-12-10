@@ -29,10 +29,10 @@ def main(argv: list[str] | None = None) -> int:
         ap.add_argument(flag, **kw)
     args = ap.parse_args(argv)
     import torch
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.tasks.locomotion.result import LocomotionResult
-    from extreme_motion_retargeting.vis.robot import RobotRenderer, human_skeleton
-    from extreme_motion_retargeting.vis.video import write_mp4
+    from emr import paths
+    from emr.tasks.locomotion.result import LocomotionResult
+    from emr.vis.robot import RobotRenderer, human_skeleton
+    from emr.vis.video import write_mp4
 
     out_path = lambda p: Path(p) if Path(p).is_absolute() else paths.OUTPUTS_DIR / p  # noqa: E731
     torch.set_num_threads(1)

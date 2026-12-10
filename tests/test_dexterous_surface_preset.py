@@ -14,18 +14,18 @@ import torch
 import trimesh
 from scipy.spatial.transform import Rotation
 
-from extreme_motion_retargeting.contact.anchor_depth import anchor_signed_distance, clamp_anchor_depth
-from extreme_motion_retargeting.contact.anchors import ContactAnchors
-from extreme_motion_retargeting.human.penetration_fix import ObjectSDFGrid
-from extreme_motion_retargeting.human.regions import REGIONS
-from extreme_motion_retargeting.paths import ASSETS_DIR
-from extreme_motion_retargeting.robots import RobotHand
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig, frax_settings
-from extreme_motion_retargeting.tasks.dexterous.filter import savgol_trajectory, smooth_pose
+from emr.contact.anchor_depth import anchor_signed_distance, clamp_anchor_depth
+from emr.contact.anchors import ContactAnchors
+from emr.human.penetration_fix import ObjectSDFGrid
+from emr.human.regions import REGIONS
+from emr.paths import ASSETS_DIR
+from emr.robots import RobotHand
+from emr.tasks.dexterous.config import SolverConfig, frax_settings
+from emr.tasks.dexterous.filter import savgol_trajectory, smooth_pose
 
-from extreme_motion_retargeting.tasks.dexterous import model as M  # configures JAX before it is imported
-from extreme_motion_retargeting.tasks.dexterous import solver as FS
-from extreme_motion_retargeting.tasks.dexterous import surface_polish as SP
+from emr.tasks.dexterous import model as M  # configures JAX before it is imported
+from emr.tasks.dexterous import solver as FS
+from emr.tasks.dexterous import surface_polish as SP
 
 import jax.numpy as jnp
 
@@ -115,7 +115,7 @@ def test_smoothed_object_frame_drops_tracking_noise_but_keeps_the_motion():
 
 
 def test_contact_blend_uses_the_object_frame_only_near_contact():
-    from extreme_motion_retargeting.tasks.dexterous.filter import contact_blend
+    from emr.tasks.dexterous.filter import contact_blend
 
     T = 80
     rng = np.random.default_rng(2)
@@ -142,8 +142,8 @@ def test_contact_blend_uses_the_object_frame_only_near_contact():
 def test_follow_weight_takes_the_raw_pose_where_the_hand_moves_with_the_object():
     """A shaken bottle: the hand moves with the object, the denoised pose drops the shake, the weight takes the
     raw pose back. Tracking noise on an object under a steady hand: the weight keeps the denoised pose."""
-    from extreme_motion_retargeting.human.regions import INDEX_MCP, PINKY_MCP, WRIST
-    from extreme_motion_retargeting.tasks.dexterous.filter import blend_pose, follow_weight
+    from emr.human.regions import INDEX_MCP, PINKY_MCP, WRIST
+    from emr.tasks.dexterous.filter import blend_pose, follow_weight
 
     T = 90
     t = np.arange(T) / 30.0
@@ -454,8 +454,8 @@ def open_cup(radius: float = 0.04, height: float = 0.1) -> trimesh.Trimesh:
 
 
 def test_cavity_plug_fills_an_open_cup_and_leaves_the_hand_free():
-    from extreme_motion_retargeting.geometry.cavity import cavity_fill, hand_free_solid
-    from extreme_motion_retargeting.tasks.dexterous.object_parts import (
+    from emr.geometry.cavity import cavity_fill, hand_free_solid
+    from emr.tasks.dexterous.object_parts import (
         PLUG_TOL_M,
         ConvexPartsObject,
         cavity_plug_parts,
@@ -519,7 +519,7 @@ def test_surface_preset_needs_the_clip_pipeline():
     """The surface preset is the solver's settings plus per-clip steps (keypoint prior, depth band,
     distance grid, open-object solid): the retargeter alone refuses it, and the pipeline refuses to
     run it without the object's convex parts."""
-    from extreme_motion_retargeting.tasks.dexterous.pipeline import KEYPOINTS, DexterousPipeline
+    from emr.tasks.dexterous.pipeline import KEYPOINTS, DexterousPipeline
 
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
     fx = FS.FraxRetargeter(robot, SolverConfig(), variant="surface")
@@ -548,8 +548,8 @@ def test_strict_surface_preset_lowers_the_hard_test_floor():
     assert (
         FS.FraxRetargeter(robot, SolverConfig(), variant="surface").config.delta_max_mm == SolverConfig().delta_max_mm
     )
-    from extreme_motion_retargeting import params
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+    from emr import params
+    from emr.tasks.dexterous.config import load_task_config
 
     dex5 = load_task_config(params.task_config_path("dexterous", "mano", "unitree_dex5"))
     assert dex5.settings("surface_strict").hard_delta_max_mm == 2.0  # 1 mm makes the Dex5 wrist drift
@@ -561,9 +561,9 @@ def test_keypoints_method_sees_the_plugged_object_when_asked(monkeypatch):
     preset's depth, one solve on the plugged object serves both."""
     from dataclasses import replace
 
-    from extreme_motion_retargeting.eval.bench import MethodRun
-    from extreme_motion_retargeting.tasks.dexterous import pipeline as P
-    from extreme_motion_retargeting.tasks.dexterous.config import InteractionMeshSettings
+    from emr.eval.bench import MethodRun
+    from emr.tasks.dexterous import pipeline as P
+    from emr.tasks.dexterous.config import InteractionMeshSettings
 
     obj, plugged = object(), object()
     monkeypatch.setattr(P, "cavity_plug", lambda clip, o, mm: (plugged, (None, 1e-3 * mm, {"mm": mm})))
@@ -593,7 +593,7 @@ def test_keypoints_method_sees_the_plugged_object_when_asked(monkeypatch):
 
 
 def test_info_smooth_keeps_the_stiff_directions_and_smooths_the_rest():
-    from extreme_motion_retargeting.tasks.dexterous.surface_polish import info_smooth
+    from emr.tasks.dexterous.surface_polish import info_smooth
 
     rng = np.random.default_rng(0)
     T, n = 120, 4
@@ -624,8 +624,8 @@ def test_surface_preset_is_one_rule_for_every_object():
     every object (articulated ones in their bodies' union) by push-out only; the strict preset smooths
     rigid objects with window 9 and has no band on articulated ones. The task configs of both robots agree
     with the Python presets."""
-    from extreme_motion_retargeting.tasks.dexterous.config import frax_settings, load_task_config
-    from extreme_motion_retargeting.paths import CONFIG_DIR
+    from emr.tasks.dexterous.config import frax_settings, load_task_config
+    from emr.paths import CONFIG_DIR
 
     surface, strict = frax_settings("surface"), frax_settings("surface_strict")
     assert surface.surface_smooth == "info" and surface.surface_smooth_bodies == "info"
@@ -664,9 +664,9 @@ def test_hoi_floating_hands_filter_the_wrist_in_the_raw_object_pose(hand):
     other setting and preset is the task config's."""
     import dataclasses
 
-    from extreme_motion_retargeting import params
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
-    from extreme_motion_retargeting.tasks.hoi.floating import FloatingHandSolver
+    from emr import params
+    from emr.tasks.dexterous.config import load_task_config
+    from emr.tasks.hoi.floating import FloatingHandSolver
 
     if hand == "unitree_dex5" and not DEX5_URDF.is_file():
         pytest.skip("needs the generated Dex5-1 hand (untracked): run scripts/setup/derive_dex5.py")

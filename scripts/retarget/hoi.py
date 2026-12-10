@@ -41,7 +41,7 @@ import sys
 import time
 from pathlib import Path
 
-from extreme_motion_retargeting._platform import peak_rss_gb, pin_process_to_cores
+from emr._platform import peak_rss_gb, pin_process_to_cores
 
 
 def parse_cores(text: str | None) -> list[int]:
@@ -106,9 +106,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def expand_clips(items: list[str]) -> list:
     """Clip list names / paths and clip ids (``grab:s1/cup_drink_1``, ``arctic:s01/box_use_01``, a GRAB
     sequence ``s1/cup_drink_1`` or a clip name) -> clip entries
-    (:mod:`extreme_motion_retargeting.datasets.hoi_clips`)."""
+    (:mod:`emr.datasets.hoi_clips`)."""
 
-    from extreme_motion_retargeting.datasets.hoi_clips import expand
+    from emr.datasets.hoi_clips import expand
 
     return expand(items)
 
@@ -141,7 +141,7 @@ def method_config(args: argparse.Namespace) -> dict:
 def run_dir(args: argparse.Namespace) -> Path:
     """The run folder ``<outputs>/<out-dir>/<method><tag>``."""
 
-    from extreme_motion_retargeting import paths
+    from emr import paths
 
     return paths.OUTPUTS_DIR / args.out_dir / f"{args.method}{args.tag}"
 
@@ -150,9 +150,9 @@ def run_clips(args: argparse.Namespace, entries: list) -> list[dict]:
     """Retarget and store the clips in this process (existing results are skipped unless ``--overwrite``);
     one summary row per clip."""
 
-    from extreme_motion_retargeting import paths
-    from extreme_motion_retargeting.datasets.hoi_clips import load_hoi_clip
-    from extreme_motion_retargeting.tasks.hoi import HOIRetargeter
+    from emr import paths
+    from emr.datasets.hoi_clips import load_hoi_clip
+    from emr.tasks.hoi import HOIRetargeter
 
     out = run_dir(args)
     rt = HOIRetargeter(args.robot, config=method_config(args), method=args.method)
@@ -214,7 +214,7 @@ def strip_args(argv: list[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     """Run the clips in this process, or in one pinned worker process per core, and print the speed summary."""
     args = parse_args(argv)
-    from extreme_motion_retargeting.paths import show_path, use_relative_warning_paths
+    from emr.paths import show_path, use_relative_warning_paths
 
     use_relative_warning_paths()
     entries, cores = expand_clips(args.clips), parse_cores(args.cores)

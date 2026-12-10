@@ -11,9 +11,9 @@ import json
 import numpy as np
 import pytest
 
-from extreme_motion_retargeting import params, paths
-from extreme_motion_retargeting.paths import check_relative
-from extreme_motion_retargeting.robots.humanoid import (
+from emr import params, paths
+from emr.paths import check_relative
+from emr.robots.humanoid import (
     HumanoidConfig,
     expand_link_pairs,
     load_humanoid,
@@ -167,7 +167,7 @@ def test_fitted_sphere_sets_are_relative_and_have_no_overlapping_pairs(robot):
 
 
 def test_format_config_json_roundtrip():
-    from extreme_motion_retargeting.robots.humanoid import format_config_json
+    from emr.robots.humanoid import format_config_json
 
     raw = json.loads(params.ROBOTS["unitree_g1"].config_path.read_text(encoding="utf-8"))
     text = format_config_json(raw)
@@ -196,8 +196,8 @@ def test_agibot_a3_joints_follow_the_urdf_and_t_pose():
     import xml.etree.ElementTree as ET
     from scipy.spatial.transform import Rotation
 
-    from extreme_motion_retargeting.tasks.locomotion.config import load_locomotion_config
-    from extreme_motion_retargeting.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
+    from emr.tasks.locomotion.config import load_locomotion_config
+    from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD, matching_offsets_wxyz
 
     cfg = HumanoidConfig.load("agibot_a3")
     root = ET.parse(A3_URDF).getroot()

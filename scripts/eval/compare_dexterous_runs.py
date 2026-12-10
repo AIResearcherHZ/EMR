@@ -8,7 +8,7 @@ import math
 import sys
 from pathlib import Path
 
-from extreme_motion_retargeting.paths import OUTPUTS_DIR, REPO_ROOT, resolve_repo_path, use_relative_warning_paths
+from emr.paths import OUTPUTS_DIR, REPO_ROOT, resolve_repo_path, use_relative_warning_paths
 
 ROWS = [
     ("Contact rate (%) ↑", "contact_rate", "rate"),
@@ -38,7 +38,7 @@ def run_robot(row: dict) -> str:
     if settings.get("robot"):
         return str(settings["robot"])
     if settings.get("task_config"):
-        from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+        from emr.tasks.dexterous.config import load_task_config
 
         return load_task_config(resolve_repo_path(settings["task_config"])).robot
     return "sharpa_wave"
@@ -66,7 +66,7 @@ def parse_run(spec: str) -> tuple[str, Path, str]:
 
 def load(run_dir: Path, method: str, clips: list[str]) -> dict:
     import numpy as np
-    from extreme_motion_retargeting.eval.metrics import ClipMetrics
+    from emr.eval.metrics import ClipMetrics
 
     out = {}
     for c in clips:
@@ -99,16 +99,16 @@ def objective(clip_label: str, seq: str, runs: dict, args, cache: dict) -> dict:
     """Eq. 1 (torch, float64) along every run's q_raw, and its JAX parity."""
     import numpy as np
     import torch
-    from extreme_motion_retargeting import params
-    from extreme_motion_retargeting.datasets.grab import resolve_grab_root
-    from extreme_motion_retargeting.eval.grab_bench import make_grab_clip
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.tasks.dexterous import solver as FS
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
-    from extreme_motion_retargeting.tasks.dexterous.costs import FrameTargets, evaluate_costs
-    from extreme_motion_retargeting.tasks.dexterous.pseudo_object import build_pseudo_object
-    from extreme_motion_retargeting.tasks.dexterous.setup import DexterousSetup
-    from extreme_motion_retargeting.tasks.dexterous.solver import FraxRetargeter
+    from emr import params
+    from emr.datasets.grab import resolve_grab_root
+    from emr.eval.grab_bench import make_grab_clip
+    from emr.robots import RobotHand
+    from emr.tasks.dexterous import solver as FS
+    from emr.tasks.dexterous.config import load_task_config
+    from emr.tasks.dexterous.costs import FrameTargets, evaluate_costs
+    from emr.tasks.dexterous.pseudo_object import build_pseudo_object
+    from emr.tasks.dexterous.setup import DexterousSetup
+    from emr.tasks.dexterous.solver import FraxRetargeter
 
     robots = {run_robot(r[clip_label]["row"]) for r in runs.values()}
     if robots != {"sharpa_wave"}:
@@ -214,9 +214,9 @@ def main(argv: list[str] | None = None) -> None:
         specs.append((label, d, m))
     import numpy as np
     import torch
-    from extreme_motion_retargeting.eval import aggregate
-    from extreme_motion_retargeting.robots import RobotHand
-    from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig
+    from emr.eval import aggregate
+    from emr.robots import RobotHand
+    from emr.tasks.dexterous.config import SolverConfig
 
     common = None
     for label, d, m in specs:

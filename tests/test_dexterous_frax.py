@@ -1,4 +1,4 @@
-"""extreme_motion_retargeting.tasks.dexterous: the Eq. 1 objective solved with frax.
+"""emr.tasks.dexterous: the Eq. 1 objective solved with frax.
 
 FK and objective parity with the torch model (robots.RobotHand, tasks.dexterous.costs), the
 analytic Jacobian against JAX's jvp, the feasible box, and a short synthetic episode end to end.
@@ -13,13 +13,13 @@ import numpy as np
 import pytest
 import torch
 
-from extreme_motion_retargeting.eval.bench import cut_clip, evaluate_clip, make_clip
-from extreme_motion_retargeting.tasks.dexterous.config import SolverConfig, frax_settings
-from extreme_motion_retargeting.tasks.dexterous.costs import FrameTargets, evaluate_costs
-from extreme_motion_retargeting.robots import RobotHand
+from emr.eval.bench import cut_clip, evaluate_clip, make_clip
+from emr.tasks.dexterous.config import SolverConfig, frax_settings
+from emr.tasks.dexterous.costs import FrameTargets, evaluate_costs
+from emr.robots import RobotHand
 
-from extreme_motion_retargeting.tasks.dexterous import model as M  # configures JAX before it is imported
-from extreme_motion_retargeting.tasks.dexterous import solver as FS
+from emr.tasks.dexterous import model as M  # configures JAX before it is imported
+from emr.tasks.dexterous import solver as FS
 
 import jax
 import jax.numpy as jnp
@@ -268,8 +268,8 @@ def test_prior_first_is_on_in_the_surface_preset_only():
     CLI's ``--frax-set prior_first=0``) gives the former first frame back, everything else unchanged."""
     from dataclasses import replace
 
-    from extreme_motion_retargeting import params
-    from extreme_motion_retargeting.tasks.dexterous.config import load_task_config
+    from emr import params
+    from emr.tasks.dexterous.config import load_task_config
 
     assert not FS.FraxSettings().prior_first
     assert FS.frax_settings("surface").prior_first
@@ -366,7 +366,7 @@ def test_program_budget_is_shared_by_the_process(monkeypatch):
     """The compiled-program budget counts the whole process: before a new compile it drops the least recently
     used sets of every registered cache (not only the compiling one) until the process's mappings plus the
     largest compile seen plus the spare fit in vm.max_map_count; each cache keeps its own count cap."""
-    from extreme_motion_retargeting.solvers import jax_setup as JS
+    from emr.solvers import jax_setup as JS
 
     budget = JS.ProgramBudget()
     monkeypatch.setattr(JS, "PROGRAMS", budget)
@@ -412,7 +412,7 @@ def test_program_budget_last_resort_clears_jax_caches(monkeypatch):
     the budget clears JAX's caches once and then lets the compile go ahead."""
     import jax
 
-    from extreme_motion_retargeting.solvers import jax_setup as JS
+    from emr.solvers import jax_setup as JS
 
     budget = JS.ProgramBudget()
     monkeypatch.setattr(JS, "PROGRAMS", budget)
@@ -450,7 +450,7 @@ def test_orient_gate_follows_the_human_contact_side(robot64, clip):
     """1 where the push direction is the region's palmar normal, 0 where it is lateral, 0 off contact."""
     from dataclasses import replace as dc_replace
 
-    from extreme_motion_retargeting.contact.anchors import region_charts
+    from emr.contact.anchors import region_charts
 
     rot, _ = region_charts(clip.hand)
     A = clip.anchors

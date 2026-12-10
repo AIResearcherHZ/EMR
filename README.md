@@ -33,6 +33,7 @@ EMR retargets human motion to robots, kinematically, for three tasks:
 
 ## News
 
+- **2026-12-10**: v0.2.1: `src/emr` layout, RP Hand teleop (#5), and loco/dex/HOI quality fixes.
 - **2026-12-09**: v0.2.0: faster solvers & evaluators (3-40x), BrainCo Revo2 & `--window-repair`.
 - **2026-12-08**: v0.1.9.2: jitter fixes on by default for locomotion, teleoperation, dexterous hands and HOI.
 - **2026-12-08**: v0.1.9.1: opt-in smoothed locomotion output (`--smooth-output`) for playback & demo videos.
@@ -145,17 +146,18 @@ code, and add robots or datasets.
 
 ```text
 .
-├── extreme_motion_retargeting/   # the package
-│   ├── configs/                  # robot and task configs, clip lists, splits
-│   ├── human/                    # human models: SOMA, SMPL-X, MANO
-│   ├── robots/                   # robot hands, humanoids, humanoids with hands
-│   ├── tasks/                    # locomotion, dexterous, hoi, teleop
-│   ├── eval/                     # metrics and the shared result format
-│   ├── datasets/                 # GRAB, ARCTIC, OakInk2, HUMOTO loaders
-│   ├── geometry/                 # meshes, convex parts, signed distances
-│   ├── contact/                  # contact extraction and anchors
-│   ├── solvers/                  # JAX set-up and block programs
-│   └── vis/                      # CPU rasterizer, video writers
+├── src/
+│   └── emr/                      # the package
+│       ├── configs/              # robot and task configs, clip lists, splits
+│       ├── human/                # human models: SOMA, SMPL-X, MANO
+│       ├── robots/               # robot hands, humanoids, humanoids with hands
+│       ├── tasks/                # locomotion, dexterous, hoi, teleop
+│       ├── eval/                 # metrics and the shared result format
+│       ├── datasets/             # GRAB, ARCTIC, OakInk2, HUMOTO loaders
+│       ├── geometry/             # meshes, convex parts, signed distances
+│       ├── contact/              # contact extraction and anchors
+│       ├── solvers/              # JAX set-up and block programs
+│       └── vis/                  # CPU rasterizer, video writers
 ├── scripts/
 │   ├── setup/                    # robot assets, collision spheres / capsules, floor points, thumb maps, HOI robots
 │   ├── data/                     # dataset conversion, one folder per task
