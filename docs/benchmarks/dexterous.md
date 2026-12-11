@@ -1,5 +1,7 @@
 # Dexterous benchmark
 
+The [MetalBrew Any4HDMI benchmark](any4hdmi_metalbrew.md) also uses OakInk2. There it supplies wrist positions and palm orientations for arm tracking. Finger articulation and hand-object contact are evaluated in the dexterous protocol below.
+
 A human hand manipulating an object (MANO hand + object mesh and poses) retargeted to a robot hand,
 the SHARPA Wave (22 DoF) and the Unitree Dex5-1 (20 DoF): the datasets and clip lists, how EMR is
 run and scored, the metrics and the speed protocol (the results are in the paper). The baselines

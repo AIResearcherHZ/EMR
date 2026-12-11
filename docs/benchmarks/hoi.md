@@ -1,5 +1,7 @@
 # Human-object interaction benchmark
 
+The [fixed-base MetalBrew benchmark](any4hdmi_metalbrew.md) covers upper-body tracking on manipulation clips. Object placement and hand contact require the HOI protocol below.
+
 Whole-body human motion with both hands on an object (SMPL-X body, MANO hands, object mesh and
 poses) retargeted to a humanoid with dexterous hands: the data and clip lists, how EMR is run and
 scored, the metrics and gates and the speed protocol (the results are in the paper). The baselines

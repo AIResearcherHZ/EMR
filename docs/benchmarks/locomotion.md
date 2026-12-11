@@ -1,5 +1,7 @@
 # Locomotion benchmark
 
+For shoulder-relative upper-body tracking on the fixed-base MetalBrew robots, see the [Any4HDMI comparison](any4hdmi_metalbrew.md). Its ground-depth metric uses the installation height of each target scene.
+
 Whole-body human motion retargeted to the Unitree G1 (29 DoF) and Unitree H2 (31 DoF): the
 datasets, conversions and splits, how EMR is run and scored, the metrics and the speed protocol
 (the results are in the paper). The baselines are described in

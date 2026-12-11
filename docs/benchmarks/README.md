@@ -1,5 +1,7 @@
 # Benchmarks
 
+The fork also reports [fixed-base MetalBrew conversion, smoothness and tracking benchmarks](any4hdmi_metalbrew.md). These runs use Any4HDMI and are separate from the paper tables.
+
 How EMR is compared with other retargeting methods. Each benchmark document gives the data (official
 sources, licences, conversion), the clip lists, the exact commands to run EMR and score it, the
 metrics and the speed protocol. The results are reported in the paper.

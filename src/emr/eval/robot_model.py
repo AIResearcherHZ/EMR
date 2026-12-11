@@ -5,6 +5,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,13 @@ def _mujoco():
     except ImportError as exc:
         raise ImportError("the MuJoCo evaluation model needs the optional 'eval' extra (uv sync --extra eval)") from exc
     return mujoco
+
+
+def load_metalbrew_model(path: Path, *, scene: bool = False):
+    raw = path.read_bytes()
+    entry = path.with_name('scene_' + path.name) if scene else path
+    assets = {path.name: raw.replace(b' projection="fisheye"', b'')}
+    return _mujoco().MjModel.from_xml_path(str(entry), assets), sha256(raw).hexdigest()
 
 
 def evaluation_model_path(config: HumanoidConfig) -> Path:

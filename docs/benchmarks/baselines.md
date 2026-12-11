@@ -1,5 +1,7 @@
 # Baselines
 
+For the fixed-base MetalBrew comparison, GMR and EMR outputs are paired by clip, target MJCF digest and frame rate. See the [Any4HDMI comparison](any4hdmi_metalbrew.md) for the evaluated split.
+
 Every method EMR is compared with, per task: where its code comes from (repository, exact commit
 or release, licence), what it reads, what we configured, how the object is handled, the known
 caveats. The datasets, splits, metrics and EMR's own runs are in [locomotion.md](locomotion.md),
