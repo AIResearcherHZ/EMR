@@ -31,9 +31,9 @@
 
 ## News
 
-- **2026-12-13**: v0.2.4: single-stage direct parkour solver as default (175–246 FPS single-core, 210–287x speedup over v0.2.2 with dense MuJoCo quality parity and `--no-direct` 20–35x two-stage fallback), modular teleop JAX kernels, and stricter `ruff`/`ty` CI checks.
-- **2026-12-12**: v0.2.3: 30–73% lower memory footprint (zero-`torch` teleop & locomotion, pure-NumPy URDF/SMPL-X/MANO FK, staged XLA release) and Linux ARM64 CPU-only PyTorch support.
-- **2026-12-11**: v0.2.2: init parkour (experimental) for Unitree G1 & RoboParty RP1 ([docs/PARKOUR.md](docs/PARKOUR.md)); known issues remain for upcoming fixes.
+- **2026-12-13**: v0.2.4: single-stage parkour solver, 175–246 FPS on one core (210–287x faster).
+- **2026-12-12**: v0.2.3: 30–73% lower memory footprint & Linux ARM64 support.
+- **2026-12-11**: v0.2.2: experimental parkour for Unitree G1 & RoboParty RP1 ([docs/PARKOUR.md](docs/PARKOUR.md)).
 - **2026-12-11**: EMR reached 100+ GitHub stars! Thank you all for the support and contributions.
 - **2026-12-10**: v0.2.1: `src/emr` layout, RP Hand teleop (#5), and loco/dex/HOI quality fixes.
 - **2026-12-09**: v0.2.0: faster solvers & evaluators (3-40x), BrainCo Revo2 & `--window-repair`.
