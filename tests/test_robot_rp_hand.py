@@ -202,11 +202,11 @@ def test_frax_adapter_matches_torch_kinematics(robot):
     import jax.numpy as jnp
     from scipy.spatial.transform import Rotation
 
-    from emr.tasks.dexterous import model as M
+    from emr.tasks.dexterous import model as hand_model_mod
 
-    hm = M.HandModel.from_robot(robot)
+    hm = hand_model_mod.HandModel.from_robot(robot)
     rb = hm.robot
-    assert isinstance(rb, M.CoupledFrax) and (rb.nq, rb.nv) == (13, 12)
+    assert isinstance(rb, hand_model_mod.CoupledFrax) and (rb.nq, rb.nv) == (13, 12)
     np.testing.assert_array_equal(hm.q_lower, robot.q_lower.numpy())
     rng = np.random.default_rng(3)
     idx = [robot.link_index[n] for n in hm.link_names]
@@ -220,7 +220,7 @@ def test_frax_adapter_matches_torch_kinematics(robot):
         ref = root @ robot.link_poses_from_theta(torch.as_tensor(th)[None])[0].numpy()
         np.testing.assert_allclose(np.asarray(hm.poses(x)), ref[idx], atol=1e-12)
         tfs = rb.joint_to_world_transforms(x)
-        Jv, Jw = (np.asarray(a) for a in M.joint_jacobians(rb, x, tfs))
+        Jv, Jw = (np.asarray(a) for a in hand_model_mod.joint_jacobians(rb, x, tfs))
         T0 = np.asarray(tfs)
         for k in range(rb.nv):
             v = np.zeros(rb.nv)

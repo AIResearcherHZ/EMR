@@ -83,7 +83,7 @@ def _fetch_assets(monkeypatch):
     return module
 
 
-# ------------------------------------------------------------------ fetching (data-free)
+# ------------------------------------------------------------------ fetching: data-free
 
 def test_fetch_groups_pin_the_vendor_repository(monkeypatch):
     fa = _fetch_assets(monkeypatch)
@@ -133,7 +133,7 @@ def test_derived_urdf_points_at_obj_meshes_and_collides_with_them(monkeypatch, t
         fa.derive_engineai_urdf(tmp_path, "engineai_pm01")
 
 
-# ------------------------------------------------------------------ configs (data-free)
+# ------------------------------------------------------------------ configs: data-free
 
 @robots
 def test_config_parses_and_is_registered(robot):
@@ -210,7 +210,7 @@ def test_collision_sets_are_relative_and_cover_the_links(robot):
     assert set(floor) <= set(cfg.link_names) - feet and len(floor) >= len(cfg.link_names) - 3
 
 
-# ------------------------------------------------------------------ kinematics (assets)
+# ------------------------------------------------------------------ kinematics: assets
 
 @robots
 def test_derived_urdf_keeps_the_vendor_kinematics(robot):
@@ -369,7 +369,7 @@ def test_evaluation_keypoints_lie_on_the_limb_lines(robot):
     assert set(mj.eval_geoms) == set(mj.collision_geoms)
 
 
-# ------------------------------------------------------------------ retargeting, evaluation, teleop (assets + data)
+# ------------------------------------------------------------------ retargeting, evaluation, teleop: assets + data
 
 CLIP = "walk1_subject1"
 FRAMES = 90

@@ -73,16 +73,16 @@ def test_compact_annotation_cache_matches_the_pickle(tmp_path, monkeypatch):
     """The clip fields cached under CACHE_DIR (first read writes them, the second reads them back)
     equal the pickle's."""
     import emr.paths as paths
-    from emr.datasets import oakink2 as OK
+    from emr.datasets import oakink2
 
     monkeypatch.setattr(paths, "CACHE_DIR", tmp_path)
-    clip = {c["id"]: c for c in OK.read_oakink2_manifest(MANIFEST)}[CLIP_ID]
-    path = str(OK.resolve_oakink2_root(None) / "anno_preview" / f"{clip['sequence']}.pkl")
-    full = OK.load_annotation(path)
+    clip = {c["id"]: c for c in oakink2.read_oakink2_manifest(MANIFEST)}[CLIP_ID]
+    path = str(oakink2.resolve_oakink2_root(None) / "anno_preview" / f"{clip['sequence']}.pkl")
+    full = oakink2.load_annotation(path)
     for _ in range(2):
-        OK.load_clip_annotation.cache_clear()
-        got = OK.load_clip_annotation(path)
-        assert (tmp_path / OK.ANNO_CACHE_SUBDIR / f"{clip['sequence']}.npz").is_file()
+        oakink2.load_clip_annotation.cache_clear()
+        got = oakink2.load_clip_annotation(path)
+        assert (tmp_path / oakink2.ANNO_CACHE_SUBDIR / f"{clip['sequence']}.npz").is_file()
         assert list(got["mocap_frame_id_list"]) == list(full["mocap_frame_id_list"])
         assert got["raw_mano"].keys() == full["raw_mano"].keys()
         for f in list(full["raw_mano"])[::997]:
@@ -93,4 +93,4 @@ def test_compact_annotation_cache_matches_the_pickle(tmp_path, monkeypatch):
             assert got["obj_transf"][name].keys() == tr.keys()
             for f in list(tr)[::997]:
                 assert np.array_equal(got["obj_transf"][name][f], np.asarray(tr[f]))
-    OK.load_clip_annotation.cache_clear()
+    oakink2.load_clip_annotation.cache_clear()

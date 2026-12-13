@@ -66,6 +66,7 @@ def parse_run(spec: str) -> tuple[str, Path, str]:
 
 def load(run_dir: Path, method: str, clips: list[str]) -> dict:
     import numpy as np
+
     from emr.eval.metrics import ClipMetrics
 
     out = {}
@@ -99,11 +100,12 @@ def objective(clip_label: str, seq: str, runs: dict, args, cache: dict) -> dict:
     """Eq. 1 (torch, float64) along every run's q_raw, and its JAX parity."""
     import numpy as np
     import torch
+
     from emr import params
     from emr.datasets.grab import resolve_grab_root
     from emr.eval.grab_bench import make_grab_clip
     from emr.robots import RobotHand
-    from emr.tasks.dexterous import solver as FS
+    from emr.tasks.dexterous import solver
     from emr.tasks.dexterous.config import load_task_config
     from emr.tasks.dexterous.costs import FrameTargets, evaluate_costs
     from emr.tasks.dexterous.pseudo_object import build_pseudo_object
@@ -163,7 +165,7 @@ def objective(clip_label: str, seq: str, runs: dict, args, cache: dict) -> dict:
             if len(idx):
                 new_s[idx] = ct.s_star_local[0].numpy()
             q_prev, prev_s, prev_active = q[t], new_s, pads["active"][t].copy()
-        js = FS.score_trajectory(fx.model, data["cfg"], data["fr"], np.asarray(q, np.float64), comp)
+        js = solver.score_trajectory(fx.model, data["cfg"], data["fr"], np.asarray(q, np.float64), comp)
         tpass = (pen <= cfg.delta_max_mm) & (palm >= cfg.m_mm)
         jpass = (js["max_penetration_mm"] <= cfg.delta_max_mm) & (js["palm_gap_lb_mm"] >= cfg.m_mm)
         out[label] = {
@@ -214,6 +216,7 @@ def main(argv: list[str] | None = None) -> None:
         specs.append((label, d, m))
     import numpy as np
     import torch
+
     from emr.eval import aggregate
     from emr.robots import RobotHand
     from emr.tasks.dexterous.config import SolverConfig

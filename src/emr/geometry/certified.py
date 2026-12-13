@@ -438,6 +438,7 @@ class ChainRegions:
     def build(cls, mesh: trimesh.Trimesh, cap: WindingCap, stream: bool = True) -> ChainRegions:
         """``stream`` False collects all cover points before marking the band (the same band; tests)."""
         from scipy import ndimage
+
         from emr.geometry.mesh import (
             SUBDIVIDE_FACE_BUDGET,
             surface_cover_batches,

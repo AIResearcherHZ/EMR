@@ -11,7 +11,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from emr.solvers.jax_setup import map_count, raw_map_limit as map_limit
+from emr.solvers.jax_setup import map_count
+from emr.solvers.jax_setup import raw_map_limit as map_limit
 
 MAP_RESERVE = 20_000
 

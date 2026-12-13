@@ -7,7 +7,9 @@ import pytest
 import torch
 
 from emr.human.synthetic import PRESETS, make_episode
+from emr.robots import RobotHand
 from emr.tasks.dexterous.config import SolverConfig
+from emr.tasks.dexterous.init import wrist_rotation
 from emr.tasks.dexterous.setup import DexterousSetup
 from emr.tasks.dexterous.thumb_map import (
     ThumbAffineMap,
@@ -16,8 +18,6 @@ from emr.tasks.dexterous.thumb_map import (
     solve_thumb_lstsq,
     thumb_features,
 )
-from emr.tasks.dexterous.init import wrist_rotation
-from emr.robots import RobotHand
 
 
 @pytest.fixture(scope="module")

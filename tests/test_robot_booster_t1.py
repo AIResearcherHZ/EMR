@@ -170,7 +170,7 @@ def _fetch_assets_module():
     return sys.modules[name]
 
 
-# --------------------------------------------------------------------------------------- kinematics (assets)
+# --------------------------------------------------------------------------------------- kinematics: assets
 @needs_t1
 def test_booster_t1_fetch_check_verifies_the_pinned_urdf(capsys):
     fetch = _fetch_assets_module()

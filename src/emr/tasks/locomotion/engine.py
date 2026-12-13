@@ -180,6 +180,7 @@ class LocomotionRetargeter:
     def _build(self) -> None:
         from frax.ik import DiffIKSolver, FloorConstraint, FrameTask, JointLimits, Retargeter, SelfCollisionConstraint
         from frax.utils.rotation_utils import quat_wxyz_to_rmat, rmat_to_quat_wxyz
+
         from emr.tasks.locomotion.constraints import (
             AccelSmoothRetargeter,
             AccelSmoothSolver,
@@ -660,6 +661,7 @@ class LocomotionRetargeter:
         replaced by :func:`~emr.tasks.locomotion.arms.bone_arm_rotations` (on the
         canonical arm direction of ``rest_calibration`` when it is enabled)."""
         from scipy.spatial.transform import Rotation
+
         from emr.tasks.locomotion.arms import bone_arm_rotations
 
         af, rc, poses = (
@@ -765,6 +767,7 @@ class LocomotionRetargeter:
         back to back. Returns them and the compile seconds (0 when cached)."""
         import elastiqp.jax as eqp
         from frax.utils.rotation_utils import orientation_error_quat
+
         from emr.tasks.locomotion.constraints import (
             build_sole_floor_specs,
             k_smallest_1d,

@@ -194,6 +194,7 @@ def test_agibot_a3_config_parses():
 @needs_a3
 def test_agibot_a3_joints_follow_the_urdf_and_t_pose():
     import xml.etree.ElementTree as ET
+
     from scipy.spatial.transform import Rotation
 
     from emr.tasks.locomotion.config import load_locomotion_config

@@ -46,7 +46,7 @@ def test_shared_format_and_emr_results_convert_both_ways(tmp_path):
 
 @pytest.mark.skipif(not HAS_MUJOCO or not G1_XML.is_file(), reason="needs the 'eval' extra and the G1 assets")
 def test_evaluator_scores_a_shared_format_result(tmp_path, monkeypatch):
-    from emr.eval import locomotion as M
+    from emr.eval import locomotion
     from emr.eval.robot_model import MjRobotModel
     from emr.human.soma import SOMA_JOINT_NAMES
 
@@ -61,7 +61,7 @@ def test_evaluator_scores_a_shared_format_result(tmp_path, monkeypatch):
     g1 = MjRobotModel("unitree_g1")
     n = len(g1.joint_names)
     tr = g1.run(np.array([[0.0, 0.0, 1.0]]), np.array([[1.0, 0.0, 0.0, 0.0]]), np.zeros((1, n)), contacts=False)
-    sole = float(M.foot_lowest(tr.foot_points, tr.foot_radius)[0].min()) - 1.0
+    sole = float(locomotion.foot_lowest(tr.foot_points, tr.foot_radius)[0].min()) - 1.0
     q = np.zeros((t, 7 + n))
     q[:, 0], q[:, 2], q[:, 3] = np.linspace(0.0, 0.1, t), -sole, 1.0  # standing on the floor, walking 10 cm
     run = tmp_path / "runs" / "standing"

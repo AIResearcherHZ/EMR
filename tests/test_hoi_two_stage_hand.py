@@ -284,8 +284,8 @@ def test_wrist_rows_are_off_on_g1_and_change_nothing(clip):
 def test_wrist_rows_hold_the_box_on_h2(clip, h2, h2_plan):
     """A forearm set so that the free palm's wrist pitch is 1 rad (H2's box: +-0.576): the rows bring every
     frame back into the box."""
-    from emr.tasks.hoi.scene import SceneMap, palm_from_floating
     from emr.tasks.hoi.hand_stage import wrist_angles
+    from emr.tasks.hoi.scene import SceneMap, palm_from_floating
 
     off = _stage(H2, wrist_rows=False)
     off.solve(clip, SceneMap())
@@ -361,6 +361,7 @@ def test_keyframes_stay_within_half_a_millimetre_of_the_full_solve():
 @NEEDS_DATA
 def test_offline_dexterous_retarget_is_bit_identical(clip):
     from dataclasses import replace
+
     from emr.tasks.dexterous.config import InteractionMeshSettings
     from emr.tasks.dexterous.interaction_mesh import InteractionMeshRetargeter
 

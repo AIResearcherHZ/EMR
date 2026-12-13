@@ -21,10 +21,11 @@ uv run python scripts/visualize/locomotion.py --result <run folder>/<clip>.npz -
 uv run python scripts/eval/locomotion.py --run g1=<run folder> --out <eval folder>
 ```
 
-`--robot` is one of the twelve shipped humanoids: `unitree_g1`, `unitree_h2`, `tienkung` (X-Humanoid Tien Kung 3.0),
+`--robot` is one of the fourteen shipped humanoids: `unitree_g1`, `unitree_h2`, `tienkung` (X-Humanoid Tien Kung 3.0),
 `agibot_x2` (AgiBot Lingxi X2 Ultra), `agibot_a3` (AgiBot Expedition A3), `booster_k1`, `booster_t1`,
-`roboparty_rp1`, `limx_oli` (LimX Dynamics Oli), `fourier_n1`, `engineai_pm01` (EngineAI PM01 Edu) and
-`engineai_t800`. Each has SOMA and SMPL-X configs, and each runs in streaming teleoperation as well
+`roboparty_rp1`, `limx_oli` (LimX Dynamics Oli), `fourier_n1`, `engineai_pm01` (EngineAI PM01 Edu),
+`engineai_t800`, `unitree_r1` (Unitree R1) and `unitree_r1_air` (Unitree R1 Air). Each has SOMA and SMPL-X configs,
+and each runs in streaming teleoperation as well
 ([TELEOP.md](TELEOP.md)).
 
 The paper's main locomotion tables (accuracy and frames per second) run EMR with

@@ -39,7 +39,7 @@ def _needs(*robots: str) -> pytest.MarkDecorator:
 def _walk_path():
     try:
         return paths.resolve_data_path(_WALK)
-    except Exception:  # noqa: BLE001 - any resolution failure means the dataset is not prepared
+    except Exception:
         return None
 
 

@@ -333,6 +333,7 @@ def _offset(x_dirs: list[np.ndarray], m_dirs: list[np.ndarray]) -> np.ndarray:
 def _smplx_layer(body_models: Any = None, betas: np.ndarray | None = None, batch_size: int = 1) -> Any:
     import smplx
     import torch
+
     from emr.paths import default_body_models_dir
 
     kw = {} if betas is None else {"betas": torch.as_tensor(np.asarray(betas, np.float64)).reshape(1, -1)}
@@ -529,6 +530,7 @@ def _smplx_forward(
 def _mano_layer(side: str, betas: np.ndarray | None = None, mano_dir: Any = None) -> Any:
     import smplx
     import torch
+
     from emr.human.mano import resolve_mano_path
 
     path = resolve_mano_path(mano_dir)
@@ -722,7 +724,7 @@ def convert_humoto(
     )
     aa, Rg = transfer(clip, SMPLX_NAMES, SMPLX_SOURCE, ch["offsets"], parents, return_global=True)
     T, mix = len(aa), clip.positions() @ Y_UP_TO_Z_UP.T
-    mixamo, r1 = lambda n: mix[:, clip.index(SMPLX_SOURCE[n])], lambda x: round(float(x), 1)  # noqa: E731
+    mixamo, r1 = lambda n: mix[:, clip.index(SMPLX_SOURCE[n])], lambda x: round(float(x), 1)
     pts0, _ = _smplx_forward(ch["betas"], aa, np.zeros((T, 3)), body_models)
     trans = np.stack([mixamo(n) - pts0[n] for n in ROOT_PAIRS], 1).mean(1)
     pts, low = _smplx_forward(ch["betas"], aa, trans, body_models, vertices=True)

@@ -6,9 +6,9 @@ import contextlib
 import os
 import weakref
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable
 
 from emr._platform import file_lock
 

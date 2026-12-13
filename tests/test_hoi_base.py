@@ -240,6 +240,7 @@ def test_object_sdf_hand_free_cavity():
 
 def test_metric_config_summary_and_gates():
     from emr.eval.hoi import (
+        _runs,
         check_gates,
         load_metrics_config,
         markdown_table,
@@ -247,7 +248,6 @@ def test_metric_config_summary_and_gates():
         per_clip_table,
         summarize,
     )
-    from emr.eval.hoi import _runs
 
     cfg = load_metrics_config()
     keys = [r["key"] for g in cfg["groups"] for r in g["rows"]]
@@ -671,6 +671,7 @@ def test_floating_hand_overlap():
 def test_f1_human_contact_cache_retains_both_sides():
     trimesh = pytest.importorskip("trimesh")
     from types import SimpleNamespace
+
     from emr.eval.hoi import _contact_f1, _human_contact_sets
 
     obj_mesh = trimesh.creation.icosphere(subdivisions=2, radius=0.02)

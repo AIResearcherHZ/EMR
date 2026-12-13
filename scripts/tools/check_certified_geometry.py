@@ -33,6 +33,7 @@ def _solid_for(ep, args):
 def run(args) -> None:
     import numpy as np
     import torch
+
     from emr.contact import ContactAnchors, anchors_from_source
     from emr.datasets.grab import load_grab_sequence, read_manifest, resolve_grab_root
     from emr.eval.bench import BenchClip, evaluate_clip

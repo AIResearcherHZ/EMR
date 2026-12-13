@@ -160,6 +160,8 @@ SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
     "fourier_n1",
     "engineai_pm01",
     "engineai_t800",
+    "unitree_r1",
+    "unitree_r1_air",
 )
 LOCOMOTION_SUBSTEPS: dict[str, int] = {"booster_t1": 6, "booster_k1": 6}
 LOCOMOTION_FOOT_ROT_CUTOFF_HZ: dict[str, float | None] = {"roboparty_rp1": None}

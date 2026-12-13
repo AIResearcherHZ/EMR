@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable, Sequence
 
 import numpy as np
 import torch
@@ -73,6 +73,7 @@ def reduced_parts(
     """
     global _REDUCED_MEMO
     import scipy
+
     from emr.array_cache import array_cache_dir, array_key, cached_arrays
     from emr.prep import Memo
 
@@ -324,6 +325,7 @@ def cavity_plug_parts(
     """Convex parts that fill the inside of an open, thin-walled object (object frame, meters)."""
     global _PLUG_PARTS_MEMO
     import scipy
+
     from emr.array_cache import array_cache_dir, array_key, cached_arrays
     from emr.prep import Memo
 
@@ -426,6 +428,7 @@ def load_object_parts(directory: Any, name: str) -> list[np.ndarray]:
     """
     global _LOAD_PARTS_MEMO
     import trimesh
+
     from emr.prep import Memo
 
     folder = Path(directory) / name

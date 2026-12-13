@@ -42,6 +42,8 @@ GROUPS: dict[str, Group] = {
             "robots/unitree_g1": "robots/g1_description",
             "robots/unitree_h2": "robots/h2_description",
             "robots/unitree_dex5": "robots/dexterous_hand_description/dex5_1",
+            "robots/unitree_r1": "robots/r1_description",
+            "robots/unitree_r1_air": "robots/r1_air_description",
         },
     ),
     "wuji_hand2": Group(
@@ -164,6 +166,8 @@ CHECKSUMS: dict[str, dict[str, str]] = {
         "robots/unitree_dex5/Dex5-URDF-L/Dex5-URDF-L.urdf": (
             "5506071edd18c2112c7bb76056406bcf351e5f575fd5bbed78778d83bc06be48"
         ),
+        "robots/unitree_r1/R1.urdf": "bbbb069452b16f8a1e1cace210324741ab635cefe3eb173b2425985df4e14b0b",
+        "robots/unitree_r1_air/R1_AIR.urdf": "d559a91a6cceefccc2f042ff6d87153d095aeb2877d0bb783aee6c04a828c374",
     },
     "wuji_hand2": {
         "robots/wuji_hand2/urdf/right.urdf": "9ad34330b2fd30b4d4d192ecd4d8a52e80fa266c938d0d51e9fe454267c42d86",

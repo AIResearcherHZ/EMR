@@ -1404,3 +1404,201 @@ def test_direct_fast_opt_retract_and_end_to_end_box_solve(engines, box_stage2):
     jm = jitter_metrics(q_out, float(eng.config.fps))
     assert jm["vel_flip_frames_pct"] <= 6.0 and jm["accel_rms_rads2"] <= 10.0
     assert isinstance(eng_direct._direct_opt, DirectParkourOptimizer)
+
+
+@pytest.fixture(scope="module")
+def direct_opt(engines):
+    """A direct optimizer of the G1 engine, shared by the tests below (its kernels compile once); a test that
+    changes ``opt.spec`` changes only its host-side fields (windows, spike and polish thresholds)."""
+    from emr.tasks.parkour.fast_opt import DirectParkourOptimizer
+
+    return DirectParkourOptimizer(engines("unitree_g1"))
+
+
+def test_direct_spike_spans_and_repair_guard():
+    """The direct solver's spike repair, host side: joint accelerations (rad/s^2, second differences of the
+    joints times fps^2) above ``direct_spike`` group into spans widened 45 frames back (never into a window's
+    fixed frames) and 15 on; groups more than 50 frames apart get their own span. A repair is kept only when its
+    worst acceleration over the spans falls below 80 % of the old one and the root keeps to its planned path."""
+    from emr.tasks.parkour.fast_opt import _joint_accel, _repair_accepted, _spike_spans
+
+    fps, n = 30.0, 200
+    q = np.zeros((n, 10))
+    q[100, 7] = 0.2  # a one-frame bump: |ddq| 180, 360, 180 rad/s^2 at frames 99-101
+    ddq = _joint_accel(q, fps)
+    assert ddq.shape == (n - 2,) and np.isclose(ddq.max(), 0.4 * fps**2) and np.isclose(ddq[98], 0.2 * fps**2)
+    assert _spike_spans(ddq, 1e9, 0, n) == [] and _spike_spans(ddq, 400.0, 0, n) == []
+    assert _spike_spans(ddq, 95.0, 0, n) == [(98 - 45, 100 + 15)]
+    assert _spike_spans(ddq, 200.0, 0, n) == [(99 - 45, 99 + 15)]
+    q[190, 8] = -0.2  # a second bump 90 frames on: its own span, clipped at the end of the window
+    ddq2 = _joint_accel(q, fps)
+    assert _spike_spans(ddq2, 95.0, 60, n) == [(60, 115), (188 - 45, n)]
+    spans = _spike_spans(ddq, 95.0, 0, n)
+    root = np.full(n, 0.05)
+    smooth = ddq.copy()
+    smooth[95:105] = 30.0
+    assert _repair_accepted(ddq, smooth, spans, root, root)
+    assert not _repair_accepted(ddq, 0.9 * ddq, spans, root, root)  # the spike must fall below 80 %
+    assert not _repair_accepted(ddq, smooth, spans, root, root + 0.15)  # the root may not leave its path
+    far = root.copy()
+    far[:3] = 0.3  # 1.5 % of the frames beyond 25 cm
+    assert not _repair_accepted(ddq, smooth, spans, root, far)
+    assert not _repair_accepted(ddq, smooth, [], root, root)
+
+
+@_needs("unitree_g1")
+def test_direct_spike_repair_runs_and_reports_on_the_box_clip(direct_opt, box_stage2):
+    """End to end on the standing box clip: no spike repair at the default ``direct_spike`` (95 rad/s^2); with a
+    threshold below the clip's own accelerations the repair re-initialises and re-solves the spans and reports
+    each try (a full re-init, then, if the guard rejects it, one with the root kept); a kept repair changes the
+    trajectory, rejected ones leave it as the plain solve made it."""
+    import dataclasses
+
+    from emr.tasks.parkour.fast_opt import _joint_accel
+
+    _, prepared, _ = box_stage2
+    spec = direct_opt.spec
+    try:
+        direct_opt.spec = dataclasses.replace(spec, direct_polish_span=0)
+        q0, info0, _ = direct_opt.solve(prepared)
+        assert info0["refine"]["spike_repairs"] == []
+        low = float(_joint_accel(q0, 30.0).max()) * 0.5
+        direct_opt.spec = dataclasses.replace(direct_opt.spec, direct_spike=low)
+        q1, info1, timing = direct_opt.solve(prepared)
+    finally:
+        direct_opt.spec = spec
+    reps = info1["refine"]["spike_repairs"]
+    assert [r["start"] for r in reps] in (["reinit"], ["reinit", "root_kept"])
+    assert all(r["spans"] == reps[0]["spans"] and r["ddq_before"] > low for r in reps)
+    assert [r["accepted"] for r in reps[:-1]] == [False] * (len(reps) - 1)
+    assert np.isfinite(q1).all() and timing["solve_s"] > 0.0
+    if reps[-1]["accepted"]:
+        assert not np.array_equal(q1, q0)
+    else:
+        assert len(reps) == 2 and np.array_equal(q1, q0)
+
+
+@_needs("unitree_g1")
+def test_direct_windows_join_smoothly_at_their_seams(engines, direct_opt):
+    """Short windows (``direct_window`` 128 over the 300-frame standing box clip: four windows overlapping by 60
+    frames, each starting from 3 frames the previous one settled) solve to the same clean motion as one window:
+    no jump or acceleration spike at the seams, no penetration, the joint limits kept."""
+    import dataclasses
+
+    from emr.eval.parkour import jitter_metrics
+    from emr.tasks.parkour.fast_opt import _joint_accel
+
+    eng = engines("unitree_g1")
+    prepared = eng.prepare(_standing_clip(1200, 0.3 - 0.04, _box()))
+    spec = direct_opt.spec
+    try:
+        q_one, info_one, _ = direct_opt.solve(prepared)
+        direct_opt.spec = dataclasses.replace(spec, window_size=64, direct_window=128)
+        q_win, info_win, _ = direct_opt.solve(prepared)
+    finally:
+        direct_opt.spec = spec
+    t_len = len(q_one)
+    assert t_len == 300 and info_one["refine"]["windows"] == [[0, 300]]
+    wins = info_win["refine"]["windows"]
+    assert wins == [[0, 128], [68, 196], [136, 264], [204, 300]]
+    assert np.isfinite(q_win).all() and q_win.shape == q_one.shape
+    assert (q_win[:, 7:] >= eng.q_min - 1e-9).all() and (q_win[:, 7:] <= eng.q_max + 1e-9).all()
+    assert (_swept_dense(eng, prepared["terrain"], q_win, 4) <= 0.002).all()
+    ddq_one, ddq_win = _joint_accel(q_one, 30.0), _joint_accel(q_win, 30.0)
+    seams = np.zeros(t_len, dtype=bool)  # the frames around each window's first free frame
+    for s, _ in wins[1:]:
+        seams[max(s - 6, 0) : s + 4] = True
+    # A jump at a seam is an acceleration spike (0.1 rad in one frame is 90 rad/s^2; the spike repair starts at
+    # 95). Short windows may settle a weakly pinned joint (a shoulder yaw) elsewhere than their neighbour, which
+    # reads as a smooth swing across the seam (a few rad/s^2, about 1.3 rad/s here), not as a jump.
+    assert ddq_win[seams[1:-1]].max() <= max(2.0 * ddq_one.max(), 10.0)
+    vel = np.abs(np.diff(q_win[:, 7:], axis=0)).max(axis=1) * 30.0  # [T - 1] rad/s, into frame t + 1
+    assert vel[seams[1:]].max() <= 2.0
+    assert np.abs(q_win[:, :3] - q_one[:, :3]).max() <= 0.02
+    jm = jitter_metrics(q_win, float(eng.config.fps))
+    assert jm["vel_flip_frames_pct"] <= 6.0 and jm["accel_rms_rads2"] <= 10.0
+
+
+def test_parkour_cli_direct_flag(monkeypatch, tmp_path):
+    """``scripts/retarget/parkour.py --no-direct`` builds its engine with ``direct=False`` (``--direct`` with True,
+    neither: the config's)."""
+    import importlib.util
+
+    import torch
+
+    from emr import paths
+
+    script = paths.REPO_ROOT / "scripts" / "retarget" / "parkour.py"
+    spec = importlib.util.spec_from_file_location("emr_test_parkour_cli", script)
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    base = ["--robot", "unitree_g1", "--clips", "x"]
+    assert cli.parse_args(base).direct is None
+    assert cli.parse_args([*base, "--direct"]).direct is True
+    args = cli.parse_args([*base, "--no-direct"])
+    assert args.direct is False
+
+    made = []
+
+    class Fake:
+        def __init__(self, *a, **kw):
+            made.append(kw)
+
+    monkeypatch.setattr(torch, "set_num_threads", lambda n: None)
+    monkeypatch.setattr(paths, "use_relative_warning_paths", lambda: None)
+    monkeypatch.setattr("emr.tasks.parkour.ParkourRetargeter", Fake)
+    assert cli._worker(args, [], str(tmp_path)) == [] and made[0]["direct"] is False
+
+
+@_needs("unitree_g1")
+def test_no_direct_flag_selects_the_two_stage_solver(monkeypatch, engines):
+    """A :class:`ParkourRetargeter` built with ``direct=False`` solves with stage 2 and the trajectory optimisation
+    of stage 3 instead of :mod:`~emr.tasks.parkour.fast_opt`."""
+    from emr.tasks.parkour import ParkourRetargeter, fast_opt, traj_opt
+
+    eng = ParkourRetargeter(engines("unitree_g1").model, direct=False)
+    assert eng.config.traj_opt.direct is False and eng.stage3 == "traj_opt"
+    t_len = 12
+    q2 = np.zeros((t_len, eng.model.robot.nq))
+    calls = []
+    monkeypatch.setattr(fast_opt, "solve", lambda *a: pytest.fail("the direct solver ran"))
+    stage2 = (q2, {}, {"solve_s": 1.0, "compile_s": 0.0})
+    monkeypatch.setattr(eng.solver, "solve", lambda *a: (calls.append("stage2"), stage2)[1])
+    refined = {"method": "traj_opt"}
+    monkeypatch.setattr(traj_opt, "optimize", lambda e, p, q: (calls.append("stage3"), (q, refined, {}))[1])
+    q, info, timing = eng.solve({"frames": {}, "terrain": None, "q_init": q2[0]})
+    assert calls == ["stage2", "stage3"] and info["refine"]["method"] == "traj_opt" and q.shape == q2.shape
+
+
+@_needs("unitree_g1")
+def test_direct_window_kernels_keep_at_most_direct_max_compiled(monkeypatch, engines):
+    """The whole-window kernels are compiled per window length and kept in an LRU cache of ``direct_max_compiled``
+    sets (at least 2, a solve may need two lengths): a new length drops the least recently used one, a used one
+    is kept; the per-frame chunk kernels do not depend on the length."""
+    import dataclasses
+
+    from emr.tasks.parkour import _direct_kernels
+    from emr.tasks.parkour.fast_opt import DirectParkourOptimizer
+
+    built = []
+
+    def fake(ctx, tb):
+        built.append(tb)
+        return {"tb": tb}
+
+    monkeypatch.setattr(_direct_kernels, "make_window_kernels", fake)
+    eng = engines("unitree_g1")
+    spec = dataclasses.replace(eng.config.traj_opt, direct_max_compiled=3)
+    opt = DirectParkourOptimizer(eng, spec)
+    for tb in (256, 320, 384):
+        assert opt._get_window_kernels(tb) == {"tb": tb}
+    assert sorted(opt._win_kernels) == [256, 320, 384]
+    assert opt._get_window_kernels(256)["tb"] == 256 and built == [256, 320, 384]  # kept: not rebuilt
+    opt._get_window_kernels(448)  # drops 320, the least recently used
+    assert sorted(opt._win_kernels) == [256, 384, 448]
+    opt._get_window_kernels(320)
+    assert sorted(opt._win_kernels) == [256, 320, 448] and built == [256, 320, 384, 448, 320]
+    tiny = DirectParkourOptimizer(eng, dataclasses.replace(spec, direct_max_compiled=1))
+    for tb in (256, 320, 384):
+        tiny._get_window_kernels(tb)
+    assert len(tiny._win_kernels) == 2

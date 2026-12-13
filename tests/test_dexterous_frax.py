@@ -14,13 +14,13 @@ import pytest
 import torch
 
 from emr.eval.bench import cut_clip, evaluate_clip, make_clip
+from emr.robots import RobotHand
+from emr.tasks.dexterous import model as model_mod  # configures JAX before it is imported
+from emr.tasks.dexterous import solver
 from emr.tasks.dexterous.config import SolverConfig, frax_settings
 from emr.tasks.dexterous.costs import FrameTargets, evaluate_costs
-from emr.robots import RobotHand
 
-from emr.tasks.dexterous import model as M  # configures JAX before it is imported
-from emr.tasks.dexterous import solver as FS
-
+# isort: split
 import jax
 import jax.numpy as jnp
 
@@ -32,7 +32,7 @@ def robot64() -> RobotHand:
 
 @pytest.fixture(scope="module")
 def frax(robot64):
-    return FS.FraxRetargeter(robot64, SolverConfig())
+    return solver.FraxRetargeter(robot64, SolverConfig())
 
 
 @pytest.fixture(scope="module")
@@ -84,10 +84,10 @@ def card_targets(robot, cfg, frax, data, t, q_prev, prev_s, prev_active):
 
 
 def jax_ref(frax, data, t, q_prev, prev_s, prev_active):
-    fr = {k: jnp.asarray(v[t]) for k, v in data["fr"].items() if k in FS.REF_KEYS}
+    fr = {k: jnp.asarray(v[t]) for k, v in data["fr"].items() if k in solver.REF_KEYS}
     has_prev = 0.0 if q_prev is None else 1.0
     qp = jnp.zeros(6 + frax.model.n_joints) if q_prev is None else jnp.asarray(q_prev)
-    return FS.frame_ref(
+    return solver.frame_ref(
         fr,
         qp,
         jnp.asarray(np.nan_to_num(prev_s)),
@@ -134,7 +134,7 @@ def test_objective_parity(robot64, frax, data, clip, kind):
         q_all = perturbed_init(robot64, data["fr"]["q_init"])
     else:
         q_all = random_poses(robot64, data["fr"]["q_init"][T // 2], T, seed=1)
-    cost = jax.jit(lambda q, ref: M.card_cost(frax.model, q, ref, data["cfg"]))
+    cost = jax.jit(lambda q, ref: model_mod.card_cost(frax.model, q, ref, data["cfg"]))
     q_prev, prev_s, prev_active = None, np.full((F, 3), np.nan), np.zeros(F, bool)
     worst = {}
     for t in range(T):
@@ -175,7 +175,7 @@ def test_jacobian_matches_jvp(frax, data):
     """Analytic rows Jacobian vs ``jax.linearize`` of the same rows (selection held fixed)."""
     fm, model, cfg = frax.fm, frax.model, {**data["cfg"], "w_orient": 50.0}  # orientation rows on too
     st = frax.settings
-    step, _ = FS.make_engine(fm, cfg, st)
+    step, _ = solver.make_engine(fm, cfg, st)
     ev = jax.jit(step.evaluate)
     q_init = data["fr"]["q_init"]
     F = model.n_pad
@@ -189,11 +189,11 @@ def test_jacobian_matches_jvp(frax, data):
             prior_wj=jnp.asarray(0.5),
             orient_g=jnp.linspace(0.2, 1.0, model.n_pad),
         )
-        x = M.card_to_x(jnp.asarray(q_init[t] + 0.003))
+        x = model_mod.card_to_x(jnp.asarray(q_init[t] + 0.003))
         _, _, sel = ev(x, ref)
 
         def rows(x, ref=ref, sel=sel):
-            a, b, c = M.merged_rows(model, x, ref, cfg, sel, st.margin_mm)
+            a, b, c = model_mod.merged_rows(model, x, ref, cfg, sel, st.margin_mm)
             return jnp.concatenate([a, b, c])
 
         E = model.robot.velocity_to_qdot_map(x)
@@ -210,7 +210,7 @@ def test_episode_box_and_result(robot64, clip):
     (joint limits, velocity caps around the previous solution), all frames pass the hard tests, and
     the merit's objective equals the Eq. 1 term breakdown."""
     cfg = SolverConfig()
-    fx = FS.FraxRetargeter(robot64, cfg, variant="fast")
+    fx = solver.FraxRetargeter(robot64, cfg, variant="fast")
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
         res = fx.retarget(clip.hand, clip.anchors)
@@ -237,11 +237,13 @@ def test_polish_pass_stays_in_its_box(robot64, clip):
     from dataclasses import replace
 
     cfg = SolverConfig()
-    st = replace(FS.frax_settings("fast"), polish=True, polish_sg_window=0)  # no final filter: the box is exact
+    st = replace(solver.frax_settings("fast"), polish=True, polish_sg_window=0)  # no final filter: the box is exact
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        plain = FS.FraxRetargeter(robot64, cfg, settings=replace(st, polish=False)).retarget(clip.hand, clip.anchors)
-        pol = FS.FraxRetargeter(robot64, cfg, settings=st).retarget(clip.hand, clip.anchors)
+        plain = solver.FraxRetargeter(robot64, cfg, settings=replace(st, polish=False)).retarget(
+            clip.hand, clip.anchors
+        )
+        pol = solver.FraxRetargeter(robot64, cfg, settings=st).retarget(clip.hand, clip.anchors)
     np.testing.assert_allclose(pol.q_raw, plain.q_raw)
     d = np.abs(pol.q - plain.q)
     assert d[:, :3].max() <= st.polish_t_m + 1e-9
@@ -271,9 +273,9 @@ def test_prior_first_is_on_in_the_surface_preset_only():
     from emr import params
     from emr.tasks.dexterous.config import load_task_config
 
-    assert not FS.FraxSettings().prior_first
-    assert FS.frax_settings("surface").prior_first
-    assert not FS.frax_settings("fast").prior_first and not FS.frax_settings("surface_strict").prior_first
+    assert not solver.FraxSettings().prior_first
+    assert solver.frax_settings("surface").prior_first
+    assert not solver.frax_settings("fast").prior_first and not solver.frax_settings("surface_strict").prior_first
     for hand in PRIOR_FIRST_HANDS:
         task = load_task_config(params.task_config_path("dexterous", "mano", hand))
         assert {name: st.prior_first for name, st in task.frax.items()} == {
@@ -281,8 +283,8 @@ def test_prior_first_is_on_in_the_surface_preset_only():
             "surface": True,
             "surface_strict": False,
         }, hand
-    off = replace(FS.frax_settings("surface"), prior_first=False)
-    assert replace(off, prior_first=True) == FS.frax_settings("surface")
+    off = replace(solver.frax_settings("surface"), prior_first=False)
+    assert replace(off, prior_first=True) == solver.frax_settings("surface")
 
 
 def test_prior_first_keeps_the_first_frame_on_its_prior(robot64, clip):
@@ -294,11 +296,11 @@ def test_prior_first_keeps_the_first_frame_on_its_prior(robot64, clip):
 
     from scipy.spatial.transform import Rotation
 
-    st = FS.frax_settings("fast")
+    st = solver.frax_settings("fast")
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        off = FS.FraxRetargeter(robot64, SolverConfig(), settings=st).retarget(clip.hand, clip.anchors)
-        on = FS.FraxRetargeter(robot64, SolverConfig(), settings=replace(st, prior_first=True)).retarget(
+        off = solver.FraxRetargeter(robot64, SolverConfig(), settings=st).retarget(clip.hand, clip.anchors)
+        on = solver.FraxRetargeter(robot64, SolverConfig(), settings=replace(st, prior_first=True)).retarget(
             clip.hand, clip.anchors
         )
     np.testing.assert_allclose(on.q_init, off.q_init)
@@ -318,9 +320,9 @@ def test_prior_first_keeps_the_first_frame_on_its_prior(robot64, clip):
 def test_free_weight_ramps_away_from_contact():
     active = np.zeros((12, 3), bool)
     active[5:7, 1] = True
-    w = FS.free_weight(active, 4)
+    w = solver.free_weight(active, 4)
     np.testing.assert_allclose(w, [1, 1, 0.75, 0.5, 0.25, 0, 0, 0.25, 0.5, 0.75, 1, 1])
-    np.testing.assert_allclose(FS.free_weight(np.zeros((3, 2), bool), 4), [1, 1, 1])
+    np.testing.assert_allclose(solver.free_weight(np.zeros((3, 2), bool), 4), [1, 1, 1])
 
 
 def test_speedups_keep_the_trajectory(robot64, frax, clip):
@@ -332,16 +334,16 @@ def test_speedups_keep_the_trajectory(robot64, frax, clip):
     plain = replace(frax_settings("fast"), cull_min=0, plane_buckets=False, lazy_merit=False, pad_clusters=0)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        ref = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast", settings=plain).retarget(
+        ref = solver.FraxRetargeter(robot64, SolverConfig(), variant="fast", settings=plain).retarget(
             clip.hand, clip.anchors
         )
-        res = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast").retarget(clip.hand, clip.anchors)
+        res = solver.FraxRetargeter(robot64, SolverConfig(), variant="fast").retarget(clip.hand, clip.anchors)
     assert np.abs(res.q_raw - ref.q_raw).max() < 1e-9
     assert res.diagnostics["iterations_mean"] == ref.diagnostics["iterations_mean"]
 
 
 def test_plane_bucket():
-    assert [FS.plane_bucket(n) for n in (1, 16, 17, 24, 25, 33, 49, 65, 97, 129)] == [
+    assert [solver.plane_bucket(n) for n in (1, 16, 17, 24, 25, 33, 49, 65, 97, 129)] == [
         16,
         16,
         24,
@@ -357,24 +359,24 @@ def test_plane_bucket():
 
 def test_compiled_sets_are_bounded(frax, data):
     """At most ``MAX_COMPILED`` compiled sets per retargeter (each maps ~10k memory regions)."""
-    for H in range(FS.MAX_COMPILED + 2):
+    for H in range(solver.MAX_COMPILED + 2):
         frax.compiled(data["cfg"], 1000 + H)  # builds (traces lazily); never run
-        assert len(frax._compiled) <= FS.MAX_COMPILED
+        assert len(frax._compiled) <= solver.MAX_COMPILED
 
 
 def test_program_budget_is_shared_by_the_process(monkeypatch):
     """The compiled-program budget counts the whole process: before a new compile it drops the least recently
     used sets of every registered cache (not only the compiling one) until the process's mappings plus the
     largest compile seen plus the spare fit in vm.max_map_count; each cache keeps its own count cap."""
-    from emr.solvers import jax_setup as JS
+    from emr.solvers import jax_setup
 
-    budget = JS.ProgramBudget()
-    monkeypatch.setattr(JS, "PROGRAMS", budget)
-    a, b = JS.CompiledCache(8), JS.CompiledCache(2)
+    budget = jax_setup.ProgramBudget()
+    monkeypatch.setattr(jax_setup, "PROGRAMS", budget)
+    a, b = jax_setup.CompiledCache(8), jax_setup.CompiledCache(2)
     maps = {"n": 1_000}
-    monkeypatch.setattr(JS, "map_count", lambda: maps["n"])
-    monkeypatch.setattr(JS, "map_limit", lambda: 65_530)
-    monkeypatch.setattr(JS, "MAP_SPARE", 5_000)
+    monkeypatch.setattr(jax_setup, "map_count", lambda: maps["n"])
+    monkeypatch.setattr(jax_setup, "map_limit", lambda: 65_530)
+    monkeypatch.setattr(jax_setup, "MAP_SPARE", 5_000)
     monkeypatch.setattr(budget, "largest", 15_000)
     for cache, key in ((a, "a1"), (b, "b1"), (a, "a2"), (b, "b2")):  # 14k mappings per compile
         assert cache.make_room() == 0
@@ -384,12 +386,12 @@ def test_program_budget_is_shared_by_the_process(monkeypatch):
     a.lookup("a1")  # a1 used again: b1 is now the oldest set of the process
     dropped = {"n": 0}
 
-    def drop(cache, key, orig=JS.CompiledCache.drop):
+    def drop(cache, key, orig=jax_setup.CompiledCache.drop):
         orig(cache, key)
         maps["n"] -= 14_000  # dropping a set unmaps its code
         dropped["n"] += 1
 
-    monkeypatch.setattr(JS.CompiledCache, "drop", drop)
+    monkeypatch.setattr(jax_setup.CompiledCache, "drop", drop)
     assert a.make_room() == 1  # 57k + 15k + 5k > 65.5k: the process's oldest set goes (b1, another cache's)
     assert set(a) == {"a1", "a2"} and set(b) == {"b2"} and maps["n"] == 43_000
     a["a3"] = "a3"
@@ -400,7 +402,7 @@ def test_program_budget_is_shared_by_the_process(monkeypatch):
     n = b.make_room()  # b's own cap (2) drops b2 first; then a1, the oldest left, for the map budget
     assert "b2" not in b and n >= 1 and maps["n"] + 15_000 + 5_000 <= 65_530
     # without a map count (not Linux): at most two sets per cache
-    monkeypatch.setattr(JS, "map_count", lambda: None)
+    monkeypatch.setattr(jax_setup, "map_count", lambda: None)
     for k in ("x", "y", "z"):
         a.make_room()
         a[k] = k
@@ -412,15 +414,15 @@ def test_program_budget_last_resort_clears_jax_caches(monkeypatch):
     the budget clears JAX's caches once and then lets the compile go ahead."""
     import jax
 
-    from emr.solvers import jax_setup as JS
+    from emr.solvers import jax_setup
 
-    budget = JS.ProgramBudget()
-    monkeypatch.setattr(JS, "PROGRAMS", budget)
-    a = JS.CompiledCache(8)
+    budget = jax_setup.ProgramBudget()
+    monkeypatch.setattr(jax_setup, "PROGRAMS", budget)
+    a = jax_setup.CompiledCache(8)
     a["a1"] = "a1"
     maps = {"n": 60_000}  # held outside the caches: dropping a1 frees nothing
-    monkeypatch.setattr(JS, "map_count", lambda: maps["n"])
-    monkeypatch.setattr(JS, "map_limit", lambda: 65_530)
+    monkeypatch.setattr(jax_setup, "map_count", lambda: maps["n"])
+    monkeypatch.setattr(jax_setup, "map_limit", lambda: 65_530)
     clears = {"n": 0}
 
     def clear():
@@ -441,7 +443,7 @@ def test_float32_robot_and_metrics(clip):
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        res = FS.FraxRetargeter(robot, SolverConfig()).retarget(clip.hand, clip.anchors)
+        res = solver.FraxRetargeter(robot, SolverConfig()).retarget(clip.hand, clip.anchors)
     assert res.q.shape == (clip.num_frames, robot.dof) and res.fps > 0
     assert evaluate_clip(robot, res.q, clip).summary()["contact_rate"] is not None
 
@@ -456,8 +458,8 @@ def test_orient_gate_follows_the_human_contact_side(robot64, clip):
     A = clip.anchors
     pad_d = dc_replace(A, d=np.where(A.active[..., None], rot[..., 2], 0.0))  # pressing with the pad
     side_d = dc_replace(A, d=np.where(A.active[..., None], rot[..., 1], 0.0))  # pushing sideways (chart y)
-    g_pad = FS.orient_gate(clip.hand, pad_d, robot64, 0.5, 0.8)
-    g_side = FS.orient_gate(clip.hand, side_d, robot64, 0.5, 0.8)
+    g_pad = solver.orient_gate(clip.hand, pad_d, robot64, 0.5, 0.8)
+    g_side = solver.orient_gate(clip.hand, side_d, robot64, 0.5, 0.8)
     names = list(A.region_names)
     on = np.zeros_like(g_pad, bool)
     for f, regs in robot64.pad_regions.items():
@@ -477,7 +479,7 @@ def test_windowed_resolve_resumes_the_state(robot64, clip):
     from dataclasses import replace
 
     st = replace(frax_settings("fast"), polish=False)
-    fx = FS.FraxRetargeter(robot64, SolverConfig(), variant="fast", settings=st)
+    fx = solver.FraxRetargeter(robot64, SolverConfig(), variant="fast", settings=st)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
         base = fx.retarget(clip.hand, clip.anchors, keep_state=True)

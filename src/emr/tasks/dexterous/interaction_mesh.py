@@ -8,14 +8,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from scipy.signal import savgol_filter
-
-from emr.tasks.dexterous import model as M
-from emr.tasks.dexterous.config import InteractionMeshSettings
-
 import jax
 import jax.numpy as jnp
 import numpy as np
+from scipy.signal import savgol_filter
+
+from emr.tasks.dexterous import model as model_mod
+from emr.tasks.dexterous.config import InteractionMeshSettings
 
 CHUNK, MAX_COMPILED, N_KP = 64, 2, 21
 CHAIN_EDGES = np.asarray(
@@ -27,7 +26,7 @@ CHAIN_EDGES = np.asarray(
 )
 FINGERTIPS = (4, 8, 12, 16, 20)
 OPERATOR2MANO_RIGHT = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-unwrap_rotvec = _unwrap_rotvec = M.unwrap_rotvec
+unwrap_rotvec = _unwrap_rotvec = model_mod.unwrap_rotvec
 
 
 @dataclass(frozen=True)
@@ -448,7 +447,7 @@ class InteractionMeshRetargeter:
 
         self.robot, self.settings = robot, settings or InteractionMeshSettings()
         self.kmap = keypoint_map or KEYPOINT_MAPS[str(getattr(getattr(robot, "config", None), "name", "sharpa_wave"))]
-        self.model = m = M.HandModel.from_robot(robot)
+        self.model = m = model_mod.HandModel.from_robot(robot)
         idx = {n: i for i, n in enumerate(m.link_names)}
         self.kp_link = np.asarray([idx[n] for n in self.kmap.links])
         P0, pts = m.rest_poses(), np.zeros((N_KP, 3))
@@ -477,14 +476,17 @@ class InteractionMeshRetargeter:
         mem, mask, counts = np.zeros((len(links), S), np.int64), np.zeros((len(links), S), bool), []
         for r, l in enumerate(links):
             ids = np.flatnonzero(sl == l)
-            sub = ids[M.farthest_point_indices(surf[ids], S)]
+            sub = ids[model_mod.farthest_point_indices(surf[ids], S)]
             mem[r, : len(sub)], mem[r, len(sub) :], mask[r, : len(sub)] = sub, sub[0], True
             counts.append(len(sub))
         self.col_link, self.col_local, self.col_mask = np.asarray(links), surf[mem], mask
         self.col_center = c = np.where(mask[..., None], self.col_local, 0.0).sum(1) / mask.sum(1)[:, None]
         self.col_radius = np.max(np.where(mask, np.linalg.norm(self.col_local - c[:, None], axis=-1), 0.0), 1)
         G = max(int(st.cluster_size), 1)
-        per = [M.clusters_of(self.col_local[r, : counts[r]], np.zeros(counts[r], int), G, G) for r in range(len(links))]
+        per = [
+            model_mod.clusters_of(self.col_local[r, : counts[r]], np.zeros(counts[r], int), G, G)
+            for r in range(len(links))
+        ]
         Cn = max(len(p[0]) for p in per)
         self.cl_mem, self.cl_mask = np.zeros((len(links), Cn, G), np.int64), np.zeros((len(links), Cn, G), bool)
         self.cl_center, self.cl_radius = np.zeros((len(links), Cn, 3)), np.full((len(links), Cn), -1e3)
@@ -504,6 +506,7 @@ class InteractionMeshRetargeter:
         if (key := "" if thumb_map_path is None else str(thumb_map_path)) in self._free_kin_cache:
             return self._free_kin_cache[key]
         from pathlib import Path
+
         from emr import params
         from emr.paths import REPO_ROOT, resolve_repo_path
         from emr.tasks.dexterous.config import load_task_config
@@ -551,6 +554,7 @@ class InteractionMeshRetargeter:
         q_filtered, R_in, o_in)``.
         """
         from scipy.ndimage import gaussian_filter1d
+
         from emr.human.hand import fallback_palmar_directions
         from emr.human.regions import distal_region, region_index
 
@@ -988,7 +992,7 @@ class InteractionMeshRetargeter:
             vfull = jnp.max(V, -1)
 
             def no_exit(_):
-                val, j = M.smallest(jnp.where(mask, vfull, jnp.inf), M_rows)
+                val, j = model_mod.smallest(jnp.where(mask, vfull, jnp.inf), M_rows)
                 return val, j, jnp.argmax(jnp.take_along_axis(V, j[..., None], 2), -1)
 
             if not st.exit_plane_depth > 0:
@@ -999,7 +1003,7 @@ class InteractionMeshRetargeter:
                 w = jnp.take_along_axis(jnp.broadcast_to(wd[:, :, None], V.shape), hfull[..., None], -1)[..., 0]
                 vlink = jnp.take_along_axis(V, jnp.broadcast_to(hc[:, :, None, None], V.shape[:3] + (1,)), -1)[..., 0]
                 use = (-vfull > st.exit_plane_depth * w) & c_out[:, :, None]
-                val, j = M.smallest(jnp.where(mask, jnp.where(use, vlink, vfull), jnp.inf), M_rows)
+                val, j = model_mod.smallest(jnp.where(mask, jnp.where(use, vlink, vfull), jnp.inf), M_rows)
                 return val, j, jnp.take_along_axis(jnp.where(use, hc[:, :, None], hfull), j, -1)
 
             return jax.lax.cond(
@@ -1039,14 +1043,14 @@ class InteractionMeshRetargeter:
             planes = fr["planes"]
             R_l, t_l, cw = link_pose_centers(Pq)
             raw_vb = (cw @ planes[..., :3].reshape(P * H, 3).T).reshape(Lc, P, H) + planes[..., 3][None]
-            vb_k, pid = M.smallest(
+            vb_k, pid = model_mod.smallest(
                 jnp.where(fr["part_ok"][None] > 0, jnp.max(raw_vb, -1) - col_radius[:, None], jnp.inf), K
             )
             near, pl, wd, vc = jnp.any(vb_k < st.pen_query), planes[pid], fr["widths"][pid], raw_vb[lix_col, pid]
 
             def samples(_):
                 if n_cl > 0:
-                    _, cid = M.smallest(
+                    _, cid = model_mod.smallest(
                         jnp.where(
                             cl_radius[:, None] >= 0,
                             jnp.max(
@@ -1080,7 +1084,9 @@ class InteractionMeshRetargeter:
                     val,
                     nrm,
                     (
-                        jnp.take_along_axis(cand, M.smallest(jnp.where(cmask, jnp.max(V, -1), jnp.inf), mc)[1], -1)
+                        jnp.take_along_axis(
+                            cand, model_mod.smallest(jnp.where(cmask, jnp.max(V, -1), jnp.inf), mc)[1], -1
+                        )
                         if mc < pts_l.shape[2]
                         else cand
                     ).astype(jnp.int32),
@@ -1189,7 +1195,7 @@ class InteractionMeshRetargeter:
                 1,
             )
             JvB, JwB = Jv.at[:, :, 3:6].set(Jv[:, :, 3:6] @ E), Jw.at[:, :, 3:6].set(Jw[:, :, 3:6] @ E)
-            return P_l, (lambda l, p: JvB[l] - M.skew(p - O[l]) @ JwB[l]), JvB, JwB, O
+            return P_l, (lambda l, p: JvB[l] - model_mod.skew(p - O[l]) @ JwB[l]), JvB, JwB, O
 
         def build(q, q_prev, fr, w_bone, w_lap, w_self, use_cache, cache):
             Pq, jpt, JvB, JwB, O = kin(q)
@@ -1258,7 +1264,7 @@ class InteractionMeshRetargeter:
                     jnp.einsum("cij,cj->ci", Tc[:, :3, :3], cap_p0) + Tc[:, :3, 3],
                     jnp.einsum("cij,cj->ci", Tc[:, :3, :3], cap_p1) + Tc[:, :3, 3],
                 )
-                sa, tb = M.segment_params(p0[ci_s], p1[ci_s], p0[cj_s], p1[cj_s])
+                sa, tb = model_mod.segment_params(p0[ci_s], p1[ci_s], p0[cj_s], p1[cj_s])
                 pa, pb = p0[ci_s] + sa[:, None] * (p1[ci_s] - p0[ci_s]), p0[cj_s] + tb[:, None] * (p1[cj_s] - p0[cj_s])
                 dist = jnp.sqrt(jnp.sum((pa - pb) ** 2, -1) + 1e-24)
                 return (
@@ -1286,7 +1292,7 @@ class InteractionMeshRetargeter:
                 )
                 oks = phi < st.self_band
                 any_s, hs_all = jnp.any(oks), jnp.where(oks, phi + st.self_tolerance, 1.0)
-                srows = M.smallest(hs_all, n_self_qp)[1] if n_self_qp < n_self_cand else jnp.arange(n_self_cand)
+                srows = model_mod.smallest(hs_all, n_self_qp)[1] if n_self_qp < n_self_cand else jnp.arange(n_self_cand)
                 hs_q, oks_q, nh, pa_q, pb_q, la, lb_ = (
                     hs_all[srows],
                     oks[srows],
@@ -1357,7 +1363,7 @@ class InteractionMeshRetargeter:
             Hm, c, Gp, Gs, hp, hs, lb, ub, sel, new_cache = build(
                 q, q_prev, fr, w_bone, w_lap, w_self, use_cache, cache
             )
-            dq_b, kkt_b = M.solve_box_kkt(Hm, c, lb, ub, st.qp_tol)
+            dq_b, kkt_b = model_mod.solve_box_kkt(Hm, c, lb, ub, st.qp_tol)
             wrist_ok = ((~sel["wrist_any"]) | jnp.all(sel["Gw"] @ dq_b <= sel["hw"] + st.qp_tol)) if wrist else True
 
             def admm_fallback(_):
@@ -1800,7 +1806,7 @@ def _chunked(fr: dict, F: int) -> tuple[dict, np.ndarray, int]:
 
 def self_gaps_mm(robot: Any, q: np.ndarray) -> np.ndarray:
     """``[T]`` smallest cross-finger capsule gap (mm) of a CARD-layout trajectory."""
-    model = M.HandModel.from_robot(robot)
+    model = model_mod.HandModel.from_robot(robot)
     return np.asarray(jax.jit(jax.vmap(lambda qq: jnp.min(model.self_gaps_mm(model.poses_card(qq)))))(jnp.asarray(q)))
 
 

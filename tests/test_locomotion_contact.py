@@ -178,9 +178,9 @@ def test_self_collision_correction_step_closes_an_overlap_and_leaves_a_clear_pos
     overlap; a pose without an overlap is returned as it is (bit for bit)."""
     import jax.numpy as jnp
     from frax.ik.solver import SolverState
+    from test_locomotion import synthetic_motion
 
     from emr.tasks.locomotion.engine import LocomotionRetargeter
-    from test_locomotion import synthetic_motion
 
     cfg = LocomotionConfig.from_dict(json.loads(CONFIG.read_text(encoding="utf-8")))
     assert (cfg.self_collision.correction_steps, cfg.self_collision.correction_tol) == (2, 5e-4)

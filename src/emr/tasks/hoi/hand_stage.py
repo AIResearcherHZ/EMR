@@ -203,6 +203,7 @@ class FloatingHandSolver:
         if self._pipe is not None:
             return
         import torch
+
         from emr import params
         from emr.robots import RobotHand
         from emr.tasks.dexterous.bimanual import ROBOT_LOCAL_MIRROR
@@ -468,6 +469,7 @@ class FloatingHandSolver:
     def _object_with_hand(self, clip: Any, side: str, q_other: np.ndarray) -> tuple[Any, Any]:
         import torch
         from scipy.spatial import ConvexHull
+
         from emr.tasks.dexterous.object_parts import ConvexPartsObject, load_object_parts
         from emr.tasks.dexterous.pipeline import cavity_plug
 
@@ -1363,6 +1365,7 @@ class HandStage:
             return self._spheres
         import torch
         import yaml
+
         from emr.robots import RobotHand
         from emr.robots.humanoid import HumanoidConfig, resolve_sphere_source
 

@@ -16,12 +16,14 @@ import trimesh
 
 from emr.eval.bench import cut_clip, evaluate_clip, make_clip
 from emr.robots import RobotHand
+from emr.tasks.dexterous import (
+    model,  # configures JAX first
+    solver,
+)
 from emr.tasks.dexterous.config import SolverConfig
 from emr.tasks.dexterous.object_parts import ConvexPartsObject, reduced_part_planes
 
-from emr.tasks.dexterous import model as M  # configures JAX first
-from emr.tasks.dexterous import solver as FS
-
+# isort: split
 import jax.numpy as jnp
 
 
@@ -68,19 +70,19 @@ def test_jax_object_value_matches_torch_depth():
         "obj_parts": jnp.asarray(obj.part_valid),
     }
     X = rng.uniform(-0.06, 0.1, (500, 3))
-    v = M.object_value(jnp.asarray(X) @ ref["obj_n"].T + ref["obj_b"][None], ref)
+    v = model.object_value(jnp.asarray(X) @ ref["obj_n"].T + ref["obj_b"][None], ref)
     np.testing.assert_allclose(
         np.maximum(-np.asarray(v), 0.0), obj.penetration(torch.as_tensor(X), 0).numpy(), atol=1e-12
     )
     # The binding plane reproduces the value.
-    k = np.asarray(M.binding_plane(jnp.asarray(X) @ ref["obj_n"].T + ref["obj_b"][None], ref))
+    k = np.asarray(model.binding_plane(jnp.asarray(X) @ ref["obj_n"].T + ref["obj_b"][None], ref))
     np.testing.assert_allclose(
         np.sum(X * np.asarray(ref["obj_n"])[k], -1) + np.asarray(ref["obj_b"])[k], np.asarray(v), atol=1e-12
     )
     # One part: the value is the hull's plain plane maximum (the pseudo-object path).
     one = {"obj_n": ref["obj_n"][:24], "obj_b": ref["obj_b"][:24], "obj_parts": jnp.ones(1)}
     V1 = jnp.asarray(X) @ one["obj_n"].T + one["obj_b"][None]
-    np.testing.assert_allclose(np.asarray(M.object_value(V1, one)), np.asarray(jnp.max(V1, -1)), atol=0)
+    np.testing.assert_allclose(np.asarray(model.object_value(V1, one)), np.asarray(jnp.max(V1, -1)), atol=0)
 
 
 def test_episode_with_object_parts():
@@ -93,7 +95,7 @@ def test_episode_with_object_parts():
     obj = ConvexPartsObject([np.asarray(ep.object_mesh.vertices)], ep.object_poses)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        res = FS.FraxRetargeter(robot, SolverConfig()).retarget(clip.hand, clip.anchors, obj)
+        res = solver.FraxRetargeter(robot, SolverConfig()).retarget(clip.hand, clip.anchors, obj)
     lo, hi = robot.q_lower.numpy(), robot.q_upper.numpy()
     assert np.isfinite(res.q).all() and (res.q[:, 6:] >= lo - 1e-9).all() and (res.q[:, 6:] <= hi + 1e-9).all()
     assert res.object_info["kind"] == "mesh" and res.object_info["parts"]["parts"] == 1
@@ -115,10 +117,10 @@ def test_episode_with_parts_selected_per_frame():
     obj = ConvexPartsObject(halves, ep.object_poses, near_hand_m=0.02)
     near = obj.parts_near(clip.hand)
     assert near.shape == (clip.num_frames, 2) and near.any()
-    st = replace(FS.frax_settings("fast"), object_parts_per_frame=1)
+    st = replace(solver.frax_settings("fast"), object_parts_per_frame=1)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        res = FS.FraxRetargeter(robot, SolverConfig(), settings=st).retarget(clip.hand, clip.anchors, obj)
+        res = solver.FraxRetargeter(robot, SolverConfig(), settings=st).retarget(clip.hand, clip.anchors, obj)
     assert np.isfinite(res.q).all() and res.object_info["parts"]["parts"] == 2
 
 

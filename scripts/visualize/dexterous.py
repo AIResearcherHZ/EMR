@@ -90,6 +90,7 @@ def check_run_dir(parser: argparse.ArgumentParser, spec: str) -> Path:
 def load_stored(path: Path, methods: list[str]):
     """Trajectories, anchors and per-frame established-anchor counts of a stored run."""
     import numpy as np
+
     from emr.contact.anchors import ContactAnchors
 
     with np.load(path) as data:
@@ -208,6 +209,7 @@ def render_clip(label: str, args: argparse.Namespace) -> tuple[str, float, str]:
 def _render(label: str, args: argparse.Namespace) -> Path:
     import numpy as np
     import torch
+
     from emr.contact.sources import ProximityContact, proximity_contact
     from emr.datasets.bodies import object_bodies
     from emr.eval.bench import cut_clip

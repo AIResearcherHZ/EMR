@@ -1,0 +1,274 @@
+{
+  "name": "smplx_to_unitree_r1_air",
+  "description": "SMPL-X (with hands) -> Unitree R1 Air (20 DoF: 12 leg, 8 arm; about 1.2 m) on frax differential IK. The legs, shoulders and elbows are the Unitree R1's, so the frame table, weights, gains, damping, floor CBF, self-collision capsules, contact lock and rotation smoothing follow smplx_to_unitree_r1 without the joints the Air lacks. The Air has no waist: the torso and head are one rigid shell with the pelvis, so pelvis_link (the root) takes the spine1 rotation, the joint between the human pelvis and chest (as on the other humanoids without a waist pitch and roll, Booster K1 / T1 and Fourier N1): halfway between the human pelvis and the torso the R1 gives to spine3, so neither the hips nor the shoulders take the whole lean and twist of the human spine, and no torso frame is tracked (nothing could follow it). It has no wrist: the forearm and hand are one rigid link with the elbow, so elbow_link tracks the forearm (arm_frames), no frame tracks the human wrist (the hand end effector is the R1's wrist point on that link, used by the evaluation and teleop) and the upper-body scaling chain ends at the elbow, as on Fourier N1 and Booster K1. Rotation offsets come from the matching pose 'match_pose' (the R1's: legs, trunk and root the identity, upper arms z-90 / z90, forearms z-90,y-90 / z90,y90; see tasks/locomotion/offsets.py). Scales and the floor drop are computed per subject from the SMPL-X rest pose.",
+  "human_model": "smplx",
+  "robot": "unitree_r1_air",
+  "frames": [
+    {
+      "robot": "pelvis_link",
+      "human": "pelvis",
+      "human_rot": "spine1",
+      "pos_weight": 50,
+      "rot_weight": 200,
+      "position": "root",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_hip_yaw_link",
+      "human": "left_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_knee_link",
+      "human": "left_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_ankle_roll_link",
+      "human": "left_ankle",
+      "human_rot": "left_foot",
+      "pos_weight": 100,
+      "rot_weight": 10,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_hip_yaw_link",
+      "human": "right_hip",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_knee_link",
+      "human": "right_knee",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "right_ankle_roll_link",
+      "human": "right_ankle",
+      "human_rot": "right_foot",
+      "pos_weight": 100,
+      "rot_weight": 10,
+      "position": "leg",
+      "rot_offset_wxyz": [0.5, -0.5, -0.5, -0.5],
+      "match_pose": ""
+    },
+    {
+      "robot": "left_shoulder_yaw_link",
+      "human": "left_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.707106781186, -1.030262e-06, -0.707106781186, -1.030262e-06],
+      "match_pose": "z-90"
+    },
+    {
+      "robot": "left_elbow_link",
+      "human": "left_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.999999999999, -1.457011e-06, 0.0, 0.0],
+      "match_pose": "z-90,y-90"
+    },
+    {
+      "robot": "right_shoulder_yaw_link",
+      "human": "right_shoulder",
+      "pos_weight": 0,
+      "rot_weight": 50,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, -0.707106781187, 0.0, -0.707106781187],
+      "match_pose": "z90"
+    },
+    {
+      "robot": "right_elbow_link",
+      "human": "right_elbow",
+      "pos_weight": 0,
+      "rot_weight": 10,
+      "position": "upper",
+      "rot_offset_wxyz": [0.0, 0.0, 0.0, -1.0],
+      "match_pose": "z90,y90"
+    }
+  ],
+  "scaling": {
+    "note": "one uniform scale for legs and upper body: the robot's leg plus upper-body chain length over the human's, the scale the evaluation applies to the human; the Air has no wrist joint, so the upper-body chain ends at the elbow",
+    "hip_center": ["left_hip", "right_hip"],
+    "robot_hip_center": ["left_hip_roll_link", "right_hip_roll_link"],
+    "leg": {
+      "robot": [
+        ["left_hip_roll_link", "left_knee_link", "left_ankle_roll_link"],
+        ["right_hip_roll_link", "right_knee_link", "right_ankle_roll_link"]
+      ],
+      "human": [
+        ["left_hip", "left_knee", "left_ankle"],
+        ["right_hip", "right_knee", "right_ankle"]
+      ]
+    },
+    "upper": {
+      "robot": [
+        [
+          ["left_hip_roll_link", "right_hip_roll_link"],
+          "left_shoulder_roll_link",
+          "left_elbow_link"
+        ],
+        [
+          ["left_hip_roll_link", "right_hip_roll_link"],
+          "right_shoulder_roll_link",
+          "right_elbow_link"
+        ]
+      ],
+      "human": [
+        [
+          ["left_hip", "right_hip"],
+          "left_shoulder",
+          "left_elbow"
+        ],
+        [
+          ["left_hip", "right_hip"],
+          "right_shoulder",
+          "right_elbow"
+        ]
+      ]
+    }
+  },
+  "floor": {
+    "human_ankles": ["left_ankle", "right_ankle"],
+    "note": "targets drop so that the subject's rest-pose ankle height above the sole maps onto the robot's ankle height; stance-foot targets below z = 0 are held up by the floor CBF",
+    "constraint": {
+      "enabled": true,
+      "gain": 30.0,
+      "margin": 0.001,
+      "max_rows": null,
+      "link_points": true,
+      "body_points": {"source": "config:robots/collision/unitree_r1_air_floor_points.yml", "rows_per_link": 4},
+      "note": "body_points: every link other than the feet is kept above the floor by the 4 lowest of its floor points per step (support points of its render geometry, scripts/setup/fit_floor_points.py), which include the lower shank of the knee link visual mesh and the ankle rods that the collision meshes leave out; link_points: the feet by the floor points of the sphere set"
+    }
+  },
+  "gain": 30.0,
+  "joint_limits": {
+    "note": "arm limits narrowed against the flipped shoulder branch, as for G1 / H2 (the left and right arm joints share their axes): the shoulder pitch backward swing is capped at 1.149 rad ([-3.1416, 1.149], URDF [-3.1416, 2.0944]); the inward twist of the upper arm at 1.4 rad: shoulder yaw [-1.4, 1.9199] on the left and [-1.9199, 1.4] on the right (URDF +-1.9199); elbow extension at 1.7 rad (7 deg past straight; the R1's elbow reaches 35 deg past straight, straight at +pi/2). All within the Air's URDF limits (the R1's).",
+    "velocity_note": "every joint capped at min(URDF, 14.9) rad/s (the Air's URDF allows 18.8-33.4 rad/s): at 30 fps no joint turns more than 0.5 rad in a frame (NMR's joint-jump threshold)",
+    "velocity_overrides": {
+      "left_hip_pitch_joint": 14.9,
+      "left_hip_roll_joint": 14.9,
+      "left_hip_yaw_joint": 14.9,
+      "left_knee_joint": 14.9,
+      "left_ankle_pitch_joint": 14.9,
+      "left_ankle_roll_joint": 14.9,
+      "right_hip_pitch_joint": 14.9,
+      "right_hip_roll_joint": 14.9,
+      "right_hip_yaw_joint": 14.9,
+      "right_knee_joint": 14.9,
+      "right_ankle_pitch_joint": 14.9,
+      "right_ankle_roll_joint": 14.9,
+      "left_shoulder_pitch_joint": 14.9,
+      "left_shoulder_roll_joint": 14.9,
+      "left_shoulder_yaw_joint": 14.9,
+      "left_elbow_joint": 14.9,
+      "right_shoulder_pitch_joint": 14.9,
+      "right_shoulder_roll_joint": 14.9,
+      "right_shoulder_yaw_joint": 14.9,
+      "right_elbow_joint": 14.9
+    },
+    "gain": 10.0,
+    "overrides": {
+      "left_shoulder_pitch_joint": [-3.1416, 1.149],
+      "left_shoulder_yaw_joint": [-1.4, 1.9199],
+      "left_elbow_joint": [-0.97564, 1.7],
+      "right_shoulder_pitch_joint": [-3.1416, 1.149],
+      "right_shoulder_yaw_joint": [-1.9199, 1.4],
+      "right_elbow_joint": [-0.97564, 1.7]
+    }
+  },
+  "damping": {
+    "default": 10.0,
+    "groups": {
+      "shoulder": {
+        "joints": ["left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint", "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint"],
+        "value": 1000.0
+      },
+      "ankle": {
+        "joints": ["left_ankle_pitch_joint", "left_ankle_roll_joint", "right_ankle_pitch_joint", "right_ankle_roll_joint"],
+        "value": 300.0
+      },
+      "hip": {
+        "joints": ["left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint", "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint"],
+        "value": 300.0
+      }
+    }
+  },
+  "self_collision": {
+    "max_rows": 32,
+    "gain": 30.0,
+    "margin": 0.002,
+    "selection": "capsules",
+    "capsules": "config:robots/collision/unitree_r1_air_capsules.yml",
+    "zero_pose_clearance": true,
+    "extra_pairs": [
+      ["pelvis_link", "left_shoulder_yaw_link"],
+      ["pelvis_link", "right_shoulder_yaw_link"]
+    ],
+    "penalty": 100000000.0,
+    "note": "capsule CBF (tasks/locomotion/constraints.py, scripts/setup/fit_collision_capsules.py): one capsule per link, two on the pelvis-torso-head shell (pelvis and chest), the forearm-and-hand links and the feet (and on the small ankle pitch links, where two fit tighter), mirror-symmetric (--mirror), the knee capsules fitted around the whole knee link visual mesh and the ankle rods too (--supplement-links: the knee collision mesh stops 9 cm above the ankle), every radius 5 mm smaller than the geometry's bounding capsule except 1 mm on the forearm-and-hand, hip and foot links (--shrink-mm-links elbow=1,hip_pitch=1,hip_roll=1,hip_yaw=1,ankle_roll=1, as on the R1); no excluded pairs. extra_pairs + zero_pose_clearance (as for G1's torso): the shoulders mount directly on the torso shell, so the fitted sphere set drops the torso / shoulder-yaw pairs (their spheres overlap at the zero pose) and the upper arm could swing into the chest; they are put back for the solve and may not overlap more than at the zero pose (LAFAN1 SMPL-X, the four clips with the most self-collision: 5.7-10.1 % -> 0.2-2.1 % of frames, deepest 13.2 -> 6.5 mm, limb error +0.0-0.2 deg; what remains is the upper arm against the chest, as on G1); the 32 closest capsule pairs per step; margin 2 mm"
+  },
+  "rest_calibration": {
+    "enabled": true,
+    "bones": {
+      "left_shoulder": [
+        "left_elbow",
+        [1, 0, 0]
+      ],
+      "right_shoulder": [
+        "right_elbow",
+        [-1, 0, 0]
+      ]
+    }
+  },
+  "arm_frames": {
+    "enabled": true,
+    "blend_deg": 35.0
+  },
+  "contact_lock": {
+    "enabled": true,
+    "target_lock_frames": 8,
+    "target_lock_settle": 5,
+    "no_slip_weight": 200,
+    "no_slip_points": 32,
+    "speed_thresh": 0.45,
+    "ramp_in_frames": 4,
+    "blend_frames": 4,
+    "height_margin": 0.05,
+    "plant_weight": 150,
+    "plant_gain": 15,
+    "plant_sigma": 0.03
+  },
+  "smoothing": {"sigma_rot": 0.05, "sigma_pos": 0.0},
+  "solver": {
+    "solver_tol": 1e-05,
+    "converge_max_iters": 300,
+    "converge_tol": 0.001,
+    "bucket": 1024,
+    "steps_per_frame": 2,
+    "root_smooth_weight": 30000,
+    "sca_smooth_weight": 1000,
+    "sca_smooth_decay": 0.85,
+    "lag_keep": 0.5
+  }
+}

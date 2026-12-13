@@ -284,7 +284,7 @@ def solid_union(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
         solid = trimesh.boolean.union(bodies, engine="manifold")
         if not isinstance(solid, trimesh.Trimesh) or not solid.is_watertight or not len(solid.faces):
             raise ValueError("boolean union did not return a watertight mesh")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         warnings.warn(
             f"solid union of a {len(bodies)}-shell mesh failed ({exc}); depths inside overlapping shells are lower "
             "bounds",

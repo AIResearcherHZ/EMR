@@ -1,5 +1,5 @@
 """Mirror-symmetric self-collision capsules: the ``--mirror`` helpers of scripts/setup/fit_collision_capsules.py and
-the symmetry of the twelve humanoids' capsule sets (configs/robots/collision/<robot>_capsules.yml)."""
+the symmetry of the shipped humanoids' capsule sets (configs/robots/collision/<robot>_capsules.yml)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ pytest.importorskip("mujoco")
 
 SCRIPT = paths.REPO_ROOT / "scripts" / "setup" / "fit_collision_capsules.py"
 HUMANOIDS = ("unitree_g1", "unitree_h2", "booster_t1", "booster_k1", "agibot_a3", "agibot_x2", "tienkung", "limx_oli",
-             "fourier_n1", "engineai_pm01", "engineai_t800", "roboparty_rp1")
+             "fourier_n1", "engineai_pm01", "engineai_t800", "roboparty_rp1",
+             "unitree_r1", "unitree_r1_air")
 
 
 def _load_script():

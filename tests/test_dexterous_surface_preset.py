@@ -20,13 +20,15 @@ from emr.human.penetration_fix import ObjectSDFGrid
 from emr.human.regions import REGIONS
 from emr.paths import ASSETS_DIR
 from emr.robots import RobotHand
+from emr.tasks.dexterous import (
+    model,  # configures JAX before it is imported
+    solver,
+    surface_polish,
+)
 from emr.tasks.dexterous.config import SolverConfig, frax_settings
 from emr.tasks.dexterous.filter import savgol_trajectory, smooth_pose
 
-from emr.tasks.dexterous import model as M  # configures JAX before it is imported
-from emr.tasks.dexterous import solver as FS
-from emr.tasks.dexterous import surface_polish as SP
-
+# isort: split
 import jax.numpy as jnp
 
 RADIUS = 0.04
@@ -236,7 +238,7 @@ def test_clamp_anchor_depth_band(tmp_path):
 def test_contact_joint_weight_is_one_weight_per_joint():
     active = np.zeros((2, 5), bool)
     active[1, 3] = True
-    w = FS.contact_joint_weight(active, 22, 80.0)
+    w = solver.contact_joint_weight(active, 22, 80.0)
     assert w.shape == (2, 22) and w.dtype == np.float64 and (w == 80.0).all()
 
 
@@ -244,8 +246,8 @@ def test_smooth_parts_subtract_the_reference_step():
     q_prev = jnp.asarray(np.r_[0.1, 0.2, 0.3, 0.2, -0.1, 0.4, np.linspace(0, 0.5, 5)])
     step = jnp.asarray(np.r_[0.01, -0.02, 0.0, 0.03, 0.01, -0.02, np.linspace(0.05, -0.05, 5)])
     q = q_prev + step
-    plain = M.smooth_parts(q, {"q_prev": q_prev})
-    followed = M.smooth_parts(q, {"q_prev": q_prev, "dq_ref": step})
+    plain = model.smooth_parts(q, {"q_prev": q_prev})
+    followed = model.smooth_parts(q, {"q_prev": q_prev, "dq_ref": step})
     assert max(float(jnp.abs(p).max()) for p in followed) < 1e-12
     np.testing.assert_allclose(np.concatenate(plain), np.asarray(step), atol=1e-12)
 
@@ -254,9 +256,9 @@ def test_grid_sampling_matches_the_torch_sampler(sphere_grid):
     rng = np.random.default_rng(1)
     pts = rng.uniform(-0.06, 0.06, (200, 3))
     ref = sphere_grid.torch_sampler(torch.float64)(torch.as_tensor(pts)).numpy()
-    values = jnp.asarray(SP.pad_grid(np.asarray(sphere_grid.values)))
+    values = jnp.asarray(surface_polish.pad_grid(np.asarray(sphere_grid.values)))
     assert values.shape == (96, 96, 96)  # a 71^3 grid in the smallest cube
-    got = SP.sample_grid(
+    got = surface_polish.sample_grid(
         values,
         jnp.asarray(np.asarray(sphere_grid.values.shape, np.float64)),
         jnp.asarray(sphere_grid.origin),
@@ -277,7 +279,7 @@ def test_surface_polish_brings_a_pressed_hand_out(sphere_grid, monotone):
 
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float64)
     st = dataclasses.replace(frax_settings("fast"), surface_iters=6, surface_monotone=monotone)
-    fx = FS.FraxRetargeter(robot, SolverConfig(), settings=st)
+    fx = solver.FraxRetargeter(robot, SolverConfig(), settings=st)
     q = np.zeros((2, robot.dof))
     q[:, 6:] = 0.5 * (robot.q_lower + robot.q_upper).double().numpy()
     with torch.no_grad():
@@ -297,8 +299,8 @@ def test_surface_polish_brings_a_pressed_hand_out(sphere_grid, monotone):
         "psi": np.zeros((2, F, 3)),
         "rho": np.ones((2, F)),
     }
-    fn = SP.make_polish(fx.fm, st)
-    out, info = SP.surface_polish(fn, q, fr, sphere_grid, poses)
+    fn = surface_polish.make_polish(fx.fm, st)
+    out, info = surface_polish.surface_polish(fn, q, fr, sphere_grid, poses)
     assert info["depth_mm_max_before"] > 3.0
     assert info["depth_mm_max_after"] < st.surface_tol_mm + 0.5
     assert np.abs(out[:, :3] - q[:, :3]).max() < 0.006 and np.abs(out[:, 6:] - q[:, 6:]).max() < 0.4
@@ -309,13 +311,13 @@ def test_far_test_is_a_lower_bound_of_the_hand_object_distance(sphere_grid):
     """surface_skip_far_mm's test: a lower bound of the hand-object distance, near 0 for a pressed hand
     and large for a hand 15 cm away (inside and outside the grid's box)."""
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float64)
-    fx = FS.FraxRetargeter(robot, SolverConfig(), variant="fast")
+    fx = solver.FraxRetargeter(robot, SolverConfig(), variant="fast")
     q = np.zeros((1, robot.dof))
     q[:, 6:] = 0.5 * (robot.q_lower + robot.q_upper).double().numpy()
     with torch.no_grad():
         S = robot.hand_surface_world(robot.link_poses(torch.as_tensor(q)))[0].numpy()
-    fn = SP.make_far_test(fx.fm)
-    ga = SP.grid_args(sphere_grid)
+    fn = surface_polish.make_far_test(fx.fm)
+    ga = surface_polish.grid_args(sphere_grid)
     for shift in (0.035, 0.06, 0.15):
         centre = S.mean(0) + np.array([shift, 0.0, 0.0])
         true_mm = 1e3 * (np.linalg.norm(S - centre, axis=1).min() - RADIUS)
@@ -356,16 +358,16 @@ def test_one_body_articulated_polish_is_the_rigid_polish(sphere_grid):
 
     robot, q, poses, fr = pressed_sharpa()
     st = dataclasses.replace(frax_settings("fast"), surface_iters=4)
-    fx = FS.FraxRetargeter(robot, SolverConfig(), settings=st)
-    fn = SP.make_polish(fx.fm, st)
-    out_r, info_r = SP.surface_polish(fn, q, fr, sphere_grid, poses)
-    out_b, info_b = SP.surface_polish(fn, q, fr, [sphere_grid], [poses])
+    fx = solver.FraxRetargeter(robot, SolverConfig(), settings=st)
+    fn = surface_polish.make_polish(fx.fm, st)
+    out_r, info_r = surface_polish.surface_polish(fn, q, fr, sphere_grid, poses)
+    out_b, info_b = surface_polish.surface_polish(fn, q, fr, [sphere_grid], [poses])
     assert np.array_equal(out_r, out_b) and info_r == info_b
-    far = SP.make_far_test(fx.fm)
-    Ro, po = SP.pose_args(poses)
-    Rb, pb = SP.pose_args([poses])
-    lb_r = np.asarray(far(q, Ro, po, *SP.grid_args(sphere_grid)))
-    lb_b = np.asarray(far(q, Rb, pb, *SP.grid_args([sphere_grid])))
+    far = surface_polish.make_far_test(fx.fm)
+    Ro, po = surface_polish.pose_args(poses)
+    Rb, pb = surface_polish.pose_args([poses])
+    lb_r = np.asarray(far(q, Ro, po, *surface_polish.grid_args(sphere_grid)))
+    lb_b = np.asarray(far(q, Rb, pb, *surface_polish.grid_args([sphere_grid])))
     assert np.array_equal(lb_r, lb_b)
 
 
@@ -380,21 +382,22 @@ def test_two_body_polish_measures_the_deeper_body(sphere_grid):
     away[:, :3, 3] += np.array([1.0, 0.0, 0.0])
     big = ObjectSDFGrid.build(trimesh.creation.icosphere(subdivisions=3, radius=0.06), surface_samples=50000)
     st = dataclasses.replace(frax_settings("fast"), surface_iters=4)
-    fx = FS.FraxRetargeter(robot, SolverConfig(), settings=st)
-    fn = SP.make_polish(fx.fm, st)
-    out_r, info_r = SP.surface_polish(fn, q, fr, sphere_grid, poses)
+    fx = solver.FraxRetargeter(robot, SolverConfig(), settings=st)
+    fn = surface_polish.make_polish(fx.fm, st)
+    out_r, info_r = surface_polish.surface_polish(fn, q, fr, sphere_grid, poses)
     assert info_r["depth_mm_max_before"] > 3.0 and info_r["depth_mm_max_after"] < st.surface_tol_mm + 0.5
     for grids, tracks in (([sphere_grid, big], [poses, away]), ([big, sphere_grid], [away, poses])):
-        out_b, info_b = SP.surface_polish(fn, q, fr, grids, tracks)
+        out_b, info_b = surface_polish.surface_polish(fn, q, fr, grids, tracks)
         assert np.allclose(out_b, out_r, atol=1e-9, rtol=0.0)
         assert all(abs(info_b[k] - info_r[k]) < 1e-6 for k in info_r)
-        Rb, pb = SP.pose_args(tracks)
+        Rb, pb = surface_polish.pose_args(tracks)
         assert Rb.shape == (2, 2, 3, 3) and pb.shape == (2, 2, 3)
-        lb = np.asarray(SP.make_far_test(fx.fm)(q, Rb, pb, *SP.grid_args(grids)))
-        Ro, po = SP.pose_args(poses)
-        assert np.allclose(lb, np.asarray(SP.make_far_test(fx.fm)(q, Ro, po, *SP.grid_args(sphere_grid))), atol=1e-6)
+        lb = np.asarray(surface_polish.make_far_test(fx.fm)(q, Rb, pb, *surface_polish.grid_args(grids)))
+        Ro, po = surface_polish.pose_args(poses)
+        far_ref = np.asarray(surface_polish.make_far_test(fx.fm)(q, Ro, po, *surface_polish.grid_args(sphere_grid)))
+        assert np.allclose(lb, far_ref, atol=1e-6)
     # both bodies pressed (the far one brought onto the fingertip too): the hand still comes out of both
-    out_2, info_2 = SP.surface_polish(fn, q, fr, [sphere_grid, sphere_grid], [poses, poses])
+    out_2, info_2 = surface_polish.surface_polish(fn, q, fr, [sphere_grid, sphere_grid], [poses, poses])
     assert info_2["depth_mm_max_after"] < st.surface_tol_mm + 0.5
 
 
@@ -412,7 +415,7 @@ def test_surface_polish_with_joints_at_their_limits(sphere_grid):
 
     robot = RobotHand.from_config("unitree_dex5", dtype=torch.float64)
     st = dataclasses.replace(frax_settings("fast"), surface_iters=6)
-    fx = FS.FraxRetargeter(robot, SolverConfig(), settings=st)
+    fx = solver.FraxRetargeter(robot, SolverConfig(), settings=st)
     lower = robot.q_lower.double().numpy()
     q = np.zeros((2, robot.dof))
     q[:, 6:] = lower
@@ -440,7 +443,7 @@ def test_surface_polish_with_joints_at_their_limits(sphere_grid):
         "psi": np.zeros((2, F, 3)),
         "rho": np.ones((2, F)),
     }
-    out, info = SP.surface_polish(SP.make_polish(fx.fm, st), q, fr, sphere_grid, poses)
+    out, info = surface_polish.surface_polish(surface_polish.make_polish(fx.fm, st), q, fr, sphere_grid, poses)
     assert info["depth_mm_max_before"] > 3.0
     assert info["depth_mm_max_after"] < st.surface_tol_mm + 0.5
     assert (out[:, 6:] >= lower - 1e-9).all()
@@ -522,11 +525,11 @@ def test_surface_preset_needs_the_clip_pipeline():
     from emr.tasks.dexterous.pipeline import KEYPOINTS, DexterousPipeline
 
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
-    fx = FS.FraxRetargeter(robot, SolverConfig(), variant="surface")
+    fx = solver.FraxRetargeter(robot, SolverConfig(), variant="surface")
     assert fx.pipeline_steps() == ["keypoint prior", "anchor depth band", "surface polish grid", "open-object solid"]
     with pytest.raises(RuntimeError, match="clip pipeline"):
         fx.retarget(None, None)
-    assert FS.FraxRetargeter(robot, SolverConfig(), variant="fast").pipeline_steps() == []
+    assert solver.FraxRetargeter(robot, SolverConfig(), variant="fast").pipeline_steps() == []
     pipe = DexterousPipeline(robot)
     assert (
         pipe.needs_keypoints(["surface"]) and pipe.needs_keypoints([KEYPOINTS]) and not pipe.needs_keypoints(["fast"])
@@ -542,11 +545,12 @@ def test_strict_surface_preset_lowers_the_hard_test_floor():
     """The strict surface preset is the surface preset without its penetration band: its own hard
     test floor (1 mm) replaces the objective's delta_max_mm, which the other variants keep."""
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
-    strict = FS.FraxRetargeter(robot, SolverConfig(), variant="surface_strict")
+    strict = solver.FraxRetargeter(robot, SolverConfig(), variant="surface_strict")
     assert strict.config.delta_max_mm == 1.0 and strict.settings.surface_tol_mm == 0.0
-    assert strict.pipeline_steps() == FS.FraxRetargeter(robot, SolverConfig(), variant="surface").pipeline_steps()
+    assert strict.pipeline_steps() == solver.FraxRetargeter(robot, SolverConfig(), variant="surface").pipeline_steps()
     assert (
-        FS.FraxRetargeter(robot, SolverConfig(), variant="surface").config.delta_max_mm == SolverConfig().delta_max_mm
+        solver.FraxRetargeter(robot, SolverConfig(), variant="surface").config.delta_max_mm
+        == SolverConfig().delta_max_mm
     )
     from emr import params
     from emr.tasks.dexterous.config import load_task_config
@@ -562,34 +566,36 @@ def test_keypoints_method_sees_the_plugged_object_when_asked(monkeypatch):
     from dataclasses import replace
 
     from emr.eval.bench import MethodRun
-    from emr.tasks.dexterous import pipeline as P
+    from emr.tasks.dexterous import pipeline
     from emr.tasks.dexterous.config import InteractionMeshSettings
 
     obj, plugged = object(), object()
-    monkeypatch.setattr(P, "cavity_plug", lambda clip, o, mm: (plugged, (None, 1e-3 * mm, {"mm": mm})))
+    monkeypatch.setattr(pipeline, "cavity_plug", lambda clip, o, mm: (plugged, (None, 1e-3 * mm, {"mm": mm})))
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
 
     def run(kp_mm):
-        pipe = P.DexterousPipeline(robot, keypoint_settings=replace(InteractionMeshSettings(), cavity_plug_mm=kp_mm))
+        pipe = pipeline.DexterousPipeline(
+            robot, keypoint_settings=replace(InteractionMeshSettings(), cavity_plug_mm=kp_mm)
+        )
         seen = []
 
         def run_keypoints(clip, o, *, score=True):
             seen.append((o, score))
-            return MethodRun(P.KEYPOINTS, None, None, 0.0, 1.0, {"diagnostics": {}})
+            return MethodRun(pipeline.KEYPOINTS, None, None, 0.0, 1.0, {"diagnostics": {}})
 
         monkeypatch.setattr(pipe, "run_keypoints", run_keypoints)
         monkeypatch.setattr(pipe, "run_frax", lambda clip, n, o, **kw: MethodRun(n, None, None, 0.0, 1.0, {"o": o}))
-        runs = pipe.run_clip(None, ["surface", P.KEYPOINTS], obj)
+        runs = pipe.run_clip(None, ["surface", pipeline.KEYPOINTS], obj)
         return seen, runs
 
-    plug_mm = P.DexterousPipeline(robot).settings("surface").cavity_plug_mm
+    plug_mm = pipeline.DexterousPipeline(robot).settings("surface").cavity_plug_mm
     assert plug_mm >= 0 and InteractionMeshSettings().cavity_plug_mm == plug_mm  # on by default, one shared solve
     seen, runs = run(-1.0)
     assert seen == [(plugged, False), (obj, True)]
-    assert "cavity_plug" not in runs[P.KEYPOINTS].info["diagnostics"] and runs["surface"].info["o"] is plugged
+    assert "cavity_plug" not in runs[pipeline.KEYPOINTS].info["diagnostics"] and runs["surface"].info["o"] is plugged
     seen, runs = run(plug_mm)
     assert seen == [(plugged, True)]
-    assert runs[P.KEYPOINTS].info["diagnostics"]["cavity_plug"] == {"mm": plug_mm}
+    assert runs[pipeline.KEYPOINTS].info["diagnostics"]["cavity_plug"] == {"mm": plug_mm}
 
 
 def test_info_smooth_keeps_the_stiff_directions_and_smooths_the_rest():
@@ -624,8 +630,8 @@ def test_surface_preset_is_one_rule_for_every_object():
     every object (articulated ones in their bodies' union) by push-out only; the strict preset smooths
     rigid objects with window 9 and has no band on articulated ones. The task configs of both robots agree
     with the Python presets."""
-    from emr.tasks.dexterous.config import frax_settings, load_task_config
     from emr.paths import CONFIG_DIR
+    from emr.tasks.dexterous.config import frax_settings, load_task_config
 
     surface, strict = frax_settings("surface"), frax_settings("surface_strict")
     assert surface.surface_smooth == "info" and surface.surface_smooth_bodies == "info"

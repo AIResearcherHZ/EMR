@@ -14,6 +14,10 @@ import trimesh
 from emr import array_cache
 from emr.eval.bench import cut_clip, make_clip
 from emr.robots import RobotHand
+from emr.tasks.dexterous import (
+    model,  # configures JAX first
+    solver,
+)
 from emr.tasks.dexterous.config import SolverConfig, frax_settings
 from emr.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
 from emr.tasks.dexterous.object_parts import ConvexPartsObject
@@ -31,9 +35,7 @@ from emr.tasks.dexterous.parts_collision import (
     spatial_groups,
 )
 
-from emr.tasks.dexterous import model as M  # configures JAX first
-from emr.tasks.dexterous import solver as FS
-
+# isort: split
 import jax
 import jax.numpy as jnp
 
@@ -108,8 +110,8 @@ def test_parts_sdf_grid_seals_internal_seam(tmp_path):
 def test_bidirectional_rows_jacobian_matches_jvp():
     robot = RobotHand.from_config("wuji_hand2")
     hc = robot_hull_collision(robot, KEYPOINT_MAPS["wuji_hand2"].collision_excluded)
-    hm = M.HandModel.from_robot(robot).with_surface(hc["surf_local"], hc["surf_link"])
-    fm = FS.FastModel(hm)
+    hm = model.HandModel.from_robot(robot).with_surface(hc["surf_local"], hc["surf_link"])
+    fm = solver.FastModel(hm)
 
     rng = np.random.default_rng(7)
     b1 = _box([-0.018, -0.018, -0.018], [0.018, 0.018, 0.018])
@@ -120,7 +122,7 @@ def test_bidirectional_rows_jacobian_matches_jvp():
 
     q0 = np.zeros(6 + hm.n_joints)
     q0[6:] = 0.3 * (hm.q_lower + hm.q_upper)
-    x0 = M.card_to_x(jnp.asarray(q0))
+    x0 = model.card_to_x(jnp.asarray(q0))
     P0 = np.asarray(hm.poses(x0))
     g_idx = 3
     gl = int(hc["geom_link"][g_idx])
@@ -186,8 +188,8 @@ def test_pair_candidates_keep_the_deepest_sample():
     each other group) find the same deepest point as testing every sample, and their Jacobian matches the JVP."""
     robot = RobotHand.from_config("wuji_hand2")
     hc = robot_hull_collision(robot, KEYPOINT_MAPS["wuji_hand2"].collision_excluded)
-    hm = M.HandModel.from_robot(robot).with_surface(hc["surf_local"], hc["surf_link"])
-    fm = FS.FastModel(hm)
+    hm = model.HandModel.from_robot(robot).with_surface(hc["surf_local"], hc["surf_link"])
+    fm = solver.FastModel(hm)
     order = spatial_groups(np.asarray(hc["geom_pts"]), np.asarray(hc["geom_mask"]), 32)
     hg = {
         **hc,
@@ -201,7 +203,7 @@ def test_pair_candidates_keep_the_deepest_sample():
     Rp, tp, part_ok = _prepare_part_frames(cobj, 1, P_pad)
     q0 = np.zeros(6 + hm.n_joints)
     q0[6:] = 0.3 * (hm.q_lower + hm.q_upper)
-    x0 = M.card_to_x(jnp.asarray(q0))
+    x0 = model.card_to_x(jnp.asarray(q0))
     P0 = np.asarray(hm.poses(x0))
     gl = int(hc["geom_link"][3])
     gc_w = P0[gl, :3, :3] @ hc["geom_center"][3] + P0[gl, :3, 3]
@@ -243,7 +245,7 @@ def test_wuji_parts_projection_caps_penetration():
     halves = [v[v[:, 0] <= 1e-3], v[v[:, 0] >= -1e-3]]
     obj = ConvexPartsObject(halves, ep.object_poses)
     st = replace(
-        FS.frax_settings("fast"),
+        solver.frax_settings("fast"),
         polish=False,
         collision_geometry="convex_hull",
         object_parts_per_frame=4,
@@ -254,7 +256,7 @@ def test_wuji_parts_projection_caps_penetration():
     )
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*thumb map.*")
-        ret = FS.FraxRetargeter(robot, SolverConfig(), settings=st)
+        ret = solver.FraxRetargeter(robot, SolverConfig(), settings=st)
         res = ret.retarget(clip.hand, clip.anchors, obj)
     lo, hi = robot.q_lower.numpy(), robot.q_upper.numpy()
     assert np.isfinite(res.q).all()
@@ -287,16 +289,17 @@ def test_exit_planes_skip_internal_seams(tmp_path, monkeypatch):
 def test_fast_path_primitives_match_references():
     import elastiqp.jax as eqp
     import torch
+
     from emr.contact.anchor_depth import _eval_grid_np
     from emr.human.penetration_fix import ObjectSDFGrid
-    from emr.tasks.dexterous import surface_polish as SP
+    from emr.tasks.dexterous import surface_polish
 
     rng = np.random.default_rng(7)
     A = rng.standard_normal((12, 8))
     H = jnp.asarray(A.T @ A + 0.5 * np.eye(8))
     c = jnp.asarray(rng.standard_normal(8))
     lo, hi = jnp.full(8, -0.2), jnp.full(8, 0.2)
-    xb, ok = M.solve_box_kkt(H, c, lo, hi, 1e-9)
+    xb, ok = model.solve_box_kkt(H, c, lo, hi, 1e-9)
     if bool(ok):
         ref = eqp.solve(H, c, jnp.vstack([jnp.eye(8), -jnp.eye(8)]), jnp.concatenate([hi, -lo]), eps_abs=1e-10).x
         np.testing.assert_allclose(np.asarray(xb), np.asarray(ref), atol=1e-7)
@@ -304,9 +307,11 @@ def test_fast_path_primitives_match_references():
     vals = rng.standard_normal((7, 9, 11)).astype(np.float32)
     grid = ObjectSDFGrid(origin=np.array([-0.1, -0.2, 0.05]), spacing=0.01, values=vals)
     pts = rng.uniform([-0.08, -0.18, 0.07], [-0.05, -0.14, 0.12], size=(16, 3))
-    flat_args = SP.grid_args(grid)
-    s_1d = np.asarray(SP.sample_grid(*flat_args, jnp.asarray(pts)))
-    s_3d = np.asarray(SP.sample_grid(jnp.asarray(vals), flat_args[1], flat_args[2], flat_args[3], jnp.asarray(pts)))
+    flat_args = surface_polish.grid_args(grid)
+    s_1d = np.asarray(surface_polish.sample_grid(*flat_args, jnp.asarray(pts)))
+    s_3d = np.asarray(
+        surface_polish.sample_grid(jnp.asarray(vals), flat_args[1], flat_args[2], flat_args[3], jnp.asarray(pts))
+    )
     np.testing.assert_allclose(s_1d, s_3d, atol=1e-7)
     s_np, g_np = _eval_grid_np(grid, pts, with_grad=True)
     np.testing.assert_allclose(s_np, s_3d, atol=1e-6)

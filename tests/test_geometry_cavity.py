@@ -132,12 +132,11 @@ def test_evaluate_trajectory_scores_the_filled_solid(cup: trimesh.Trimesh, cup_s
 def test_cavity_fill_keeps_the_uniform_subdivision(monkeypatch, cup: trimesh.Trimesh) -> None:
     """The shell sampling of the cavity fill does not follow geometry.mesh's budget (lowered to 1.5M triangles in
     0.2.0): with that budget at 0 the shell is still the uniform-subdivision one, as in 0.1.9."""
-    from emr.geometry import cavity as C
-    from emr.geometry import mesh as M
+    from emr.geometry import cavity, mesh
 
-    lo, ref = C._shell_solid(cup, 2e-3)  # 2 mm voxels: the paths still differ (~300 voxels), 4x faster
-    monkeypatch.setattr(M, "SUBDIVIDE_FACE_BUDGET", 0)
-    lo2, occ = C._shell_solid(cup, 2e-3)
+    lo, ref = cavity._shell_solid(cup, 2e-3)  # 2 mm voxels: the paths still differ (~300 voxels), 4x faster
+    monkeypatch.setattr(mesh, "SUBDIVIDE_FACE_BUDGET", 0)
+    lo2, occ = cavity._shell_solid(cup, 2e-3)
     np.testing.assert_array_equal(lo2, lo)
     np.testing.assert_array_equal(occ, ref)
 
@@ -145,9 +144,9 @@ def test_cavity_fill_keeps_the_uniform_subdivision(monkeypatch, cup: trimesh.Tri
 def test_cavity_fill_grid_sampling_path(monkeypatch, cup: trimesh.Trimesh, cup_solid: FilledSolid) -> None:
     """The bounded sampling path (forced) rasterizes the same closed shell: the cup still gets
     filled, to within a voxel of the uniform-subdivision solid."""
-    from emr.geometry import cavity as C
+    from emr.geometry import cavity
 
-    monkeypatch.setattr(C, "CAVITY_SUBDIVIDE_BUDGET", 0)
+    monkeypatch.setattr(cavity, "CAVITY_SUBDIVIDE_BUDGET", 0)
     grid = cavity_fill(cup)
     assert grid.cavity_ratio > 1.0
     centre = np.zeros((1, 3))

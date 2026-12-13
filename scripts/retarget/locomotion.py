@@ -124,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_jax_env()
     n_dev = set_cpu_device_count(args.devices)
     import torch
+
     from emr import paths
     from emr.datasets.grab import load_grab_body
     from emr.human.soma import load_motion_npz

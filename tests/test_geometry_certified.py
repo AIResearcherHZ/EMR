@@ -15,8 +15,7 @@ import trimesh
 
 from emr.contact.sources import ProximityContact
 from emr.eval.metrics import penetration_per_frame
-from emr.geometry import certified as C
-from emr.geometry import mesh as M
+from emr.geometry import certified, mesh
 
 
 def _sphere() -> trimesh.Trimesh:
@@ -57,12 +56,12 @@ def _points(m: trimesh.Trimesh, n: int = 4000, seed: int = 0) -> np.ndarray:
 def _isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("EMR_GEOMETRY_CACHE", str(tmp_path / "geometry"))
     monkeypatch.setenv("EMR_GEOMETRY_DEVICE", "cpu")
-    monkeypatch.setattr(C, "CERT_MIN_FACES", 0)
-    C._BRUTE_PAIRS.clear()
-    C._BOUNDS_CACHE.clear()
-    C._CAP_CACHE.clear()
-    C._CHAIN_CACHE.clear()
-    C._CHAIN_SMALL.clear()
+    monkeypatch.setattr(certified, "CERT_MIN_FACES", 0)
+    certified._BRUTE_PAIRS.clear()
+    certified._BOUNDS_CACHE.clear()
+    certified._CAP_CACHE.clear()
+    certified._CHAIN_CACHE.clear()
+    certified._CHAIN_SMALL.clear()
 
 
 @pytest.mark.parametrize("name", list(MESHES))
@@ -70,23 +69,23 @@ def _isolated(monkeypatch, tmp_path):
 def test_distance_bounds_bracket_exact(name, edge):
     m = MESHES[name]()
     pts = _points(m)
-    exact, _, _ = M.point_mesh_distance(pts, m.vertices, m.faces)
-    sb = C.SurfaceBounds.build(m.vertices, m.faces, edge)
+    exact, _, _ = mesh.point_mesh_distance(pts, m.vertices, m.faces)
+    sb = certified.SurfaceBounds.build(m.vertices, m.faces, edge)
     lower, upper = sb.bounds(pts)
     assert sb.cover <= edge / np.sqrt(3.0) + 1e-12
     assert (lower <= exact).all() and (exact <= upper).all()
     # The bounds are tight: within the cover radius (plus the tolerance) of each other.
-    assert (upper - lower <= sb.cover + 2 * (C.DIST_TOL + sb.slack) + 1e-15).all()
+    assert (upper - lower <= sb.cover + 2 * (certified.DIST_TOL + sb.slack) + 1e-15).all()
     assert sb.slack < 1e-7
 
 
 def test_surface_bounds_disk_cache_roundtrip(monkeypatch, tmp_path):
-    monkeypatch.setattr(C, "DISK_MIN_FACES", 0)
+    monkeypatch.setattr(certified, "DISK_MIN_FACES", 0)
     m = _sphere()
-    first = C.surface_bounds(m)
+    first = certified.surface_bounds(m)
     assert list((tmp_path / "geometry").glob("surface_bounds_*.npz"))
-    C._BOUNDS_CACHE.clear()
-    again = C.surface_bounds(m)
+    certified._BOUNDS_CACHE.clear()
+    again = certified.surface_bounds(m)
     assert again is not first
     np.testing.assert_array_equal(again.samples, first.samples)
     assert (again.cover, again.slack) == (first.cover, first.slack)
@@ -170,7 +169,7 @@ def _flipped_patch() -> trimesh.Trimesh:
 @pytest.mark.parametrize("make", [_open_box, _leaky_sphere, _flipped_patch, _sphere])
 def test_winding_cap_matches_brute_force_outside_box(make):
     m = make()
-    cap = C.WindingCap(m.vertices, m.faces)
+    cap = certified.WindingCap(m.vertices, m.faces)
     rng = np.random.default_rng(7)
     lo, hi = m.bounds
     pts = rng.uniform(lo - 0.02, hi + 0.02, size=(6000, 3))
@@ -182,12 +181,14 @@ def test_winding_cap_matches_brute_force_outside_box(make):
             pts = np.concatenate([pts, q])
     out = cap.outside_box(pts)
     assert out.sum() > 1000
-    ref = M._winding_number_np(pts[out], m.vertices, m.faces) > 0.5
+    ref = mesh._winding_number_np(pts[out], m.vertices, m.faces) > 0.5
     dec = cap.decide(pts[out])
     assert (dec >= 0).all()
     np.testing.assert_array_equal(dec == 1, ref)
     # exact_winding_inside (cap outside the box, exact sum inside) equals the brute force everywhere.
-    np.testing.assert_array_equal(C.exact_winding_inside(pts, m), M._winding_number_np(pts, m.vertices, m.faces) > 0.5)
+    np.testing.assert_array_equal(
+        certified.exact_winding_inside(pts, m), mesh._winding_number_np(pts, m.vertices, m.faces) > 0.5
+    )
 
 
 @pytest.mark.parametrize("name", list(MESHES))
@@ -203,15 +204,15 @@ def test_mesh_query_ball_distance_identical(monkeypatch, name):
     ref = q.distance(pts, ub)
     monkeypatch.setenv("EMR_CERTIFIED_GEOMETRY", "1")
     np.testing.assert_array_equal(q.distance(pts, ub), ref)
-    exact, _, _ = M.point_mesh_distance(pts, m.vertices, m.faces)
+    exact, _, _ = mesh.point_mesh_distance(pts, m.vertices, m.faces)
     np.testing.assert_allclose(ref, exact, rtol=0, atol=1e-15)
 
 
 def test_distance_bounds_with_reach():
     m = _open_box()
     pts = _points(m, seed=4)
-    exact, _, _ = M.point_mesh_distance(pts, m.vertices, m.faces)
-    sb = C.SurfaceBounds.build(m.vertices, m.faces)
+    exact, _, _ = mesh.point_mesh_distance(pts, m.vertices, m.faces)
+    sb = certified.SurfaceBounds.build(m.vertices, m.faces)
     reach = 4.5e-3 + sb.cover + 1e-6
     lower, upper = sb.bounds(pts, reach=reach)
     assert (lower <= exact).all() and (exact <= upper).all()
@@ -225,28 +226,28 @@ def test_chain_regions_match_brute_force(make):
     sum's answer; most points are certified."""
     m = make()
     pts = _points(m, n=3000, seed=9)
-    ref = M._winding_number_np(pts, m.vertices, m.faces) > 0.5
-    cap = C.winding_cap(m)
+    ref = mesh._winding_number_np(pts, m.vertices, m.faces) > 0.5
+    cap = certified.winding_cap(m)
     inner = ~cap.outside_box(pts)
-    dec = C.chain_regions(m).decide(pts[inner], cap)
+    dec = certified.chain_regions(m).decide(pts[inner], cap)
     ok = dec >= 0
     np.testing.assert_array_equal(dec[ok] == 1, ref[inner][ok])
     assert ok.mean() > 0.8
-    np.testing.assert_array_equal(C.exact_winding_inside(pts, m), ref)
+    np.testing.assert_array_equal(certified.exact_winding_inside(pts, m), ref)
 
 
 def test_small_mesh_switches_after_budget(monkeypatch):
     """Below CERT_MIN_FACES the plain sum runs until LAZY_PAIRS pairs were spent, then the cap and
     chain regions take over; the answers never change."""
-    monkeypatch.setattr(C, "CERT_MIN_FACES", 10**9)
-    monkeypatch.setattr(C, "_CHAIN_SMALL", {})  # no grid of an equal mesh built by another test
+    monkeypatch.setattr(certified, "CERT_MIN_FACES", 10**9)
+    monkeypatch.setattr(certified, "_CHAIN_SMALL", {})  # no grid of an equal mesh built by another test
     m = _leaky_sphere()
     pts = _points(m, n=1000, seed=13)
-    ref = M._winding_number_np(pts, m.vertices, m.faces) > 0.5
-    monkeypatch.setattr(C, "LAZY_PAIRS", 2 * len(pts) * len(m.faces))
+    ref = mesh._winding_number_np(pts, m.vertices, m.faces) > 0.5
+    monkeypatch.setattr(certified, "LAZY_PAIRS", 2 * len(pts) * len(m.faces))
     for i in range(4):
-        np.testing.assert_array_equal(C.exact_winding_inside(pts, m), ref)
-        assert (m in C._CHAIN_CACHE) == (i >= 2)
+        np.testing.assert_array_equal(certified.exact_winding_inside(pts, m), ref)
+        assert (m in certified._CHAIN_CACHE) == (i >= 2)
 
 
 def test_contact_mask_follows_trimesh_distance_on_fine_mesh(monkeypatch):
@@ -264,7 +265,7 @@ def test_contact_mask_follows_trimesh_distance_on_fine_mesh(monkeypatch):
     ref = src.vertex_weights(hand)
     monkeypatch.setenv("EMR_CERTIFIED_GEOMETRY", "1")
     np.testing.assert_array_equal(src.vertex_weights(hand), ref)
-    exact, _, _ = M.point_mesh_distance(local, m.vertices, m.faces)
+    exact, _, _ = mesh.point_mesh_distance(local, m.vertices, m.faces)
     assert 0 < ref.sum() < ref.size and (exact <= 4.5e-3).sum() >= ref.sum()
 
 
@@ -274,11 +275,11 @@ def test_upper_grid_bounds_distance(name):
 
     m = MESHES[name]()
     q = _MeshQuery(np.asarray(m.vertices), np.asarray(m.faces))
-    grid = C.UpperGrid.build(lambda c: q.upper_bound(c, k=1), *m.bounds, pitch=3e-3)
+    grid = certified.UpperGrid.build(lambda c: q.upper_bound(c, k=1), *m.bounds, pitch=3e-3)
     rng = np.random.default_rng(17)
     pts = rng.uniform(*m.bounds, size=(5000, 3))
     pts = np.concatenate([pts, m.bounds])  # box corners, incl. the upper faces
-    exact, _, _ = M.point_mesh_distance(pts, m.vertices, m.faces)
+    exact, _, _ = mesh.point_mesh_distance(pts, m.vertices, m.faces)
     ub = grid(pts)
     assert np.isfinite(ub).all() and (exact <= ub).all()
     assert (q.distance(pts) <= ub).all()
@@ -298,7 +299,7 @@ def _trough() -> trimesh.Trimesh:
 
 def test_surface_cover_points_is_trimesh_below_budget():
     m = _open_box()
-    pts, used, edge = M.surface_cover_points(m.vertices, m.faces, 2e-3)
+    pts, used, edge = mesh.surface_cover_points(m.vertices, m.faces, 2e-3)
     sub_v, sub_f = trimesh.remesh.subdivide_to_size(m.vertices, m.faces, max_edge=2e-3)
     np.testing.assert_array_equal(pts, sub_v)
     np.testing.assert_array_equal(used, np.unique(sub_f))
@@ -312,12 +313,12 @@ def test_surface_cover_points_grid_covers_slivers_cheaply():
     from scipy.spatial import cKDTree
 
     m = _trough()
-    cap = C.winding_cap(m)
+    cap = certified.winding_cap(m)
     assert len(cap.cap_faces)
     verts, faces = cap.cap_vertices, np.concatenate([m.faces, cap.cap_faces])
     e = 0.5e-3
-    uniform = M.uniform_subdivision_faces(verts, faces, e)
-    pts, used, edge = M.surface_cover_points(verts, faces, e, budget=0)
+    uniform = mesh.uniform_subdivision_faces(verts, faces, e)
+    pts, used, edge = mesh.surface_cover_points(verts, faces, e, budget=0)
     assert edge == e
     assert len(pts) < uniform / 20
     surf = trimesh.Trimesh(verts, faces, process=False)
@@ -331,18 +332,18 @@ def test_surface_cover_points_grid_covers_slivers_cheaply():
 def test_region_grids_on_the_grid_path_match_brute_force(monkeypatch, make):
     """With every subdivision forced onto the grid path, the chain regions, the open-mesh region
     grid and the certified inside test still give the exact sum's answers."""
-    monkeypatch.setattr(M, "SUBDIVIDE_FACE_BUDGET", 0)
+    monkeypatch.setattr(mesh, "SUBDIVIDE_FACE_BUDGET", 0)
     m = make()
     pts = _points(m, n=3000, seed=21)
-    ref = M._winding_number_np(pts, m.vertices, m.faces) > 0.5
-    cap = C.winding_cap(m)
+    ref = mesh._winding_number_np(pts, m.vertices, m.faces) > 0.5
+    cap = certified.winding_cap(m)
     inner = ~cap.outside_box(pts)
-    dec = C.chain_regions(m).decide(pts[inner], cap)
+    dec = certified.chain_regions(m).decide(pts[inner], cap)
     ok = dec >= 0
     np.testing.assert_array_equal(dec[ok] == 1, ref[inner][ok])
     assert ok.mean() > 0.5
-    np.testing.assert_array_equal(C.exact_winding_inside(pts, m), ref)
-    np.testing.assert_array_equal(M.winding_inside_path(pts, m, "regions"), ref)
+    np.testing.assert_array_equal(certified.exact_winding_inside(pts, m), ref)
+    np.testing.assert_array_equal(mesh.winding_inside_path(pts, m, "regions"), ref)
 
 
 def _rows(points: np.ndarray) -> np.ndarray:
@@ -354,34 +355,34 @@ def test_surface_cover_batches_give_the_same_points():
     (subdivision below the budget, grids above it), and so the same shell and region voxels."""
     m = _open_box()
     for budget in (None, 0):
-        whole, used, edge = M.surface_cover_points(m.vertices, m.faces, 2e-3, budget=budget)
-        parts = list(M.surface_cover_batches(m.vertices, m.faces, 2e-3, budget=budget, batch=64))
+        whole, used, edge = mesh.surface_cover_points(m.vertices, m.faces, 2e-3, budget=budget)
+        parts = list(mesh.surface_cover_batches(m.vertices, m.faces, 2e-3, budget=budget, batch=64))
         assert len(parts) > 3
         np.testing.assert_array_equal(_rows(np.concatenate([p for p, _, _ in parts])), _rows(whole))
         np.testing.assert_array_equal(_rows(np.concatenate([p[u] for p, u, _ in parts])), _rows(whole[used]))
         assert max(e for _, _, e in parts) == edge
-    one = list(M.surface_cover_batches(m.vertices, m.faces, 2e-3))
+    one = list(mesh.surface_cover_batches(m.vertices, m.faces, 2e-3))
     assert len(one) == 1
-    np.testing.assert_array_equal(_rows(one[0][0]), _rows(M.surface_cover_points(m.vertices, m.faces, 2e-3)[0]))
-    pts, edge = M.surface_cover_set(m.vertices, m.faces, 2e-3)
-    whole, used, e = M.surface_cover_points(m.vertices, m.faces, 2e-3)
+    np.testing.assert_array_equal(_rows(one[0][0]), _rows(mesh.surface_cover_points(m.vertices, m.faces, 2e-3)[0]))
+    pts, edge = mesh.surface_cover_set(m.vertices, m.faces, 2e-3)
+    whole, used, e = mesh.surface_cover_points(m.vertices, m.faces, 2e-3)
     np.testing.assert_array_equal(_rows(pts), _rows(whole[used]))
     assert edge == e
     verts, faces = np.asarray(m.vertices, np.float64), np.asarray(m.faces, np.int64)
-    old = M.COVER_BATCH
-    cap = C.winding_cap(m)
-    sb, cr = C.SurfaceBounds.build(verts, faces), C.ChainRegions.build(m, cap)
-    whole, used, e = M.surface_cover_points(verts, faces, C.SAMPLE_EDGE, max_iter=64)
+    old = mesh.COVER_BATCH
+    cap = certified.winding_cap(m)
+    sb, cr = certified.SurfaceBounds.build(verts, faces), certified.ChainRegions.build(m, cap)
+    whole, used, e = mesh.surface_cover_points(verts, faces, certified.SAMPLE_EDGE, max_iter=64)
     np.testing.assert_array_equal(
         _rows(sb._origin + sb._offsets.astype(np.float64)),
         _rows(whole[used].min(axis=0) + (whole[used] - whole[used].min(axis=0)).astype(np.float32).astype(np.float64)),
     )
     assert sb.cover == e / np.sqrt(3.0)
     try:
-        M.COVER_BATCH = 256
-        sb2, cr2 = C.SurfaceBounds.build(verts, faces), C.ChainRegions.build(m, cap)
+        mesh.COVER_BATCH = 256
+        sb2, cr2 = certified.SurfaceBounds.build(verts, faces), certified.ChainRegions.build(m, cap)
     finally:
-        M.COVER_BATCH = old
+        mesh.COVER_BATCH = old
     np.testing.assert_array_equal(sb2.samples, sb.samples)
     assert (sb2.cover, sb2.slack) == (sb.cover, sb.slack)
     np.testing.assert_array_equal(cr2.labels, cr.labels)

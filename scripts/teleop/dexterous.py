@@ -146,6 +146,7 @@ def generate_synthetic_dexterous_stream(
     """A synthetic pinch (close and open) hand keypoint stream (no MANO model or dataset)."""
     import numpy as np
     from scipy.spatial.transform import Rotation
+
     from emr.tasks.teleop.types import HandTeleopFrame
 
     if num_frames < 1:
@@ -198,6 +199,7 @@ def _episode_to_frames(ep: Any, *, side: str, input_mode: str):
     dataset has one). A left hand loaded mirrored has MANO parameters of the mirrored scene only and sends its
     keypoints (in the world) in both modes."""
     import numpy as np
+
     from emr.tasks.teleop.types import HandTeleopFrame
 
     unmirror = side == "left" and ep.meta.get("mirrored") == "x"
@@ -296,6 +298,7 @@ def _load_dataset_stream(args: argparse.Namespace):
 
 def _load_npz_stream(args: argparse.Namespace):
     import numpy as np
+
     from emr.tasks.teleop.types import HandTeleopFrame
 
     candidates = (args.npz, paths.resolve_repo_path(args.npz), paths.resolve_data_path(args.npz))
@@ -427,6 +430,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     import numpy as np
+
     from emr.solvers import configure_jax_env
     from emr.tasks.teleop import DexterousTeleopRetargeter
 

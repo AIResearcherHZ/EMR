@@ -20,6 +20,8 @@ Each compiles its fixed-shape `jax.jit` kernels in `warmup()` and does not recom
 | Locomotion | `fourier_n1` | 23 | 5-DoF arms (one wrist yaw mid-forearm, ball hands), hand targets at the ball hands |
 | Locomotion | `engineai_pm01` | 24 | EngineAI PM01 Edu, 5-DoF arms without wrists, hand targets on offset forearm frames |
 | Locomotion | `engineai_t800` | 25 | EngineAI T800, 5-DoF arms without wrists, hand targets on offset forearm frames |
+| Locomotion | `unitree_r1` | 26 | Unitree R1, 5-DoF arms (roll-only wrist), position-only hand targets on the wrist links; 2-DoF waist (roll, yaw), head held at 0 |
+| Locomotion | `unitree_r1_air` | 20 | Unitree R1 Air, 4-DoF arms (no wrist), hand targets at the wrist point of the forearm-and-hand links; no waist (the pelvis follows the human spine), no head joints |
 | Dexterous | `sharpa_wave` | 22 | One hand or two hands |
 | Dexterous | `unitree_dex5` | 20 | One hand or two hands, `LEFT_NEGATED_JOINTS` handled automatically |
 | Dexterous | `linker_hand_l20` | 16 (+5 mimic) | LinkerBot Linker Hand L20, one hand or two hands |
@@ -68,9 +70,11 @@ with that share of the joint speed bound.
 2. **Task gain.** `gain=None` (the default) closes 95 % of the task error per frame, `0.95 / dt`, at any frame rate.
    A number caps the gain.
 3. **Offset hand frames.** A humanoid whose offline config tracks no hand frame (`booster_k1`, `engineai_pm01`,
-   `engineai_t800`, which have no wrist links, and `fourier_n1`, whose one wrist joint sits mid-forearm) gets
+   `engineai_t800` and `unitree_r1_air`, which have no wrist links, and `fourier_n1`, whose one wrist joint sits
+   mid-forearm) gets
    position-only `TeleopFrameSpec` hand targets on the end effector's parent link at the robot config's end-effector
-   `local_offset`.
+   `local_offset`. A humanoid whose only wrist joint is a roll (`unitree_r1`) tracks the human wrist position on its
+   wrist link without the hand rotation offline, and teleop keeps that frame as a position-only hand target.
 4. **Null-space posture.** `NullspacePostureTask` pulls the actuated joints toward a posture
    (`posture_weight=8.0`, `posture_gain=20.0`) through each arm's null-space projector
    $P_{\text{null}}(q) = I - J_{\text{ee}}^T (J_{\text{ee}} J_{\text{ee}}^T + \mu I)^{-1} J_{\text{ee}}$, so the

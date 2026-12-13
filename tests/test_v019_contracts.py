@@ -7,8 +7,8 @@ A change that breaks one of these tests breaks a user of the 0.1.x line: add, do
 
 from __future__ import annotations
 
-import fnmatch
 import filecmp
+import fnmatch
 import importlib
 import importlib.util
 import json
@@ -151,7 +151,8 @@ def test_teleop_tables():
         SHIPPED_LOCOMOTION_ROBOTS,
     )
 
-    assert tuple(SHIPPED_LOCOMOTION_ROBOTS) == HUMANOIDS
+    # the 0.1.9 humanoids stay first, in order; a later release may append humanoids (add, do not rename or remove)
+    assert tuple(SHIPPED_LOCOMOTION_ROBOTS)[: len(HUMANOIDS)] == HUMANOIDS
     assert tuple(SHIPPED_DEXTEROUS_ROBOTS)[:4] == ("sharpa_wave", "unitree_dex5", "linker_hand_l20", "linker_hand_o6")
     # Wuji Hand 2.2: keypoint spec, offline only (docs/TELEOP.md); RP Hand: shipped in teleop
     assert {"wuji_hand2", "rp_hand"} <= set(HAND_KEYPOINT_SPECS)

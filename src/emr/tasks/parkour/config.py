@@ -381,7 +381,16 @@ class TrajOptSpec:
     ``polish_iters`` more steps (at most ``polish_rounds`` rounds), so the correction is spread over the neighbouring
     frames. ``step_max``: the largest tangent step of a frame in one iteration. ``chunk``: frames per vectorised
     call. ``direct``: when True (default), solve in a single fused global trajectory optimisation pass
-    (:mod:`.fast_opt`) instead of sequential per-frame Stage 2 + Stage 3."""
+    (:mod:`.fast_opt`) instead of sequential per-frame Stage 2 + Stage 3.
+
+    The direct pass: windows of the larger of ``window_size`` and ``direct_window`` frames (overlapping by the larger
+    of ``overlap`` and 60); a joint acceleration above ``direct_spike`` (rad/s^2) after the solve has its span
+    re-initialised and re-solved (kept only when that lowers the spike and keeps the root on its path); frames whose
+    swept clearance is violated by more than ``direct_polish_tol`` (m) get a polish, which frees them and
+    ``direct_polish_span`` frames either side in a short local window (0: the whole window), at most
+    ``direct_polish_rounds`` rounds.
+    ``direct_max_compiled``: the most window-length kernel sets one optimizer keeps compiled (the least recently
+    used is dropped first)."""
 
     enabled: bool = True
     window_size: int = 600
@@ -420,6 +429,12 @@ class TrajOptSpec:
     polish_rounds: int = 2
     chunk: int = 32
     direct: bool = True
+    direct_window: int = 1024
+    direct_spike: float = 95.0
+    direct_polish_tol: float = 0.0014
+    direct_polish_span: int = 24
+    direct_polish_rounds: int = 3
+    direct_max_compiled: int = 6
 
 
 @dataclass(frozen=True)

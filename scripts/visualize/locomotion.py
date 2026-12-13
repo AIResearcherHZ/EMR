@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.add_argument(flag, **kw)
     args = ap.parse_args(argv)
     import torch
+
     from emr import paths
     from emr.tasks.locomotion.result import LocomotionResult
     from emr.vis.robot import RobotRenderer, human_skeleton

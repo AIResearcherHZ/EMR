@@ -15,6 +15,7 @@ import os
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -323,7 +324,7 @@ def test_mano_adapter_template_arguments(adapter: ManoAdapter) -> None:
 class RecordingAdapter(ManoAdapter):
     """Stand-in for emr.human.mano.ManoAdapter in grab._default_adapter (no MANO file)."""
 
-    calls: list[np.ndarray | None] = []
+    calls: ClassVar[list[np.ndarray | None]] = []
 
     def __init__(self, model_dir=None, *, flat_hand_mean=False, v_template=None, template_name=None, **_):
         RecordingAdapter.calls.append(None if v_template is None else np.asarray(v_template))

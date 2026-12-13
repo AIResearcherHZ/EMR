@@ -11,6 +11,7 @@ import torch
 import emr.tasks.dexterous.thumb_map as tm
 from emr.human.regions import FINGERS
 from emr.paths import check_relative
+from emr.robots import RobotHand
 from emr.tasks.dexterous.init import robot_hand_sequence, wrist_rotation
 from emr.tasks.dexterous.thumb_map import (
     ThumbAffineMap,
@@ -27,7 +28,6 @@ from emr.tasks.dexterous.thumb_map import (
     thumb_joint_indices,
     thumb_joint_names,
 )
-from emr.robots import RobotHand
 
 
 @pytest.fixture(scope="module")

@@ -57,6 +57,8 @@ def test_registry():
 
 
 def test_settings_round_trip():
+    # the names up to 0.1.8 are aliases, also where they were importable from before (pipeline_b, body_solver)
+    from emr.tasks.hoi import body_solver, pipeline_b
     from emr.tasks.hoi.body_solver import settings
     from emr.tasks.hoi.config import (
         ARCH_B_DEFAULTS,
@@ -68,9 +70,6 @@ def test_settings_round_trip():
         HOIConfig,
         TwoStageConfig,
     )
-
-    # the names up to 0.1.8 are aliases, also where they were importable from before (pipeline_b, body_solver)
-    from emr.tasks.hoi import body_solver, pipeline_b
 
     assert ArchBConfig is TwoStageConfig and ARCH_B_DEFAULTS is TWO_STAGE_DEFAULTS
     assert ARCH_B_TO_HAND_FIRST is TWO_STAGE_TO_HAND_FIRST
@@ -155,6 +154,7 @@ def _poses(rng, n):
 
 def test_plan_helpers_and_merge():
     from emr.tasks.hoi.body_solver import palm_targets
+    from emr.tasks.hoi.scene import mirror_pose, palm_from_floating
     from emr.tasks.hoi.two_stage import (
         merge_q,
         plan_floating_q,
@@ -162,7 +162,6 @@ def test_plan_helpers_and_merge():
         pose_errors,
         refit_fingers,
     )
-    from emr.tasks.hoi.scene import mirror_pose, palm_from_floating
 
     rng = np.random.default_rng(0)
     T, P = 5, 2

@@ -23,14 +23,15 @@
 
 **EMR** is a CPU-only kinematic motion retargeting toolkit for Linux, macOS (Apple Silicon), and Windows:
 
-- **Locomotion**: human body motion to 12 humanoids (SOMA / SMPL-X).
+- **Locomotion**: human body motion to 14 humanoids (SOMA / SMPL-X).
 - **Dexterous manipulation**: human hand-object interaction to 7 robot hands (MANO).
 - **Whole-body HOI**: whole-body + hands + object retargeting to 5 humanoid-hand pairs.
-- **Real-time streaming teleoperation**: causal frame-by-frame retargeting for 12 humanoids and 6 robot hands.
+- **Real-time streaming teleoperation**: causal frame-by-frame retargeting for 14 humanoids and 6 robot hands.
 - **Parkour (experimental / init)**: terrain-aware humanoid parkour retargeting for Unitree G1 and RoboParty RP1 ([docs/PARKOUR.md](docs/PARKOUR.md)).
 
 ## News
 
+- **2026-12-13**: v0.2.5: Unitree R1 & R1 Air (14 humanoids), 53–63% faster parkour cold compile & shared SO(3) math.
 - **2026-12-13**: v0.2.4: single-stage parkour solver, 175–246 FPS on one core (210–287x faster).
 - **2026-12-12**: v0.2.3: 30–73% lower memory footprint & Linux ARM64 support.
 - **2026-12-11**: v0.2.2: experimental parkour for Unitree G1 & RoboParty RP1 ([docs/PARKOUR.md](docs/PARKOUR.md)).
@@ -62,7 +63,7 @@
 | Category | Models |
 |---|---|
 | Human models | SOMA (default for locomotion), SMPL-X with hands, MANO, PARC (parkour, experimental) |
-| Humanoids (offline + teleop) | Unitree G1 / H2, Tien Kung 3.0, AgiBot X2 Ultra / A3, Booster K1 / T1, RoboParty RP1, LimX Oli, Fourier N1, EngineAI PM01 Edu / T800 |
+| Humanoids (offline + teleop) | Unitree G1 / H2 / R1 / R1 Air, Tien Kung 3.0, AgiBot X2 Ultra / A3, Booster K1 / T1, RoboParty RP1, LimX Oli, Fourier N1, EngineAI PM01 Edu / T800 |
 | Robot hands | SHARPA Wave, Unitree Dex5-1, Wuji Hand 2.2 (offline only), RoboParty RP Hand, Linker Hand L20 / O6, BrainCo Revo2 |
 | Whole-body HOI | G1 or H2 with SHARPA Wave / Dex5-1, RoboParty RP1 with RP Hand |
 | Parkour (experimental) | Unitree G1, RoboParty RP1 |
@@ -106,7 +107,7 @@ uv run python scripts/teleop/dexterous.py --synthetic --bimanual --robot unitree
 | [CHANGELOG.md](CHANGELOG.md) | Release notes and benchmarks per version |
 | [docs/INSTALL.md](docs/INSTALL.md) | Installation per OS, derived hand models, datasets |
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Offline retargeting, evaluation, rendering, Python API |
-| [docs/TELEOP.md](docs/TELEOP.md) | Causal streaming teleoperation (12 humanoids, 6 hands) |
+| [docs/TELEOP.md](docs/TELEOP.md) | Causal streaming teleoperation (14 humanoids, 6 hands) |
 | [docs/PARKOUR.md](docs/PARKOUR.md) | Terrain-aware parkour retargeting (experimental / init) |
 | [docs/benchmarks/](docs/benchmarks/README.md) | Datasets, splits, metrics, speed protocol, baselines |
 | [docs/ASSETS.md](docs/ASSETS.md) | Robot assets, pinned commits, licences, shipped configs |

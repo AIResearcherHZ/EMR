@@ -324,8 +324,8 @@ def test_synthetic_clip_smplx_and_soma_with_self_collision_and_floor(engines):
     """The synthetic SMPL-X subject of test_locomotion (sliding forward, arms swinging) and the same subject
     with SOMA joint names: both solve inside the limits with the feet on the floor, and the MuJoCo
     evaluation model finds no floor or self penetration."""
-    from test_locomotion import synthetic_motion
     from test_human_soma import _rename
+    from test_locomotion import synthetic_motion
 
     from emr.eval.locomotion import foot_lowest
 

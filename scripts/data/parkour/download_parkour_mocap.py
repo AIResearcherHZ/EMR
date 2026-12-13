@@ -55,7 +55,7 @@ def default_out() -> Path:
 
 def _get(url: str, timeout: float = 60.0) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "emr-data-download/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (fixed https host)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 

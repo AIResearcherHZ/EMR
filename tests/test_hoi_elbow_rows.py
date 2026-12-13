@@ -35,8 +35,9 @@ FINAL = {"smooth_w_elbow_cm": 0.0}  # the smoothing without elbow rows (the othe
 
 
 def test_final_settings_add_nothing(stage):
-    from emr.tasks.hoi.posture_rows import elbow_smooth_frames as smooth_frames, rows_on
     from emr.tasks.hoi.config import DEFAULTS
+    from emr.tasks.hoi.posture_rows import elbow_smooth_frames as smooth_frames
+    from emr.tasks.hoi.posture_rows import rows_on
 
     assert rows_on(DEFAULTS)  # on by default
     assert not rows_on({**DEFAULTS, **FINAL})

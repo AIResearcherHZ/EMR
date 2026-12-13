@@ -1221,7 +1221,7 @@ def fmt(v: Any, key: str) -> str:
                 else (
                     f"{int(v)}"
                     if key in SUM_KEYS
-                    else (f"{v:.3f}" if (key.endswith("_scale") or key.endswith("_ratio")) else f"{v:.4g}")
+                    else (f"{v:.3f}" if key.endswith(("_scale", "_ratio")) else f"{v:.4g}")
                 )
             )
         )

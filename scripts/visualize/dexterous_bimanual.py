@@ -80,6 +80,7 @@ def render_clip(label: str, args: argparse.Namespace) -> tuple[str, float, str]:
 def _render(label: str, args: argparse.Namespace) -> Path:
     import numpy as np
     import torch
+
     from emr.contact.sources import proximity_contact
     from emr.datasets.bodies import object_bodies
     from emr.datasets.grab import MIRROR_X, resolve_grab_root

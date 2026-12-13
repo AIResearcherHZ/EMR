@@ -10,22 +10,14 @@ from typing import Any
 
 import numpy as np
 
+from emr.geometry import so3
+
 _ACTUATED_TYPES = ("revolute", "continuous", "prismatic")
 
 
 def aa_to_matrix_np(v: np.ndarray) -> np.ndarray:
     """Rotation matrices of axis-angle vectors ``(..., 3)`` (Rodrigues, with a series near zero)."""
-    v = np.asarray(v, np.float64)
-    th2 = np.sum(v * v, axis=-1)
-    small = th2 < 1e-16
-    th = np.sqrt(np.where(small, 1.0, th2))
-    s, c = (
-        np.where(small, 1.0 - th2 / 6.0, np.sin(th) / th),
-        np.where(small, 0.5 - th2 / 24.0, (1.0 - np.cos(th)) / np.where(small, 1.0, th2)),
-    )
-    vx, vy, vz, z = v[..., 0], v[..., 1], v[..., 2], np.zeros_like(v[..., 0])
-    K = np.stack([np.stack([z, -vz, vy], -1), np.stack([vz, z, -vx], -1), np.stack([-vy, vx, z], -1)], -2)
-    return np.eye(3) + s[..., None, None] * K + c[..., None, None] * (K @ K)
+    return so3.rodrigues(v)
 
 
 def _rpy_to_matrix(rpy: tuple[float, float, float]) -> np.ndarray:

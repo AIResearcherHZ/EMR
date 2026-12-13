@@ -45,6 +45,8 @@ SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
     "fourier_n1",
     "engineai_pm01",
     "engineai_t800",
+    "unitree_r1",
+    "unitree_r1_air",
 )
 _SYNTHETIC_SMPLX_JOINTS: tuple[tuple[str, int, tuple[float, float, float]], ...] = (
     ("pelvis", -1, (0.0, 0.92, 0.0)),
@@ -127,6 +129,7 @@ def generate_synthetic_locomotion_motion(num_frames: int = 60, fps: float = 60.0
     """A short synthetic SMPL-X-like walk (no body model or dataset needed)."""
     import numpy as np
     from scipy.spatial.transform import Rotation
+
     from emr.human.body import HumanMotion
     from emr.tasks.locomotion.offsets import SMPLX_TO_WORLD
 
@@ -219,6 +222,7 @@ def _resolve_motion_file(spec: str) -> Path:
 
 def _load_human_motion_archive(path: Path):
     import numpy as np
+
     from emr.human.body import HumanMotion
 
     with np.load(path, allow_pickle=False) as a:
@@ -461,6 +465,7 @@ def summarize_ee_errors(steps: Sequence[Any], cfg) -> dict[str, Any]:
 
 def _run_stream(cfg, motion, frames: Sequence[Any], *, omit_root_pos: bool, calibration=None):
     import numpy as np
+
     from emr.tasks.teleop import LatencyStats, LocomotionTeleopRetargeter
 
     rt = LocomotionTeleopRetargeter(cfg.robot, config=cfg, calibration=calibration)
@@ -488,6 +493,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     import numpy as np
+
     from emr.solvers import configure_jax_env
     from emr.tasks.locomotion.result import LocomotionResult
 

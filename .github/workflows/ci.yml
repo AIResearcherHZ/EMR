@@ -52,6 +52,7 @@ jobs:
           tests/test_array_cache.py
           tests/test_prep.py
           tests/test_geometry_rotations.py
+          tests/test_geometry_so3.py
           tests/test_geometry_winding_inside.py
           tests/test_geometry_sphere_fit.py
           tests/test_eval_formats.py
@@ -103,6 +104,8 @@ jobs:
           tests/test_robot_limx_oli.py
           tests/test_robot_roboparty_rp1.py
           tests/test_robot_tienkung.py
+          tests/test_robot_unitree_r1.py
+          tests/test_robot_unitree_r1_air.py
           tests/test_robots_humanoid.py
           tests/test_vis_render.py
           tests/test_vis_dexterous_robot.py

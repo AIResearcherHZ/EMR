@@ -16,6 +16,7 @@ OBJECT_COLOR, TABLE_COLOR, HAND_COLOR, HUMAN_COLOR = (
 
 def camera_for(pelvis, obj, distance: float):
     import numpy as np
+
     from emr.vis.render import look_at
 
     f = obj[:2] - pelvis[:2]
@@ -43,6 +44,7 @@ def add_rigid(sc, v, f, T, s: float, c) -> None:
 def build_hoi_human_scene(clip, ft: int, sk, par, child):
     """Scene of the human at frame ``ft``: floor, skeleton, hand meshes, the object parts and the table."""
     import numpy as np
+
     from emr.vis.render import Scene
     from emr.vis.robot import _floor
 
@@ -107,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.add_argument(flag, **kw)
     args = ap.parse_args(argv)
     import torch
+
     from emr import paths
     from emr.datasets.hoi_clips import load_hoi_clip
     from emr.tasks.hoi import HOIResult

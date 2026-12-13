@@ -622,6 +622,7 @@ def _convex_slabs(spec: Any, slabs: dict[str, Any]) -> None:
     if not slabs:
         return
     import mujoco
+
     from emr.array_cache import array_key, cached_arrays
 
     meshes = {me.name: me for me in spec.meshes}
@@ -783,6 +784,7 @@ def build_mj_spec(name_or_cfg: str | HOIRobotConfig = "unitree_g1_sharpa_wave") 
     """MjSpec of the whole robot: the body's MJCF without ``remove_body_meshes``, both hands attached at their mounts
     (built in memory)."""
     import mujoco
+
     from emr.eval.robot_model import evaluation_model_path
 
     cfg = _as_cfg(name_or_cfg)

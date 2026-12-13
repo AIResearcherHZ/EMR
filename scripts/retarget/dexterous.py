@@ -349,6 +349,7 @@ def bimanual_summary(
     one hand at a time.
     """
     import numpy as np
+
     from emr.tasks.dexterous.bimanual import hand_gap_mm
 
     out = [
@@ -456,6 +457,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     import numpy as np
     import torch
+
     from emr import params
     from emr.contact.pipeline import ContactPipelineConfig
     from emr.contact.postprocess import PostprocessConfig

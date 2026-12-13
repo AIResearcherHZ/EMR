@@ -6,19 +6,19 @@ import importlib
 from typing import Any
 
 from emr.tasks.teleop.config import (
-    DexterousTeleopConfig,
-    FrameRole,
     HAND_KEYPOINT_SPECS,
     HYBRID_DEXTEROUS_INPUT_FILTER,
     HYBRID_LOCOMOTION_INPUT_FILTER,
-    HandKeypointSpec,
     LOCOMOTION_FOOT_ROT_CUTOFF_HZ,
     LOCOMOTION_SUBSTEPS,
-    LocomotionTeleopConfig,
     ROBUST_DEXTEROUS_INPUT_FILTER,
     ROBUST_LOCOMOTION_INPUT_FILTER,
     SHIPPED_DEXTEROUS_ROBOTS,
     SHIPPED_LOCOMOTION_ROBOTS,
+    DexterousTeleopConfig,
+    FrameRole,
+    HandKeypointSpec,
+    LocomotionTeleopConfig,
     TeleopFrameSpec,
     classify_frame_role,
     load_dexterous_teleop_config,

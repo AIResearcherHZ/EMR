@@ -300,9 +300,12 @@ def test_causal_joint_limiter_bounds() -> None:
 
 
 # Humanoids whose offline config tracks no hand frame (Booster K1, EngineAI PM01/T800: no wrist link;
-# Fourier N1: its one wrist joint sits mid-forearm): teleop puts a position-only hand target on the
-# end effector's parent link at the end-effector offset.
-_NO_WRIST_ROBOTS = ("booster_k1", "fourier_n1", "engineai_pm01", "engineai_t800")
+# Fourier N1: its one wrist joint sits mid-forearm; Unitree R1 Air: forearm and hand are one link): teleop puts a
+# position-only hand target on the end effector's parent link at the end-effector offset.
+_NO_WRIST_ROBOTS = ("booster_k1", "fourier_n1", "engineai_pm01", "engineai_t800", "unitree_r1_air")
+# Humanoids whose only wrist joint is a roll (Unitree R1): the offline config tracks the human wrist position on the
+# wrist link without its rotation, and teleop keeps that frame as a position-only hand target.
+_ROLL_WRIST_ROBOTS = ("unitree_r1",)
 
 
 @pytest.mark.parametrize("robot", SHIPPED_LOCOMOTION_ROBOTS)
@@ -321,11 +324,12 @@ def test_locomotion_teleop_config_derivation_all_humanoids(robot: str, human_mod
         assert "chest" not in roles
         assert "limb" not in roles
     else:
-        # Booster K1 and T1 have no waist pitch / roll: the trunk is the root frame and follows the human spine
-        # (``human_rot``), so they have no separate chest frame.
+        # Booster K1 and T1 have no waist pitch / roll and the Unitree R1 Air no waist at all: the trunk is the root
+        # frame and follows the human spine (``human_rot``), so they have no separate chest frame.
         root = cfg.frames_by_role("root")[0]
-        if robot in ("booster_k1", "booster_t1"):
-            assert "chest" not in roles and root.robot == "trunk" and root.rot_joint != root.human
+        waistless = {"booster_k1": "trunk", "booster_t1": "trunk", "unitree_r1_air": "pelvis_link"}
+        if robot in waistless:
+            assert "chest" not in roles and root.robot == waistless[robot] and root.rot_joint != root.human
         else:
             assert "chest" in roles
         if mode == "five_point":
@@ -344,6 +348,11 @@ def test_locomotion_teleop_config_derivation_all_humanoids(robot: str, human_mod
             assert hand_frames[0].rot_weight == 0.0
             if robot == "booster_k1":
                 assert np.linalg.norm(hand_frames[0].local_offset) == pytest.approx(0.17)
+        elif robot in _ROLL_WRIST_ROBOTS:  # roll-only wrist: the wrist link tracks the human wrist position only
+            ee = cfg.robot_config.end_effectors[hand_role]
+            assert len(hand_frames) == 1 and hand_frames[0].rot_weight == 0.0
+            assert hand_frames[0].robot == cfg.robot_config.joint_to_child[ee.parent_joint]
+            np.testing.assert_allclose(hand_frames[0].local_offset, 0.0)
         else:
             assert any(f.rot_weight == pytest.approx(cfg.ee_rot_weight) for f in hand_frames)
 

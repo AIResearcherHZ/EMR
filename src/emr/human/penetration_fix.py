@@ -63,6 +63,7 @@ class ObjectSDFGrid:
         import trimesh
         from scipy import ndimage
         from scipy.spatial import cKDTree
+
         from emr.geometry.mesh import (
             points_inside_mesh,
             surface_cover_set,

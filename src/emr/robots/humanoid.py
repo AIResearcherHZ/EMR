@@ -328,6 +328,7 @@ class HumanoidModel:
 
     def _kinematics_key(self, q: np.ndarray) -> str:
         import inspect
+
         import jax
 
         return array_key(

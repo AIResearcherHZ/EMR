@@ -511,7 +511,7 @@ def test_download_unitree_checks_out_the_licence(monkeypatch, capsys, fetch):
     for d in fetch.GROUPS["unitree_ros"].items:
         assert (fetch.ASSETS_DIR / d / "robot.urdf").is_file()
         assert (fetch.ASSETS_DIR / d / "LICENSE").read_text(encoding="utf-8") == "BSD-3-Clause"
-    assert capsys.readouterr().out.count("  fetched robots/unitree_") == 3
+    assert capsys.readouterr().out.count("  fetched robots/unitree_") == len(fetch.GROUPS["unitree_ros"].items)
 
 
 def test_force_download_removes_a_junction_not_its_target(monkeypatch, tmp_path, fetch):

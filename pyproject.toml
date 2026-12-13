@@ -1,7 +1,7 @@
 [project]
 # The distribution / import name lives here and in the package directory only.
 name = "emr"
-version = "0.2.4"
+version = "0.2.5"
 description = "EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands"
 readme = "README.md"
 license = "Apache-2.0"
@@ -88,8 +88,13 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B", "UP", "C4"]
+select = ["E", "F", "W", "B", "UP", "C4", "I", "N", "PIE", "TID252", "ERA001", "RUF100", "RUF012", "RUF013"]
 ignore = ["E741", "C408"]
+
+[tool.ruff.lint.per-file-ignores]
+# Legacy math modules keep uppercase matrix symbols (R, J, H, T, A, K);
+# new geometry/so3 and single-stage parkour modules enforce full pep8-naming including N803/N806.
+"!src/emr/{geometry/so3,tasks/parkour/{fast_opt,_direct_*}}.py" = ["N803", "N806"]
 
 [tool.ty.rules]
 # Strict gate on real cross-module, undefined-name, signature, return, assignment,

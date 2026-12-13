@@ -6,13 +6,12 @@ import functools
 import math
 from typing import Any
 
-from scipy.linalg import solveh_banded
-
-from emr.tasks.dexterous import model as M
-
 import jax
 import jax.numpy as jnp
 import numpy as np
+from scipy.linalg import solveh_banded
+
+from emr.tasks.dexterous import model as model_mod
 
 CHUNK, TAIL_CHUNK, GRID_BUCKET = 64, 16, 32
 GRID_SIDES = (96, 128, 192, 256)
@@ -123,7 +122,7 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
     q_lo, q_hi = jnp.asarray(model.q_lower), jnp.asarray(model.q_upper)
     w_prior = jnp.concatenate(
         [
-            jnp.full(3, float(st.surface_wt) * M.MM),
+            jnp.full(3, float(st.surface_wt) * model_mod.MM),
             jnp.full(3, float(st.surface_wr)),
             jnp.full(nj, float(st.surface_wj)),
         ]
@@ -139,7 +138,7 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
     surf_link, n_cand = jnp.asarray(link_np), min(N_CANDIDATES, len(link_np))
 
     def coarse_depth(q0, Ro, po, values, shape, origin, spacing):
-        P = model.poses(M.card_to_x(q0))
+        P = model.poses(model_mod.card_to_x(q0))
         X0 = jnp.concatenate([surf[a:b] @ P[l, :3, :3].T + P[l, :3, 3] for l, a, b in blocks])
         return X0, over_bodies(
             lambda v, s, o, h, R, p: nearest_grid(v, s, o, h, jnp.einsum("ji,nj->ni", R, X0 - p)),
@@ -149,7 +148,7 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
             spacing,
             Ro,
             po,
-        ) * M.MM
+        ) * model_mod.MM
 
     def frame(top_k, size, q0, act, c, alpha, psi, rho, Ro, po, values, shape, origin, spacing, X0, coarse):
         def sd(X):
@@ -163,10 +162,10 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
                     Ro,
                     po,
                 )
-                * M.MM
+                * model_mod.MM
             )
 
-        sd_grad, x0 = jax.vmap(jax.value_and_grad(sd)), M.card_to_x(q0)
+        sd_grad, x0 = jax.vmap(jax.value_and_grad(sd)), model_mod.card_to_x(q0)
         P0 = model.poses(x0)
         s_loc, _ = model.selected_local(model.select(P0, {"c": c, "alpha": alpha, "psi": psi}, solver=True))
         T0, target = P0[pad_link], jnp.maximum(sd(c), -deep)
@@ -176,7 +175,7 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
             * act
             * (
                 jnp.sum((jnp.einsum("fij,fj->fi", T0[:, :3, :3], s_loc) + T0[:, :3, 3] - c) ** 2, -1)
-                <= (reach / M.MM) ** 2
+                <= (reach / model_mod.MM) ** 2
             )
         )
         tol_link = (
@@ -204,19 +203,21 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
             v_pen, g_pen = sd_grad(X)
             r_gap = wg * (v_gap - target)
             J_gap = wg[:, None] * jnp.einsum(
-                "fi,fik->fk", g_gap, Jv[pad_link] - M.skew(s_w - O[pad_link]) @ Jw[pad_link]
+                "fi,fik->fk", g_gap, Jv[pad_link] - model_mod.skew(s_w - O[pad_link]) @ Jw[pad_link]
             )
             excess = (-v_pen - tol_pts) / SOFT_MM
             r_pen = w_pen * SOFT_MM * jax.nn.softplus(excess)
             J_pen = (-w_pen * jax.nn.sigmoid(excess))[:, None] * jnp.einsum(
-                "ni,nik->nk", g_pen, Jv[ls] - M.skew(X - O[ls]) @ Jw[ls]
+                "ni,nik->nk", g_pen, Jv[ls] - model_mod.skew(X - O[ls]) @ Jw[ls]
             )
             gap_m, nrm, pa, pb, ci_k, cj_k = model.closest_finger_capsules(P)
-            short = (gap_ref - gap_m * M.MM) / SOFT_MM
+            short = (gap_ref - gap_m * model_mod.MM) / SOFT_MM
             r_self = w_self * SOFT_MM * jax.nn.softplus(short)
             la, lb_c = cap_link[ci_k], cap_link[cj_k]
-            J_self = (-w_self * M.MM * jax.nn.sigmoid(short))[:, None] * jnp.einsum(
-                "pi,pik->pk", nrm, (Jv[la] - M.skew(pa - O[la]) @ Jw[la]) - (Jv[lb_c] - M.skew(pb - O[lb_c]) @ Jw[lb_c])
+            J_self = (-w_self * model_mod.MM * jax.nn.sigmoid(short))[:, None] * jnp.einsum(
+                "pi,pik->pk",
+                nrm,
+                (Jv[la] - model_mod.skew(pa - O[la]) @ Jw[la]) - (Jv[lb_c] - model_mod.skew(pb - O[lb_c]) @ Jw[lb_c]),
             )
             r, J = (
                 jnp.concatenate([r_gap, r_pen, r_self, w_prior * delta]),
@@ -263,9 +264,9 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
             c_out, _ = jax.lax.scan(step, (x0, jnp.zeros(nv)), None, length=iters)
             x, delta = c_out
             H_out = None
-        q, Tp = M.x_to_card(x), model.poses(x)[ls]
+        q, Tp = model_mod.x_to_card(x), model.poses(x)[ls]
         q, depth1 = (
-            q.at[3:6].set(M.aa_nearest(q[3:6], q0[3:6])),
+            q.at[3:6].set(model_mod.aa_nearest(q[3:6], q0[3:6])),
             jnp.max(-sd(jnp.einsum("nij,nj->ni", Tp[:, :3, :3], surf[pts]) + Tp[:, :3, 3])),
         )
         return (q, depth0, depth1, delta, H_out) if hessian else (q, depth0, depth1)
@@ -350,7 +351,7 @@ def make_far_test(fm: Any):
     model, lk_link, lk_cen, lk_rad = fm.m, fm.lk_link, fm.lk_cen, fm.lk_rad
 
     def one(q0, Ro, po, values, shape, origin, spacing):
-        P = model.poses(M.card_to_x(q0))[lk_link]
+        P = model.poses(model_mod.card_to_x(q0))[lk_link]
         cw = jnp.einsum("lij,lj->li", P[:, :3, :3], lk_cen) + P[:, :3, 3]
 
         def body(values, shape, origin, spacing, Ro, po):
@@ -362,7 +363,7 @@ def make_far_test(fm: Any):
                 sample_grid(values, shape, origin, spacing, pl) - out - lk_rad - spacing * math.sqrt(3.0), out - lk_rad
             )
 
-        return jnp.min(over_bodies(body, values, shape, origin, spacing, Ro, po)) * M.MM
+        return jnp.min(over_bodies(body, values, shape, origin, spacing, Ro, po)) * model_mod.MM
 
     return jax.jit(jax.vmap(one, in_axes=(0, 0, 0, None, None, None, None)))
 
@@ -375,7 +376,7 @@ def surface_subset(surf: np.ndarray, link: np.ndarray, frac: float, tip_links: n
     for l in np.unique(link):
         idx = np.flatnonzero(link == l)
         n = min(len(idx), max(16, int(round((min(1.0, 2.0 * frac) if int(l) in tips else frac) * len(idx)))))
-        keep.append(idx[np.sort(M.farthest_point_indices(surf[idx], n, start_centroid=False))])
+        keep.append(idx[np.sort(model_mod.farthest_point_indices(surf[idx], n, start_centroid=False))])
     return np.concatenate(keep)
 
 
@@ -452,7 +453,9 @@ def surface_polish(
 def prior_weights(st: Any, nj: int) -> np.ndarray:
     """The polish's prior weights per tangent coordinate (wrist translation per m, rotation, joints)."""
     return np.r_[
-        np.full(3, float(st.surface_wt) * M.MM), np.full(3, float(st.surface_wr)), np.full(nj, float(st.surface_wj))
+        np.full(3, float(st.surface_wt) * model_mod.MM),
+        np.full(3, float(st.surface_wr)),
+        np.full(nj, float(st.surface_wj)),
     ]
 
 
@@ -491,9 +494,9 @@ def make_apply(fm: Any):
     q_lo, q_hi = jnp.asarray(fm.m.q_lower), jnp.asarray(fm.m.q_upper)
 
     def apply_one(q0, v):
-        x = fm.m.robot.integrate(M.card_to_x(q0), v, 1.0)
-        q = M.x_to_card(x.at[7:].set(jnp.clip(x[7:], q_lo, q_hi)))
-        return q.at[3:6].set(M.aa_nearest(q[3:6], q0[3:6]))
+        x = fm.m.robot.integrate(model_mod.card_to_x(q0), v, 1.0)
+        q = model_mod.x_to_card(x.at[7:].set(jnp.clip(x[7:], q_lo, q_hi)))
+        return q.at[3:6].set(model_mod.aa_nearest(q[3:6], q0[3:6]))
 
     return jax.jit(jax.vmap(apply_one))
 

@@ -138,6 +138,7 @@ def load_humoto_hoi(
     the converted set's folder (default ``<data>/datasets/hoi/humoto_smplx``).
     """
     import trimesh
+
     from emr.eval.grab_bench import clip_from_episode
     from emr.tasks.hoi.types import SIDES
 

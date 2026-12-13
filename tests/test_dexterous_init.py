@@ -9,8 +9,10 @@ import pytest
 import torch
 
 from emr.geometry.rotations import axis_angle_to_matrix
+from emr.human.hand import bone_directions_from_keypoints, palm_frames_from_keypoints
 from emr.human.regions import FINGERS
 from emr.human.synthetic import build_hand, make_episode
+from emr.robots import RobotHand
 from emr.tasks.dexterous.init import (
     LONG_FINGERS,
     GeometricInitializer,
@@ -25,8 +27,6 @@ from emr.tasks.dexterous.thumb_map import (
     solve_thumb_lstsq,
     thumb_joint_indices,
 )
-from emr.human.hand import bone_directions_from_keypoints, palm_frames_from_keypoints
-from emr.robots import RobotHand
 
 
 @pytest.fixture(scope="module")

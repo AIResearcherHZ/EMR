@@ -10,6 +10,7 @@ import trimesh
 from scipy.spatial.transform import Rotation
 
 from emr.geometry.convex_sdf import ConvexHullSDF
+from emr.robots import RobotHand
 from emr.tasks.dexterous.config import SolverConfig
 from emr.tasks.dexterous.init import robot_hand_sequence
 from emr.tasks.dexterous.pseudo_object import (
@@ -21,7 +22,6 @@ from emr.tasks.dexterous.pseudo_object import (
 )
 from emr.tasks.dexterous.result import solver_diagnostics
 from emr.tasks.dexterous.setup import robot_contact_anchors
-from emr.robots import RobotHand
 
 pytestmark = pytest.mark.filterwarnings("ignore:.*thumb map's training range.*:RuntimeWarning")
 REGIONS = ("thumb_distal", "index_distal", "middle_distal", "index_middle")

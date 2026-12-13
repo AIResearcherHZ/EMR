@@ -265,6 +265,7 @@ class ObjectSDF:
         import trimesh
         from scipy.ndimage import distance_transform_edt
         from scipy.spatial import cKDTree
+
         from emr.geometry.cavity import cavity_fill, hand_free_solid, shell_solid
 
         pocket = cavity and pocket_points is not None
@@ -410,6 +411,7 @@ def build_context(robot: str = "unitree_g1_sharpa_wave", mj: Any = None) -> Robo
     import scipy
     import torch
     import trimesh
+
     from emr.array_cache import array_key, cached_arrays
     from emr.eval import robot_model as rm
     from emr.eval.robot_model import MjRobotModel, geom_points
@@ -496,6 +498,7 @@ def _finger_metrics(ctx: RobotContext) -> None:
     if ctx.finger_hulls is not None:
         return
     from scipy.spatial import ConvexHull
+
     from emr.human.mano import resolve_mano_path
 
     robot, parts = ctx.hand_robot, ("palm", "thumb", "index", "middle", "ring", "pinky")
@@ -814,8 +817,8 @@ def _dexterous_metrics(
     from emr.datasets.bodies import object_bodies
     from emr.datasets.grab import MIRROR_X
     from emr.eval.metrics import (
-        _MeshQuery,
         _inside_mesh,
+        _MeshQuery,
         _watertight_bodies,
         evaluate_trajectory,
     )
@@ -1439,6 +1442,7 @@ def evaluate_result(
 
     if dexterous and clip.dexterous:
         import torch
+
         from emr.datasets.grab import MIRROR_X
         from emr.eval.metrics import pad_finger_labels
         from emr.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
@@ -2052,6 +2056,7 @@ def floating_hand_overlap(
     evaluation geoms at its finger angles ``fingers[side] [T, n]`` moved rigidly so that its palm body sits at
     ``palm_world[side] [T, 4, 4]`` (the real world)."""
     import mujoco
+
     from emr.robots.hoi_robot import follower_value, hand_followers
 
     mj = ctx.mj

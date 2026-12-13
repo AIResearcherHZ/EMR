@@ -13,7 +13,7 @@ below). Every module starts with a docstring that explains it in detail.
 | `emr/array_cache.py` | disk cache of derived tables under `cache/derived/`, keyed by their inputs and builder source (`EMR_ARRAY_CACHE=0` turns it off) |
 | `emr/prep.py` | in-process memos of the dexterous clip preparation, used with `scripts/retarget/dexterous.py --fast-prep` (`EMR_FAST_PREP=1`): per-object work done once per process, identical results |
 | `emr/solvers/` | JAX set-up (CPU, float64, threads, CPU devices); block programs that serve every clip length |
-| `emr/geometry/` | rotations, meshes, convex-hull signed distances, certified distance shortcuts, cavity filling, collision-sphere fitting |
+| `emr/geometry/` | `so3.py` (zero-dependency NumPy/JAX `SO(3)` & unit quaternions), `rotations.py` (torch), meshes, terrain heightfields, convex-hull signed distances, certified distance shortcuts, cavity filling, collision-sphere fitting |
 | `emr/human/` | `body.py` (`HumanMotion`), `smplx.py`, `soma.py` (body motion loaders and forward kinematics), `hand.py`, `mano.py`, `regions.py` (MANO hand sequences and semantic hand regions) |
 | `emr/robots/` | `config.py` + `hand_model.py` + `pad_geometry.py` (robot hands, `RobotHand`), `urdf_fk.py`, `humanoid.py` (frax humanoids from robot configs), `hoi_robot.py` (humanoid + hand on each wrist) |
 | `emr/configs/robots/` | one JSON per robot (links, joints, end effectors, evaluation model, sphere sets); `collision/<robot>.yml` fitted spheres and foot floor points, `collision/<robot>_capsules.yml` self-collision capsules and `exclude_pairs`, `collision/<robot>_floor_points.yml` floor points of the other links |

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 import trimesh
+
 from emr.contact import ContactAnchors
 from emr.eval import (
     AnchorFrameRecords,
@@ -16,7 +17,7 @@ from emr.eval import (
     format_table,
     link_visual_watertight,
 )
-from emr.eval.metrics import _MeshQuery, _eval_data
+from emr.eval.metrics import _eval_data, _MeshQuery
 from emr.geometry.mesh import point_mesh_distance
 from emr.human.regions import REGIONS
 from emr.robots import RobotHand

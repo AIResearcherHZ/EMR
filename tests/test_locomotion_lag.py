@@ -28,6 +28,8 @@ HUMANOIDS = (
     "fourier_n1",
     "engineai_pm01",
     "engineai_t800",
+    "unitree_r1",
+    "unitree_r1_air",
 )
 
 
@@ -123,9 +125,9 @@ def test_lag_keep_changes_the_motion_and_both_solve_paths_agree(g1):
     frame: the two paths converge it alike, not bit for bit)."""
     import jax
     import jax.numpy as jnp
+    from test_locomotion import synthetic_motion
 
     from emr.tasks.locomotion.engine import LocomotionRetargeter
-    from test_locomotion import synthetic_motion
 
     m = synthetic_motion(24, speed=0.02, swing=0.6)
     data = json.loads(CONFIG.read_text(encoding="utf-8"))

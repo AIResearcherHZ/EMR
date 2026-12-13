@@ -7,8 +7,7 @@ import pytest
 import torch
 import trimesh
 
-from emr.geometry import certified as C
-from emr.geometry import mesh as M
+from emr.geometry import certified, mesh
 
 
 def _open_box() -> trimesh.Trimesh:
@@ -45,32 +44,32 @@ def _queries(m: trimesh.Trimesh, seed: int = 0) -> np.ndarray:
 
 @pytest.mark.parametrize("make", [_open_box, _leaky_sphere, _unmerged_sphere])
 def test_region_grid_matches_brute_force(monkeypatch, make):
-    monkeypatch.setattr(C, "CERT_MIN_FACES", 0)
+    monkeypatch.setattr(certified, "CERT_MIN_FACES", 0)
     monkeypatch.setenv("EMR_GEOMETRY_DEVICE", "cpu")
-    C._CHAIN_CACHE.clear()
+    certified._CHAIN_CACHE.clear()
     m = make()
     pts = _queries(m)
-    ref = M._winding_number_np(pts, m.vertices, m.faces) > 0.5
-    got = M.winding_inside(pts, m)
+    ref = mesh._winding_number_np(pts, m.vertices, m.faces) > 0.5
+    got = mesh.winding_inside(pts, m)
     np.testing.assert_array_equal(got, ref)
-    assert M.points_inside_mesh(pts, m).tolist() == ref.tolist()
+    assert mesh.points_inside_mesh(pts, m).tolist() == ref.tolist()
 
 
 def test_region_cache_reused_and_rebuilt(monkeypatch):
-    monkeypatch.setattr(C, "CERT_MIN_FACES", 0)
+    monkeypatch.setattr(certified, "CERT_MIN_FACES", 0)
     monkeypatch.setenv("EMR_GEOMETRY_DEVICE", "cpu")
-    C._CHAIN_CACHE.clear()
-    C._CHAIN_SMALL.clear()
+    certified._CHAIN_CACHE.clear()
+    certified._CHAIN_SMALL.clear()
     m = _open_box()
     pts = _queries(m, seed=1)
-    M.winding_inside(pts, m)
-    first = C._CHAIN_CACHE[m][1]
-    M.winding_inside(pts, m)
-    assert C._CHAIN_CACHE[m][1] is first
+    mesh.winding_inside(pts, m)
+    first = certified._CHAIN_CACHE[m][1]
+    mesh.winding_inside(pts, m)
+    assert certified._CHAIN_CACHE[m][1] is first
     m.vertices = m.vertices * 1.5
-    got = M.winding_inside(pts, m)
-    assert C._CHAIN_CACHE[m][1] is not first
-    np.testing.assert_array_equal(got, M._winding_number_np(pts, m.vertices, m.faces) > 0.5)
+    got = mesh.winding_inside(pts, m)
+    assert certified._CHAIN_CACHE[m][1] is not first
+    np.testing.assert_array_equal(got, mesh._winding_number_np(pts, m.vertices, m.faces) > 0.5)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
@@ -78,5 +77,5 @@ def test_large_query_on_gpu_matches_cpu(monkeypatch):
     monkeypatch.delenv("EMR_GEOMETRY_DEVICE", raising=False)
     m = _leaky_sphere()
     pts = _queries(m, seed=2)
-    ref = M._winding_number_np(pts, m.vertices, m.faces) > 0.5
-    np.testing.assert_array_equal(M.winding_inside(pts, m), ref)
+    ref = mesh._winding_number_np(pts, m.vertices, m.faces) > 0.5
+    np.testing.assert_array_equal(mesh.winding_inside(pts, m), ref)

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import torch
 import trimesh
+
 from emr.geometry.mesh import point_mesh_distance
 from emr.geometry.rotations import (
     axis_angle_to_matrix,

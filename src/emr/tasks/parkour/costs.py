@@ -36,6 +36,7 @@ import jax.numpy as jnp
 import numpy as np
 from frax.utils.spatial_utils import point_jacobians
 
+from emr.geometry import so3
 from emr.geometry.terrain import clearance_key, terrain_sdf_jax
 from emr.tasks.parkour.interaction_mesh import BONE_VERTEX_PAIRS, interaction_mesh_gn
 
@@ -72,26 +73,12 @@ class Statics(NamedTuple):
 
 def so3_log(r: Any) -> Any:
     """Rotation vector ``[3]`` of a rotation matrix (smooth at the identity)."""
-    w = jnp.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]])
-    s = 0.5 * jnp.sqrt(jnp.sum(w * w) + 1e-18)
-    c = jnp.clip(0.5 * (r[0, 0] + r[1, 1] + r[2, 2] - 1.0), -1.0, 1.0)
-    ang = jnp.arctan2(s, c)
-    k = jnp.where(s > 1e-6, ang / (2.0 * jnp.maximum(s, 1e-6)), 0.5 + ang * ang / 12.0)
-    return k * w
+    return so3.matrix_to_rotvec(r, jnp)
 
 
 def quat_slerp(q0: Any, q1: Any, s: Any) -> Any:
     """Unit quaternion (wxyz) at share ``s`` of the short arc from ``q0`` to ``q1``."""
-    d = jnp.sum(q0 * q1)
-    q1 = jnp.where(d < 0, -q1, q1)
-    d = jnp.clip(jnp.abs(d), 0.0, 1.0)
-    th = jnp.arccos(d)
-    sn = jnp.sin(th)
-    lin = sn < 1e-6
-    a = jnp.where(lin, 1.0 - s, jnp.sin((1.0 - s) * th) / jnp.maximum(sn, 1e-6))
-    b = jnp.where(lin, s, jnp.sin(s * th) / jnp.maximum(sn, 1e-6))
-    q = a * q0 + b * q1
-    return q / jnp.linalg.norm(q)
+    return so3.quat_slerp(q0, q1, s, jnp)
 
 
 def interpolate_q(q0: Any, q1: Any, s: Any) -> Any:
@@ -103,14 +90,7 @@ def interpolate_q(q0: Any, q1: Any, s: Any) -> Any:
 
 def quat_matrix(q: Any) -> Any:
     """Rotation matrix of a unit quaternion (wxyz)."""
-    w, x, y, z = q[0], q[1], q[2], q[3]
-    return jnp.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
-        ]
-    )
+    return so3.quat_to_matrix(q, jnp)
 
 
 ROOT_SCALE = 5.0  # a metre of root translation counts as this many radians in the motion rows
@@ -130,31 +110,12 @@ def world_points(tfs: Any, joints: Any, pts: Any) -> Any:
 
 
 def _skew(v: Any) -> Any:
-    z = jnp.zeros_like(v[..., 0])
-    return jnp.stack(
-        [
-            jnp.stack([z, -v[..., 2], v[..., 1]], axis=-1),
-            jnp.stack([v[..., 2], z, -v[..., 0]], axis=-1),
-            jnp.stack([-v[..., 1], v[..., 0], z], axis=-1),
-        ],
-        axis=-2,
-    )
+    return so3.skew(v, jnp)
 
 
 def so3_right_jac_inv(phi: Any) -> Any:
     """Exact inverse right Jacobian ``J_r^{-1}(phi)`` of SO(3): ``d/dw log(exp(phi) exp(w))|_0``."""
-    th2 = jnp.sum(phi * phi, axis=-1)
-    th = jnp.sqrt(th2 + 1e-24)
-    small = th < 1e-3
-    th_s = jnp.where(small, 1.0, th)
-    coef = jnp.where(
-        small,
-        (1.0 / 12.0) + th2 * ((1.0 / 720.0) + th2 / 30240.0),
-        1.0 / (th_s * th_s) - (1.0 + jnp.cos(th_s)) / (2.0 * th_s * jnp.sin(th_s)),
-    )
-    sk = _skew(phi)
-    eye = jnp.broadcast_to(jnp.eye(3, dtype=phi.dtype), phi.shape[:-1] + (3, 3))
-    return eye + 0.5 * sk + coef[..., None, None] * (sk @ sk)
+    return so3.right_jacobian_inv(phi, jnp)
 
 
 def motion_step_jac_rot(q: Any, q_prev: Any, nq_fb: int) -> tuple[Any, Any, Any]:

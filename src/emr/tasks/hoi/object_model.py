@@ -341,6 +341,7 @@ def head_slabs(pts: np.ndarray, faces: np.ndarray, n: int) -> list[tuple[np.ndar
 def reduce_head_pieces(head: dict[str, Any], n: int) -> dict[str, Any]:
     """``head`` with each of its ``pieces`` on a farthest-point subset of ``n`` of its vertices."""
     from scipy.spatial import ConvexHull
+
     from emr.tasks.locomotion.engine import farthest_points
 
     pieces = []
@@ -359,6 +360,7 @@ def robot_head(robot: str, torso: str, slabs: int) -> tuple[dict[str, Any] | Non
     import mujoco
     from scipy.spatial import ConvexHull
     from scipy.spatial.transform import Rotation
+
     from emr.eval.robot_model import MjRobotModel
 
     mj = MjRobotModel(robot)

@@ -74,6 +74,8 @@ _HUMANOIDS = (
     "fourier_n1",
     "engineai_pm01",
     "engineai_t800",
+    "unitree_r1",
+    "unitree_r1_air",
 )
 # humanoids with a tuned parkour config (configs/parkour/parc_to_<robot>.json); the others follow the same recipe
 _PARKOUR_HUMANOIDS = ("unitree_g1", "roboparty_rp1")
@@ -233,6 +235,22 @@ ROBOTS: dict[str, RobotEntry] = {
         "robots/engineai_t800.json",
         "engineai_t800",
         "EngineAI T800, 25 DoF",
+    ),
+    "unitree_r1": RobotEntry(
+        "humanoid",
+        "implemented",
+        "robots/unitree_r1/R1.urdf",
+        "robots/unitree_r1.json",
+        "unitree_ros",
+        "Unitree R1, 26 DoF",
+    ),
+    "unitree_r1_air": RobotEntry(
+        "humanoid",
+        "implemented",
+        "robots/unitree_r1_air/R1_AIR.urdf",
+        "robots/unitree_r1_air.json",
+        "unitree_ros",
+        "Unitree R1 Air, 20 DoF",
     ),
     "unitree_g1_sharpa_wave": RobotEntry(
         "humanoid",

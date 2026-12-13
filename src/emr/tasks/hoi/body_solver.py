@@ -309,6 +309,7 @@ def build_sphere_table(
     """The :class:`SphereTable` of the body-only ``model`` from the HOI model (its body spheres, self-collision pairs
     and their margins), with ``hand_size`` spheres per hand and ``object_size`` object spheres."""
     import yaml
+
     from emr.robots.hoi_robot import hand_links
     from emr.robots.humanoid import resolve_sphere_source
     from emr.tasks.locomotion.constraints import LinkPairSelfCollision
@@ -1020,6 +1021,7 @@ def _frax_parts() -> dict[str, Any]:
     from frax.ik.constraints import DEFAULT_PENALTY
     from frax.ik.solver import SolverInfo, SolverState
     from frax.utils.spatial_utils import offset_transforms_and_jacobians, point_jacobians
+
     from emr.tasks.locomotion.constraints import (
         LinkPointFloorConstraint,
         NoSlipTask,
@@ -1234,6 +1236,7 @@ class BodySolver:
 
     def __init__(self, robot: str = "unitree_g1_sharpa_wave", cfg: dict[str, Any] | None = None) -> None:
         from scipy.spatial import ConvexHull, QhullError
+
         from emr.robots.hoi_robot import HOIRobotConfig
         from emr.tasks.locomotion import LocomotionRetargeter
         from emr.tasks.locomotion.engine import farthest_points
@@ -1375,7 +1378,9 @@ class BodySolver:
     def release_programs(self) -> None:
         """Drop compiled XLA body-solver programs and return freed heap pages to the OS."""
         import gc
+
         import jax
+
         from emr.solvers.jax_setup import trim_heap
 
         self._compiled.clear()
@@ -1415,6 +1420,7 @@ class BodySolver:
 
     def _build(self) -> None:
         from frax.ik import FloorConstraint, JointLimits
+
         from emr.tasks.locomotion.constraints import (
             LinkPointFloorConstraint,
             PointFloorConstraint,
@@ -1828,6 +1834,7 @@ class BodySolver:
         import jax.numpy as jnp
         from frax.utils.rotation_utils import orientation_error_quat
         from frax.utils.spatial_utils import point_jacobians
+
         from emr.tasks.hoi.posture_rows import hip_links
 
         t0 = time.perf_counter()
@@ -1949,6 +1956,7 @@ class BodySolver:
         """Banded Gauss-Newton on the whole clip (module docstring); returns ``q`` and timing / per-iteration costs."""
         import scipy.sparse as sp
         from scipy.linalg import solveh_banded
+
         from emr.tasks.hoi.posture_rows import (
             add_elbow_rows,
             add_hip_centre_rows,
@@ -2394,6 +2402,7 @@ class BodySolver:
     ) -> dict[str, np.ndarray]:
         """The refine's per-frame targets: trunk orientations, arm directions, hip centre, knees, elbow swivel."""
         from scipy.ndimage import gaussian_filter1d, minimum_filter1d
+
         from emr.tasks.hoi.posture_rows import elbow_smooth_frames, leg_smooth_frames
 
         cfg, b = self.cfg, clip.body

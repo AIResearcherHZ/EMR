@@ -14,7 +14,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from emr import paths
-from emr.eval import locomotion as M
+from emr.eval import locomotion
 
 FPS = 30.0
 IDENTITY = np.array([1.0, 0.0, 0.0, 0.0])
@@ -50,7 +50,7 @@ def g1():
 def _zero_pose_sole_height(model, pelvis_z=1.0):
     n = len(model.joint_names)
     tr = model.run(np.array([[0.0, 0.0, pelvis_z]]), IDENTITY[None], np.zeros((1, n)), contacts=False)
-    h, _ = M.foot_lowest(tr.foot_points, tr.foot_radius)
+    h, _ = locomotion.foot_lowest(tr.foot_points, tr.foot_radius)
     return float(h.min()) - pelvis_z
 
 
@@ -68,9 +68,9 @@ def _standing(model, t, sole_z, x=None):
 def test_foot_penetration_2cm(model):
     root, quat, q = _standing(model, 5, -0.02)
     tr = model.run(root, quat, q)
-    h, _ = M.foot_lowest(tr.foot_points, tr.foot_radius)
+    h, _ = locomotion.foot_lowest(tr.foot_points, tr.foot_radius)
     assert h.min() == pytest.approx(-0.02, abs=1e-9)
-    pen = M.penetration_stats(h)
+    pen = locomotion.penetration_stats(h)
     assert pen["max"] == pytest.approx(0.02, abs=1e-9) and pen["frac"] == 1.0
     assert tr.floor_pen_body.max() < 0.02  # only the feet reach 2 cm below the floor
 
@@ -78,8 +78,8 @@ def test_foot_penetration_2cm(model):
 def test_no_penetration_above_floor_and_no_self_collision_at_zero_pose(model):
     root, quat, q = _standing(model, 5, 0.01)
     tr = model.run(root, quat, q)
-    h, _ = M.foot_lowest(tr.foot_points, tr.foot_radius)
-    assert M.penetration_stats(h)["frac"] == 0.0
+    h, _ = locomotion.foot_lowest(tr.foot_points, tr.foot_radius)
+    assert locomotion.penetration_stats(h)["frac"] == 0.0
     assert tr.self_pen.max() == 0.0 and tr.floor_pen_body.max() == 0.0
 
 
@@ -88,27 +88,27 @@ def test_skating_known_speed(g1, speed):
     t = 40
     root, quat, q = _standing(g1, t, 0.005, x=speed * np.arange(t) / FPS)
     tr = g1.run(root, quat, q, contacts=False)
-    h, idx = M.foot_lowest(tr.foot_points, tr.foot_radius)
-    v = M.sole_point_speed(tr.foot_points, idx, FPS)
-    robot = M.skating(v, h < M.ROBOT_CONTACT_HEIGHT)
+    h, idx = locomotion.foot_lowest(tr.foot_points, tr.foot_radius)
+    v = locomotion.sole_point_speed(tr.foot_points, idx, FPS)
+    robot = locomotion.skating(v, h < locomotion.ROBOT_CONTACT_HEIGHT)
     assert robot["contact_frac"] == 1.0 and robot["mean"] == pytest.approx(speed, abs=1e-9)
-    assert M.skating(v, np.ones_like(h, dtype=bool))["mean"] == pytest.approx(speed, abs=1e-9)
+    assert locomotion.skating(v, np.ones_like(h, dtype=bool))["mean"] == pytest.approx(speed, abs=1e-9)
 
 
 def test_skating_ignores_swing(g1):
     t = 40
     root, quat, q = _standing(g1, t, 0.10, x=2.0 * np.arange(t) / FPS)
     tr = g1.run(root, quat, q, contacts=False)
-    h, idx = M.foot_lowest(tr.foot_points, tr.foot_radius)
-    v = M.sole_point_speed(tr.foot_points, idx, FPS)
-    assert M.skating(v, h < M.ROBOT_CONTACT_HEIGHT)["contact_frac"] == 0.0
+    h, idx = locomotion.foot_lowest(tr.foot_points, tr.foot_radius)
+    v = locomotion.sole_point_speed(tr.foot_points, idx, FPS)
+    assert locomotion.skating(v, h < locomotion.ROBOT_CONTACT_HEIGHT)["contact_frac"] == 0.0
 
 
 def test_floating(g1):
     root, quat, q = _standing(g1, 10, 0.05)
     tr = g1.run(root, quat, q, contacts=False)
-    h, _ = M.foot_lowest(tr.foot_points, tr.foot_radius)
-    fl = M.floating(h, np.ones_like(h, dtype=bool), M.FLOAT_HEIGHT)
+    h, _ = locomotion.foot_lowest(tr.foot_points, tr.foot_radius)
+    fl = locomotion.floating(h, np.ones_like(h, dtype=bool), locomotion.FLOAT_HEIGHT)
     assert fl["mean"] == pytest.approx(0.05, abs=1e-9) and fl["frac"] == 1.0
 
 
@@ -128,8 +128,8 @@ def test_g1_model_collision_and_evaluation_geometry(g1):
     tr = g1.run(np.array([[0.0, 0.0, 0.793]]), IDENTITY[None], np.zeros((1, n)), contacts=False)
     # The lowest sole sphere point sits 1.1 mm above the floor with the base at the default 0.793 m,
     # the visual foot mesh reaches 0.41 mm lower.
-    bench, _ = M.foot_lowest(tr.bench_foot_points, tr.bench_foot_radius)
-    true, _ = M.foot_lowest(tr.foot_points, tr.foot_radius)
+    bench, _ = locomotion.foot_lowest(tr.bench_foot_points, tr.bench_foot_radius)
+    true, _ = locomotion.foot_lowest(tr.foot_points, tr.foot_radius)
     assert bench.min() == pytest.approx(0.0011362, abs=1e-6)
     assert true.min() == pytest.approx(0.0011362 - 0.000409, abs=2e-6)
     assert kp["l_ankle"][2] == pytest.approx(0.0361362, abs=1e-6)
@@ -225,9 +225,18 @@ def test_bench_metrics_equal_the_collision_geometry(model):
     assert a.bench_self_pairs == b.self_pairs
     assert (a.floor_pen_body >= 0).all() and a.floor_pen_body.max() > 0
     contact = np.ones((t, 2), dtype=bool)
-    row_a, _ = M.contact_metrics(a.bench_foot_points, a.bench_foot_radius, a.bench_floor_pen_body, a.bench_self_pen,
-                                 a.bench_self_pairs, contact, FPS)
-    row_b, _ = M.contact_metrics(b.foot_points, b.foot_radius, b.floor_pen_body, b.self_pen, b.self_pairs, contact, FPS)
+    row_a, _ = locomotion.contact_metrics(
+        a.bench_foot_points,
+        a.bench_foot_radius,
+        a.bench_floor_pen_body,
+        a.bench_self_pen,
+        a.bench_self_pairs,
+        contact,
+        FPS,
+    )
+    row_b, _ = locomotion.contact_metrics(
+        b.foot_points, b.foot_radius, b.floor_pen_body, b.self_pen, b.self_pairs, contact, FPS
+    )
     assert row_a.keys() == row_b.keys()
     np.testing.assert_array_equal([row_a[k] for k in row_a], [row_b[k] for k in row_a])
 
@@ -246,8 +255,9 @@ def test_robot_keypoints_match_frax_forward_kinematics(model):
     tr = model.run(root[None], quat[None], q[None], contacts=False)
     tfs = np.asarray(frax_model.robot.joint_to_world_transforms(np.r_[root, quat, q]))
     for name, body in model.keypoint_bodies.items():
-        np.testing.assert_allclose(tr.keypoints[name][0], tfs[frax_model.link_joint_index(body), :3, 3], atol=1e-6,
-                                   err_msg=name)
+        np.testing.assert_allclose(
+            tr.keypoints[name][0], tfs[frax_model.link_joint_index(body), :3, 3], atol=1e-6, err_msg=name
+        )
     np.testing.assert_allclose(tr.pelvis_rot[0], tfs[frax_model.link_joint_index("pelvis"), :3, :3], atol=1e-9)
 
 
@@ -265,8 +275,9 @@ def test_floor_points_bound_the_true_foot_from_below(model):
     rng = np.random.default_rng(11)
     rots = Rotation.random(2000, random_state=rng).as_matrix()
     for link in model.foot_links:
-        (part,) = collision_parts(model.model, (link,), cfg.root_link,
-                                  geoms=model.foot_geom_ids(link, model.foot_geometry))[link]
+        (part,) = collision_parts(
+            model.model, (link,), cfg.root_link, geoms=model.foot_geom_ids(link, model.foot_geometry)
+        )[link]
         pts = np.array(data["floor_points"][link])
         dist = np.linalg.norm(pts[:, None] - part.vertices[None], axis=-1).min(axis=1)
         assert dist.max() < 1e-6, link  # floor points are hull vertices of the true foot
@@ -301,10 +312,13 @@ def test_fitted_spheres_cover_every_link_of_the_evaluation_geometry(model):
         assert coverage_gap(pts, c, r).max() <= tol, link
 
 
-@pytest.mark.parametrize("args, committed", [
-    ([], "unitree_g1.yml"),
-    (["--geometry", "collision", "--no-floor-points"], "unitree_g1_collision_geoms.yml"),
-])
+@pytest.mark.parametrize(
+    "args, committed",
+    [
+        ([], "unitree_g1.yml"),
+        (["--geometry", "collision", "--no-floor-points"], "unitree_g1_collision_geoms.yml"),
+    ],
+)
 def test_fit_script_reproduces_the_committed_g1_sets(g1, tmp_path, args, committed):
     """scripts/setup/fit_collision_spheres.py derives G1's floor points from the visual foot mesh and fits
     the evaluation geometry; with ``--geometry collision --no-floor-points`` it gives back the
@@ -313,8 +327,9 @@ def test_fit_script_reproduces_the_committed_g1_sets(g1, tmp_path, args, committ
 
     import yaml
 
-    spec = importlib.util.spec_from_file_location("emr_scripts_setup_fit_collision_spheres",
-                                                  paths.REPO_ROOT / "scripts" / "setup" / "fit_collision_spheres.py")
+    spec = importlib.util.spec_from_file_location(
+        "emr_scripts_setup_fit_collision_spheres", paths.REPO_ROOT / "scripts" / "setup" / "fit_collision_spheres.py"
+    )
     fit_collision_spheres = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fit_collision_spheres)
     out = tmp_path / "g1.yml"
@@ -332,6 +347,7 @@ def test_fit_script_reproduces_the_committed_g1_sets(g1, tmp_path, args, committ
 
 # ----------------------------------------------------------------------- pure functions
 
+
 def test_human_contact_labels():
     t = 60
     ankle = np.zeros((t, 2, 3))
@@ -340,7 +356,7 @@ def test_human_contact_labels():
     ankle[20:40, 1, 2] += 0.3
     toe[20:40, 1, 2] += 0.3
     ankle[:, 1, 0] = toe[:, 1, 0] = np.where((np.arange(t) >= 20) & (np.arange(t) < 40), 2.0 * np.arange(t) / FPS, 0.0)
-    c = M.human_foot_contacts(ankle, toe, FPS)
+    c = locomotion.human_foot_contacts(ankle, toe, FPS)
     assert c[:, 0].all()
     assert not c[22:38, 1].any()
     assert c[:15, 1].all() and c[45:, 1].all()
@@ -349,31 +365,45 @@ def test_human_contact_labels():
 def test_joint_limit_known_exceedance():
     lim = np.array([[-1.0, 1.0], [0.0, 2.0]])
     q = np.array([[0.0, 1.0], [1.25, 1.0], [0.0, -0.1], [0.5, 0.5]])
-    jl = M.joint_limit_violation(q, lim)
+    jl = locomotion.joint_limit_violation(q, lim)
     assert jl["max"] == pytest.approx(0.25) and jl["frac"] == pytest.approx(0.5) and jl["worst_joint"] == 0
 
 
 def test_identical_limbs_zero_error():
     rng = np.random.default_rng(1)
-    names = ["l_hip", "r_hip", "l_knee", "r_knee", "l_ankle", "r_ankle", "l_shoulder", "r_shoulder", "l_elbow",
-             "r_elbow", "l_wrist", "r_wrist"]
+    names = [
+        "l_hip",
+        "r_hip",
+        "l_knee",
+        "r_knee",
+        "l_ankle",
+        "r_ankle",
+        "l_shoulder",
+        "r_shoulder",
+        "l_elbow",
+        "r_elbow",
+        "l_wrist",
+        "r_wrist",
+    ]
     rkp = {n: rng.normal(size=(5, 3)) for n in names}
     rrot = Rotation.random(5, random_state=2).as_matrix()
     k = 1.4
     hkp = {n: k * p + np.array([3.0, 1.0, 0.0]) for n, p in rkp.items()}
-    for name, err in M.limb_direction_errors(hkp, rkp).items():
+    for name, err in locomotion.limb_direction_errors(hkp, rkp).items():
         assert err.max() < 1e-5, name
-    for name, err in M.end_effector_errors(hkp, rrot, rkp, rrot, 1.0 / k).items():
+    for name, err in locomotion.end_effector_errors(hkp, rrot, rkp, rrot, 1.0 / k).items():
         assert err.max() < 1e-9, name
-    ro = M.root_orientation_errors(rrot, rrot)
+    ro = locomotion.root_orientation_errors(rrot, rrot)
     assert ro["rot"].max() < 1e-5 and ro["heading"].max() < 1e-5
 
 
 def test_known_limb_and_heading_error():
-    assert M.direction_angle_deg(np.array([[0.0, 0.0, -1.0]]), np.array([[1.0, 0.0, -1.0]]))[0] == pytest.approx(45.0)
+    assert locomotion.direction_angle_deg(np.array([[0.0, 0.0, -1.0]]), np.array([[1.0, 0.0, -1.0]]))[
+        0
+    ] == pytest.approx(45.0)
     r0 = np.eye(3)[None]
     r1 = Rotation.from_euler("z", 30, degrees=True).as_matrix()[None]
-    ro = M.root_orientation_errors(r0, r1)
+    ro = locomotion.root_orientation_errors(r0, r1)
     assert ro["rot"][0] == pytest.approx(30.0) and ro["heading"][0] == pytest.approx(30.0)
     assert ro["heading_offset_circmean"] == pytest.approx(30.0)
 
@@ -382,31 +412,48 @@ def test_root_trajectory_scaled_and_travel_scale():
     t = np.arange(10)[:, None]
     human = np.hstack([t * 0.10, t * 0.0]) + 5.0
     robot = np.hstack([t * 0.05, t * 0.0])
-    assert M.root_trajectory_error(human, robot, 0.5).max() == pytest.approx(0.0)
-    assert M.root_trajectory_error(human, robot, 1.0)[-1] == pytest.approx(0.45)
+    assert locomotion.root_trajectory_error(human, robot, 0.5).max() == pytest.approx(0.0)
+    assert locomotion.root_trajectory_error(human, robot, 1.0)[-1] == pytest.approx(0.45)
     s = np.linspace(0.0, 1.0, 20)
     h = np.stack([s, 0.5 * s], axis=1)
-    assert M.root_travel_scale(h, 0.8 * h + 3.0) == pytest.approx(0.8)
-    assert np.isnan(M.root_travel_scale(np.zeros((5, 2)), np.ones((5, 2))))
+    assert locomotion.root_travel_scale(h, 0.8 * h + 3.0) == pytest.approx(0.8)
+    assert np.isnan(locomotion.root_travel_scale(np.zeros((5, 2)), np.ones((5, 2))))
 
 
 def test_scale_formula():
     rng = np.random.default_rng(4)
-    zero = {n: rng.normal(size=3) for n in ["l_hip", "r_hip", "l_knee", "r_knee", "l_ankle", "r_ankle", "l_shoulder",
-                                            "r_shoulder", "l_elbow", "r_elbow", "l_wrist", "r_wrist"]}
-    s, h, r = M.human_to_robot_scale({k: 2.0 * v for k, v in zero.items()}, zero)
+    zero = {
+        n: rng.normal(size=3)
+        for n in [
+            "l_hip",
+            "r_hip",
+            "l_knee",
+            "r_knee",
+            "l_ankle",
+            "r_ankle",
+            "l_shoulder",
+            "r_shoulder",
+            "l_elbow",
+            "r_elbow",
+            "l_wrist",
+            "r_wrist",
+        ]
+    }
+    s, h, r = locomotion.human_to_robot_scale({k: 2.0 * v for k, v in zero.items()}, zero)
     assert s == pytest.approx(0.5) and h["total"] == pytest.approx(2 * r["total"])
 
 
 def test_smoothness_known_jerk_and_velocity_limit():
     t = np.arange(60) / FPS
-    q = np.tile((3.0 * t ** 3 / 6.0)[:, None], (1, 29))
+    q = np.tile((3.0 * t**3 / 6.0)[:, None], (1, 29))
     root = np.zeros((60, 3))
-    root[:, 0] = 2.0 * t ** 3 / 6.0
-    sm = M.smoothness(q, root, np.broadcast_to(np.eye(3), (60, 3, 3)), FPS)
+    root[:, 0] = 2.0 * t**3 / 6.0
+    sm = locomotion.smoothness(q, root, np.broadcast_to(np.eye(3), (60, 3, 3)), FPS)
     assert sm["jjerk"] == pytest.approx(3.0, rel=1e-6) and sm["root_lin_jerk"] == pytest.approx(2.0, rel=1e-6)
     assert sm["root_ang_jerk"] == pytest.approx(0.0, abs=1e-9)
-    vl = M.velocity_limit_violation(np.tile((15.0 * np.arange(10) / FPS)[:, None], (1, 29)), np.full(29, 10.0), FPS)
+    vl = locomotion.velocity_limit_violation(
+        np.tile((15.0 * np.arange(10) / FPS)[:, None], (1, 29)), np.full(29, 10.0), FPS
+    )
     assert vl["frac"] == 1.0 and vl["max_ratio"] == pytest.approx(1.5)
 
 
@@ -415,33 +462,39 @@ def test_velocity_limit_tolerates_rounding_at_the_cap():
     1 + VEL_LIMIT_TOL times the cap it is."""
     lim = np.full(29, 5.0)
     at_cap = np.tile((5.0 * (1.0 + 1e-9) * np.arange(10) / FPS)[:, None], (1, 29))
-    assert M.velocity_limit_violation(at_cap, lim, FPS)["frac"] == 0.0
-    over = np.tile((5.0 * (1.0 + 10 * M.VEL_LIMIT_TOL) * np.arange(10) / FPS)[:, None], (1, 29))
-    assert M.velocity_limit_violation(over, lim, FPS)["frac"] == 1.0
+    assert locomotion.velocity_limit_violation(at_cap, lim, FPS)["frac"] == 0.0
+    over = np.tile((5.0 * (1.0 + 10 * locomotion.VEL_LIMIT_TOL) * np.arange(10) / FPS)[:, None], (1, 29))
+    assert locomotion.velocity_limit_violation(over, lim, FPS)["frac"] == 1.0
 
 
 def test_paired_headings_lying_face_down():
     base = Rotation.from_euler("ZY", [40.0, 87.0], degrees=True)
     robot = base * Rotation.from_euler("y", 6.0, degrees=True)
-    old = np.degrees(np.abs(M.wrap_angle(M.heading(robot.as_matrix()[None]) - M.heading(base.as_matrix()[None]))))
+    old = np.degrees(
+        np.abs(
+            locomotion.wrap_angle(
+                locomotion.heading(robot.as_matrix()[None]) - locomotion.heading(base.as_matrix()[None])
+            )
+        )
+    )
     assert old[0] == pytest.approx(180.0, abs=1e-6)
-    assert M.root_orientation_errors(base.as_matrix()[None], robot.as_matrix()[None])["heading"][0] < 1e-6
+    assert locomotion.root_orientation_errors(base.as_matrix()[None], robot.as_matrix()[None])["heading"][0] < 1e-6
     up = Rotation.from_euler("z", -120.0, degrees=True).as_matrix()[None]
-    assert M.paired_headings(up, up)[0][0] == pytest.approx(M.heading(up)[0])
+    assert locomotion.paired_headings(up, up)[0][0] == pytest.approx(locomotion.heading(up)[0])
 
 
 def test_max_step_jerk_percentile_and_step_events():
     q = np.zeros((40, 2))
     q[20:, 1] = 0.5
-    assert M.max_joint_step(q) == pytest.approx(0.5)
+    assert locomotion.max_joint_step(q) == pytest.approx(0.5)
     t = np.arange(60) / FPS
-    q2 = np.stack([t ** 3, np.zeros_like(t)], axis=1)
-    assert M.jerk_percentile(q2, FPS, 99.9) == pytest.approx(6.0, rel=1e-6)
+    q2 = np.stack([t**3, np.zeros_like(t)], axis=1)
+    assert locomotion.jerk_percentile(q2, FPS, 99.9) == pytest.approx(6.0, rel=1e-6)
     q3 = np.zeros((1800, 3))
     q3[100:103, 0] = 2.0
     q3[500:, 2] = -1.0
     q3[900, 1] = 0.5
-    ev = M.joint_step_events(q3, FPS, np.radians(45.0), merge_gap=5)
+    ev = locomotion.joint_step_events(q3, FPS, np.radians(45.0), merge_gap=5)
     assert ev["frames"] == 3 and ev["events"] == 2 and ev["events_per_min"] == pytest.approx(2.0)
     assert ev["event_frames"] == [100, 500] and ev["worst_joint"] == 0
 
@@ -449,111 +502,128 @@ def test_max_step_jerk_percentile_and_step_events():
 def test_cartesian_jerk_and_fast_motion_mask():
     t = np.arange(90) / FPS
     p = np.stack([np.sin(3 * t), np.cos(2 * t), 0.1 * t], axis=1)
-    a = M.cartesian_jerk_rms({"x": p}, FPS)
-    assert a > 0 and M.cartesian_jerk_rms({"x": 0.5 * p}, FPS) == pytest.approx(0.5 * a)
+    a = locomotion.cartesian_jerk_rms({"x": p}, FPS)
+    assert a > 0 and locomotion.cartesian_jerk_rms({"x": 0.5 * p}, FPS) == pytest.approx(0.5 * a)
     n = 100
-    kp = {k: np.zeros((n, 3)) for k in M.HUMAN_KEYPOINTS["smplx"]}
+    kp = {k: np.zeros((n, 3)) for k in locomotion.HUMAN_KEYPOINTS["smplx"]}
     kp["l_wrist"][:, 0] = np.concatenate([np.zeros(80), np.linspace(0, 2, 20)])
-    mask = M.fast_motion_mask(kp, FPS, 0.1)
+    mask = locomotion.fast_motion_mask(kp, FPS, 0.1)
     assert mask.sum() >= 10 and not mask[:81].any()
 
 
 def test_smplx_pelvis_axes():
     smplx_rest = np.stack([[0, 1, 0], [0, 0, 1], [1, 0, 0]], axis=1).astype(float)
-    np.testing.assert_allclose(smplx_rest @ M.SMPLX_TO_PELVIS, np.eye(3), atol=1e-12)
+    np.testing.assert_allclose(smplx_rest @ locomotion.SMPLX_TO_PELVIS, np.eye(3), atol=1e-12)
     from emr.human.smplx import SMPLX_TO_WORLD
 
-    np.testing.assert_allclose(SMPLX_TO_WORLD @ M.SMPLX_TO_PELVIS, np.eye(3), atol=1e-12)
+    np.testing.assert_allclose(SMPLX_TO_WORLD @ locomotion.SMPLX_TO_PELVIS, np.eye(3), atol=1e-12)
 
 
 def test_summarize_pools_means_maxima_and_sums():
-    rows = [{"limb_err_mean_deg": 1.0, "foot_pen_max_m": 0.002, "step_events": 1, "n_frames": 100},
-            {"limb_err_mean_deg": 3.0, "foot_pen_max_m": 0.005, "step_events": 2, "n_frames": 300}]
-    s = M.summarize(rows, ["limb_err_mean_deg", "foot_pen_max_m", "step_events"])
+    rows = [
+        {"limb_err_mean_deg": 1.0, "foot_pen_max_m": 0.002, "step_events": 1, "n_frames": 100},
+        {"limb_err_mean_deg": 3.0, "foot_pen_max_m": 0.005, "step_events": 2, "n_frames": 300},
+    ]
+    s = locomotion.summarize(rows, ["limb_err_mean_deg", "foot_pen_max_m", "step_events"])
     assert s == {"limb_err_mean_deg": 2.0, "foot_pen_max_m": 0.005, "step_events": 3.0}
-    assert M.summarize(rows, ["limb_err_mean_deg"], weight="frames")["limb_err_mean_deg"] == pytest.approx(2.5)
+    assert locomotion.summarize(rows, ["limb_err_mean_deg"], weight="frames")["limb_err_mean_deg"] == pytest.approx(2.5)
 
 
 def test_literature_penetration_jumps_limits_and_feasibility():
-    d = M.depth_over(np.array([0.0, 0.005, 0.012, 0.03]), M.LIT_PEN)
+    d = locomotion.depth_over(np.array([0.0, 0.005, 0.012, 0.03]), locomotion.LIT_PEN)
     assert d["frac"] == pytest.approx(0.5) and d["depth"] == pytest.approx(0.021)
-    assert M.depth_over(np.zeros(3), M.LIT_PEN) == {"frac": 0.0, "depth": 0.0}
+    assert locomotion.depth_over(np.zeros(3), locomotion.LIT_PEN) == {"frac": 0.0, "depth": 0.0}
     q = np.zeros((6, 2))
     q[2, 0] = 0.6  # 0 -> 0.6 (jump), 0.6 -> 0 (jump)
     q[5, 1] = 0.4
-    np.testing.assert_array_equal(M.joint_jump_frames(q, 0.5), [False, False, True, True, False, False])
+    np.testing.assert_array_equal(locomotion.joint_jump_frames(q, 0.5), [False, False, True, True, False, False])
     lim = np.array([[-1.0, 1.0], [0.0, 2.0]])
     ql = np.array([[0.0, 1.0], [0.96, 1.0], [0.0, 0.04], [0.0, 2.5], [-0.94, 1.0]])
-    np.testing.assert_array_equal(M.near_limit_frames(ql, lim, 0.05), [False, True, True, True, False])
+    np.testing.assert_array_equal(locomotion.near_limit_frames(ql, lim, 0.05), [False, True, True, True, False])
     # central 98%: joint 0 within +-0.98, joint 1 within [0.02, 1.98]; speed within 0.98 * 3 rad/s
     qf = np.array([[0.0, 1.0], [0.97, 1.0], [0.99, 1.0], [0.97, 1.0], [0.97, 1.1]])
-    ok = M.feasible_frames(qf, lim, np.array([3.0, np.inf]), 10.0)
+    ok = locomotion.feasible_frames(qf, lim, np.array([3.0, np.inf]), 10.0)
     np.testing.assert_array_equal(ok, [False, False, False, True, True])
 
 
 def test_literature_position_errors_and_fidelity():
     rng = np.random.default_rng(3)
-    names = list(M.MPJPE_KEYPOINTS)
+    names = list(locomotion.MPJPE_KEYPOINTS)
     rkp = {n: rng.normal(size=(4, 3)) for n in names}
     k = 1.25
     # the human is the robot scaled by k about a floor point and shifted on the floor
     hkp = {n: k * p + np.array([2.0, -1.0, 0.0]) for n, p in rkp.items()}
-    local, glob = M.joint_position_errors(hkp, rkp, 1.0 / k)
+    local, glob = locomotion.joint_position_errors(hkp, rkp, 1.0 / k)
     assert local.shape == (4, len(names)) and local.max() < 1e-12 and glob.max() < 1e-12
     shifted = {n: p + np.array([0.0, 0.0, 0.1]) for n, p in rkp.items()}  # robot raised by 10 cm
-    local, glob = M.joint_position_errors(hkp, shifted, 1.0 / k)
+    local, glob = locomotion.joint_position_errors(hkp, shifted, 1.0 / k)
     assert local.max() < 1e-12 and glob == pytest.approx(np.full_like(glob, 0.1))
     rot = Rotation.random(4, random_state=4).as_matrix()
     human = {"kp": {**hkp, "l_toe": hkp["l_ankle"], "r_toe": hkp["r_ankle"]}, "pelvis_rot": rot}
     q = np.zeros((4, 2))
-    row = M.literature_metrics(human, rkp, rot, 1.0 / k, np.array([0.0, 0.02, 0.0, 0.0]), np.zeros(4), q,
-                               np.array([[-1.0, 1.0], [-1.0, 1.0]]), np.array([1.0, 1.0]), FPS)
+    row = locomotion.literature_metrics(
+        human,
+        rkp,
+        rot,
+        1.0 / k,
+        np.array([0.0, 0.02, 0.0, 0.0]),
+        np.zeros(4),
+        q,
+        np.array([[-1.0, 1.0], [-1.0, 1.0]]),
+        np.array([1.0, 1.0]),
+        FPS,
+    )
     assert row["lit_fidelity_frac"] == 1.0 and row["lit_fidelity_mean_frac"] == 1.0
     assert row["lit_mpjpe_m"] < 1e-12 and row["lit_ground_pen_frac"] == 0.25
     assert row["lit_ground_pen_depth_m"] == pytest.approx(0.02) and row["lit_jump_frames"] == 0
     assert row["lit_jl_margin_frac"] == 0.0 and row["lit_feasible_frac"] == 1.0
-    assert set(row) <= set(M.LITERATURE_KEYS)
+    assert set(row) <= set(locomotion.LITERATURE_KEYS)
 
 
 def test_unexplained_jumps_need_a_slow_source():
-    assert M.joint_region("left_knee_joint") == "l_leg" and M.joint_region("right_wrist_roll_joint") == "r_arm"
-    assert M.joint_region("waist_pitch_joint") == "torso" and M.joint_region("head_yaw_joint") == "head"
-    assert M.joint_region("something_else") is None
+    assert (
+        locomotion.joint_region("left_knee_joint") == "l_leg"
+        and locomotion.joint_region("right_wrist_roll_joint") == "r_arm"
+    )
+    assert (
+        locomotion.joint_region("waist_pitch_joint") == "torso" and locomotion.joint_region("head_yaw_joint") == "head"
+    )
+    assert locomotion.joint_region("something_else") is None
     # local rotation steps: joint 1 (child of 0) turns 0.3 rad about z between frames 1 and 2
     rot = np.tile(np.eye(3), (4, 2, 1, 1))
     rot[2:, 1] = Rotation.from_rotvec([0, 0, 0.3]).as_matrix()
     rot[:, 0] = Rotation.from_rotvec([0.2, 0, 0]).as_matrix()  # the parent turning alone is no local change
-    np.testing.assert_allclose(M.local_rotation_steps(rot, np.array([-1, 0]), [1]), [0, 0, 0.3, 0], atol=1e-9)
+    np.testing.assert_allclose(locomotion.local_rotation_steps(rot, np.array([-1, 0]), [1]), [0, 0, 0.3, 0], atol=1e-9)
     q = np.zeros((4, 2))
     q[2, 0] = 0.6  # left knee jumps into frame 2 (and back in frame 3)
     q[2:, 1] = 0.7  # left shoulder jumps into frame 2
     names = ["left_knee_joint", "left_shoulder_pitch_joint"]
     leg, arm = np.array([0, 0, 0.6, 0.6]), np.array([0, 0, 0.1, 0.1])
-    un = M.unexplained_jump_frames(q, names, {"l_leg": leg, "l_arm": arm})
+    un = locomotion.unexplained_jump_frames(q, names, {"l_leg": leg, "l_arm": arm})
     np.testing.assert_array_equal(un, [False, False, True, False])  # the shoulder in frame 2; the knee is explained
-    np.testing.assert_array_equal(M.joint_jump_frames(q), [False, False, True, True])
+    np.testing.assert_array_equal(locomotion.joint_jump_frames(q), [False, False, True, True])
 
 
 def test_metrics_import_without_mujoco():
     import sys
 
     assert "mujoco" not in sys.modules or HAS_MUJOCO
-    assert callable(M.evaluate_trajectory)
+    assert callable(locomotion.evaluate_trajectory)
 
 
 def test_angle_helpers_preserve_small_and_opposite_precision():
     from emr.tasks.hoi.pipeline import pose_errors
 
     v = np.array([[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]])
-    np.testing.assert_array_equal(M.direction_angle_deg(v, v), [0.0, 0.0])
-    np.testing.assert_allclose(M.direction_angle_deg(v, -v), [180.0, 180.0], atol=1e-12)
+    np.testing.assert_array_equal(locomotion.direction_angle_deg(v, v), [0.0, 0.0])
+    np.testing.assert_allclose(locomotion.direction_angle_deg(v, -v), [180.0, 180.0], atol=1e-12)
     dv = np.array([[0.0, 1.0, 0.0], [0.0, 1.0, 1e-10]])
     np.testing.assert_allclose(
-        M.direction_angle_deg(dv[:1], dv[1:]), [np.degrees(1e-10)], rtol=1e-6, atol=1e-15
+        locomotion.direction_angle_deg(dv[:1], dv[1:]), [np.degrees(1e-10)], rtol=1e-6, atol=1e-15
     )
 
     R = Rotation.from_rotvec([[0.2, -0.5, 0.7], [0.0, 0.0, 1e-10]]).as_matrix()
-    np.testing.assert_array_equal(M.rotation_angle_deg(R, R), [0.0, 0.0])
+    np.testing.assert_array_equal(locomotion.rotation_angle_deg(R, R), [0.0, 0.0])
     T = np.tile(np.eye(4), (2, 1, 1))
     T[:, :3, :3] = R
     T[:, :3, 3] = [[0.1, -0.2, 0.3], [0.0, 0.0, 0.0]]

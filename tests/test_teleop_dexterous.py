@@ -27,7 +27,6 @@ from emr.tasks.teleop import (
     load_dexterous_teleop_config,
 )
 
-
 # Pinches a robot cannot close: (robot, finger) -> the closest its thumb pad gets to that finger's pad
 # over the joint ranges, meters. The Linker Hand O6's thumb (a rotation and one flexion) reaches the
 # index pad but passes 9.4 mm from the middle one (400k random poses).

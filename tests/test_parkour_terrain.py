@@ -12,12 +12,12 @@ import numpy as np
 import pytest
 
 from emr.geometry.terrain import (
+    WALL_NZ,
     Heightfield,
     TerrainSegmentation,
     audit_human_terrain_misfit,
     clearance_key,
     closest_on_triangles,
-    WALL_NZ,
     heightfield_from_mesh,
     hybrid_terrain_sdf,
     pack_fast_terrain,

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from emr.robots import RobotHand
 from emr.tasks.dexterous.config import SolverConfig
 from emr.tasks.dexterous.costs import (
     FrameTargets,
@@ -17,7 +18,6 @@ from emr.tasks.dexterous.costs import (
 )
 from emr.tasks.dexterous.init import robot_hand_sequence
 from emr.tasks.dexterous.setup import DexterousSetup, robot_contact_anchors
-from emr.robots import RobotHand
 
 REGIONS = ("thumb_distal", "index_distal", "middle_distal", "index_middle")
 FORCES = {"thumb_distal": 4.0, "index_distal": 2.0, "middle_distal": 2.0, "index_middle": 1.0}
@@ -183,7 +183,7 @@ def test_alpha_per_segment(robot):
     cfg = SolverConfig()
     alpha = pad_alphas(robot, cfg)
     for f, link in enumerate(robot.pad_links):
-        if link.endswith("_DP") or link.endswith("_MP") or link == "right_thumb_PP":
+        if link.endswith(("_DP", "_MP")) or link == "right_thumb_PP":
             assert alpha[f] == pytest.approx(0.15), link
         else:  # proximal links and the palm-type pads
             assert alpha[f] == 0.0, link

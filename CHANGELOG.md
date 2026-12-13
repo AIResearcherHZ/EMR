@@ -2,6 +2,49 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.2.5] - 2026-12-13
+
+**Unitree R1 & R1 Air humanoids, 53–63% faster parkour cold compile with bounded memory, shared zero-dependency SO(3)
+math, and stricter naming/architecture gates.**
+
+### Added
+
+- **Unitree R1** (`unitree_r1`, 26 DoF): offline SOMA / SMPL-X locomotion and streaming locomotion teleop (full body,
+  five-point, four-point), appended to `SHIPPED_LOCOMOTION_ROBOTS`. Model `robots/r1_description/R1.urdf` from
+  unitree_ros at `38a9b00`, pinned in the `unitree_ros` asset group; fitted collision spheres, foot floor points,
+  mirror-symmetric capsules and body floor points; the fixed ankle linkage moves rigidly with the knee and foot links.
+  RP1's frame table; the roll-only wrist tracks the human wrist position only; head held at 0.
+- **Unitree R1 Air** (`unitree_r1_air`, 20 DoF): offline SOMA / SMPL-X locomotion and streaming locomotion teleop,
+  appended after `unitree_r1`. Model `robots/r1_air_description/R1_AIR.urdf` from the same unitree_ros pin; the R1's
+  legs, shoulders and elbows with no waist, wrist or head joints. The R1's configs without those joints: the
+  pelvis-torso-head shell takes the human spine1 rotation, the forearm-and-hand link follows the forearm and the hand
+  target (teleop) sits at the R1's wrist point on it; own fitted spheres, capsules and floor points.
+- **Shared NumPy/JAX `SO(3)` & unit-quaternion module (`emr/geometry/so3.py`)**: backend-agnostic (`xp = np` / `jnp`),
+  zero-`torch` / zero-`jax` import-time module providing `skew`, `rodrigues`, `quat_{conj,mul,exp,log_rel,to_matrix,slerp}`,
+  `matrix_to_rotvec`, `right_jacobian_inv`, and `axis_angle_nearest` with double-where JAX gradient safety and unit
+  tests (`tests/test_geometry_so3.py`).
+
+### Changed & Improved
+
+- **Direct parkour solver compile-time, memory, and polish overhaul (`emr/tasks/parkour/{fast_opt,_direct_*}.py`)**:
+  - **Per-frame chunk kernels compiled once per process**: split `fast_opt.py` into `_direct_statics.py`,
+    `_direct_frame.py`, `_direct_init.py`, and `_direct_kernels.py` with reusable 64-frame chunk kernels and an LRU
+    `CompiledCache` (`TrajOptSpec.direct_max_compiled = 6`), cutting single-core cold compile from `198–245 s` to
+    `88–94 s` (`-53%` to `-63%`), total benchmark wall time from `216–270 s` to `112–120 s` (`-47%` to `-56%`), and
+    fixing LLVM `vm.max_map_count` memory-map exhaustion on long multi-clip runs (`~21.8k` maps / `2.5 GB` peak).
+  - **Local swept-clearance polish & spike-repair retry**: polishes violating frames in short 128-frame local windows
+    (`direct_polish_span`, `direct_polish_rounds = 3`) with refreshed contact margins, retries rejected spike repairs
+    with the root path kept, exposes `direct_window`, `direct_spike`, and `direct_polish_tol` on `TrajOptSpec`, and
+    deduplicates `pack_fast_terrain` via `window_max_table`.
+  - **Dense MuJoCo quality**: eliminates G1 `PKO015_01` swept penetration (`2.83 -> 0.14 mm`, all 30 clips `<= 2.16 mm`)
+    and RP1 `PKO009` vault spike (`171.2 -> 49.2 rad/s²`, all 30 clips `<= 63.4 rad/s²`).
+- **SO(3) deduplication across robots, parkour & teleop**: migrated `robots/urdf_xml.py`,
+  `tasks/parkour/{costs,_direct_kernels,fast_opt}.py`, and `tasks/teleop/filters.py` onto `emr.geometry.so3`
+  (`-140 / +19` lines) with bit-exact (`0.000e+00`) trajectory parity.
+- **Lint, naming & architecture guardrails**: enabled `ruff` `I`, `N`, `PIE`, `TID252`, `ERA001`, `RUF100/012/013`
+  repo-wide (with strict `N803`/`N806` on `geometry/so3.py` and the direct parkour modules), added `tests/test_package.py`
+  enforcement for lowercase `snake_case` filenames and core/task dependency DAGs, and expanded CI to 71 test files.
+
 ## [0.2.4] - 2026-12-13
 
 **200+ FPS single-stage parkour solver (default), accelerated two-stage fallback, and CI/type hardening.** Redesigns

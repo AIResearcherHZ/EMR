@@ -8,17 +8,16 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any
 
-from scipy.signal import savgol_filter
-
-from emr.tasks.dexterous import model as M
-from emr.tasks.dexterous.config import FraxSettings, frax_settings
-
 import jax
 import jax.numpy as jnp
 import numpy as np
+from scipy.signal import savgol_filter
 
-MM, CHUNK, MAX_COMPILED, H_PAD = M.MM, 64, 2, 64
-skew, segment_params, clusters_of = M.skew, M.segment_params, M.clusters_of
+from emr.tasks.dexterous import model as model_mod
+from emr.tasks.dexterous.config import FraxSettings, frax_settings
+
+MM, CHUNK, MAX_COMPILED, H_PAD = model_mod.MM, 64, 2, 64
+skew, segment_params, clusters_of = model_mod.skew, model_mod.segment_params, model_mod.clusters_of
 REF_KEYS = (
     "active",
     "c",
@@ -117,7 +116,9 @@ def frame_ref(fr, q_prev, prev_s, prev_active, has_prev, model, cfg, *, parts_pe
 def warm_start(q_prev, q_init, has_prev, a):
     """The warm start ``a q^- + (1 - a) q^init`` (omega^init re-charted next to omega^-)."""
     return jnp.where(
-        has_prev > 0, a * q_prev + (1.0 - a) * q_init.at[3:6].set(M.aa_nearest(q_init[3:6], q_prev[3:6])), q_init
+        has_prev > 0,
+        a * q_prev + (1.0 - a) * q_init.at[3:6].set(model_mod.aa_nearest(q_init[3:6], q_prev[3:6])),
+        q_init,
     )
 
 
@@ -210,7 +211,7 @@ class FastModel:
     :func:`emr.tasks.dexterous.model.merged_rows`.
     """
 
-    def __init__(self, model: M.HandModel, cluster_size: int = 32, cull_k: int = 48):
+    def __init__(self, model: model_mod.HandModel, cluster_size: int = 32, cull_k: int = 48):
         self.m, body = model, []
         for kind, i, _ in model.link_src:
             body.append(5 if kind == "base" else i if kind == "joint" else body[i])
@@ -268,14 +269,14 @@ class FastModel:
         """Link poses, the body Jacobians and the joint origins at frax state ``x``."""
         rb = self.m.robot
         tfs = rb.joint_to_world_transforms(x)
-        Jv, Jw = M.joint_jacobians(rb, x, tfs)
+        Jv, Jw = model_mod.joint_jacobians(rb, x, tfs)
         return self.m._poses_from_tfs(tfs), Jv[self.body], Jw[self.body], tfs[self.body, :3, 3]
 
     def cluster_bound(self, P, ref):
         """Per cluster, an upper bound of its samples' signed hull distance (<= 0: may be inside)."""
         Tl = P[self.cl_link]
         return (
-            M.object_value(
+            model_mod.object_value(
                 (jnp.einsum("cij,cj->ci", Tl[:, :3, :3], self.cl_cen) + Tl[:, :3, 3]) @ ref["obj_n"].T
                 + ref["obj_b"][None],
                 ref,
@@ -289,7 +290,7 @@ class FastModel:
         """
         Tl = P[self.lk_link]
         return jnp.all(
-            M.object_value(
+            model_mod.object_value(
                 (jnp.einsum("lij,lj->li", Tl[:, :3, :3], self.lk_cen) + Tl[:, :3, 3]) @ ref["obj_n"].T
                 + ref["obj_b"][None],
                 ref,
@@ -311,7 +312,9 @@ class FastModel:
             pid,
             jnp.where(
                 pm,
-                jnp.maximum(-M.object_value(X @ ref["obj_n"].T + ref["obj_b"][None], ref), 0.0) * MM * ref["has_obj"],
+                jnp.maximum(-model_mod.object_value(X @ ref["obj_n"].T + ref["obj_b"][None], ref), 0.0)
+                * MM
+                * ref["has_obj"],
                 0.0,
             ),
             jnp.sum(cand),
@@ -327,17 +330,17 @@ class FastModel:
         P, Jv, Jw, O = self.kin(x)
 
         def jpt(l, p):
-            return Jv[l] - M.skew(p - O[l]) @ Jw[l]
+            return Jv[l] - model_mod.skew(p - O[l]) @ Jw[l]
 
         def jdir(l, d):
-            return -M.skew(d) @ Jw[l]
+            return -model_mod.skew(d) @ Jw[l]
 
         lp, lt, sp = m.pad_link, m.tip_link, ref["style_pads"]
         R, p, Tt, lb = P[lp][:, :3, :3], P[lp][:, :3, 3], P[lt], jnp.asarray(m.pad_link)[sp]
         s0, n0 = m.selected_local(sel["idx"])
         Ds = (
             (jnp.eye(3) - n0[:, :, None] * n0[:, None, :])
-            @ jnp.einsum("fji,fjk->fik", R, M.skew(ref["c"] - p) @ Jw[lp] - jpt(lp, p))
+            @ jnp.einsum("fji,fjk->fik", R, model_mod.skew(ref["c"] - p) @ Jw[lp] - jpt(lp, p))
             / (1.0 + ref["alpha"][:, None, None])
         )
         wa, sfw = (ref["rho"] * cfg["w_c"] * ref["active"])[:, None, None], jnp.sqrt(ref["finger_w"])[:, None, None]
@@ -346,15 +349,17 @@ class FastModel:
             wa
             * jnp.sqrt(cfg["lam"])
             * cfg["r_mm"]
-            * M.SQRT_HALF
+            * model_mod.SQRT_HALF
             * (jdir(lp, jnp.einsum("fij,fj->fi", R, n0)) + R @ (m.pad_shape[jnp.arange(m.n_pad), sel["idx"]] @ Ds))
         )
         J_slip = (ref["rho"] * cfg["w_fix"] * ref["active"] * ref["prev_valid"] * MM)[:, None, None] * Ds
         J_tip = cfg["w_tip"] * sfw * MM * jpt(lt, jnp.einsum("fij,fj->fi", Tt[:, :3, :3], m.apex_local) + Tt[:, :3, 3])
-        J_nrm = cfg["w_n"] * M.SQRT_HALF * sfw * jdir(lt, jnp.einsum("fij,fj->fi", Tt[:, :3, :3], m.belly_local))
+        J_nrm = (
+            cfg["w_n"] * model_mod.SQRT_HALF * sfw * jdir(lt, jnp.einsum("fij,fj->fi", Tt[:, :3, :3], m.belly_local))
+        )
         J_bone = (
             cfg["w_b"]
-            * M.SQRT_HALF
+            * model_mod.SQRT_HALF
             * jnp.sqrt(ref["region_w"])[:, None, None]
             * jdir(lb, jnp.einsum("rij,rj->ri", P[lb][:, :3, :3], m.long_axis[sp]))
         )
@@ -370,7 +375,10 @@ class FastModel:
                     wr
                     * jax.jacfwd(
                         lambda vr: (
-                            M.aa_nearest(M.quat_to_aa(quat_wxyz_multiply(quat, quat_wxyz_exp(vr))), w_ref) - w_ref
+                            model_mod.aa_nearest(
+                                model_mod.quat_to_aa(quat_wxyz_multiply(quat, quat_wxyz_exp(vr))), w_ref
+                            )
+                            - w_ref
                         )
                     )(jnp.zeros(3))
                 )
@@ -385,7 +393,7 @@ class FastModel:
         )
         J_orient = (
             (ref["rho"] * ref["active"] * ref["orient_g"] * cfg.get("w_orient", 0.0))[:, None, None]
-            * M.SQRT_HALF
+            * model_mod.SQRT_HALF
             * jdir(lp, jnp.einsum("fij,fj->fi", R, m.palmar_dir))
         )
         gap_m, nrm, pa, pb, ci_k, cj_k = m.closest_finger_capsules(P)
@@ -396,7 +404,7 @@ class FastModel:
         if "oh_p0" in ref:
             g_hh, kk, c0, c1 = m.other_hand_gaps(P, ref)
             o0, o1 = ref["oh_p0"][kk], ref["oh_p1"][kk]
-            sa2, tb2 = M.segment_params(c0, c1, o0, o1)
+            sa2, tb2 = model_mod.segment_params(c0, c1, o0, o1)
             qa, qb = c0 + sa2[:, None] * (c1 - c0), o0 + tb2[:, None] * (o1 - o0)
             J_self = jnp.concatenate(
                 [
@@ -459,7 +467,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
         )
         pts = pid[loc]
         T = P[jnp.asarray(model.surf_link)[pts]]
-        planes = M.binding_plane(
+        planes = model_mod.binding_plane(
             (jnp.einsum("nij,nj->ni", T[:, :3, :3], model.surf[pts]) + T[:, :3, 3]) @ ref["obj_n"].T
             + ref["obj_b"][None],
             ref,
@@ -563,7 +571,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
         return queries(P, ref, pad_select(P, ref), cfg_d)
 
     def merit_of(x, ref, sel, r_main, cfg_d):
-        _, _, h = M.merged_rows(model, x, ref, cfg_d, sel, margin)
+        _, _, h = model_mod.merged_rows(model, x, ref, cfg_d, sel, margin)
         cost = jnp.sum(r_main**2) + cfg_d["w_obj"] ** 2 * sel["barrier"]
         viol = jnp.maximum(sel["depth_max"] - cfg_d["delta_max_mm"], 0.0) + jnp.maximum(-(jnp.min(h[K:]) + margin), 0.0)
         return cost + st.penalty_true * viol, (cost, cost - jnp.sum(r_main[-n_prior:] ** 2), viol), sel
@@ -572,14 +580,14 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
         P = model.poses(x)
         if bound is None or not st.lazy_merit:
             sel = select(P, ref, cfg_d)
-            return merit_of(x, ref, sel, M.merged_rows(model, x, ref, cfg_d, sel, margin)[0], cfg_d)
+            return merit_of(x, ref, sel, model_mod.merged_rows(model, x, ref, cfg_d, sel, margin)[0], cfg_d)
         Ps = jax.lax.stop_gradient(P)
         idx = pad_select(Ps, ref)
         sel0 = {
             **jax.tree.map(lambda a: jnp.zeros(a.shape, a.dtype), jax.eval_shape(lambda: queries(Ps, ref, idx, cfg_d))),
             "idx": idx,
         }
-        r_main = M.merged_rows(model, x, ref, cfg_d, sel0, margin)[0]
+        r_main = model_mod.merged_rows(model, x, ref, cfg_d, sel0, margin)[0]
         lower = jnp.sum(r_main**2)
 
         def full(_):
@@ -593,7 +601,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
         )
 
     def linearize(x, ref, sel, cost, cfg_d=cfg):
-        r_main, r_obj, h = M.merged_rows(model, x, ref, cfg_d, sel, margin)
+        r_main, r_obj, h = model_mod.merged_rows(model, x, ref, cfg_d, sel, margin)
         Jm, Jo, Jh = fm.jacobian(x, ref, cfg_d, sel, margin)
         r, Jr, xs = jnp.concatenate([r_main, r_obj]), jnp.concatenate([Jm, Jo]), x[x_idx]
         Q = s * (Jr.T @ Jr) + jnp.diag(jnp.full(nv, st.regularization) + st.damping * s * cost)
@@ -609,7 +617,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
     def solve_qp(data, radius, ws):
         Q, c, G_hard, h_hard, ub, lb = data
         up, low = jnp.minimum(ub, radius * tr_scale), jnp.maximum(lb, -radius * tr_scale)
-        v_box, kkt_ok = M.solve_box_kkt(Q, c, low, up, 1e-9)
+        v_box, kkt_ok = model_mod.solve_box_kkt(Q, c, low, up, 1e-9)
 
         def admm(_):
             return (
@@ -727,7 +735,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
         return (
             (fr["q_init"] - fr["q_init_prev"])
             .at[3:6]
-            .set(M.aa_nearest(fr["q_init"][3:6], fr["q_init_prev"][3:6]) - fr["q_init_prev"][3:6])
+            .set(model_mod.aa_nearest(fr["q_init"][3:6], fr["q_init_prev"][3:6]) - fr["q_init_prev"][3:6])
         )
 
     def step(carry, fr, cfg_d=cfg):
@@ -738,7 +746,9 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
             _dq_init(fr),
         )
         prior_q = warm_start(q_prev, fr["q_init"], has_prev, cfg_d["warm_start_prev"] * (1.0 - a))
-        prior_q = prior_q.at[3:6].set(M.aa_nearest(fr["q_init"][3:6], prior_q[3:6])) if st.contact_wr > 0 else prior_q
+        prior_q = (
+            prior_q.at[3:6].set(model_mod.aa_nearest(fr["q_init"][3:6], prior_q[3:6])) if st.contact_wr > 0 else prior_q
+        )
         prior_q = prior_q.at[:3].set(fr["q_init"][:3]) if st.contact_wt > 0 else prior_q
         prior_q = prior_q.at[6:].set(fr["q_init"][6:]) if st.contact_wj > 0 else prior_q
         ref.update(
@@ -756,7 +766,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
         )
 
         def conv(q0, ws=None):
-            return converge(M.card_to_x(jnp.clip(q0, ref["lo"], ref["hi"])), ref, max_it, ws, cfg_d)
+            return converge(model_mod.card_to_x(jnp.clip(q0, ref["lo"], ref["hi"])), ref, max_it, ws, cfg_d)
 
         o0 = jax.tree.map(lambda s_: jnp.zeros(s_.shape, s_.dtype), jax.eval_shape(conv, start, ws_zero))
 
@@ -784,7 +794,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
             ),
         )
         x, iters, merit, aux, idx, _ = res
-        q, (s_loc, _) = M.x_to_card(x), model.selected_local(idx)
+        q, (s_loc, _) = model_mod.x_to_card(x), model.selected_local(idx)
         return (q, s_loc, fr["active"], jnp.ones(())), dict(
             q=q,
             iters=iters,
@@ -813,8 +823,10 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
             prior_wj=jnp.full(model.n_joints, st.polish_wj),
             dq_ref=st.smooth_follow * has_prev * _dq_init(fr),
         )
-        x, iters, _, aux, idx, _ = converge(M.card_to_x(jnp.clip(qr, lo, hi)), ref, st.polish_iters, None, cfg_d)
-        q, (s_loc, _) = M.x_to_card(x), model.selected_local(idx)
+        x, iters, _, aux, idx, _ = converge(
+            model_mod.card_to_x(jnp.clip(qr, lo, hi)), ref, st.polish_iters, None, cfg_d
+        )
+        q, (s_loc, _) = model_mod.x_to_card(x), model.selected_local(idx)
         return (q, s_loc, fr["active"], jnp.ones(())), dict(q=q, iters=iters, total=aux[1], viol=aux[2])
 
     def _scan_fn(step_fn):
@@ -867,7 +879,7 @@ def _build(fm, cfg, st):
     def score(f, qs, mask, carry, cfg_d):
         def body(c, inp):
             ff, qq, mk = inp
-            terms = M.card_cost(model, qq, frame_ref(ff, *c, model, cfg_d, parts_per_frame=ppf), cfg_d)
+            terms = model_mod.card_cost(model, qq, frame_ref(ff, *c, model, cfg_d, parts_per_frame=ppf), cfg_d)
             T = model.poses_card(qq)[model.pad_link]
             return jax.tree.map(
                 lambda a, b: jnp.where(mk, a, b), (qq, terms["s_local"], ff["active"], jnp.ones(())), c
@@ -1010,7 +1022,7 @@ class FraxRetargeter:
         if self.settings.hard_eps_mm >= 0:
             self.config = self.config.replace(eps_mm=float(self.settings.hard_eps_mm))
         self.setup = DexterousSetup(robot, self.config)
-        self.robot, self.model = self.setup.robot, M.HandModel.from_robot(self.setup.robot)
+        self.robot, self.model = self.setup.robot, model_mod.HandModel.from_robot(self.setup.robot)
         self._hull_collision: dict[str, np.ndarray] | None = None
         if self.settings.collision_geometry == "convex_hull":
             from emr.tasks.dexterous.interaction_mesh import KEYPOINT_MAPS
@@ -1295,6 +1307,7 @@ class FraxRetargeter:
             frame = (np.asarray(object_sdf.rotations)[:T], np.asarray(object_sdf.origins)[:T])
             if st.filter_frame_window > 0:
                 from scipy.spatial.transform import Rotation
+
                 from emr.tasks.dexterous.filter import blend_pose, follow_weight, smooth_pose
 
                 q0, held, raw = (
@@ -1352,8 +1365,8 @@ class FraxRetargeter:
         if st.surface_iters > 0 and surface is not None:
             from emr.prep import fast_prep
             from emr.solvers.jax_setup import trim_heap
+            from emr.tasks.dexterous.surface_polish import CHUNK as POLISH_CHUNK
             from emr.tasks.dexterous.surface_polish import (
-                CHUNK as POLISH_CHUNK,
                 TAIL_CHUNK,
                 apply_change,
                 grid_args,
@@ -1361,10 +1374,10 @@ class FraxRetargeter:
                 make_apply,
                 make_far_test,
                 make_polish,
-                pose_args as surface_pose_args,
                 prior_weights,
                 surface_polish,
             )
+            from emr.tasks.dexterous.surface_polish import pose_args as surface_pose_args
 
             grid, obj_poses = surface
             bodies = isinstance(grid, (list, tuple))

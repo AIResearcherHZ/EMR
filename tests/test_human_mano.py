@@ -12,9 +12,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
-from scipy.spatial.transform import Rotation
 import trimesh
+from scipy.spatial.transform import Rotation
 
+from emr.geometry.mesh import points_inside_mesh
 from emr.human.mano import (
     KEYPOINT_FROM_MANO,
     MANO_DIR_ENV,
@@ -23,7 +24,6 @@ from emr.human.mano import (
     ManoAdapter,
     resolve_mano_path,
 )
-from emr.geometry.mesh import points_inside_mesh
 from emr.human.regions import FINGERS, NUM_REGIONS, REGION_INDEX, TIP_KEYPOINTS, distal_region
 from emr.human.synthetic import build_hand
 

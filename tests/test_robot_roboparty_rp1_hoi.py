@@ -394,7 +394,7 @@ def test_hoi_settings():
 def test_decoupled_takes_the_robots_body_and_hand():
     """``decoupled`` on RP1 solves RP1's body and the RP Hand; on G1 + SHARPA Wave its settings are its DEFAULTS
     as before; the other robots are still refused."""
-    from emr.tasks.hoi import DEFAULT_ROBOT, DECOUPLED_ROBOTS, HOIRetargeter
+    from emr.tasks.hoi import DECOUPLED_ROBOTS, DEFAULT_ROBOT, HOIRetargeter
     from emr.tasks.hoi.decoupled import DEFAULTS, DecoupledMethod
 
     assert DECOUPLED_ROBOTS == (DEFAULT_ROBOT, ROBOT)

@@ -5,16 +5,15 @@ from __future__ import annotations
 import hashlib
 import math
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-from collections.abc import Sequence
 
 from scipy.spatial import ConvexHull, cKDTree
 
-from emr.tasks.dexterous import model as M
-from emr.tasks.dexterous.object_parts import _merged_equations, reduced_part_planes
-
 from emr.solvers.jax_setup import configure_jax_env
+from emr.tasks.dexterous import model as model_mod
+from emr.tasks.dexterous.object_parts import _merged_equations, reduced_part_planes
 
 configure_jax_env()
 
@@ -48,7 +47,7 @@ def part_bucket(n: int) -> int:
 def _farthest_points(points: np.ndarray, k: int, mandatory: np.ndarray | None = None) -> np.ndarray:
     pts = np.asarray(points, np.float64).reshape(-1, 3)
     if mandatory is None or not len(mandatory):
-        return pts.copy() if len(pts) <= k else pts[M.farthest_point_indices(pts, k, start_centroid=True)]
+        return pts.copy() if len(pts) <= k else pts[model_mod.farthest_point_indices(pts, k, start_centroid=True)]
     mand = np.unique(np.asarray(mandatory, np.float64).reshape(-1, 3), axis=0)
     if len(mand) >= k or len(pts) <= k - len(mand):
         return _farthest_points(mand, k, None) if len(mand) >= k else np.vstack([mand, pts])
@@ -103,6 +102,7 @@ def robot_hull_collision(
 ) -> dict[str, np.ndarray]:
     """Convex-hull collision representation of ``robot``'s non-excluded URDF collision elements."""
     import scipy
+
     from emr.array_cache import array_key, cached_arrays
     from emr.geometry.mesh import voxel_downsample_indices
 
@@ -239,6 +239,7 @@ def part_outer_geometry(
     [P, H]`` for ``obj`` (:class:`ConvexPartsObject`), cached on disk.
     """
     import scipy
+
     from emr.array_cache import array_key, cached_arrays
 
     kept = [np.asarray(obj.parts[int(i)], np.float64).reshape(-1, 3) for i in obj.part_ids]
@@ -315,6 +316,7 @@ def build_parts_sdf_grid(
     ``parts`` (object frame, meters), removing internal seam faces between overlapping parts.
     """
     import trimesh
+
     from emr.human.penetration_fix import ObjectSDFGrid
 
     valid = [
@@ -477,7 +479,7 @@ def bidirectional_rows(
             jnp.einsum("bsi,bhi->bsh", jnp.einsum("bji,bsj->bsi", Rb, Pw - pb[:, None]), eq_b[:, :, :3])
             + eq_b[:, None, :, 3]
         )
-        phi, s = M.smallest(jnp.where(mask_a & pair_ok[:, None], jnp.max(V, -1), jnp.inf), M_dir)
+        phi, s = model_mod.smallest(jnp.where(mask_a & pair_ok[:, None], jnp.max(V, -1), jnp.inf), M_dir)
         h = exit_planes(jnp.take_along_axis(V, s[..., None], 1), outer_b)
         return (
             phi,
@@ -515,7 +517,7 @@ def bidirectional_rows(
         jnp.where(valid_q, phi_all[sel], 1.0),
         jnp.where(
             valid_q[:, None],
-            -jnp.einsum("ri,rik->rk", np_all[sel], Jv[lk_s] - M.skew(pw_s - orig[lk_s]) @ Jw[lk_s]),
+            -jnp.einsum("ri,rik->rk", np_all[sel], Jv[lk_s] - model_mod.skew(pw_s - orig[lk_s]) @ Jw[lk_s]),
             0.0,
         ),
         valid_q,
@@ -612,7 +614,7 @@ def pair_candidates(
         cen, rad, near = groups
         X = jnp.einsum("bji,bsj->bsi", Rb, jnp.einsum("bij,bsj->bsi", Ra, cen) + pa[:, None] - pb[:, None])
         low = jnp.max(jnp.einsum("bsi,bhi->bsh", X, eq_b[:, :, :3]) + eq_b[:, None, :, 3], -1) - rad
-        top = M.smallest(jnp.where(rad >= 0.0, low, jnp.inf), min(DENSE_GROUPS, n_g))[1]
+        top = model_mod.smallest(jnp.where(rad >= 0.0, low, jnp.inf), min(DENSE_GROUPS, n_g))[1]
         dense = (top[..., None] * per + jnp.arange(per)).reshape(top.shape[0], -1)
         sparse_ok = (rad >= 0.0) & ~jnp.any(top[:, :, None] == jnp.arange(n_g)[None, None], 1)
         return (
@@ -658,7 +660,7 @@ def make_parts_projector(
     w_fid2 = (
         jnp.concatenate(
             [
-                jnp.full(3, float(st.parts_project_wt) * M.MM),
+                jnp.full(3, float(st.parts_project_wt) * model_mod.MM),
                 jnp.full(3, float(st.parts_project_wr)),
                 jnp.full(nj, float(st.parts_project_wj)),
             ]
@@ -685,7 +687,7 @@ def make_parts_projector(
         G_cap = -jnp.einsum(
             "pi,pik->pk",
             nrm,
-            (Jv[la] - M.skew(pa - orig[la]) @ Jw[la]) - (Jv[lb_c] - M.skew(pb - orig[lb_c]) @ Jw[lb_c]),
+            (Jv[la] - model_mod.skew(pa - orig[la]) @ Jw[la]) - (Jv[lb_c] - model_mod.skew(pb - orig[lb_c]) @ Jw[lb_c]),
         )
         return jnp.concatenate([G_cap, -model.palm_jacobian_m(P, Jv, Jw, orig, sel_palm)]), jnp.concatenate(
             [gap_m - gap_ref, model.palm_gap_mm(P, sel_palm) * 1e-3 - palm_ref_m]
@@ -722,7 +724,7 @@ def make_parts_projector(
                     select=sel,
                 )
 
-            x0 = M.card_to_x(q0)
+            x0 = model_mod.card_to_x(q0)
             P0 = model.poses(x0)
             min_pb = jnp.min(
                 _pair_bounds(
@@ -772,7 +774,7 @@ def make_parts_projector(
                     else None
                 )
                 phi0, G_pen0, valid0, _, min_phi0 = eval_rows(x0, kin0, sel0)
-                pen0_mm = jnp.maximum(-min_phi0 * M.MM, 0.0)
+                pen0_mm = jnp.maximum(-min_phi0 * model_mod.MM, 0.0)
 
                 def project_active(_):
                     s_loc0, n_loc0 = model.selected_local(
@@ -812,14 +814,14 @@ def make_parts_projector(
                             jnp.einsum("fij,fj->fi", Tp[:, :3, :3], s_loc0) + Tp[:, :3, 3],
                             jnp.einsum("fij,fj->fi", Tp[:, :3, :3], n_loc0),
                         )
-                        diff, Jp_pad = s_w - fr["c"], Jv[pad_link] - M.skew(s_w - orig[pad_link]) @ Jw[pad_link]
+                        diff, Jp_pad = s_w - fr["c"], Jv[pad_link] - model_mod.skew(s_w - orig[pad_link]) @ Jw[pad_link]
                         r_n, J_n = (
-                            wg * M.MM * jnp.sum(n_w * diff, -1),
-                            wg[:, None] * M.MM * jnp.einsum("fi,fik->fk", n_w, Jp_pad),
+                            wg * model_mod.MM * jnp.sum(n_w * diff, -1),
+                            wg[:, None] * model_mod.MM * jnp.einsum("fi,fik->fk", n_w, Jp_pad),
                         )
                         r_t, J_t = (
-                            (0.35 * wg[:, None] * M.MM * diff).reshape(-1),
-                            (0.35 * wg[:, None, None] * M.MM * Jp_pad).reshape(-1, nv),
+                            (0.35 * wg[:, None] * model_mod.MM * diff).reshape(-1),
+                            (0.35 * wg[:, None, None] * model_mod.MM * Jp_pad).reshape(-1, nv),
                         )
                         Hs, gs = (
                             1e-4 * (H_base + J_n.T @ J_n + J_t.T @ J_t),
@@ -852,7 +854,7 @@ def make_parts_projector(
                             )
 
                         def try_b(_):
-                            bo = M.solve_box_kkt(Hs, gs, lb, ub, 1e-6)
+                            bo = model_mod.solve_box_kkt(Hs, gs, lb, ub, 1e-6)
                             return jax.lax.cond(
                                 bo[1]
                                 & jnp.all(G_pen @ bo[0] <= h_pen + 1e-7)
@@ -928,10 +930,14 @@ def make_parts_projector(
                     Pf, Jvf, Jwf, Of = kin_f
                     phi_f, G_pen_f, valid_f, _, min_phi_after = rows_f
                     G_self_f, h_self_f = self_rows_at(Pf, Jvf, Jwf, Of, gap_ref, palm_ref_m)
-                    Jp = ((w_act_mm * M.MM) * valid_f * jax.nn.sigmoid((0.30 - (phi_f + tol_m) * M.MM) / 0.12))[
+                    Jp = (
+                        (w_act_mm * model_mod.MM)
+                        * valid_f
+                        * jax.nn.sigmoid((0.30 - (phi_f + tol_m) * model_mod.MM) / 0.12)
+                    )[:, None] * G_pen_f
+                    Js = ((500.0 * model_mod.MM) * jax.nn.sigmoid((0.25 - h_self_f * model_mod.MM) / 0.10))[
                         :, None
-                    ] * G_pen_f
-                    Js = ((500.0 * M.MM) * jax.nn.sigmoid((0.25 - h_self_f * M.MM) / 0.10))[:, None] * G_self_f
+                    ] * G_self_f
                     Tpf = Pf[pad_link]
                     s_wf, n_wf = (
                         jnp.einsum("fij,fj->fi", Tpf[:, :3, :3], s_loc0) + Tpf[:, :3, 3],
@@ -939,17 +945,19 @@ def make_parts_projector(
                     )
                     Jn_f = (
                         (0.08 * wg)[:, None]
-                        * M.MM
-                        * jnp.einsum("fi,fik->fk", n_wf, Jvf[pad_link] - M.skew(s_wf - Of[pad_link]) @ Jwf[pad_link])
+                        * model_mod.MM
+                        * jnp.einsum(
+                            "fi,fik->fk", n_wf, Jvf[pad_link] - model_mod.skew(s_wf - Of[pad_link]) @ Jwf[pad_link]
+                        )
                     )
-                    qf = M.x_to_card(xf)
+                    qf = model_mod.x_to_card(xf)
                     return (df, jnp.ones(())), (
-                        qf.at[3:6].set(M.aa_nearest(qf[3:6], q0[3:6])),
+                        qf.at[3:6].set(model_mod.aa_nearest(qf[3:6], q0[3:6])),
                         df,
                         H_prior + Jp.T @ Jp + Js.T @ Js + Jn_f.T @ Jn_f,
                         jnp.ones((), bool),
                         pen0_mm,
-                        jnp.maximum(-min_phi_after * M.MM, 0.0),
+                        jnp.maximum(-min_phi_after * model_mod.MM, 0.0),
                     )
 
                 return jax.lax.cond((min_phi0 >= -tol_m) & ~has_pull, lambda _: z_skip(pen0_mm), project_active, None)
@@ -1152,13 +1160,15 @@ def project_parts_trajectory(
         float(getattr(st, "parts_project_info_lambda", 2000.0)),
     )
     w_prior = np.r_[
-        np.full(3, max(float(st.parts_project_wt), 30.0) * M.MM),
+        np.full(3, max(float(st.parts_project_wt), 30.0) * model_mod.MM),
         np.full(3, float(st.parts_project_wr)),
         np.full(nj, max(float(st.parts_project_wj), 1000.0)),
     ]
 
     def finish_q(qa):
-        return np.concatenate([qa[:, :3], M.unwrap_rotvec(qa[:, 3:6]), np.clip(qa[:, 6:], lower, upper)], axis=1)
+        return np.concatenate(
+            [qa[:, :3], model_mod.unwrap_rotvec(qa[:, 3:6]), np.clip(qa[:, 6:], lower, upper)], axis=1
+        )
 
     q_cur, delta1, H1, proj1, p0, p1 = _run_pass(
         chunk_fn,

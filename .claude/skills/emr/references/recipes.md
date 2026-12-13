@@ -103,7 +103,7 @@ uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode
 uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --compare-offline
 # a LAFAN1 clip from data/datasets/locomotion/lafan1_soma
 uv run python scripts/teleop/locomotion.py --lafan1 walk1_subject1 --robot unitree_g1 --mode five_point --omit-root-pos
-# any of the twelve humanoids, e.g. four trackers (hands + feet) on the EngineAI T800
+# any of the fourteen humanoids, e.g. four trackers (hands + feet) on the EngineAI T800
 uv run python scripts/teleop/locomotion.py --synthetic --robot engineai_t800 --mode four_point --max-frames 60
 
 # dexterous teleop, object-mesh-free synthetic 21-keypoint pinch stream (single-hand or bimanual)

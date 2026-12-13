@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from emr.geometry import so3
 from emr.tasks.teleop.types import Pose, normalize_quat_wxyz
 
 
@@ -50,27 +51,11 @@ def lowpass_alpha(cutoff_hz: np.ndarray | float, dt: float) -> np.ndarray | floa
 
 
 def quat_conj_xp(q: Any, xp: Any = np) -> Any:
-    return xp.concatenate([q[..., :1], -q[..., 1:]], axis=-1)
+    return so3.quat_conj(q, xp)
 
 
 def quat_mul_xp(a: Any, b: Any, xp: Any = np) -> Any:
-    aw = a[..., 0]
-    ax = a[..., 1]
-    ay = a[..., 2]
-    az = a[..., 3]
-    bw = b[..., 0]
-    bx = b[..., 1]
-    by = b[..., 2]
-    bz = b[..., 3]
-    return xp.stack(
-        [
-            aw * bw - ax * bx - ay * by - az * bz,
-            aw * bx + ax * bw + ay * bz - az * by,
-            aw * by - ax * bz + ay * bw + az * bx,
-            aw * bz + ax * by - ay * bx + az * bw,
-        ],
-        axis=-1,
-    )
+    return so3.quat_mul(a, b, xp)
 
 
 def quat_exp_xp(rotvec: Any, xp: Any = np) -> Any:

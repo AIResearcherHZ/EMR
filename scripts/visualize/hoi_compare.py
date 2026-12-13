@@ -98,6 +98,7 @@ class ClipComparison:
     ):
         import numpy as np
         from scipy.spatial import cKDTree
+
         from emr.datasets.hoi_clips import load_hoi_clip
         from emr.eval.hoi import ObjectSDF
         from emr.tasks.hoi import HOIResult
@@ -204,6 +205,7 @@ class ClipComparison:
         and grids).
         """
         import numpy as np
+
         from emr.eval.hoi import build_context
 
         _, r, _ = self.runs[k]
@@ -242,6 +244,7 @@ class ClipComparison:
 
     def frame(self, t: int, width: int | None = None, height: int | None = None, note: str = ""):
         import numpy as np
+
         from emr.vis.render import compose_panels, look_at
 
         def close_cam(target, d, dist: float):
@@ -300,6 +303,7 @@ def render_clip(clip_id: str | None, clip_name: str | None, run_specs: list[str]
     """Render one clip in this (worker) process; returns ``(label, seconds, mp4 path or error)``."""
     import numpy as np
     from PIL import Image
+
     from emr import paths
     from emr.vis.render import draw_text
     from emr.vis.video import write_mp4

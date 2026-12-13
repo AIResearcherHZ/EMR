@@ -45,7 +45,7 @@ def test_registry_points_to_existing_configs():
                                                  "linker_hand_l20", "linker_hand_o6", "brainco_revo2",
                                                  "unitree_g1", "unitree_h2", "agibot_a3", "agibot_x2", "booster_k1",
                                                  "booster_t1", "tienkung", "limx_oli", "roboparty_rp1", "fourier_n1",
-                                                 "engineai_pm01", "engineai_t800",
+                                                 "engineai_pm01", "engineai_t800", "unitree_r1", "unitree_r1_air",
                                                  "unitree_g1_sharpa_wave", "unitree_g1_dex5", "unitree_h2_sharpa_wave",
                                                  "unitree_h2_dex5", "roboparty_rp1_rp_hand"]
     assert params.implemented(params.TASKS) == ["dexterous", "locomotion", "hoi", "parkour"]
@@ -204,4 +204,93 @@ def test_agent_skill_copies_match_and_name_existing_files():
     text = "\n".join((codex / rel).read_text(encoding="utf-8") for rel in files)
     named = set(re.findall(r"(?:scripts|docs)/[\w./-]+\.(?:py|md)", text))
     assert named and not [p for p in named if not (paths.REPO_ROOT / p).is_file()]
+
+
+def test_source_file_naming_conventions():
+    """Mechanical file and directory naming gate for src/emr, scripts, and tests:
+    - package modules and directories are lowercase snake_case;
+    - scripts are lowercase snake_case (leading digits allowed, e.g. 100style_*);
+    - test modules under tests/ are test_<snake_case>.py (or conftest.py / _helper.py)."""
+    import re
+
+    pkg_file = re.compile(r"^(__init__|_?[a-z][a-z0-9_]*)$")
+    pkg_dir = re.compile(r"^[a-z][a-z0-9_]*$")
+    script_file = re.compile(r"^(__init__|_?[a-z0-9][a-z0-9_]*)$")
+    test_file = re.compile(r"^(__init__|conftest|_[a-z0-9_]+|test_[a-z0-9_]+)$")
+
+    src_root = paths.REPO_ROOT / "src" / "emr"
+    bad_dirs = [
+        p.relative_to(paths.REPO_ROOT).as_posix()
+        for p in sorted(src_root.rglob("*"))
+        if p.is_dir() and p.name != "__pycache__" and not pkg_dir.match(p.name)
+    ]
+    bad_pkg = [
+        p.relative_to(paths.REPO_ROOT).as_posix()
+        for p in sorted(src_root.rglob("*.py"))
+        if not pkg_file.match(p.stem)
+    ]
+    bad_scripts = [
+        p.relative_to(paths.REPO_ROOT).as_posix()
+        for p in sorted((paths.REPO_ROOT / "scripts").rglob("*.py"))
+        if not script_file.match(p.stem)
+    ]
+    bad_tests = [
+        p.relative_to(paths.REPO_ROOT).as_posix()
+        for p in sorted((paths.REPO_ROOT / "tests").rglob("*.py"))
+        if not test_file.match(p.stem)
+    ]
+    assert not bad_dirs, f"non-snake_case package dirs: {bad_dirs}"
+    assert not bad_pkg, f"non-snake_case package modules: {bad_pkg}"
+    assert not bad_scripts, f"non-snake_case script files: {bad_scripts}"
+    assert not bad_tests, f"non-conforming test files: {bad_tests}"
+
+
+def test_task_and_layer_dependency_dag():
+    """Enforce architectural boundaries mechanically:
+    - core foundation packages (geometry, human, solvers, contact) never import tasks, eval, or vis;
+    - tasks obey an explicit acyclic dependency DAG (locomotion & dexterous are leaves)."""
+    import ast
+
+    src_root = paths.REPO_ROOT / "src" / "emr"
+    core_pkgs = {"geometry", "human", "solvers", "contact"}
+    upper_pkgs = ("emr.tasks", "emr.eval", "emr.vis")
+    allowed_task_deps: dict[str, set[str]] = {
+        "locomotion": set(),
+        "dexterous": set(),
+        "parkour": {"locomotion"},
+        "hoi": {"locomotion", "dexterous"},
+        "teleop": {"locomotion", "dexterous"},
+    }
+
+    core_violations: list[tuple[str, str]] = []
+    task_violations: list[tuple[str, str]] = []
+    for path in sorted(src_root.rglob("*.py")):
+        rel = path.relative_to(src_root)
+        parts = rel.parts
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        imported: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                imported.append(node.module)
+            elif isinstance(node, ast.Import):
+                imported.extend(alias.name for alias in node.names)
+
+        if parts[0] in core_pkgs:
+            for mod in imported:
+                if mod.startswith(upper_pkgs):
+                    core_violations.append((rel.as_posix(), mod))
+
+        if len(parts) >= 3 and parts[0] == "tasks":
+            task = parts[1]
+            assert task in allowed_task_deps, f"register task {task!r} in allowed_task_deps"
+            allowed = allowed_task_deps[task]
+            for mod in imported:
+                if mod.startswith("emr.tasks."):
+                    dep = mod.split(".")[2]
+                    if dep != task and dep not in allowed:
+                        task_violations.append((rel.as_posix(), mod))
+
+    assert not core_violations, f"core layer imports upper layers: {core_violations}"
+    assert not task_violations, f"disallowed cross-task imports: {task_violations}"
+
 

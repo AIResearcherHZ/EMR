@@ -569,9 +569,9 @@ def test_all_shipped_humanoids_smoke_limits_and_zero_recompilation(robot: str) -
     assert stream_res.robot == robot
     assert stream_res.num_frames == len(frames_with_root)
 
-    # Robots without a hand frame offline (K1: no wrist link; N1: its wrist yaw sits mid-forearm) track the hand at
-    # the end-effector offset of the end effector's parent link.
-    hand_offset = {"booster_k1": 0.17, "fourier_n1": 0.0845}.get(robot)
+    # Robots without a hand frame offline (K1: no wrist link; N1: its wrist yaw sits mid-forearm; R1 Air: forearm and
+    # hand are one link) track the hand at the end-effector offset of the end effector's parent link.
+    hand_offset = {"booster_k1": 0.17, "fourier_n1": 0.0845, "unitree_r1_air": 0.1167154}.get(robot)
     if hand_offset is not None:
         hand_specs = [*retargeter.config.frames_by_role("left_hand"), *retargeter.config.frames_by_role("right_hand")]
         assert all(np.linalg.norm(s.local_offset) == pytest.approx(hand_offset) for s in hand_specs)

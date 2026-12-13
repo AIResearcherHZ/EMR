@@ -181,10 +181,10 @@ def test_frax_adapter_matches_torch_kinematics(name):
     to central differences through ``integrate``."""
     import jax.numpy as jnp
 
-    from emr.tasks.dexterous import model as M
+    from emr.tasks.dexterous import model
 
     robot = _robot(name)
-    hm = M.HandModel.from_robot(robot)
+    hm = model.HandModel.from_robot(robot)
     rb = hm.robot
     n = robot.n_joints
     assert (rb.nq, rb.nv) == (7 + n, 6 + n)
@@ -201,7 +201,7 @@ def test_frax_adapter_matches_torch_kinematics(name):
         ref = root @ robot.link_poses_from_theta(torch.as_tensor(th)[None])[0].numpy()
         np.testing.assert_allclose(np.asarray(hm.poses(x)), ref[idx], atol=1e-12)
         tfs = rb.joint_to_world_transforms(x)
-        Jv, Jw = (np.asarray(a) for a in M.joint_jacobians(rb, x, tfs))
+        Jv, Jw = (np.asarray(a) for a in model.joint_jacobians(rb, x, tfs))
         T0 = np.asarray(tfs)
         for k in range(rb.nv):
             v = np.zeros(rb.nv)

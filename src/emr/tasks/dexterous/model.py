@@ -393,6 +393,7 @@ class HandModel:
         the given model is float32, so the JAX objective matches CARD's float64 costs).
         """
         import torch
+
         from emr.robots import RobotHand
 
         r = robot if robot.dtype == torch.float64 else RobotHand.from_config(robot.config.name, dtype=torch.float64)

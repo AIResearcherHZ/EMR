@@ -583,13 +583,9 @@ def pack_fast_terrain(
     is_planar_c = ~maximum_filter(nonplanar_v, size=5, mode="nearest")[:-1, :-1]
 
     def _cell_window_max(w: int) -> np.ndarray:
-        span = 2 * w + 2
+        # the (2w + 2) x (2w + 2) vertex max around each cell, edge-padded at the borders
         pad = np.pad(grid, ((w, w + 1), (w, w + 1)), mode="edge")
-        out = np.full((nx - 1, ny - 1), -np.inf, dtype=np.float64)
-        for di in range(span):
-            for dj in range(span):
-                out = np.maximum(out, pad[di : di + nx - 1, dj : dj + ny - 1])
-        return out
+        return window_max_table(pad, w)[: nx - 1, : ny - 1]
 
     hf_max1_c = _cell_window_max(1)
     hf_max2_c = _cell_window_max(2)

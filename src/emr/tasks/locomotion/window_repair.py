@@ -300,8 +300,9 @@ class _Kernels:
         self, tfs: jax.Array, jv: jax.Array, jw: jax.Array, k_rows: int, pidx: jax.Array
     ) -> tuple[jax.Array, jax.Array]:
         """(G [k, nv], h [k]) of the ``k_rows`` closest of the capsule pairs ``pidx`` at gain 1."""
-        from emr.tasks.locomotion.constraints import k_smallest_1d
         from frax.utils.spatial_utils import point_jacobians
+
+        from emr.tasks.locomotion.constraints import k_smallest_1d
 
         h, pa, pb = self._sc_sub(tfs, pidx)
         hk, ik = k_smallest_1d(h, k_rows)
