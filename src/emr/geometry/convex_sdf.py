@@ -17,8 +17,9 @@ class ConvexHullSDF:
     """Signed distance field of ``conv(points)``, negative inside."""
 
     def __init__(self, points: np.ndarray | Any, exact_outside: bool = False) -> None:
+        detach = getattr(points, "detach", None)
         pts = (
-            (points.detach().cpu().numpy() if hasattr(points, "detach") else np.asarray(points))
+            (detach().cpu().numpy() if callable(detach) else np.asarray(points))
             .astype(np.float64)
             .reshape(-1, 3)
         )
@@ -38,7 +39,9 @@ class ConvexHullSDF:
                 remap = np.full(pts.shape[0], -1, dtype=np.int64)
                 remap[hull.vertices] = np.arange(hull.vertices.shape[0])
                 self.simplices = remap[hull.simplices]
-        self._device_cache: dict[tuple[torch.device, torch.dtype], tuple[torch.Tensor, ...]] = {}
+        self._device_cache: dict[
+            tuple[torch.device, torch.dtype], tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+        ] = {}
 
     def outer_approximation(self, max_planes: int) -> ConvexHullSDF:
         """A copy bounded by at most ``max_planes`` planes: the facet normals spread by farthest-point sampling, each

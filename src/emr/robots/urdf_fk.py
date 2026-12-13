@@ -23,8 +23,18 @@ from emr.robots.urdf_xml import (
 class KinematicTree(torch.nn.Module):
     """Forward kinematics of a URDF tree."""
 
+    _origin: torch.Tensor
+    _axis: torch.Tensor
+    _src: torch.Tensor
+    _mult: torch.Tensor
+    _offset: torch.Tensor
+    _kind: torch.Tensor
+    _parent: torch.Tensor
     lower: torch.Tensor
     upper: torch.Tensor
+    _poly_row: torch.Tensor
+    _poly_src: torch.Tensor
+    _poly_coef: torch.Tensor
 
     def __init__(
         self,
@@ -76,7 +86,7 @@ class KinematicTree(torch.nn.Module):
         base_link: str | None = None,
         dtype: torch.dtype = torch.float32,
         coupling: Mapping[str, Any] | None = None,
-    ) -> "KinematicTree":
+    ) -> KinematicTree:
         """Parse ``path`` (meshes resolved next to the URDF, see :func:`resolve_mesh_uri`)."""
         joints, root_link, collision, visual = parse_urdf_xml(path, coupling=coupling)
         return cls(joints, root_link, collision, visual, base_link=base_link, dtype=dtype)

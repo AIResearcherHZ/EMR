@@ -424,7 +424,9 @@ class ClipMetrics:
 
     @classmethod
     def from_npz_dict(cls, data: Mapping[str, Any], prefix: str = "") -> ClipMetrics:
-        info, keys = json.loads(str(data[prefix + "info"])), (data.files if hasattr(data, "files") else data)
+        info = json.loads(str(data[prefix + "info"]))
+        files = getattr(data, "files", None)
+        keys: Any = files if files is not None else data
         opt = lambda name: np.asarray(data[prefix + name], dtype=np.float64) if prefix + name in keys else None  # noqa: E731
         return cls(
             AnchorFrameRecords.from_npz_dict(data, prefix + "records_"),

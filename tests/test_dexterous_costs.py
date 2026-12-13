@@ -51,7 +51,7 @@ def grasp_pose(robot: RobotHand, T: int = 4) -> np.ndarray:
 def scene(robot):
     q = grasp_pose(robot)
     hand = robot_hand_sequence(robot, q)
-    anchors = robot_contact_anchors(robot, q, {r: None for r in REGIONS}, force=FORCES)
+    anchors = robot_contact_anchors(robot, q, dict.fromkeys(REGIONS), force=FORCES)
     pads = DexterousSetup(robot).pad_anchors(hand, anchors)
     return q, hand, anchors, pads
 

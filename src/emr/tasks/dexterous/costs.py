@@ -165,7 +165,7 @@ class FrameTargets:
         q_prev: np.ndarray | torch.Tensor | None = None,
         object_fn: ObjectFn | None = None,
         w_obj: float = 0.0,
-    ) -> "FrameTargets":
+    ) -> FrameTargets:
         """Targets of one frame from pad-axis arrays (``F = len(robot.pad_links)``)."""
         dev, dt, active = robot.device, robot.dtype, np.asarray(active, bool)
 

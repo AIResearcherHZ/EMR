@@ -39,6 +39,36 @@ class RobotHand(torch.nn.Module):
 
     q_lower: torch.Tensor
     q_upper: torch.Tensor
+    pad_link_index: torch.Tensor
+    pad_points_local: torch.Tensor
+    pad_normals_local: torch.Tensor
+    pad_valid: torch.Tensor
+    pad_palmar_mask: torch.Tensor
+    pad_tactile_mask: torch.Tensor
+    palmar_dir_local: torch.Tensor
+    long_axis_local: torch.Tensor
+    centerline_nodes_local: torch.Tensor
+    centerline_local: torch.Tensor
+    tip_link_index: torch.Tensor
+    tip_pad_index: torch.Tensor
+    apex_local: torch.Tensor
+    belly_local: torch.Tensor
+    capsule_link_index: torch.Tensor
+    capsule_p0: torch.Tensor
+    capsule_p1: torch.Tensor
+    capsule_radius: torch.Tensor
+    capsule_finger: torch.Tensor
+    self_pairs: torch.Tensor
+    self_pair_id: torch.Tensor
+    palm_test_capsules: torch.Tensor
+    palm_test_link_index: torch.Tensor
+    palm_test_points_local: torch.Tensor
+    palm_test_axis_local: torch.Tensor
+    palm_test_cover_radius: torch.Tensor
+    hand_surface_local: torch.Tensor
+    hand_surface_normals_local: torch.Tensor
+    hand_surface_link_index: torch.Tensor
+    palm_keypoints_rest: torch.Tensor
 
     def __init__(
         self, config: RobotConfig, kinematics: KinematicTree, geometry: HandGeometry, dtype: torch.dtype = torch.float32
@@ -201,7 +231,7 @@ class RobotHand(torch.nn.Module):
         device: torch.device | str | None = None,
         cache_dir: Path | None = None,
         rebuild: bool = False,
-    ) -> "RobotHand":
+    ) -> RobotHand:
         """Build from ``configs/<name>.json`` (or a JSON path); geometry is cached."""
         cfg = RobotConfig.load(resolve_config_path(config))
         tree = KinematicTree.from_urdf(cfg.urdf_path, dtype=torch.float64, coupling=cfg.joint_coupling)

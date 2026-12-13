@@ -181,6 +181,7 @@ class ParkourRetargeter:
         self_collision: bool = True,
         terrain_scale: str | float | None = None,
         refine: bool | None = None,
+        direct: bool | None = None,
     ) -> None:
         from dataclasses import replace
 
@@ -197,6 +198,8 @@ class ParkourRetargeter:
             cfg = replace(cfg, terrain_scale=check_terrain_scale(terrain_scale))
         if refine is not None:
             cfg = replace(cfg, refine=replace(cfg.refine, enabled=bool(refine)))
+        if direct is not None:
+            cfg = replace(cfg, traj_opt=replace(cfg.traj_opt, direct=bool(direct)))
         self.config = self.parkour_config = cfg
         extra = cfg.self_collision.extra_pairs if self_collision else ()
         self.model = robot if isinstance(robot, HumanoidModel) else load_humanoid(robot, extra_pairs=extra)
@@ -418,6 +421,10 @@ class ParkourRetargeter:
         """Stages 2 and 3 of a prepared clip: ``q [T, nq]``, the statistics (per-frame arrays of stage 2 under
         ``"frames"``, stage 3's under ``"refine"``: the trajectory optimisation's, or the V5 refine's when the
         config turns it off) and the timing (``refine_s``: stage 3 without its compilation)."""
+        if self.stage3 == "traj_opt" and self.config.traj_opt.direct:
+            from emr.tasks.parkour.fast_opt import solve as direct_solve
+
+            return direct_solve(self, prepared)
         q, stats, timing = self.solver.solve(prepared["frames"], prepared["terrain"], prepared["q_init"])
         info: dict[str, Any] = {"frames": stats}
         if self.stage3 is not None and len(q) > 4:

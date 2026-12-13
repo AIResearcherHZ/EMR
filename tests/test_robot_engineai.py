@@ -113,7 +113,7 @@ def test_derived_urdf_points_at_obj_meshes_and_collides_with_them(monkeypatch, t
         f'<link name="LINK_HEAD"><visual><geometry><mesh filename="{pkg}LINK_HEAD.STL"/></geometry></visual></link>\r\n'
         '<link name="LINK_FOOT_L"><visual><geometry><sphere radius="0.02"/></geometry></visual></link>\r\n'
         '<joint name="J" type="revolute"><parent link="LINK_BASE"/><child link="LINK_HEAD"/><axis xyz="0 0 1"/>'
-        '<limit lower="-1" upper="1" effort="1" velocity="1"/></joint>\r\n</robot>\r\n').encode("utf-8"))
+        '<limit lower="-1" upper="1" effort="1" velocity="1"/></joint>\r\n</robot>\r\n').encode())
     counts = fa.derive_engineai_urdf(tmp_path, "engineai_pm01")
     assert counts == {"obj": 1, "collision_primitives": 1, "collision_meshes": 2, "markers": 1}
     raw = (tmp_path / "urdf/serial_pm01_edu_emr.urdf").read_bytes()

@@ -177,9 +177,8 @@ ALL_GROUPS = {
     "linker_hand_l20",
     "linker_hand_o6",
 }
-VIDEO_FLAGS = {
-    f: None
-    for f in (
+VIDEO_FLAGS = dict.fromkeys(
+    (
         "--run-dir",
         "--out-dir",
         "--methods",
@@ -199,7 +198,7 @@ VIDEO_FLAGS = {
         "--max-frames",
         "--concat",
     )
-}
+)
 # script -> {long flag: its choices (None: free value or switch)}; a 0.1.x release may add flags and choices
 FROZEN_CLIS: dict[str, dict[str, set[str] | None]] = {
     "retarget/locomotion.py": dict.fromkeys(

@@ -19,12 +19,15 @@ from emr.geometry.terrain import (
     closest_on_triangles,
     WALL_NZ,
     heightfield_from_mesh,
+    hybrid_terrain_sdf,
+    pack_fast_terrain,
     pack_heightfield,
     required_sdf_window,
     segment_terrain,
     surface_height,
     surface_normal,
     terrain_sdf,
+    terrain_sdf_2x2,
     window_max_height,
 )
 
@@ -635,3 +638,53 @@ def test_a_sole_on_a_curved_ramp_spans_its_bands_but_not_a_crest():
     c = slope.project(np.array([0.75, 0.0, 0.75 * np.tan(np.radians(36.0))]))
     pts = c + off[:, :1] * f + off[:, 1:] * np.array([0.0, 1.0, 0.0])
     assert not _bears(slope, t, pts, -0.005).all()
+
+
+def test_pack_fast_terrain_and_hybrid_sdf_match_exact_in_f32_and_f64():
+    jnp = pytest.importorskip("jax.numpy")
+    from emr.solvers import enable_x64
+
+    enable_x64()
+    t = _box_terrain()
+    hts, meta, is_planar, hf_max1, hf_max2 = pack_fast_terrain(t, shape=(64, 64), window=2)
+    assert hts.shape == (64, 64) and hf_max1.dtype == np.float32 and hf_max2.dtype == np.float32
+    assert is_planar.shape == (64, 64) and is_planar.dtype == bool
+    assert hf_max1.shape == (64, 64) and hf_max2.shape == (64, 64)
+    # Interior floor cell is planar; box rim cell is non-planar
+    assert bool(is_planar[4, 4]) and not bool(is_planar[15, 15])
+    # Flat fallback when terrain is None
+    hts0, _, pl0, _, _ = pack_fast_terrain(None, shape=(64, 64))
+    assert hts0.max() == 0.0 and bool(pl0[:40, :40].all())
+
+    rng = np.random.default_rng(7)
+    pts = np.column_stack([rng.uniform(-0.8, 0.8, 300), rng.uniform(-0.8, 0.8, 300), rng.uniform(-0.05, 0.65, 300)])
+    phi_ref, g_ref = t.sdf(pts, window=2)
+
+    # Exact 2x2 narrow-phase agrees with brute/window-2 SDF inside its 1-cell half-width (dx=0.05 -> 0.024 m)
+    for dt, atol in ((jnp.float64, 1e-9), (jnp.float32, 2e-5)):
+        p_j = jnp.asarray(pts, dtype=dt)
+        phi2, g2 = terrain_sdf_2x2(jnp, p_j, jnp.asarray(hts, dtype=dt), jnp.asarray(meta, dtype=dt))
+        assert phi2.dtype == dt and g2.dtype == dt
+        near = np.abs(phi_ref) < 0.024
+        assert near.sum() > 20
+        assert np.allclose(np.asarray(phi2)[near], phi_ref[near], atol=atol)
+
+    # Hybrid SDF preserves float32 dtype, matches exact SDF near surface, and prioritizes penetrating points
+    # over floating large-radius spheres when k_exact < P.
+    p32 = jnp.asarray(pts, dtype=jnp.float32)
+    h32, m32 = jnp.asarray(hts, dtype=jnp.float32), jnp.asarray(meta, dtype=jnp.float32)
+    pl_j, hm2 = jnp.asarray(is_planar), jnp.asarray(hf_max2, dtype=jnp.float32)
+    phi_h, g_h = hybrid_terrain_sdf(p32, h32, m32, pl_j, hm2, k_exact=128, reach=0.04, exact_window=0)
+    assert phi_h.dtype == jnp.float32 and g_h.dtype == jnp.float32
+    near = np.abs(phi_ref) < 0.024
+    assert np.allclose(np.asarray(phi_h)[near], phi_ref[near], atol=2e-4)
+    assert np.allclose(np.linalg.norm(np.asarray(g_h), axis=-1), 1.0, atol=1e-4)
+
+    # Priority test: 1 penetrating point inside box wall + 10 floating r=0.15 spheres beside wall, with k_exact=2
+    p_pen = np.array([[-0.24, -0.20, 0.45]])  # dz = -0.05 inside box rim
+    p_flt = np.tile(np.array([[-0.30, -0.20, 0.56]]), (10, 1))
+    p_mix = jnp.asarray(np.vstack([p_flt, p_pen]), dtype=jnp.float32)
+    r_mix = jnp.asarray([0.15] * 10 + [0.0], dtype=jnp.float32)
+    phi_m, _ = hybrid_terrain_sdf(p_mix, h32, m32, pl_j, hm2, k_exact=2, reach=0.04, exact_window=0, radii=r_mix)
+    ref_pen = float(t.sdf(p_pen, window=2)[0][0])
+    assert abs(float(phi_m[-1]) - ref_pen) < 1e-4

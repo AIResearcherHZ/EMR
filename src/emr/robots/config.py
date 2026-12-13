@@ -172,7 +172,7 @@ class RobotConfig:
         return self.pad_geometry.get(link, (link,))
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "RobotConfig":
+    def from_dict(cls, data: dict[str, Any]) -> RobotConfig:
         fingers = {
             name: FingerConfig(
                 name=name,
@@ -218,7 +218,7 @@ class RobotConfig:
         )
 
     @classmethod
-    def load(cls, name_or_path: str | Path) -> "RobotConfig":
+    def load(cls, name_or_path: str | Path) -> RobotConfig:
         """Load ``configs/<name>.json`` by robot name, or a JSON file by path."""
         return cls.from_dict(json.loads(resolve_config_path(name_or_path).read_text(encoding="utf-8")))
 

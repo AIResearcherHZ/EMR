@@ -525,7 +525,7 @@ def compose_panels(
         im = np.repeat(a[..., None], 3, axis=-1) if (a := np.asarray(im)).ndim == 2 else a
         r, c = divmod(k, ncols)
         x, y = gap + c * (cell_w + gap), gap + r * (strip + cell_h + gap)
-        if strip and titles[k]:
+        if strip and titles is not None and titles[k]:
             text = str(titles[k])
             box = draw.textbbox((0, 0), text, font=font)
             draw.text(

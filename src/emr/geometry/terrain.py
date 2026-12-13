@@ -148,7 +148,11 @@ class Heightfield:
 
     def to_dict(self) -> dict[str, np.ndarray]:
         """Arrays to store with a result (``terrain_hf``, ``terrain_min_point``, ``terrain_dx``)."""
-        return {"terrain_hf": self.hf, "terrain_min_point": self.min_point, "terrain_dx": np.float64(self.dx)}
+        return {
+            "terrain_hf": self.hf,
+            "terrain_min_point": self.min_point,
+            "terrain_dx": np.asarray(self.dx, dtype=np.float64),
+        }
 
     @classmethod
     def from_dict(cls, d: Any) -> Heightfield | None:
@@ -202,7 +206,8 @@ def pack_heightfield(
             hf.dx,
         )
     nx, ny = hf.shape
-    shape = shape or tuple(-(-n // PAD_BUCKET) * PAD_BUCKET for n in (nx, ny))
+    if shape is None:
+        shape = (-(-nx // PAD_BUCKET) * PAD_BUCKET, -(-ny // PAD_BUCKET) * PAD_BUCKET)
     if shape[0] < nx or shape[1] < ny:
         raise ValueError(f"heightfield {hf.shape} does not fit {shape}")
     return np.pad(hf.hf, ((0, shape[0] - nx), (0, shape[1] - ny)), mode="edge"), hf.grid_meta()
@@ -276,59 +281,247 @@ def closest_on_triangles(xp: Any, p: Any, a: Any, b: Any, c: Any) -> Any:
     return out
 
 
+def _tri_d2_local_jax(
+    xp: Any, px: Any, py: Any, pz: Any, abx: Any, aby: Any, abz: Any, acx: Any, acy: Any, acz: Any
+) -> tuple[Any, Any, Any, Any]:
+    """Exact squared distance and offset ``(px-cx, py-cy, pz-cz)`` to triangle ``(0, ab, ac)`` via 2-scalar barycentric
+    Ericson 5.1.5."""
+    d1 = abx * px + aby * py + abz * pz
+    d2 = acx * px + acy * py + acz * pz
+    g11 = abx * abx + aby * aby + abz * abz
+    g12 = abx * acx + aby * acy + abz * acz
+    g22 = acx * acx + acy * acy + acz * acz
+    d3, d4, d5, d6 = d1 - g11, d2 - g12, d1 - g12, d2 - g22
+    va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+    denom = va + vb + vc
+    inv_den = 1.0 / xp.where(xp.abs(denom) > 1e-30, denom, 1.0)
+    ub, uc = vb * inv_den, vc * inv_den
+    e, f = d4 - d3, d5 - d6
+    t_bc = e / xp.where(xp.abs(e + f) > 1e-30, e + f, 1.0)
+    c_bc = (va <= 0) & (e >= 0) & (f >= 0)
+    ub, uc = xp.where(c_bc, 1.0 - t_bc, ub), xp.where(c_bc, t_bc, uc)
+    t_ac = d2 / xp.where(xp.abs(d2 - d6) > 1e-30, d2 - d6, 1.0)
+    c_ac = (vb <= 0) & (d2 >= 0) & (d6 <= 0)
+    ub, uc = xp.where(c_ac, 0.0, ub), xp.where(c_ac, t_ac, uc)
+    c_c = (d6 >= 0) & (d5 <= d6)
+    ub, uc = xp.where(c_c, 0.0, ub), xp.where(c_c, 1.0, uc)
+    t_ab = d1 / xp.where(xp.abs(d1 - d3) > 1e-30, d1 - d3, 1.0)
+    c_ab = (vc <= 0) & (d1 >= 0) & (d3 <= 0)
+    ub, uc = xp.where(c_ab, t_ab, ub), xp.where(c_ab, 0.0, uc)
+    c_b = (d3 >= 0) & (d4 <= d3)
+    ub, uc = xp.where(c_b, 1.0, ub), xp.where(c_b, 0.0, uc)
+    c_a = (d1 <= 0) & (d2 <= 0)
+    ub, uc = xp.where(c_a, 0.0, ub), xp.where(c_a, 0.0, uc)
+    ex, ey, ez = px - (ub * abx + uc * acx), py - (ub * aby + uc * acy), pz - (ub * abz + uc * acz)
+    return ex * ex + ey * ey + ez * ez, ex, ey, ez
+
+
+def terrain_sdf_jax(
+    points: Any,
+    heights: Any,
+    meta: Any,
+    window: int = 2,
+    *,
+    need_grad: bool = True,
+    flat_w: Any = None,
+    active_mask: Any = None,
+) -> tuple[Any, Any]:
+    """Exact heightfield SDF in JAX using grid-local barycentric Ericson in an L1-cache-friendly cell loop.
+
+    When ``need_grad=False``, only signed distances ``phi`` are computed and the second return value is ``None``.
+    When ``flat_w`` (from :func:`window_flat_table`) is provided, points whose ``(2w+1)^2`` cell window is completely
+    flat take an exact O(1) path (``phi = z - h``, ``grad = [0, 0, 1]``) and only non-flat (and ``active_mask``)
+    points enter the Ericson loop.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    w = int(window)
+    cells = 2 * w + 1
+    min_x, min_y, dx = meta[0], meta[1], meta[2]
+    nx, ny = meta[3].astype(jnp.int32), meta[4].astype(jnp.int32)
+    hi_x, hi_y = min_x + (nx - 1) * dx, min_y + (ny - 1) * dx
+    r = jnp.arange(cells + 1, dtype=jnp.int32)
+    cis = jnp.repeat(jnp.arange(cells, dtype=jnp.int32), cells)
+    cjs = jnp.tile(jnp.arange(cells, dtype=jnp.int32), cells)
+
+    def _eval_ericson(pts: Any) -> tuple[Any, Any]:
+        qx = jnp.clip(pts[:, 0], min_x, hi_x)
+        qy = jnp.clip(pts[:, 1], min_y, hi_y)
+        qz = pts[:, 2]
+        fx, fy = (qx - min_x) / dx, (qy - min_y) / dx
+        i0 = jnp.clip(jnp.floor(fx).astype(jnp.int32) - w, 0, nx - 1 - cells)
+        j0 = jnp.clip(jnp.floor(fy).astype(jnp.int32) - w, 0, ny - 1 - cells)
+        h = heights[(i0[:, None] + r)[:, :, None], (j0[:, None] + r)[:, None, :]]
+        x0_base, y0_base = min_x + i0 * dx, min_y + j0 * dx
+        n_p = pts.shape[0]
+
+        def cell_step(k: Any, carry: Any) -> Any:
+            bd2, bex, bey, bez, bnx, bny, bnz = carry
+            ci, cj = cis[k], cjs[k]
+            px, py = qx - (x0_base + ci * dx), qy - (y0_base + cj * dx)
+            h00, h10, h11, h01 = h[:, ci, cj], h[:, ci + 1, cj], h[:, ci + 1, cj + 1], h[:, ci, cj + 1]
+            pz, d10, d11, d01 = qz - h00, h10 - h00, h11 - h00, h01 - h00
+
+            d2_1, ex1, ey1, ez1 = _tri_d2_local_jax(jnp, px, py, pz, dx, 0.0, d10, dx, dx, d11)
+            m1 = d2_1 < bd2
+            bd2 = jnp.where(m1, d2_1, bd2)
+            if need_grad:
+                bex, bey, bez = jnp.where(m1, ex1, bex), jnp.where(m1, ey1, bey), jnp.where(m1, ez1, bez)
+                bnx, bny, bnz = jnp.where(m1, -d10, bnx), jnp.where(m1, d10 - d11, bny), jnp.where(m1, dx, bnz)
+
+            d2_2, ex2, ey2, ez2 = _tri_d2_local_jax(jnp, px, py, pz, dx, dx, d11, 0.0, dx, d01)
+            m2 = d2_2 < bd2
+            bd2 = jnp.where(m2, d2_2, bd2)
+            if need_grad:
+                bex, bey, bez = jnp.where(m2, ex2, bex), jnp.where(m2, ey2, bey), jnp.where(m2, ez2, bez)
+                bnx, bny, bnz = jnp.where(m2, d01 - d11, bnx), jnp.where(m2, -d01, bny), jnp.where(m2, dx, bnz)
+            return bd2, bex, bey, bez, bnx, bny, bnz
+
+        z = jnp.zeros(n_p, dtype=pts.dtype)
+        init = (jnp.full(n_p, jnp.inf, dtype=pts.dtype), z, z, z, z, z, jnp.ones(n_p, dtype=pts.dtype))
+        bd2, bex, bey, bez, bnx, bny, bnz = jax.lax.fori_loop(0, cells * cells, cell_step, init)
+        ic_abs = jnp.clip(jnp.floor(fx).astype(jnp.int32), 0, nx - 2)
+        jc_abs = jnp.clip(jnp.floor(fy).astype(jnp.int32), 0, ny - 2)
+        u, v = fx - ic_abs, fy - jc_abs
+        ic, jc = ic_abs - i0, jc_abs - j0
+        ar = jnp.arange(n_p, dtype=jnp.int32)
+        sh00, sh10, sh11, sh01 = h[ar, ic, jc], h[ar, ic + 1, jc], h[ar, ic + 1, jc + 1], h[ar, ic, jc + 1]
+        sh = jnp.where(
+            u >= v, sh00 + u * (sh10 - sh00) + v * (sh11 - sh10), sh00 + v * (sh01 - sh00) + u * (sh11 - sh01)
+        )
+        sign = jnp.where(qz < sh, -1.0, 1.0)
+        phi = sign * jnp.sqrt(bd2)
+        if not need_grad:
+            return phi, None
+        fnorm = jnp.sqrt(bnx * bnx + bny * bny + bnz * bnz)
+        gx, gy, gz = sign * bex + 1e-6 * bnx / fnorm, sign * bey + 1e-6 * bny / fnorm, sign * bez + 1e-6 * bnz / fnorm
+        gnorm = jnp.sqrt(gx * gx + gy * gy + gz * gz)
+        return phi, jnp.stack([gx / gnorm, gy / gnorm, gz / gnorm], axis=-1)
+
+    if flat_w is None and active_mask is None:
+        return _eval_ericson(points)
+
+    p_len = points.shape[0]
+    qx = jnp.clip(points[:, 0], min_x, hi_x)
+    qy = jnp.clip(points[:, 1], min_y, hi_y)
+    qz = points[:, 2]
+    i0 = jnp.clip(jnp.floor((qx - min_x) / dx).astype(jnp.int32) - w, 0, nx - 1 - cells)
+    j0 = jnp.clip(jnp.floor((qy - min_y) / dx).astype(jnp.int32) - w, 0, ny - 1 - cells)
+    phi_flat = qz - heights[i0, j0]
+    grad_flat = (
+        jnp.broadcast_to(jnp.array([0.0, 0.0, 1.0], dtype=points.dtype), (p_len, 3)) if need_grad else None
+    )
+    nf = ~flat_w[i0, j0] if flat_w is not None else jnp.ones(p_len, dtype=bool)
+    if active_mask is not None:
+        nf = nf & active_mask
+    nf_cnt = jnp.sum(nf)
+
+    def _ret_flat() -> tuple[Any, Any]:
+        return (phi_flat, grad_flat) if need_grad else (phi_flat, jnp.zeros((), dtype=points.dtype))
+
+    def _eval_full() -> tuple[Any, Any]:
+        phi_s, grad_s = _eval_ericson(points)
+        if not need_grad:
+            return phi_s, jnp.zeros((), dtype=points.dtype)
+        return phi_s, grad_s
+
+    phi_res, grad_res = jax.lax.cond(nf_cnt == 0, _ret_flat, _eval_full)
+    return (phi_res, grad_res) if need_grad else (phi_res, None)
+
+
 def terrain_sdf(xp: Any, points: Any, heights: Any, meta: Any, window: int = 2) -> tuple[Any, Any]:
     """Signed distance ``[P]`` and unit gradient ``[P, 3]`` of points ``[P, 3]`` to a heightfield surface (see the
     module): ``xp`` is ``numpy`` or ``jax.numpy``; ``heights [NX, NY]`` and ``meta = [min_x, min_y, dx, nx, ny]`` come
     from :func:`pack_heightfield` or a :class:`Heightfield` (the grid is the first ``nx x ny`` heights, with at least
     ``2 window + 2`` points per axis)."""
+    if xp is not np:
+        return terrain_sdf_jax(points, heights, meta, window, need_grad=True)
     w = int(window)
     cells = 2 * w + 1
-    min_point, dx = meta[:2], meta[2]
-    nx, ny = _as_int(xp, meta[3]), _as_int(xp, meta[4])
-    hi = min_point + (xp.stack([nx, ny]) - 1) * dx
-    xy = xp.clip(points[:, :2], min_point, hi)  # beyond the grid: the nearest grid point (the border is floor)
-    q = xp.concatenate([xy, points[:, 2:3]], axis=1)
-    f = (xy - min_point) / dx
-    # the window's first cell: the point's cell minus w, kept inside the grid
-    i0 = xp.clip(_as_int(xp, xp.floor(f[:, 0])) - w, 0, nx - 1 - cells)
-    j0 = xp.clip(_as_int(xp, xp.floor(f[:, 1])) - w, 0, ny - 1 - cells)
-    r = xp.arange(cells + 1)
-    gi, gj = i0[:, None] + r, j0[:, None] + r  # [P, W + 1] window grid indices
-    h = heights[gi[:, :, None], gj[:, None, :]]  # [P, W + 1, W + 1]
-    gx, gy = min_point[0] + gi * dx, min_point[1] + gj * dx
-    shp = (len(gi), cells, cells)
+    min_x, min_y, dx = float(meta[0]), float(meta[1]), float(meta[2])
+    nx, ny = int(meta[3]), int(meta[4])
+    qx = np.clip(points[:, 0], min_x, min_x + (nx - 1) * dx)
+    qy = np.clip(points[:, 1], min_y, min_y + (ny - 1) * dx)
+    qz = points[:, 2]
+    fx, fy = (qx - min_x) / dx, (qy - min_y) / dx
+    i0 = np.clip(np.floor(fx).astype(np.int64) - w, 0, nx - 1 - cells)
+    j0 = np.clip(np.floor(fy).astype(np.int64) - w, 0, ny - 1 - cells)
+    r = np.arange(cells + 1)
+    h = heights[(i0[:, None] + r)[:, :, None], (j0[:, None] + r)[:, None, :]]
+    flat = h.max(axis=(1, 2)) == h.min(axis=(1, 2))
+    phi_out = np.empty(len(qx), dtype=np.float64)
+    grad_out = np.zeros((len(qx), 3), dtype=np.float64)
+    if flat.any():
+        phi_out[flat] = qz[flat] - h[flat, 0, 0]
+        grad_out[flat, 2] = 1.0
+    nf = ~flat
+    if not nf.any():
+        return phi_out, grad_out
+    qx_n, qy_n, qz_n = qx[nf], qy[nf], qz[nf]
+    fx_n, fy_n, i0_n, j0_n, h_n = fx[nf], fy[nf], i0[nf], j0[nf], h[nf]
+    x0_base, y0_base = min_x + i0_n * dx, min_y + j0_n * dx
+    p_len = len(qx_n)
+    bd2 = np.full(p_len, np.inf, dtype=np.float64)
+    bex = np.zeros(p_len, dtype=np.float64)
+    bey = np.zeros(p_len, dtype=np.float64)
+    bez = np.zeros(p_len, dtype=np.float64)
+    bnx = np.zeros(p_len, dtype=np.float64)
+    bny = np.zeros(p_len, dtype=np.float64)
+    bnz = np.ones(p_len, dtype=np.float64)
+    for ci in range(cells):
+        px = qx_n - (x0_base + ci * dx)
+        for cj in range(cells):
+            py = qy_n - (y0_base + cj * dx)
+            h00, h10, h11, h01 = h_n[:, ci, cj], h_n[:, ci + 1, cj], h_n[:, ci + 1, cj + 1], h_n[:, ci, cj + 1]
+            pz, d10, d11, d01 = qz_n - h00, h10 - h00, h11 - h00, h01 - h00
+            d2_1, ex1, ey1, ez1 = _tri_d2_local_jax(np, px, py, pz, dx, 0.0, d10, dx, dx, d11)
+            m1 = d2_1 < bd2
+            if m1.any():
+                bd2[m1], bex[m1], bey[m1], bez[m1] = d2_1[m1], ex1[m1], ey1[m1], ez1[m1]
+                bnx[m1], bny[m1], bnz[m1] = -d10[m1], d10[m1] - d11[m1], dx
+            d2_2, ex2, ey2, ez2 = _tri_d2_local_jax(np, px, py, pz, dx, dx, d11, 0.0, dx, d01)
+            m2 = d2_2 < bd2
+            if m2.any():
+                bd2[m2], bex[m2], bey[m2], bez[m2] = d2_2[m2], ex2[m2], ey2[m2], ez2[m2]
+                bnx[m2], bny[m2], bnz[m2] = d01[m2] - d11[m2], -d01[m2], dx
+    ic_abs = np.clip(np.floor(fx_n).astype(np.int64), 0, nx - 2)
+    jc_abs = np.clip(np.floor(fy_n).astype(np.int64), 0, ny - 2)
+    u, v = fx_n - ic_abs, fy_n - jc_abs
+    ic, jc = ic_abs - i0_n, jc_abs - j0_n
+    ar = np.arange(p_len)
+    sh00, sh10, sh11, sh01 = h_n[ar, ic, jc], h_n[ar, ic + 1, jc], h_n[ar, ic + 1, jc + 1], h_n[ar, ic, jc + 1]
+    sh = np.where(u >= v, sh00 + u * (sh10 - sh00) + v * (sh11 - sh10), sh00 + v * (sh01 - sh00) + u * (sh11 - sh01))
+    sign = np.where(qz_n < sh, -1.0, 1.0)
+    phi_out[nf] = sign * np.sqrt(bd2)
+    fnorm = np.sqrt(bnx * bnx + bny * bny + bnz * bnz)
+    gx, gy, gz = sign * bex + 1e-6 * bnx / fnorm, sign * bey + 1e-6 * bny / fnorm, sign * bez + 1e-6 * bnz / fnorm
+    gnorm = np.sqrt(gx * gx + gy * gy + gz * gz)
+    grad_out[nf] = np.stack([gx / gnorm, gy / gnorm, gz / gnorm], axis=-1)
+    return phi_out, grad_out
 
-    def vert(a: int, b: int) -> Any:  # [P, W, W, 3]: the vertex (i + a, j + b) of each window cell
-        return xp.stack(
-            [
-                xp.broadcast_to(gx[:, a : a + cells, None], shp),
-                xp.broadcast_to(gy[:, None, b : b + cells], shp),
-                h[:, a : a + cells, b : b + cells],
-            ],
-            axis=-1,
-        )
 
-    v00, v10, v11, v01 = vert(0, 0), vert(1, 0), vert(1, 1), vert(0, 1)
-    a = xp.concatenate([v00, v00], axis=2).reshape(len(gi), -1, 3)  # [P, 2 W^2, 3]
-    b = xp.concatenate([v10, v11], axis=2).reshape(len(gi), -1, 3)
-    c = xp.concatenate([v11, v01], axis=2).reshape(len(gi), -1, 3)
-    qb = q[:, None, :]
-    cp = closest_on_triangles(xp, qb, a, b, c)
-    d2 = _dot(qb - cp, qb - cp)  # [P, T]
-    k = xp.argmin(d2, axis=1)[:, None]
-
-    def take(arr: Any) -> Any:
-        return xp.take_along_axis(arr, k[:, :, None], axis=1)[:, 0]
-
-    face = xp.cross(take(b) - take(a), take(c) - take(a))
-    face = face / xp.linalg.norm(face, axis=-1, keepdims=True)
-    dist = xp.sqrt(xp.take_along_axis(d2, k, axis=1)[:, 0])
-    sign = xp.where(q[:, 2] < surface_height(xp, xy, heights, meta), -1.0, 1.0)
-    g = sign[:, None] * (q - take(cp)) + 1e-6 * face
-    return sign * dist, g / xp.linalg.norm(g, axis=-1, keepdims=True)
+def window_max_table(heights: np.ndarray, window: int = 1) -> np.ndarray:
+    """Precomputed sliding-window max ``[NX - k + 1, NY - k + 1]`` (``k = 2*window + 2``) for O(1)
+    :func:`window_max_height` / :func:`clearance_key` lookups."""
+    h = np.asarray(heights, dtype=np.float64)
+    k = 2 * int(window) + 2
+    m0 = np.maximum.reduce([h[d : h.shape[0] - (k - 1 - d)] for d in range(k)])
+    return np.maximum.reduce([m0[:, d : m0.shape[1] - (k - 1 - d)] for d in range(k)])
 
 
-def window_max_height(xp: Any, points: Any, heights: Any, meta: Any, window: int = 2) -> Any:
+def window_flat_table(heights: np.ndarray, window: int = 1, max_h: np.ndarray | None = None) -> np.ndarray:
+    """Precomputed boolean sliding-window flatness table ``[NX - k + 1, NY - k + 1]``: True where all ``k x k``
+    vertices of a :func:`terrain_sdf` window have identical height."""
+    h = np.asarray(heights, dtype=np.float64)
+    hi = window_max_table(h, window) if max_h is None else np.asarray(max_h, dtype=np.float64)
+    lo = -window_max_table(-h, window)
+    return hi == lo
+
+
+def window_max_height(
+    xp: Any, points: Any, heights: Any, meta: Any, window: int = 2, max_h: Any = None
+) -> Any:
     """The highest grid height ``[P]`` of each point's :func:`terrain_sdf` window: ``z - window_max_height`` is a
     lower bound of a point's distance to the window's surface when positive (a cheap ranking of many points)."""
     w = int(window)
@@ -338,19 +531,219 @@ def window_max_height(xp: Any, points: Any, heights: Any, meta: Any, window: int
     f = (xp.clip(points[:, :2], meta[:2], hi) - meta[:2]) / meta[2]
     i0 = xp.clip(_as_int(xp, xp.floor(f[:, 0])) - w, 0, nx - 1 - cells)
     j0 = xp.clip(_as_int(xp, xp.floor(f[:, 1])) - w, 0, ny - 1 - cells)
+    if max_h is not None:
+        return max_h[i0, j0]
     r = xp.arange(cells + 1)
     return heights[(i0[:, None] + r)[:, :, None], (j0[:, None] + r)[:, None, :]].max(axis=(1, 2))
 
 
-def clearance_key(xp: Any, points: Any, heights: Any, meta: Any, window: int = 1) -> Any:
+def clearance_key(
+    xp: Any, points: Any, heights: Any, meta: Any, window: int = 1, max_h: Any = None
+) -> Any:
     """A cheap stand-in ``[P]`` for the signed distance, to rank many points before the exact
     :func:`terrain_sdf` of the few lowest: below the surface under a point, ``z - h`` (negative, the depth); above
     the highest grid point of its window, ``z - max`` (a lower bound of the distance); in between (beside a step,
     within about a cell of it), ``min(z - h, dx / 2)``."""
     h = surface_height(xp, points[:, :2], heights, meta)
-    top = window_max_height(xp, points, heights, meta, window)
+    top = window_max_height(xp, points, heights, meta, window, max_h=max_h)
     z = points[:, 2]
     return xp.where(z < h, z - h, xp.where(z < top, xp.minimum(z - h, 0.5 * meta[2]), z - top))
+
+
+def pack_fast_terrain(
+    hf: Heightfield | None, shape: tuple[int, int] | None = None, window: int = 3, planar_tol: float = 3e-4
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Precomputed 2D acceleration tables for :func:`hybrid_terrain_sdf` (same shape as :func:`pack_heightfield`).
+
+    Returns ``(heights, meta, is_planar, hf_max1, hf_max2)`` all padded to ``heights.shape``:
+    - ``is_planar [NX, NY]`` (bool): True for cells whose 3x3 cell neighbourhood lies on one plane within
+      ``planar_tol`` (m), so the exact 3D Euclidean SDF within one cell of the surface is simply
+      ``(z - surface_height(x, y)) * n_z``;
+    - ``hf_max1 [NX, NY]`` / ``hf_max2 [NX, NY]``: maximum grid height over the 3x3 (``window=1``) and 5x5
+      (``window=2``) cell neighbourhoods around each cell.
+    """
+    from scipy.ndimage import maximum_filter
+
+    heights, meta = pack_heightfield(hf, shape=shape, window=window)
+    nx, ny = int(meta[3]), int(meta[4])
+    grid = heights[:nx, :ny]
+    # Pad by 1 with edge values so sloped borders are conservatively flagged non-planar.
+    gp = np.pad(grid, 1, mode="edge")
+    dxx = np.abs(gp[2:, 1:-1] - 2.0 * gp[1:-1, 1:-1] + gp[:-2, 1:-1])  # [nx, ny]
+    dyy = np.abs(gp[1:-1, 2:] - 2.0 * gp[1:-1, 1:-1] + gp[1:-1, :-2])  # [nx, ny]
+    dxy = np.abs(grid[1:, 1:] - grid[1:, :-1] - grid[:-1, 1:] + grid[:-1, :-1])  # [nx - 1, ny - 1]
+    nonplanar_v = (dxx > planar_tol) | (dyy > planar_tol)
+    nonplanar_c = dxy > planar_tol
+    nonplanar_v[:-1, :-1] |= nonplanar_c
+    nonplanar_v[1:, :-1] |= nonplanar_c
+    nonplanar_v[:-1, 1:] |= nonplanar_c
+    nonplanar_v[1:, 1:] |= nonplanar_c
+    # A cell (i, j) is planar over its 3x3 cell window (4x4 vertices) when none of its 5x5 surrounding vertices
+    # (or 4x4 vertices + 1-ring) has non-zero curvature.
+    is_planar_c = ~maximum_filter(nonplanar_v, size=5, mode="nearest")[:-1, :-1]
+
+    def _cell_window_max(w: int) -> np.ndarray:
+        span = 2 * w + 2
+        pad = np.pad(grid, ((w, w + 1), (w, w + 1)), mode="edge")
+        out = np.full((nx - 1, ny - 1), -np.inf, dtype=np.float64)
+        for di in range(span):
+            for dj in range(span):
+                out = np.maximum(out, pad[di : di + nx - 1, dj : dj + ny - 1])
+        return out
+
+    hf_max1_c = _cell_window_max(1)
+    hf_max2_c = _cell_window_max(2)
+
+    s0, s1 = heights.shape
+    is_planar = np.zeros((s0, s1), dtype=bool)
+    is_planar[: nx - 1, : ny - 1] = is_planar_c
+    hf_max1 = np.pad(hf_max1_c, ((0, s0 - (nx - 1)), (0, s1 - (ny - 1))), mode="edge").astype(np.float32)
+    hf_max2 = np.pad(hf_max2_c, ((0, s0 - (nx - 1)), (0, s1 - (ny - 1))), mode="edge").astype(np.float32)
+    return heights, meta, is_planar, hf_max1, hf_max2
+
+
+def terrain_sdf_2x2(xp: Any, points: Any, heights: Any, meta: Any) -> tuple[Any, Any]:
+    """Exact signed distance ``[P]`` and unit gradient ``[P, 3]`` against the 2x2 cell block (8 triangles) centred on
+    each point's nearest grid vertex. Exact to machine precision for all points within ``0.5 * dx`` of the surface,
+    with 2.25x fewer triangles than ``terrain_sdf(..., window=1)``."""
+    min_point, dx = meta[:2], meta[2]
+    nx, ny = _as_int(xp, meta[3]), _as_int(xp, meta[4])
+    hi = min_point + (xp.stack([nx, ny]) - 1) * dx
+    xy = xp.clip(points[:, :2], min_point, hi)
+    q = xp.concatenate([xy, points[:, 2:3]], axis=1)
+    f = (xy - min_point) / dx
+    i0 = xp.clip(_as_int(xp, xp.rint(f[:, 0])) - 1, 0, nx - 3)
+    j0 = xp.clip(_as_int(xp, xp.rint(f[:, 1])) - 1, 0, ny - 3)
+    r = xp.arange(3)
+    gi, gj = i0[:, None] + r, j0[:, None] + r  # [P, 3]
+    h = heights[gi[:, :, None], gj[:, None, :]]  # [P, 3, 3]
+    gx, gy = min_point[0] + gi * dx, min_point[1] + gj * dx
+    n_pts = points.shape[0]
+    shp = (n_pts, 2, 2)
+
+    def vert(a: int, b: int) -> Any:
+        return xp.stack(
+            [
+                xp.broadcast_to(gx[:, a : a + 2, None], shp),
+                xp.broadcast_to(gy[:, None, b : b + 2], shp),
+                h[:, a : a + 2, b : b + 2],
+            ],
+            axis=-1,
+        )
+
+    v00, v10, v11, v01 = vert(0, 0), vert(1, 0), vert(1, 1), vert(0, 1)
+    a = xp.concatenate([v00, v00], axis=2).reshape(n_pts, 8, 3)
+    b = xp.concatenate([v10, v11], axis=2).reshape(n_pts, 8, 3)
+    c = xp.concatenate([v11, v01], axis=2).reshape(n_pts, 8, 3)
+    qb = q[:, None, :]
+    cp = closest_on_triangles(xp, qb, a, b, c)
+    d2 = _dot(qb - cp, qb - cp)  # [P, 8]
+    k = xp.argmin(d2, axis=1)[:, None]
+
+    def take(arr: Any) -> Any:
+        return xp.take_along_axis(arr, k[:, :, None], axis=1)[:, 0]
+
+    dtype = points.dtype
+    face = xp.cross(take(b) - take(a), take(c) - take(a))
+    face = face / xp.linalg.norm(face, axis=-1, keepdims=True)
+    dist = xp.sqrt(xp.take_along_axis(d2, k, axis=1)[:, 0])
+    one = xp.asarray(1.0, dtype=dtype)
+    sign = xp.where(q[:, 2] < surface_height(xp, xy, heights, meta), -one, one)
+    g = sign[:, None] * (q - take(cp)) + xp.asarray(1e-6, dtype=dtype) * face
+    return sign * dist, g / xp.linalg.norm(g, axis=-1, keepdims=True)
+
+
+def hybrid_terrain_sdf(
+    points: Any,
+    heights: Any,
+    meta: Any,
+    is_planar: Any,
+    hf_max: Any,
+    *,
+    k_exact: int = 64,
+    reach: float = 0.04,
+    exact_window: int = 0,
+    radii: Any = None,
+) -> tuple[Any, Any]:
+    """Fast JAX exact-near-surface signed distance ``[P]`` and unit gradient ``[P, 3]`` using :func:`pack_fast_terrain`.
+
+    On planar cells (~90% of parkour terrains), returns the exact analytical distance ``(z - h(x, y)) * n_z`` and
+    triangle normal in O(1) flops. Only non-planar points within ``reach`` (plus optional sphere ``radii``) of
+    ``hf_max`` invoke exact triangle SDF (:func:`terrain_sdf_2x2` when ``exact_window == 0``, else
+    :func:`terrain_sdf`), gated by ``jax.lax.cond`` so frames away from edges pay zero triangle tests.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    dtype = points.dtype
+    nx_i, ny_i = meta[3].astype(jnp.int32), meta[4].astype(jnp.int32)
+    dx = meta[2].astype(dtype)
+    f = (points[:, :2] - meta[:2].astype(dtype)) / dx
+    fx = jnp.clip(f[:, 0], jnp.asarray(0.0, dtype=dtype), (nx_i - 1).astype(dtype))
+    fy = jnp.clip(f[:, 1], jnp.asarray(0.0, dtype=dtype), (ny_i - 1).astype(dtype))
+    ix = jnp.clip(jnp.floor(fx).astype(jnp.int32), 0, nx_i - 2)
+    iy = jnp.clip(jnp.floor(fy).astype(jnp.int32), 0, ny_i - 2)
+    u, v = fx - ix.astype(dtype), fy - iy.astype(dtype)
+    h00 = heights[ix, iy].astype(dtype)
+    h10 = heights[ix + 1, iy].astype(dtype)
+    h11 = heights[ix + 1, iy + 1].astype(dtype)
+    h01 = heights[ix, iy + 1].astype(dtype)
+    lower = u >= v
+    h_surf = jnp.where(lower, h00 + u * (h10 - h00) + v * (h11 - h10), h00 + v * (h01 - h00) + u * (h11 - h01))
+    gx = jnp.where(lower, h10 - h00, h11 - h01) / dx
+    gy = jnp.where(lower, h11 - h10, h01 - h00) / dx
+    one = jnp.asarray(1.0, dtype=dtype)
+    inv_norm = jax.lax.rsqrt(gx * gx + gy * gy + one)
+    n_pl = jnp.stack([-gx * inv_norm, -gy * inv_norm, inv_norm], axis=-1)
+    dz = points[:, 2] - h_surf
+    phi_pl = dz * inv_norm
+    planar = is_planar[ix, iy]
+    top = hf_max[ix, iy].astype(dtype)
+    r_pad = jnp.asarray(0.0, dtype=dtype) if radii is None else jnp.asarray(radii, dtype=dtype)
+    reach_d = jnp.asarray(reach, dtype=dtype)
+    needs_ex = (~planar) & (points[:, 2] - r_pad < top + reach_d)
+
+    # Priority key: deeply penetrating points (dz < 0) ALWAYS win over floating capsule spheres (r_pad > 0),
+    # followed by grazing points / overlapping spheres near walls.
+    zero = jnp.asarray(0.0, dtype=dtype)
+    ckey = jnp.where(
+        dz < zero,
+        dz - jnp.asarray(2.0, dtype=dtype),
+        jnp.where(
+            points[:, 2] - r_pad < top,
+            jnp.minimum(dz, jnp.asarray(0.5, dtype=dtype) * dx) - r_pad,
+            points[:, 2] - r_pad - top,
+        ),
+    )
+    key = jnp.where(needs_ex, ckey - jnp.asarray(10.0, dtype=dtype), jnp.asarray(1e3, dtype=dtype))
+    k = min(int(k_exact), int(points.shape[0]))
+    h_q = heights if heights.dtype == dtype else heights.astype(dtype)
+    m_q = meta if meta.dtype == dtype else meta.astype(dtype)
+
+    def do_exact(_unused: None) -> tuple[Any, Any]:
+        if k >= int(points.shape[0]):
+            pe, ne = (
+                terrain_sdf_2x2(jnp, points, h_q, m_q)
+                if exact_window == 0
+                else terrain_sdf(jnp, points, h_q, m_q, exact_window)
+            )
+            return jnp.where(needs_ex, pe.astype(dtype), phi_pl), jnp.where(needs_ex[:, None], ne.astype(dtype), n_pl)
+        _, idx = jax.lax.top_k(-key, k)
+        pe, ne = (
+            terrain_sdf_2x2(jnp, points[idx], h_q, m_q)
+            if exact_window == 0
+            else terrain_sdf(jnp, points[idx], h_q, m_q, exact_window)
+        )
+        use = needs_ex[idx]
+        return (
+            phi_pl.at[idx].set(jnp.where(use, pe.astype(dtype), phi_pl[idx])),
+            n_pl.at[idx].set(jnp.where(use[:, None], ne.astype(dtype), n_pl[idx])),
+        )
+
+    phi, n = jax.lax.cond(jnp.any(needs_ex), do_exact, lambda _: (phi_pl, n_pl), None)
+    safe = (~planar) & (~needs_ex)
+    phi = jnp.where(safe, jnp.maximum(phi, points[:, 2] - top), phi)
+    return phi, n
 
 
 PATCH_KINDS = ("floor", "support", "slope", "wall", "beam")
@@ -428,7 +821,7 @@ class TerrainPatch:
         uv = np.asarray(uv, dtype=np.float64)
         return self.project(self.centroid) + uv[..., :1] * self.tangent1 + uv[..., 1:2] * self.tangent2
 
-    def _maps(self, pad: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+    def _maps(self, pad: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, np.ndarray]:
         """Local cell mask of the patch with ``pad`` cells around it, and the distances (m, cell centres) of every
         local cell to the nearest patch cell and to the nearest other cell."""
         got = self._cache.get("maps")
@@ -441,14 +834,14 @@ class TerrainPatch:
             mask[self.cells[:, 0] - lo[0], self.cells[:, 1] - lo[1]] = True
             got = (mask, distance_transform_edt(~mask) * self.dx, distance_transform_edt(mask) * self.dx, pad, lo)
             self._cache["maps"] = got
-        return got  # type: ignore[return-value]
+        return got
 
     def contains_xy(self, xy: np.ndarray, margin: float = 0.0) -> np.ndarray:
         """Whether ``xy [..., 2]`` lies over the patch cells grown by ``margin`` (m; negative: shrunk). Resolved to
         the grid cell: a point counts with the cell it is in (beyond the grid: the border cell)."""
         xy = np.asarray(xy, dtype=np.float64)
         pad = int(np.ceil(abs(margin) / self.dx)) + 2
-        mask, d_out, d_in, _, lo = self._maps(pad)  # type: ignore[misc]
+        mask, d_out, d_in, _, lo = self._maps(pad)
         ij = np.floor((xy - self.grid_min) / self.dx).astype(np.int64)
         ij = np.clip(ij, 0, np.asarray(self.grid_cells) - 1) - lo
         ok = np.all((ij >= 0) & (ij < np.asarray(mask.shape)), axis=-1)
@@ -1144,6 +1537,8 @@ __all__ = [
     "clearance_key",
     "closest_on_triangles",
     "heightfield_from_mesh",
+    "hybrid_terrain_sdf",
+    "pack_fast_terrain",
     "pack_heightfield",
     "read_obj_mesh",
     "required_sdf_window",
@@ -1151,5 +1546,9 @@ __all__ = [
     "surface_height",
     "surface_normal",
     "terrain_sdf",
+    "terrain_sdf_2x2",
+    "terrain_sdf_jax",
+    "window_flat_table",
     "window_max_height",
+    "window_max_table",
 ]

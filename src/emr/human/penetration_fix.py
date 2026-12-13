@@ -251,6 +251,57 @@ class ObjectSDFGrid:
         return f
 
 
+def _torch_rodrigues(rot_vecs: Any) -> Any:
+    """Differentiable Rodrigues ``[..., 3] -> [..., 3, 3]`` in PyTorch."""
+    import torch
+
+    orig_shape = rot_vecs.shape[:-1]
+    rv = rot_vecs.reshape(-1, 3)
+    angle = torch.norm(rv + 1e-12, dim=-1, keepdim=True)
+    axis = rv / angle
+    x, y, z = axis.unbind(-1)
+    zeros = torch.zeros_like(x)
+    K = torch.stack((zeros, -z, y, z, zeros, -x, -y, x, zeros), dim=-1).reshape(-1, 3, 3)
+    ident = torch.eye(3, dtype=rv.dtype, device=rv.device).unsqueeze(0)
+    sin_a, cos_a = torch.sin(angle).unsqueeze(-1), torch.cos(angle).unsqueeze(-1)
+    return (ident + sin_a * K + (1.0 - cos_a) * (K @ K)).reshape(*orig_shape, 3, 3)
+
+
+def _numpy_mano_torch_verts(model: Any, dtype: Any) -> Any:
+    """Differentiable PyTorch LBS forward matching ``_NumpyManoModel`` for autograd penetration repair."""
+    import torch
+
+    v_tmpl = torch.as_tensor(np.asarray(model.v_template), dtype=dtype)
+    posedirs = torch.as_tensor(np.asarray(model.posedirs), dtype=dtype)
+    j_reg = torch.as_tensor(np.asarray(model.J_regressor), dtype=dtype)
+    lbs_w = torch.as_tensor(np.asarray(model.lbs_weights), dtype=dtype)
+    pose_mean = torch.as_tensor(np.asarray(model.pose_mean), dtype=dtype)
+    parents = [int(p) for p in model.parents]
+    j_rest = j_reg @ v_tmpl  # [16, 3]
+    rel_j = [j_rest[0]] + [j_rest[i] - j_rest[parents[i]] for i in range(1, len(parents))]
+    ident = torch.eye(3, dtype=dtype)
+
+    def forward(go: Any, hp: Any, tr: Any) -> Any:
+        B = go.shape[0]
+        full_pose = torch.cat((go, hp), dim=1) + pose_mean.unsqueeze(0)
+        rot_mats = _torch_rodrigues(full_pose.reshape(B, len(parents), 3))
+        pose_feat = (rot_mats[:, 1:] - ident).reshape(B, -1)
+        v_posed = v_tmpl.unsqueeze(0) + (pose_feat @ posedirs).reshape(B, -1, 3)
+        rots: list[Any] = [rot_mats[:, 0]]
+        poss: list[Any] = [rel_j[0].unsqueeze(0).expand(B, 3)]
+        for i in range(1, len(parents)):
+            p = parents[i]
+            rots.append(rots[p] @ rot_mats[:, i])
+            poss.append(torch.einsum("bij,j->bi", rots[p], rel_j[i]) + poss[p])
+        R_all = torch.stack(rots, dim=1)  # [B, 16, 3, 3]
+        t_all = torch.stack(poss, dim=1) - torch.einsum("bnij,nj->bni", R_all, j_rest)
+        T_rot = torch.einsum("vn,bnij->bvij", lbs_w, R_all)
+        T_tr = torch.einsum("vn,bni->bvi", lbs_w, t_all)
+        return torch.einsum("bvij,bvj->bvi", T_rot, v_posed) + T_tr + tr.unsqueeze(1)
+
+    return forward
+
+
 def fix_penetration(
     mano_inputs: dict, object_poses: np.ndarray, sdf: ObjectSDFGrid, settings: PenetrationFixSettings | None = None
 ) -> tuple[dict, dict]:
@@ -258,7 +309,8 @@ def fix_penetration(
     import torch
 
     st, t0, model = settings or PenetrationFixSettings(), time.perf_counter(), mano_inputs["adapter"].model
-    dtype = getattr(model, "shapedirs", torch.zeros(1)).dtype
+    is_np_mano = bool(getattr(model, "_is_numpy_mano", False))
+    dtype = torch.float32 if is_np_mano else getattr(model, "shapedirs", torch.zeros(1)).dtype
     go = torch.as_tensor(np.asarray(mano_inputs["global_orient"], np.float64), dtype=dtype)
     hp = torch.as_tensor(np.asarray(mano_inputs["hand_pose"], np.float64).reshape(len(go), -1), dtype=dtype)
     tr = torch.as_tensor(np.asarray(mano_inputs["transl"], np.float64), dtype=dtype)
@@ -269,10 +321,14 @@ def fix_penetration(
         torch.as_tensor(P[:, :3, 3], dtype=dtype),
         sdf.torch_sampler(dtype),
     )
+    np_mano_fwd = _numpy_mano_torch_verts(model, dtype) if is_np_mano else None
 
     def verts(dg, dh, dt):  # posed MANO vertices in the object frame; dt in mm
-        out = model(betas=betas, global_orient=go + dg, hand_pose=hp + dh, transl=tr + dt / 1000.0)
-        return torch.einsum("tij,tvi->tvj", Rt, out.vertices - to[:, None])
+        if np_mano_fwd is not None:
+            v = np_mano_fwd(go + dg, hp + dh, tr + dt / 1000.0)
+        else:
+            v = model(betas=betas, global_orient=go + dg, hand_pose=hp + dh, transl=tr + dt / 1000.0).vertices
+        return torch.einsum("tij,tvi->tvj", Rt, v - to[:, None])
 
     with torch.no_grad():
         sd0 = f_sdf(verts(torch.zeros_like(go), torch.zeros_like(hp), torch.zeros_like(tr))) * 1000.0

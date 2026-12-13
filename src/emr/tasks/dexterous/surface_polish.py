@@ -256,16 +256,19 @@ def make_polish(fm: Any, st: Any, m_mm: float = 6.0, hessian: bool = False):
                 x_new, dv, done = jnp.where(ok & ~done, xa, x_new), jnp.where(ok & ~done, a * v, dv), done | ok
             return ((x_new, delta + dv, H) if hessian else (x_new, delta + dv)), None
 
-        c_out, _ = jax.lax.scan(
-            step, (x0, jnp.zeros(nv), jnp.zeros((nv, nv))) if hessian else (x0, jnp.zeros(nv)), None, length=iters
-        )
-        x, delta = c_out[:2]
+        if hessian:
+            c_out, _ = jax.lax.scan(step, (x0, jnp.zeros(nv), jnp.zeros((nv, nv))), None, length=iters)
+            x, delta, H_out = c_out
+        else:
+            c_out, _ = jax.lax.scan(step, (x0, jnp.zeros(nv)), None, length=iters)
+            x, delta = c_out
+            H_out = None
         q, Tp = M.x_to_card(x), model.poses(x)[ls]
         q, depth1 = (
             q.at[3:6].set(M.aa_nearest(q[3:6], q0[3:6])),
             jnp.max(-sd(jnp.einsum("nij,nj->ni", Tp[:, :3, :3], surf[pts]) + Tp[:, :3, 3])),
         )
-        return (q, depth0, depth1, delta, c_out[2]) if hessian else (q, depth0, depth1)
+        return (q, depth0, depth1, delta, H_out) if hessian else (q, depth0, depth1)
 
     axes, nz = (
         (0, 0, 0, 0, 0, 0, 0, 0, None, None, None, None, 0, 0),
@@ -368,7 +371,7 @@ def surface_subset(surf: np.ndarray, link: np.ndarray, frac: float, tip_links: n
     """Indices (sorted, so the link blocks stay contiguous) of a farthest-point subset of each link's hand-surface
     samples: ``frac`` of them, twice that on the fingertip links, at least 16 per link.
     """
-    keep, tips = [], set(int(t) for t in np.asarray(tip_links).ravel())
+    keep, tips = [], {int(t) for t in np.asarray(tip_links).ravel()}
     for l in np.unique(link):
         idx = np.flatnonzero(link == l)
         n = min(len(idx), max(16, int(round((min(1.0, 2.0 * frac) if int(l) in tips else frac) * len(idx)))))

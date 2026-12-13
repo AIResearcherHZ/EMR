@@ -51,7 +51,7 @@ def _urdf(side: str) -> Path:
 pytestmark = pytest.mark.skipif(not _urdf("right").is_file(), reason=REASON)
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _robot() -> RobotHand:
     return RobotHand.from_config(NAME, dtype=torch.float64)
 

@@ -206,7 +206,12 @@ class HOIRobotConfig:
         return self.mount.parent_link if side == "right" else mirror_link(self.mount.parent_link)
 
     def _body_joints_by_child(self) -> dict[str, ET.Element]:
-        return {j.find("child").get("link"): j for j in ET.parse(self.body_config().urdf_path).getroot().iter("joint")}
+        out: dict[str, ET.Element] = {}
+        for j in ET.parse(self.body_config().urdf_path).getroot().iter("joint"):
+            child = j.find("child")
+            if child is not None and (link := child.get("link")) is not None:
+                out[link] = j
+        return out
 
     def wrist_chain(self, side: str) -> WristChain:
         """The side's wrist (:class:`WristChain`): the body URDF's three revolute joints above the hand's mount parent,
@@ -267,15 +272,17 @@ class HOIRobotConfig:
         """The side's forearm: the body links from the hand's mount parent up to the elbow link, the mount
         parent first."""
         by_child = self._body_joints_by_child()
-        link = self.mount_parent(side)
-        out = []
+        link: str | None = self.mount_parent(side)
+        out: list[str] = []
         n_rev = 0
-        while True:
+        while link is not None:
             out.append(link)
             if (j := by_child.get(link)) is None or n_rev == 3:
                 return tuple(out)
             n_rev += j.get("type") in ("revolute", "continuous")
-            link = j.find("parent").get("link")
+            parent = j.find("parent")
+            link = parent.get("link") if parent is not None else None
+        return tuple(out)
 
     def wrist_limits(self, side: str) -> np.ndarray:
         """``[3, 2]`` lower / upper limits (rad) of the side's wrist joints (:meth:`wrist_chain`), elbow side first."""
@@ -396,9 +403,13 @@ def hand_urdf_elements(cfg: HOIRobotConfig, side: str) -> tuple[list[ET.Element]
 
 def hand_joint_children(cfg: HOIRobotConfig, side: str) -> dict[str, str]:
     """Movable joints of one hand (URDF order) -> their child links."""
-    return {
-        j.get("name"): j.find("child").get("link") for j in hand_urdf_elements(cfg, side)[1] if j.get("type") != "fixed"
-    }
+    out: dict[str, str] = {}
+    for j in hand_urdf_elements(cfg, side)[1]:
+        if j.get("type") != "fixed":
+            name, child = j.get("name"), j.find("child")
+            if name is not None and child is not None and (link := child.get("link")) is not None:
+                out[name] = link
+    return out
 
 
 def combined_urdf_text(cfg: HOIRobotConfig) -> str:
@@ -855,7 +866,7 @@ def build_mj_model(name_or_cfg: str | HOIRobotConfig = "unitree_g1_sharpa_wave")
 
 def hand_links(name_or_cfg: str | HOIRobotConfig, side: str) -> tuple[str, ...]:
     """Every link of one hand (fixed ones included), in URDF order."""
-    return tuple(lk.get("name") for lk in hand_urdf_elements(_as_cfg(name_or_cfg), side)[0])
+    return tuple(name for lk in hand_urdf_elements(_as_cfg(name_or_cfg), side)[0] if (name := lk.get("name")))
 
 
 def hand_joints(name_or_cfg: str | HOIRobotConfig, side: str) -> tuple[str, ...]:

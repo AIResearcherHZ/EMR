@@ -499,7 +499,7 @@ class DenseRobotSurface:
         self.cluster_radius = np.asarray(cluster_radius)
         self.num_points = int(sum(len(p) for p in self.geom_points))
         self._effectors: dict[tuple[str, str, str], EffectorGeometry] = {}
-        self._zero: tuple[np.ndarray, ...] | None = None
+        self._zero: dict[str, np.ndarray] | None = None
 
     # ------------------------------------------------------------------ posing
     def pose(self, q: np.ndarray, joint_names: Sequence[str] | None = None) -> dict[str, np.ndarray]:
@@ -525,8 +525,8 @@ class DenseRobotSurface:
         if self._zero is None:
             q0 = np.zeros((1, 7 + len(self.mj.joint_names)))
             q0[0, 3] = 1.0
-            self._zero = {k: v[0] for k, v in self.pose(q0).items()}  # type: ignore[assignment]
-        return self._zero  # type: ignore[return-value]
+            self._zero = {k: v[0] for k, v in self.pose(q0).items()}
+        return self._zero
 
     def link_points(self, link: str) -> np.ndarray:
         """``[N, 3]`` the dense surface points of a link's geoms in the link (body) frame."""
@@ -579,7 +579,9 @@ class DenseRobotSurface:
                 h2 = ConvexHull(uv)
                 gu = np.arange(uv[:, 0].min(), uv[:, 0].max() + 1e-9, SOLE_SPACING)
                 gv = np.arange(uv[:, 1].min(), uv[:, 1].max() + 1e-9, SOLE_SPACING)
-                grid = np.stack(np.meshgrid(gu, gv, indexing="ij"), axis=-1).reshape(-1, 2)
+                grid = np.asarray(np.stack(np.meshgrid(gu, gv, indexing="ij"), axis=-1), dtype=np.float64).reshape(
+                    -1, 2
+                )
                 inside = np.all(grid @ h2.equations[:, :2].T + h2.equations[:, 2] <= 1e-9, axis=1)
                 grid = np.concatenate([grid[inside], uv[h2.vertices]])
                 sole = off * normal + grid[:, :1] * fwd + grid[:, 1:] * side
@@ -700,7 +702,7 @@ def mesh_penetration(
     point. A point is inside when it is below the surface height at its ``xy`` (exact for a heightfield); its depth
     is the exact distance to the mesh (:func:`_sdf_exact`). The deepest geom is checked
     again at its deepest pose with every vertex of its mesh, so the maximum is that of the full-resolution mesh."""
-    from scipy.ndimage import maximum_filter
+    from scipy.ndimage import maximum_filter, minimum_filter
 
     from emr.geometry.terrain import surface_height
 
@@ -709,42 +711,91 @@ def mesh_penetration(
     p_len = len(geom_pos)
     depth, geom_depth = np.zeros(p_len), np.zeros(len(surface.geom_ids))
     worst = (-1, -1, 0.0)
-    filters: dict[int, np.ndarray] = {}
+    max_filters: dict[int, np.ndarray] = terrain.__dict__.setdefault("_pen_max_filters", {})
+    min_filters: dict[int, np.ndarray] = terrain.__dict__.setdefault("_pen_min_filters", {})
 
-    def highest(centers: np.ndarray, r: float) -> np.ndarray:
-        """The highest grid height within ``r`` (and a cell) of ``centers [..., 3]``."""
+    def _bounds(centers: np.ndarray, r: float, *, need_min: bool = False) -> tuple[np.ndarray, np.ndarray | None]:
+        """The highest (and optionally lowest) grid height within ``r`` (and margin cells) of ``centers [..., 3]``."""
         size = 2 * (int(np.ceil(r / dx)) + 1) + 1
-        if size not in filters:
-            filters[size] = maximum_filter(hgt, size=size, mode="nearest")
+        if size not in max_filters:
+            max_filters[size] = maximum_filter(hgt, size=size, mode="nearest")
         ij = np.clip(np.rint((centers[..., :2] - terrain.min_point) / dx).astype(np.int64), 0, shape - 1)
-        return filters[size][ij[..., 0], ij[..., 1]]
+        hi = max_filters[size][ij[..., 0], ij[..., 1]]
+        if not need_min:
+            return hi, None
+        if size not in min_filters:
+            min_filters[size] = minimum_filter(hgt, size=size, mode="nearest")
+        return hi, min_filters[size][ij[..., 0], ij[..., 1]]
 
     for g, pts in enumerate(surface.geom_points):
         c, r = surface.centers[g], surface.radii[g]
         wc = geom_pos[:, g] + geom_mat[:, g] @ c
-        near = np.flatnonzero(wc[:, 2] - r < highest(wc, r))  # poses with the geom's sphere down at the terrain
+        near = np.flatnonzero(wc[:, 2] - r < _bounds(wc, r)[0])  # poses with the geom's sphere down at the terrain
         if not len(near):
             continue
         cr, start = surface.cluster_radius[g], surface.cluster_start[g]
-        cw = geom_pos[near, g][:, None, :] + np.einsum("pab,cb->pca", geom_mat[near, g], surface.cluster_centers[g])
-        low = cw[..., 2] - cr < highest(cw, cr)  # [poses, clusters]
+        cw = geom_pos[near, g][:, None, :] + np.matmul(geom_mat[near, g], surface.cluster_centers[g].T).swapaxes(1, 2)
+        h_hi, h_lo = _bounds(cw, cr, need_min=True)
+        assert h_lo is not None
+        low = cw[..., 2] - cr < h_hi  # [poses, clusters]
+        if not low.any():
+            continue
+        # Batch non-flat candidate points across all clusters of geom g into ONE surface_height call
+        cand_w: list[np.ndarray] = []
+        cand_pose: list[np.ndarray] = []
+        cand_flat: list[np.ndarray] = []
+        gp_g = geom_pos[:, g]
+        gm_g = geom_mat[:, g]
+        gm_gx = gm_g[:, 0, :]
+        gm_gy = gm_g[:, 1, :]
+        gm_gz = gm_g[:, 2, :]
         for k in np.flatnonzero(low.any(axis=0)):
             cp = pts[start[k] : start[k + 1]]
-            poses = near[low[:, k]]
-            for s in range(0, len(poses), max(budget // len(cp), 1)):
-                idx = poses[s : s + max(budget // len(cp), 1)]
-                w = (geom_pos[idx, g][:, None, :] + np.einsum("pab,nb->pna", geom_mat[idx, g], cp)).reshape(-1, 3)
-                h = surface_height(np, w[:, :2], hgt, meta)
-                below = np.flatnonzero(w[:, 2] < h)
-                if not len(below):
+            sel_k = low[:, k]
+            poses = near[sel_k]
+            hi_k, lo_k = h_hi[sel_k, k], h_lo[sel_k, k]
+            step = max(budget // len(cp), 1)
+            for s in range(0, len(poses), step):
+                idx = poses[s : s + step]
+                hi_s, lo_s = hi_k[s : s + step], lo_k[s : s + step]
+                zw = gp_g[idx, 2:3] + gm_gz[idx] @ cp.T
+                maybe = zw < hi_s[:, None]
+                if not maybe.any():
                     continue
-                d = np.maximum(-_sdf_exact(terrain, w[below])[0], 0.0)
-                pose = idx[below // len(cp)]
-                np.maximum.at(depth, pose, d)
-                top = int(np.argmax(d))
-                geom_depth[g] = max(geom_depth[g], float(d[top]))
-                if d[top] > worst[2]:
-                    worst = (g, int(pose[top]), float(d[top]))
+                pi, ni = np.nonzero(maybe)
+                idx_p = idx[pi]
+                zw_m = zw[pi, ni]
+                if len(pi) * 4 > maybe.size:
+                    xw_m = (gp_g[idx, 0:1] + gm_gx[idx] @ cp.T)[pi, ni]
+                    yw_m = (gp_g[idx, 1:2] + gm_gy[idx] @ cp.T)[pi, ni]
+                else:
+                    cp_m = cp[ni]
+                    xw_m = gp_g[idx_p, 0] + (gm_gx[idx_p] * cp_m).sum(axis=1)
+                    yw_m = gp_g[idx_p, 1] + (gm_gy[idx_p] * cp_m).sum(axis=1)
+                cand_w.append(np.column_stack((xw_m, yw_m, zw_m)))
+                cand_pose.append(idx_p)
+                cand_flat.append(hi_s[pi] == lo_s[pi])
+        if not cand_w:
+            continue
+        w_all = np.concatenate(cand_w, axis=0)
+        p_all = np.concatenate(cand_pose)
+        f_all = np.concatenate(cand_flat)
+        if f_all.all():
+            below = np.arange(len(w_all))
+        else:
+            below_mask = f_all.copy()
+            nf = ~f_all
+            below_mask[nf] = w_all[nf, 2] < surface_height(np, w_all[nf, :2], hgt, meta)
+            below = np.flatnonzero(below_mask)
+        if not len(below):
+            continue
+        d = np.maximum(-_sdf_exact(terrain, w_all[below])[0], 0.0)
+        pose = p_all[below]
+        np.maximum.at(depth, pose, d)
+        top = int(np.argmax(d))
+        geom_depth[g] = max(geom_depth[g], float(d[top]))
+        if d[top] > worst[2]:
+            worst = (g, int(pose[top]), float(d[top]))
     if worst[0] >= 0:  # the deepest geom at its deepest pose: every mesh vertex
         g, p = worst[0], worst[1]
         w = geom_pos[p, g] + surface.geom_vertices[g] @ geom_mat[p, g].T
@@ -758,7 +809,12 @@ def mesh_penetration(
 
 
 def edge_penetration(
-    surface: DenseRobotSurface, edge_points: np.ndarray, geom_pos: np.ndarray, geom_mat: np.ndarray
+    surface: DenseRobotSurface,
+    edge_points: np.ndarray,
+    geom_pos: np.ndarray,
+    geom_mat: np.ndarray,
+    *,
+    tree: Any = None,
 ) -> dict[str, Any]:
     """Depth of terrain edge samples ``edge_points [E, 3]`` inside the geoms' convex hulls for poses ``geom_pos``,
     ``geom_mat``: ``depth [P]`` (the deepest sample per pose, its distance to the nearest hull face), ``geom_depth
@@ -771,7 +827,8 @@ def edge_penetration(
     e = np.asarray(edge_points, dtype=np.float64).reshape(-1, 3)
     if not len(e):
         return {"depth": depth, "geom_depth": geom_depth, "worst": worst}
-    tree = cKDTree(e)
+    if tree is None:
+        tree = cKDTree(e)
     for g, (nrm, off) in enumerate(surface.hulls):
         if not len(nrm):
             continue
@@ -1518,7 +1575,7 @@ def jitter_metrics(
     v = np.diff(q[:, 7:], axis=0) * fps
     a = np.diff(v, axis=0) * fps
     if len(a) == 0 or a.shape[1] == 0:
-        return {k: 0.0 for k in _JITTER_KEYS}
+        return dict.fromkeys(_JITTER_KEYS, 0.0)
     flip = (v[1:] * v[:-1] < 0.0) & (np.minimum(np.abs(v[1:]), np.abs(v[:-1])) > FLIP_SPEED)
     peak = np.abs(a).max(axis=1)
     root = np.asarray(q[:, :3] if pelvis is None else pelvis, dtype=np.float64)

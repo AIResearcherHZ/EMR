@@ -77,7 +77,7 @@ class HandGeometry:
             raise
 
     @classmethod
-    def load(cls, path: Path) -> "HandGeometry":
+    def load(cls, path: Path) -> HandGeometry:
         with np.load(path, allow_pickle=False) as data:
             return cls(
                 **{

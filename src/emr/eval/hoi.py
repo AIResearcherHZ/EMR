@@ -543,11 +543,11 @@ def _finger_metrics(ctx: RobotContext) -> None:
             )
     ctx.finger_hulls, ctx.extra["_finger_link_groups"] = hulls, link_groups
     try:
-        import smplx
+        from emr.human.mano import load_mano_numpy
 
-        mano = smplx.MANO(model_path=str(resolve_mano_path(None)), is_rhand=True, use_pca=False)
+        mano = load_mano_numpy(resolve_mano_path(None))
         jp = np.array([0] + [parts.index(f) for f in ("index", "middle", "pinky", "ring", "thumb") for _ in range(3)])
-        ctx.mano_parts = jp[np.argmax(mano.lbs_weights.detach().cpu().numpy(), 1)]
+        ctx.mano_parts = jp[np.argmax(mano.lbs_weights, 1)]
     except Exception as exc:
         ctx.extra["mano_error"] = type(exc).__name__
 
@@ -1266,7 +1266,7 @@ def evaluate_result(
     sdfs = [ObjectSDF.build(p.vertices, p.faces, open_cavity, label=f"{obj_name}_{p.name}") for p in clip_parts]
     hand_free = open_cavity and th.get("open_cavity_depth", "filled") == "hand_free"
     pocket_kw = pocket_params(th)
-    hand_sdfs = {s: sdfs for s in SIDES}
+    hand_sdfs = dict.fromkeys(SIDES, sdfs)
     pocket_cm3 = {}
     if hand_free:
         Pc = clip.part_poses()
@@ -1576,7 +1576,7 @@ def evaluate_result(
                     100.0 * est / out["hands_anchor_frames"] if out["hands_anchor_frames"] else None
                 )
         for key in [f"contact{dc}" for dc in th["contact_delta_mm"]] + ["f1_5"]:
-            vals = [(out.get(f"{s}_{key}"), n_a[s]) for s in SIDES if out.get(f"{s}_{key}") is not None and n_a[s]]
+            vals = [(v, n_a[s]) for s in SIDES if (v := out.get(f"{s}_{key}")) is not None and n_a[s]]
             out[f"hands_{key}"] = sum(v * w for v, w in vals) / sum(w for _, w in vals) if vals else None
         for key in (
             "e_dir",
@@ -1643,9 +1643,8 @@ def evaluate_result(
         )
     out.update(
         head_near_frames=int(hn.sum()),
-        **{
-            k: None
-            for k in (
+        **dict.fromkeys(
+            (
                 "head_near_absdiff_median",
                 "head_near_absdiff_max",
                 "head_near_absdiff_human_median",
@@ -1653,7 +1652,7 @@ def evaluate_result(
                 "head_clearance_robot_median",
                 "head_clearance_robot_min",
             )
-        },
+        ),
     )
     if hn.any() and ctx.head_geom is not None:
         dr = np.linalg.norm(O[:, :3, 3] - head, axis=1)
@@ -1707,7 +1706,7 @@ def evaluate_result(
             low[upd] = z[upd]
             xy[upd] = np.einsum("tij,tj->ti", Pr[upd, j, :2, :3], vh[idx[upd]]) + Pr[upd, j, :2, 3]
     support = np.zeros(T)
-    if tab is not None:
+    if tab is not None and top_z is not None:
         lt = np.einsum("tji,tj->ti", tab[:, :3, :3], np.c_[xy, low] - tab[:, :3, 3]) - t_center
         thin = int(np.argmin(t_half))
         support = np.where(
@@ -1897,7 +1896,8 @@ def _fmt(v: Any) -> str:
 def summarize(rows: list[dict[str, Any]], config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Pooled values of one method's per-clip rows over the config's table rows, the gate pass rate per gate and the
     targets."""
-    cfg, out = config or load_metrics_config(), {"clips": len(rows)}
+    cfg = config or load_metrics_config()
+    out: dict[str, Any] = {"clips": len(rows)}
     for g in cfg["groups"]:
         for r_ in g["rows"]:
             key, how = r_["key"], r_.get("pool", "mean")
@@ -1906,7 +1906,7 @@ def summarize(rows: list[dict[str, Any]], config: dict[str, Any] | None = None) 
                 s = sum(r["solve_s"] for r in rows if r.get("solve_s"))
                 out[tag] = sum(r["frames"] for r in rows if r.get("solve_s")) / s if s else None
                 continue
-            vals = [(r.get(key), r) for r in rows if r.get(key) is not None]
+            vals = [(v, r) for r in rows if (v := r.get(key)) is not None]
             if not vals:
                 out[tag] = None
             elif how in ("mean", "sum", "max"):

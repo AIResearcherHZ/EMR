@@ -60,6 +60,8 @@ UNCHECKED = -2.0e3
 FOREARM_LINKS = ("elbow_link", "wrist_roll_link", "wrist_pitch_link", "wrist_yaw_link")
 _SPHERE_TABLE_MEMO: OrderedDict[Any, Any] = OrderedDict()
 _SPHERE_TABLE_MEMO_MAX = 8
+_JAX: Any = None
+_FRAX: Any = None
 BODY_DEFAULTS: dict[str, Any] = {
     "sc_rows": 24,
     "hand_sphere_max": 96,
@@ -623,7 +625,7 @@ def _active_rows(J: np.ndarray, on: np.ndarray, w2: float, r: np.ndarray) -> tup
 
 def _jax_parts() -> dict[str, Any]:
     global _JAX
-    if "_JAX" in globals():
+    if _JAX is not None:
         return _JAX
     import jax
     import jax.numpy as jnp
@@ -1009,7 +1011,7 @@ def _jax_parts() -> dict[str, Any]:
 
 def _frax_parts() -> dict[str, Any]:
     global _FRAX
-    if "_FRAX" in globals():
+    if _FRAX is not None:
         return _FRAX
     import elastiqp.jax
     import jax
@@ -1131,8 +1133,8 @@ def _frax_parts() -> dict[str, Any]:
                     w = jnp.concatenate(wts)
                     wjs.append(w[:, None] * J)
                     wvs.append(w * v)
-                elif hasattr(task, "linearize_kin"):
-                    J, v, w = task.linearize_kin(kin, ref)
+                elif callable(linearize_kin := getattr(task, "linearize_kin", None)):
+                    J, v, w = linearize_kin(kin, ref)
                     wjs.append(w[:, None] * J)
                     wvs.append(w * v)
                 else:
@@ -1165,8 +1167,8 @@ def _frax_parts() -> dict[str, Any]:
                     keep = slice(None) if con.max_rows is None else jax.lax.top_k(-h_c, con.max_rows)[1]
                     Gs.append(-point_jacobians(jv[con.joint_idx][keep], jw[con.joint_idx][keep], r[keep])[:, 2])
                     hs.append(con.gain * h_c[keep])
-                elif hasattr(con, "rows_kin"):
-                    G_c, h_c = con.rows_kin(kin, ref)
+                elif callable(rows_kin := getattr(con, "rows_kin", None)):
+                    G_c, h_c = rows_kin(kin, ref)
                     Gs.append(G_c)
                     hs.append(h_c)
                 else:
@@ -1355,7 +1357,7 @@ class BodySolver:
             ],
             -2,
         )
-        self._fk_spec = {
+        self._fk_spec: dict[str, Any] = {
             "quat": bool(r.is_quaternion_base),
             "iv": iv,
             "iq": r.nq_floating if r.is_quaternion_base else 0,
@@ -2038,7 +2040,7 @@ class BodySolver:
         fore_rw = frames.get("fore_rw")
         Wp = (pw[:, :, None] * w_palm[None, None]) ** 2
         Wf = (np.asarray(foot_w)[:, :, None] * w_foot[None, None]) ** 2
-        Ws = (wsw * (1.0 - np.clip(np.asarray(foot_w), 0.0, 1.0))) ** 2
+        Ws = (wsw * (1.0 - np.clip(np.asarray(foot_w, dtype=np.float64), 0.0, 1.0))) ** 2
         hold_iters, costs = min(int(cfg["refine_elbow_hold_iters"]), max(n_iters - 1, 0)), []
         # joint-limit rows (per degree past a limit; 0: off, the joints are only clipped after the smoothing): a
         # trajectory smoothed without them runs past a limit and the clip leaves a kink (the joint stops dead at the
@@ -2069,6 +2071,7 @@ class BodySolver:
             y[1:, 3:6] = np.cumsum(dq[:, 3:6], axis=0)
             dref, a = _diff_np(qc, qr, quat_base)[:, self.active], D @ y
             Hp_, gp_ = _normal(Jp, Wp, e)
+            assert gp_ is not None
             Hb, g0 = Hp_ + _normal(Jf, Wf)[0] + H_reg[None], -gp_ + prior[None] * dref
             cost = float((Wp * e**2).sum() + (prior[None] * dref**2).sum() + ((a * wa) ** 2).sum())
             if rw.any():
@@ -2123,6 +2126,7 @@ class BodySolver:
                 res = v_a - np.linalg.norm(v_a, axis=-1, keepdims=True) * arm_dir
                 w_ad = (1.0 if aw is None else aw[:, :, None, None]) * (1.0 if ua_w2 is None else ua_w2)
                 Hd_, gd_ = _normal(Jv_, w_ad, res)
+                assert gd_ is not None
                 Hb, g0, cost = Hb + wdir**2 * Hd_, g0 - wdir**2 * gd_, cost + float(wdir**2 * (w_ad * res**2).sum())
             ga = -(D.T @ (a * wa**2)).reshape(-1) - (V.T @ ((V @ y) * wv**2)).reshape(-1)
             static, ga_c, on_c = ab_static, 0.0, None

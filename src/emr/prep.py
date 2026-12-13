@@ -7,12 +7,13 @@ import os
 import weakref
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from emr._platform import file_lock
 
 FAST_PREP_ENV, _RESERVED = "EMR_FAST_PREP", 0
-_ALL: "weakref.WeakSet[Memo] | None" = None
+_ALL: weakref.WeakSet[Memo] | None = None
 
 
 def fast_prep() -> bool:

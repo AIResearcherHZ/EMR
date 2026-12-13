@@ -1161,7 +1161,7 @@ class HandStage:
             diagnostics={
                 "compile_s": 0.0,
                 "spheres_s": prep_s,
-                "wrist_rows": {s: False for s in SIDES},
+                "wrist_rows": dict.fromkeys(SIDES, False),
                 **(diagnostics or {}),
             },
         )
@@ -1184,7 +1184,7 @@ class HandStage:
         T, acc = clip.num_frames, self._acc(clip.num_frames)
         solve_s = 0.0
         compile_s = 0.0
-        diag = {}
+        diag: dict[str, Any] = {}
         self.last_q = {}
         self._last_edges = {}
         bypass = self.setting("idle_bypass")
@@ -1218,13 +1218,14 @@ class HandStage:
                 **{f"{side}_plan_s": plan_s},
             )
         t0, spheres = time.perf_counter(), self.hand_spheres(acc["fingers"])
+        spheres_s = time.perf_counter() - t0
         diag.update(
-            spheres_s=time.perf_counter() - t0,
+            spheres_s=spheres_s,
             compile_s=compile_s,
             wrist_rows={s: self.wrist[s] is not None for s in SIDES},
         )
         return HandPlan(
-            side_names=SIDES, **acc, hand_spheres=spheres, solve_s=solve_s + diag["spheres_s"], diagnostics=diag
+            side_names=SIDES, **acc, hand_spheres=spheres, solve_s=solve_s + spheres_s, diagnostics=diag
         )
 
     def refit(
@@ -1243,7 +1244,7 @@ class HandStage:
         out = np.array(plan.fingers, dtype=np.float64, copy=True)
         human = clip.part_poses()
         robot_parts = human if part_poses is None else np.asarray(part_poses, np.float64)
-        self.last_refit = {"solve_s": 0.0, "compile_s": 0.0}
+        self.last_refit: dict[str, Any] = {"solve_s": 0.0, "compile_s": 0.0}
         for k, side in enumerate(SIDES):
             if not len(frames := np.flatnonzero(np.asarray(mask)[:, k])):
                 continue

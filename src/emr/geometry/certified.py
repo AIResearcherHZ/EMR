@@ -561,9 +561,8 @@ class UpperGrid:
     def build(cls, upper_fn, lower: np.ndarray, upper: np.ndarray, pitch: float = UPPER_GRID_PITCH) -> UpperGrid:
         lower, upper = np.asarray(lower, dtype=np.float64), np.asarray(upper, dtype=np.float64)
         shape = np.maximum(np.ceil((upper - lower) / pitch).astype(np.int64), 1)
-        centres = lower + pitch * (
-            np.stack(np.meshgrid(*[np.arange(n) for n in shape], indexing="ij"), -1).reshape(-1, 3) + 0.5
-        )
+        grid = np.asarray(np.stack(np.meshgrid(*[np.arange(n) for n in shape], indexing="ij"), -1), dtype=np.float64)
+        centres = lower + pitch * (grid.reshape(-1, 3) + 0.5)
         val = np.asarray(upper_fn(centres), dtype=np.float64) + pitch * math.sqrt(3.0) / 2.0 + DIST_TOL
         v32 = val.astype(np.float32)
         return cls(

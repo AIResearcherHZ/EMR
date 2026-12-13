@@ -56,7 +56,7 @@ def test_pad_anchors_and_initializer_on_self_retargeting(robot):
     """Anchors on the robot's own pads merge onto those pads, and q^init has the robot's shape."""
     q = grasp_trajectory(robot, 4)
     hand = robot_hand_sequence(robot, q)
-    anchors = robot_contact_anchors(robot, q, {r: None for r in REGIONS}, force=FORCES)
+    anchors = robot_contact_anchors(robot, q, dict.fromkeys(REGIONS), force=FORCES)
     setup = DexterousSetup(robot)
     pads = setup.pad_anchors(hand, anchors)
     for region in REGIONS:

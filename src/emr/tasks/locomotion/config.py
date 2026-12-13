@@ -446,7 +446,8 @@ class LocomotionConfig:
         for joint, spec in rc.get("bones", {}).items():
             if len(spec) != 2 or len(spec[1]) != 3 or not np.linalg.norm(spec[1]) > 0:
                 raise ValueError(f"rest_calibration bone {joint!r} is [elbow, [x, y, z]]")
-            rc_bones[str(joint)] = (str(spec[0]), tuple(float(x) for x in spec[1]))
+            b0, b1, b2 = (float(x) for x in spec[1])
+            rc_bones[str(joint)] = (str(spec[0]), (b0, b1, b2))
         if rc.get("enabled", False):
             if not af.get("enabled", False):
                 raise ValueError("rest_calibration needs arm_frames")

@@ -253,7 +253,8 @@ def load_parkour_clip(
     t0 = leading_bind_frames(root_pos) if trim_bind else 0
     name = pkl.stem
     rel = paths.relative_to_root(pkl, root_dir)
-    misc = ms.get("misc_data") if isinstance(ms.get("misc_data"), dict) else {}
+    raw_misc = ms.get("misc_data")
+    misc: dict[str, Any] = raw_misc if isinstance(raw_misc, dict) else {}
     meta: dict[str, Any] = {
         "format": "parc_ms",
         "dataset": DATASET_DIRNAME,

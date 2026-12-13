@@ -9,13 +9,13 @@ import time
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from emr.solvers.jax_setup import configure_jax_env, enable_x64, trim_heap
 
 configure_jax_env()
 
-import elastiqp.jax as eqp  # noqa: E402
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
@@ -46,21 +46,24 @@ from emr.tasks.dexterous.bimanual import (  # noqa: E402
 )
 from emr.tasks.dexterous.init import FUSED_HINGE, LONG_FINGERS, fused_rest_bends  # noqa: E402
 from emr.tasks.dexterous.thumb_map import ThumbAffineMap, default_thumb_map, thumb_joint_indices  # noqa: E402
+from emr.tasks.teleop._dexterous_kernel import (  # noqa: E402
+    _DIP_IDS,
+    _MM,
+    _fit_poly_flex_jnp,
+    _horner_jnp,
+    _kinematic_normals_xp,
+    _pulp_from_kp_xp,
+    _uvec_xp,
+    build_dexterous_kernel,
+    quat_wxyz_to_rmat,
+    rmat_to_quat_wxyz,
+    segment_closest_points,
+)
 from emr.tasks.teleop.config import SHIPPED_DEXTEROUS_ROBOTS, DexterousTeleopConfig  # noqa: E402
 from emr.tasks.teleop.filters import (  # noqa: E402
     FlatLayout,
     SE3KalmanParams,
-    flat_euro_step_xp,
-    flat_kf_step_xp,
-    flat_so3_euro_step_xp,
-    joint_limiter_step_xp,
     make_chunked_scan,
-    pos_gate_step_xp,
-    quat_conj_xp,
-    quat_exp_xp,
-    quat_log_xp,
-    quat_mul_xp,
-    quat_norm_xp,
 )
 from emr.tasks.teleop.types import (  # noqa: E402
     CalibrationData,
@@ -73,110 +76,11 @@ from emr.tasks.teleop.types import (  # noqa: E402
 )
 
 MIRROR_X = np.diag([-1.0, 1.0, 1.0])
-
-
-def quat_wxyz_to_rmat(quat_wxyz: Any) -> jax.Array:
-    q = jnp.asarray(quat_wxyz)
-    q = q / jnp.linalg.norm(q)
-    w, x, y, z = q
-    return jnp.array(
-        [
-            [1 - 2 * y * y - 2 * z * z, 2 * x * y - 2 * z * w, 2 * x * z + 2 * y * w],
-            [2 * x * y + 2 * z * w, 1 - 2 * x * x - 2 * z * z, 2 * y * z - 2 * x * w],
-            [2 * x * z - 2 * y * w, 2 * y * z + 2 * x * w, 1 - 2 * x * x - 2 * y * y],
-        ]
-    )
-
-
-def rmat_to_quat_wxyz(R: Any) -> jax.Array:
-    R = jnp.asarray(R)
-    tr = R[0, 0] + R[1, 1] + R[2, 2]
-    ww = 1.0 + tr
-    xx = 1.0 + 2.0 * R[0, 0] - tr
-    yy = 1.0 + 2.0 * R[1, 1] - tr
-    zz = 1.0 + 2.0 * R[2, 2] - tr
-    wx, wy, wz = R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]
-    xy, xz, yz = R[0, 1] + R[1, 0], R[0, 2] + R[2, 0], R[1, 2] + R[2, 1]
-    quat = jnp.where(
-        (ww >= xx) & (ww >= yy) & (ww >= zz),
-        jnp.array([ww, wx, wy, wz]),
-        jnp.where(
-            (xx >= yy) & (xx >= zz),
-            jnp.array([wx, xx, xy, xz]),
-            jnp.where(yy >= zz, jnp.array([wy, xy, yy, yz]), jnp.array([wz, xz, yz, zz])),
-        ),
-    )
-    return quat / jnp.linalg.norm(quat)
-
-
-def segment_closest_points(a0: Any, a1: Any, b0: Any, b1: Any, eps: float = 1e-12) -> tuple[Any, Any]:
-    xp = jnp if isinstance(a0, jax.Array) else np
-    d1, d2, r = a1 - a0, b1 - b0, a0 - b0
-    a, e, f = xp.sum(d1 * d1, -1), xp.sum(d2 * d2, -1), xp.sum(d2 * r, -1)
-    c, b = xp.sum(d1 * r, -1), xp.sum(d1 * d2, -1)
-    denom = a * e - b * b
-    s = xp.where(denom > eps, xp.clip((b * f - c * e) / xp.where(denom > eps, denom, 1.0), 0.0, 1.0), 0.0)
-    s = xp.where(a > eps, xp.where(e > eps, s, xp.clip(-c / xp.where(a > eps, a, 1.0), 0.0, 1.0)), 0.0)
-    t = xp.where(e > eps, (b * s + f) / xp.where(e > eps, e, 1.0), 0.0)
-    tc = xp.clip(t, 0.0, 1.0)
-    s = xp.where((t != tc) & (a > eps), xp.clip((tc * b - c) / xp.where(a > eps, a, 1.0), 0.0, 1.0), s)
-    return a0 + s[..., None] * d1, b0 + tc[..., None] * d2
-
-_MM = 1000.0
-_SQRT_HALF = math.sqrt(0.5)
 _PALM_FINE_PTS = 16
 _MAX_STREAM_DT = 0.1
-_JOINT_STOP_RAD = 0.085
-# Weights of the acceleration rows (per mm, per rad, per rad): each step is pulled toward the constant-velocity
-# prediction of the last two commands (wrist translation, wrist rotation, joints). Without them only the joint
-# limiter's acceleration box bounds a step's change of velocity; a solve that wants more than the box lands on
-# its far side every frame, and the command oscillates bang-bang between the box's two ends (period 2, amplitude
-# a_cap dt^2) even on a smooth input.
-_ACC_W_T = 8.0
-_ACC_W_R = 60.0
-_ACC_W_J = 600.0
-# Finger-finger self rows: one hinge row per capsule pair. False: one row per finger pair, on the pair's closest
-# capsules; neighbouring fingers sit within the clearance on most frames, the closest capsule pair hops as the
-# fingers curl, the row's point and direction jump with it, and the joints twitch (SHARPA Wave on a fast GRAB
-# clip: 9.2 -> 2.1 one-frame twitches per 100 frames, 22.6 -> 3.5 zigzags; self-penetration and tip error unchanged).
 _SELF_ROWS_ALL = True
 _PAIR_INDICES = tuple((i, j) for i in range(5) for j in range(i + 1, 5))
-_THUMB_BONE_INDICES = (1, 2, 3)
-_DIP_IDS = np.asarray([FINGER_KEYPOINTS[f][2] for f in FINGERS])
-_BASE_IDS = np.asarray([FINGER_KEYPOINTS[f][0] for f in FINGERS])
-_PROX_IDS = np.asarray([FINGER_KEYPOINTS[f][1] for f in FINGERS])
 _TIP_IDS = np.asarray(TIP_KEYPOINTS)
-
-
-def _uvec_xp(v: Any, xp: Any = np) -> Any:
-    return v / xp.maximum(xp.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
-
-
-def _kinematic_normals_xp(kp: Any, xp: Any = np) -> Any:
-    fp = _uvec_xp(kp[MIDDLE_MCP] - kp[WRIST], xp)
-    ar = kp[PINKY_MCP] - kp[INDEX_MCP]
-    au = _uvec_xp(ar - xp.sum(ar * fp) * fp, xp)
-    pp = xp.cross(fp, au)
-    e_dist = _uvec_xp(kp[_TIP_IDS] - kp[_DIP_IDS], xp)
-    e_prox = _uvec_xp(kp[_PROX_IDS] - kp[_BASE_IDS], xp)
-    u0 = 0.80 * au + 0.60 * pp
-    u_opp = _uvec_xp(u0 - xp.sum(u0 * e_dist[0]) * e_dist[0], xp)
-    b0 = e_dist[0] - e_prox[0]
-    bend = b0 - xp.sum(b0 * e_dist[0]) * e_dist[0]
-    bn = xp.linalg.norm(bend)
-    bu = bend / xp.maximum(bn, 1e-12)
-    bu, wb = xp.where(xp.sum(bu * u_opp) < 0.0, -bu, bu), xp.clip((bn - 0.25) / 0.35, 0.0, 1.0)
-    n_th = _uvec_xp((1.0 - 0.5 * wb) * u_opp + 0.5 * wb * bu, xp)
-    pr4 = e_prox[1:] - xp.sum(e_prox[1:] * pp[None, :], axis=-1, keepdims=True) * pp[None, :]
-    pn4 = xp.linalg.norm(pr4, axis=-1, keepdims=True)
-    fi4 = xp.where(pn4 > 0.3, pr4 / xp.maximum(pn4, 1e-12), fp[None, :])
-    return xp.concatenate([n_th[None, :], _uvec_xp(xp.cross(-xp.cross(pp[None, :], fi4), e_dist[1:]), xp)], axis=0)
-
-
-def _pulp_from_kp_xp(kp: Any, normals: Any, xp: Any = np) -> Any:
-    tip = kp[_TIP_IDS]
-    dip = kp[_DIP_IDS]
-    return 0.5 * (tip + dip) + 0.42 * xp.linalg.norm(tip - dip, axis=-1, keepdims=True) * normals
 
 
 def _check_palm(kp: np.ndarray) -> None:
@@ -188,38 +92,16 @@ def _check_palm(kp: np.ndarray) -> None:
         raise ValueError("keypoints have no palm frame (wrist, index/middle/pinky knuckles collapsed); frame skipped")
 
 
-def _horner_jnp(coef: jax.Array, x: jax.Array) -> jax.Array:
-    """Evaluate ascending-power polynomials ``sum_k coef[:, k] * x**k`` via Horner's rule."""
-    out = coef[:, -1] + 0.0 * x
-    for k in range(coef.shape[1] - 2, -1, -1):
-        out = out * x + coef[:, k]
-    return out
-
-
-def _fit_poly_flex_jnp(
-    th_flex: jax.Array,
-    pf_col: jax.Array,
-    pf_coef: jax.Array,
-    pf_dcoef: jax.Array,
-    pf_tgt: jax.Array,
-    q_lo_flex: jax.Array,
-    q_hi_flex: jax.Array,
-    iters: int = 10,
-) -> jax.Array:
-    """Refine initial flexion angles for nonlinearly coupled columns via projected 1-D Gauss-Newton.
-
-    Matches :func:`emr.tasks.dexterous.init._fit_column` closely while keeping
-    each iterate inside ``[q_lo_flex, q_hi_flex]`` (the verified monotone domain) and guarding against
-    near-zero derivatives."""
-    th = jnp.clip(th_flex, q_lo_flex, q_hi_flex)
-    for _ in range(iters):
-        th_h = th[pf_col]
-        g_h = _horner_jnp(pf_dcoef, th_h)
-        r_h = _horner_jnp(pf_coef, th_h) - pf_tgt
-        num = jnp.zeros_like(th).at[pf_col].add(g_h * r_h)
-        den = jnp.zeros_like(th).at[pf_col].add(g_h * g_h)
-        th = jnp.clip(th - num / jnp.maximum(den, 1e-12), q_lo_flex, q_hi_flex)
-    return th
+__reexported__ = (
+    _fit_poly_flex_jnp,
+    _horner_jnp,
+    _kinematic_normals_xp,
+    _pulp_from_kp_xp,
+    _uvec_xp,
+    quat_wxyz_to_rmat,
+    rmat_to_quat_wxyz,
+    segment_closest_points,
+)
 
 
 def teleop_unsupported_reason(robot: str) -> str | None:
@@ -719,980 +601,118 @@ class DexterousTeleopRetargeter:
         pen_1h_np = np.concatenate([np.full(n_palm_rows, 1e7), np.full(2 * nv, 1e9)])
         pen_2h_np = np.concatenate([np.full(n_palm_rows + n_hh_rows, 1e7), np.full(2 * nv, 1e9)])
 
-        def skew(v: jax.Array) -> jax.Array:
-            z = jnp.zeros_like(v[..., 0])
-            vx = v[..., 0]
-            vy = v[..., 1]
-            vz = v[..., 2]
-            return jnp.stack(
-                [jnp.stack([z, -vz, vy], -1), jnp.stack([vz, z, -vx], -1), jnp.stack([-vy, vx, z], -1)], -2
-            )
-
-        def ss01(u: jax.Array) -> jax.Array:
-            uc = jnp.clip(u, 0.0, 1.0)
-            return uc * uc * (3.0 - 2.0 * uc)
-
-        def rodrigues(w: jax.Array) -> jax.Array:
-            th2 = jnp.sum(w * w, axis=-1, keepdims=True)
-            sm = th2 < 1e-12
-            th = jnp.sqrt(jnp.where(sm, 1.0, th2))
-            km = skew(w)
-            return (
-                jnp.broadcast_to(jnp.eye(3, dtype=w.dtype), km.shape)
-                + jnp.where(sm, 1.0 - th2 / 6.0, jnp.sin(th) / th)[..., None] * km
-                + jnp.where(sm, 0.5 - th2 / 24.0, (1.0 - jnp.cos(th)) / th2)[..., None] * (km @ km)
-            )
-
-        def q_to_rmat(q: jax.Array) -> jax.Array:
-            return quat_wxyz_to_rmat(quat_norm_xp(q, jnp))
-
-        def rmat_to_q(rm: jax.Array) -> jax.Array:
-            q = quat_norm_xp(rmat_to_quat_wxyz(rm), jnp)
-            return jnp.where(q[0] < 0.0, -q, q)
-
-        def q_to_aa(q: jax.Array) -> jax.Array:
-            return quat_log_xp(quat_norm_xp(q, jnp), jnp)
-
-        def aa_nearest(w: jax.Array, w_ref: jax.Array) -> jax.Array:
-            th2 = jnp.dot(w, w)
-            sm = th2 < 1e-12
-            th = jnp.sqrt(jnp.where(sm, 1.0, th2))
-            r_ref = jnp.linalg.norm(w_ref)
-            u = w / th
-            ident = jnp.where(
-                r_ref > 1e-9, (2.0 * math.pi * jnp.round(r_ref / (2.0 * math.pi)) / jnp.maximum(r_ref, 1e-9)) * w_ref, w
-            )
-            return jnp.where(
-                sm, ident, u * (th + 2.0 * math.pi * jnp.round((jnp.dot(u, w_ref) - th) / (2.0 * math.pi)))
-            )
-
-        def palm_frame(kp_c: jax.Array) -> jax.Array:
-            fp = _uvec_xp(kp_c[MIDDLE_MCP] - kp_c[WRIST], jnp)
-            ar = kp_c[PINKY_MCP] - kp_c[INDEX_MCP]
-            au = _uvec_xp(ar - jnp.dot(ar, fp) * fp, jnp)
-            return jnp.stack([fp, au, jnp.cross(fp, au)], axis=-1)
-
-        orig_r_j = jnp.asarray(orig_r_np)
-        orig_p_j = jnp.asarray(orig_p_np)
-        axis_j = jnp.asarray(axis_np)
-        src_j = jnp.asarray(src_np)
-        mult_j = jnp.asarray(mult_np)
-        off_j = jnp.asarray(off_np)
-        rev_j = jnp.asarray(kind_np == 1, dtype=jnp.float64)
-        pris_j = jnp.asarray(kind_np == 2, dtype=jnp.float64)
-        anc_j = jnp.asarray(anc_np)
-        c_act_j = jnp.asarray(c_act_np)
-        if has_poly:
-            poly_row_j = jnp.asarray(poly_row_np)
-            poly_src_j = jnp.asarray(poly_src_np)
-            poly_coef_j = jnp.asarray(poly_coef_np)
-            poly_dcoef_j = jnp.asarray(poly_dcoef_np)
-
-        def fk_rp(tw: jax.Array, rw: jax.Array, th: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-            qj = th[src_j] * mult_j + off_j
-            if has_poly:
-                qj = qj.at[poly_row_j].set(_horner_jnp(poly_coef_j, th[poly_src_j]))
-            r_loc = rodrigues(axis_j * (qj * rev_j)[:, None])
-            q_pr = qj * pris_j
-            rs = [rw]
-            ps = [tw]
-            jps = []
-            jas = []
-            for k, p_idx in enumerate(parents):
-                jf_r = rs[p_idx] @ orig_r_j[k]
-                jf_p = rs[p_idx] @ orig_p_j[k] + ps[p_idx]
-                jps.append(jf_p)
-                ja_k = jf_r @ axis_j[k]
-                jas.append(ja_k)
-                rs.append(jf_r @ r_loc[k])
-                ps.append(jf_p + q_pr[k] * ja_k)
-            return jnp.stack(rs), jnp.stack(ps), jnp.stack(jps), jnp.stack(jas)
-
-        def fk_and_jac(xs: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-            tw = xs[:3]
-            rw = q_to_rmat(xs[3:7])
-            th = xs[7:]
-            c_act = (
-                c_act_j.at[poly_row_j, poly_src_j].set(_horner_jnp(poly_dcoef_j, th[poly_src_j]))
-                if has_poly
-                else c_act_j
-            )
-            r_all, olinks, jorig, jaxis = fk_rp(tw, rw, th)
-            jv_j = anc_j[:, :, None] * (
-                rev_j[None, :, None] * jnp.cross(jaxis[None, :, :], olinks[:, None, :] - jorig[None, :, :])
-                + pris_j[None, :, None] * jaxis[None, :, :]
-            )
-            jv_all = jnp.concatenate(
-                [
-                    jnp.broadcast_to(jnp.eye(3, dtype=th.dtype), (num_links, 3, 3)),
-                    -skew(olinks - tw[None, :]) @ rw[None, :, :],
-                    jnp.einsum("lkd,kn->ldn", jv_j, c_act),
-                ],
-                axis=-1,
-            )
-            jw_all = jnp.concatenate(
-                [
-                    jnp.zeros((num_links, 3, 3), dtype=th.dtype),
-                    jnp.broadcast_to(rw, (num_links, 3, 3)),
-                    jnp.einsum("lkd,kn->ldn", anc_j[:, :, None] * (rev_j[None, :, None] * jaxis[None, :, :]), c_act),
-                ],
-                axis=-1,
-            )
-            return r_all, olinks, jv_all, jw_all
-
-        self._fk_and_jac = fk_and_jac
-
-        def step_body(sv: jax.Array, raw_in: jax.Array) -> tuple[jax.Array, jax.Array]:
-            q_lo_j = jnp.asarray(q_lo_np)
-            q_hi_j = jnp.asarray(q_hi_np)
-            mirror_x = jnp.asarray(mirror_x_np)
-            robot_mirror = jnp.asarray(robot_mirror_np)
-            left_sign = jnp.asarray(left_sign_np)
-
-            oh_end = 93 + 6 * n_caps
-            kp_in = raw_in[:63].reshape(21, 3)
-            pulp_raw = raw_in[63:78].reshape(5, 3)
-            nrm_raw = raw_in[78:93].reshape(5, 3)
-            oh_p0_w = raw_in[93 : 93 + 3 * n_caps].reshape(n_caps, 3)
-            oh_p1_w = raw_in[93 + 3 * n_caps : oh_end].reshape(n_caps, 3)
-            meta = raw_in[oh_end:]
-            dt_in = meta[0]
-            is_left = meta[1] > 0.5
-            exp_reset = meta[2] > 0.5
-            has_mesh_pulp = meta[3] > 0.5
-            has_mesh_nrm = meta[4] > 0.5
-            has_oh = meta[5] > 0.5
-            scale_locked_in = meta[6] > 0.5
-            locked_sc_in = meta[7:12]
-
-            w_raw_in = palm_frame(jnp.where(is_left, kp_in @ mirror_x, kp_in))
-            has_pr = (~exp_reset) & (sl(sv, "has_prev_raw")[0] > 0.5)
-            p_jthr = jnp.maximum(0.04, 3.0 * dt_in)
-            r_jthr = jnp.minimum(jnp.maximum(0.85, 22.0 * dt_in), math.pi - 1e-3)
-            raw_jumped = has_pr & (
-                (jnp.linalg.norm(kp_in[0] - sl(sv, "prev_raw_w")) > p_jthr)
-                | (
-                    jnp.arccos(
-                        jnp.clip(0.5 * (jnp.trace(w_raw_in @ sl(sv, "prev_raw_palm", (3, 3)).T) - 1.0), -1.0, 1.0)
-                    )
-                    > r_jthr
-                )
-            )
-            sv = put(sv, prev_raw_w=kp_in[0], prev_raw_palm=w_raw_in, has_prev_raw=jnp.array([1.0]))
-
-            use_filt_hist = (~exp_reset) & (sl(sv, "filt_init")[0] > 0.5) & (True if kf is not None else (~raw_jumped))
-            rel = kp_in - kp_in[0]
-            if has_kp_gate:
-                ug = (~exp_reset) & (sl(sv, "pg_init")[0] > 0.5) & (True if kf is not None else (~raw_jumped))
-                po_g, rx_g, vn_g, hn_g, _ = pos_gate_step_xp(
-                    rel,
-                    sl(sv, "pg_x", (21, 3)),
-                    sl(sv, "pg_raw", (21, 3)),
-                    sl(sv, "pg_v", (21, 3)),
-                    sl(sv, "pg_h"),
-                    dt_in,
-                    float(cfg.input_kp_gate_m),
-                    cfg.input_kp_gate_hold_s,
-                    cfg.input_kp_gate_speed_gain,
-                    xp=jnp,
-                )
-                rel = jnp.where(ug, po_g, rel)
-                sv = put(
-                    sv,
-                    pg_x=rel,
-                    pg_raw=jnp.where(ug, rx_g, rel),
-                    pg_v=jnp.where(ug, vn_g, 0.0),
-                    pg_h=jnp.where(ug, hn_g, 0.0),
-                    pg_init=jnp.array([1.0]),
-                )
-
-            rel_c_pre = jnp.where(is_left, rel @ mirror_x, rel)
-            rel_src = (rel_c_pre @ palm_frame(rel_c_pre)) if cfg.input_kp_palm_local else rel
-            if kf is None:
-                sv, wo = flat_euro_step_xp(
-                    sv,
-                    lay,
-                    "wf",
-                    1,
-                    kp_in[0][None, :] * 100.0,
-                    dt_in,
-                    cfg.input_kp_min_cutoff_hz,
-                    cfg.input_kp_beta,
-                    1.0,
-                    cfg.input_kp_isotropic,
-                    dz_cm,
-                    use_filt_hist,
-                    jnp,
-                )
-                sv, ro = flat_euro_step_xp(
-                    sv,
-                    lay,
-                    "rf",
-                    21,
-                    rel_src * _MM,
-                    dt_in,
-                    cfg.input_kp_min_cutoff_hz,
-                    # input_kp_beta is per cm/s (the wrist filter's unit) and One-Euro's beta is not scale
-                    # invariant: the keypoints, filtered in mm, take it / 10 so the same speed opens both filters
-                    cfg.input_kp_beta * 0.1,
-                    1.0,
-                    cfg.input_kp_isotropic,
-                    dz_mm,
-                    use_filt_hist,
-                    jnp,
-                )
-                wrist_m = wo[0] / 100.0
-                rel_m = ro / _MM
-                w_for_q = palm_frame(
-                    rel_c_pre
-                    if cfg.input_kp_palm_local
-                    else jnp.where(is_left, (wrist_m + rel_m) @ mirror_x, wrist_m + rel_m)
-                )
-                sv, qon = flat_so3_euro_step_xp(
-                    sv,
-                    lay,
-                    "qf",
-                    1,
-                    rmat_to_q(w_for_q)[None, :],
-                    dt_in,
-                    cfg.wrist_rot_min_cutoff_hz,
-                    cfg.wrist_rot_beta,
-                    1.0,
-                    cfg.wrist_rot_deadzone_rad,
-                    use_filt_hist,
-                    jnp,
-                )
-                q_wf = qon[0]
-                cold_restart = raw_jumped
-            else:
-                sv, wo, w_res = flat_kf_step_xp(
-                    sv,
-                    lay,
-                    "wk",
-                    1,
-                    kp_in[0][None, :] * 100.0,
-                    dt_in,
-                    kf.pos_scaled(100.0),
-                    dz_cm,
-                    use_filt_hist,
-                    False,
-                    jnp,
-                )
-                sv, ro, _ = flat_kf_step_xp(
-                    sv, lay, "rk", 21, rel_src * _MM, dt_in, kf.pos_scaled(_MM), dz_mm, use_filt_hist, False, jnp
-                )
-                wrist_m = wo[0] / 100.0
-                rel_m = ro / _MM
-                w_for_q = palm_frame(
-                    rel_c_pre
-                    if cfg.input_kp_palm_local
-                    else jnp.where(is_left, (wrist_m + rel_m) @ mirror_x, wrist_m + rel_m)
-                )
-                sv, qon, r_res = flat_kf_step_xp(
-                    sv,
-                    lay,
-                    "qk",
-                    1,
-                    rmat_to_q(w_for_q)[None, :],
-                    dt_in,
-                    kf,
-                    cfg.wrist_rot_deadzone_rad,
-                    use_filt_hist,
-                    True,
-                    jnp,
-                )
-                q_wf = qon[0]
-                cold_restart = w_res | r_res
-
-            sv = put(sv, filt_init=jnp.array([1.0]))
-            if cfg.input_kp_palm_local:
-                rel_fc = rel_m @ q_to_rmat(q_wf).T
-                kp_filt = wrist_m + jnp.where(is_left, rel_fc @ mirror_x, rel_fc)
-            else:
-                r_del = q_to_rmat(q_wf) @ w_for_q.T
-                kp_filt = wrist_m + rel_m @ jnp.where(is_left, mirror_x @ r_del @ mirror_x, r_del).T
-
-            f_idx = sl(sv, "frame_idx")[0]
-            dw_t = kp_filt[0] - sl(sv, "prev_tw")
-            dist_tw = jnp.linalg.norm(dw_t)
-            max_sw = 0.95 * float(cfg.vel_cap_wrist_m_s) * dt_in
-            kp_filt = (
-                kp_filt
-                + jnp.where(
-                    (~exp_reset) & (f_idx > 0.5) & (dist_tw > jnp.maximum(max_sw, 1e-12)),
-                    dw_t * (max_sw / jnp.maximum(dist_tw, 1e-12) - 1.0),
-                    0.0,
-                )[None, :]
-            )
-            sv = put(sv, prev_tw=kp_filt[0])
-
-            rec_cnt = jnp.where(exp_reset, 0.0, jnp.where(cold_restart, 45.0, sl(sv, "rec_cnt")[0]))
-            recovering = rec_cnt > 0.5
-            tip_ids = jnp.asarray(TIP_KEYPOINTS)
-            base_ids = jnp.asarray(_BASE_IDS)
-            pulp_shifted = pulp_raw + (kp_filt[tip_ids] - kp_in[tip_ids])
-            kp = jnp.where(is_left, kp_filt @ mirror_x, kp_filt)
-            n_h = jnp.where(
-                has_mesh_nrm,
-                _uvec_xp(jnp.where(is_left, nrm_raw @ mirror_x, nrm_raw), jnp),
-                _kinematic_normals_xp(kp, jnp),
-            )
-            pulp_h = jnp.where(
-                has_mesh_pulp, jnp.where(is_left, pulp_shifted @ mirror_x, pulp_shifted), _pulp_from_kp_xp(kp, n_h, jnp)
-            )
-            oh_p0_c = jnp.where(is_left, oh_p0_w @ mirror_x, oh_p0_w)
-            oh_p1_c = jnp.where(is_left, oh_p1_w @ mirror_x, oh_p1_w)
-
-            w_h = palm_frame(kp)
-            f_palm = w_h[:, 0]
-            a_ulnar = w_h[:, 1]
-            p_palmar = w_h[:, 2]
-            inst_gamma = jnp.clip(
-                jnp.asarray(finger_len_r_np)
-                / jnp.maximum(
-                    jnp.sum(
-                        jnp.linalg.norm(
-                            jnp.diff(kp[jnp.asarray([FINGER_KEYPOINTS[f] for f in FINGERS])], axis=1), axis=-1
-                        ),
-                        axis=1,
-                    ),
-                    1e-6,
-                ),
-                0.75,
-                1.65,
-            )
-            prev_sc = sl(sv, "f_scale")
-            gamma = jnp.where(
-                scale_locked_in,
-                locked_sc_in,
-                jnp.where(
-                    f_idx < 0.5, inst_gamma, jnp.where(f_idx < 14.5, 0.80 * prev_sc + 0.20 * inst_gamma, prev_sc)
-                ),
-            )
-            r_init = w_h @ jnp.asarray(w_r_np).T
-            quat_init = rmat_to_q(r_init)
-            omega_init = q_to_aa(rmat_to_q(r_init))
-
-            bones_h = _uvec_xp(kp[jnp.asarray(bones_b_np)] - kp[jnp.asarray(bones_a_np)], jnp)
-            theta_init = jnp.zeros(nj, dtype=kp.dtype)
-            flex_rows = []
-            for f_i, fname in enumerate(LONG_FINGERS):
-                bb = 4 * FINGERS.index(fname)
-                e0_b = bones_h[bb]
-                e1_b = bones_h[bb + 1]
-                e2_b = bones_h[bb + 2]
-                e3_b = bones_h[bb + 3]
-                mcp_fe = (
-                    jnp.arctan2(jnp.dot(e1_b, p_palmar), jnp.dot(e1_b, f_palm))
-                    - jnp.arctan2(jnp.dot(e0_b, p_palmar), jnp.dot(e0_b, f_palm))
-                    # relative to the robot's rest bends (GeometricInitializer)
-                    - (fused_bend_np[f_i, 0] if fused_np[f_i] else 0.0)
-                )
-                chord_fe = (
-                    (
-                        jnp.arccos(
-                            jnp.clip(
-                                jnp.dot(
-                                    e1_b, _uvec_xp(kp[FINGER_KEYPOINTS[fname][3]] - kp[FINGER_KEYPOINTS[fname][1]], jnp)
-                                ),
-                                -1.0,
-                                1.0,
-                            )
-                        )
-                        - fused_bend_np[f_i, 1]
-                    )
-                    if fused_np[f_i]
-                    else jnp.float64(0.0)
-                )
-                flex_rows.append(
-                    jnp.stack(
-                        [
-                            mcp_fe,
-                            jnp.arccos(jnp.clip(jnp.dot(e1_b, e2_b), -1.0, 1.0)),
-                            jnp.arccos(jnp.clip(jnp.dot(e2_b, e3_b), -1.0, 1.0)),
-                            chord_fe,
-                        ]
-                    )
-                )
-            flex_cols_j = jnp.asarray(flex_cols_np)
-            phi_flex = flex_sign * jnp.stack(flex_rows).reshape(-1)
-            th_flex = jnp.asarray(flex_w_np) @ phi_flex + jnp.asarray(flex_b_np)
-            if has_poly_flex:
-                th_flex = _fit_poly_flex_jnp(
-                    th_flex,
-                    jnp.asarray(pf_col_np),
-                    jnp.asarray(pf_coef_np),
-                    jnp.asarray(pf_dcoef_np),
-                    phi_flex[jnp.asarray(pf_hinge_np)],
-                    q_lo_j[flex_cols_j],
-                    q_hi_j[flex_cols_j],
-                )
-            theta_init = theta_init.at[flex_cols_j].set(th_flex)
-            if len(abd_fingers):
-                mid_lat = jnp.arcsin(jnp.clip(jnp.dot(bones_h[4 * FINGERS.index("middle") + 1], a_ulnar), -1.0, 1.0))
-                theta_init = theta_init.at[jnp.asarray(abd_idx_np)].set(
-                    jnp.asarray(abd_sign_np)
-                    * jnp.stack(
-                        [
-                            jnp.float64(0.0)
-                            if fn == "middle"
-                            else (
-                                mid_lat
-                                - jnp.arcsin(jnp.clip(jnp.dot(bones_h[4 * FINGERS.index(fn) + 1], a_ulnar), -1.0, 1.0))
-                            )
-                            for fn in abd_fingers
-                        ]
-                    )
-                )
-            theta_init = theta_init.at[jnp.asarray(thumb_idx_np)].set(
-                jnp.asarray(thumb_a_np)
-                @ (jnp.concatenate([bones_h[jnp.asarray(_THUMB_BONE_INDICES)], n_h[0:1]], axis=0) @ r_init).reshape(12)
-                + jnp.asarray(thumb_b_np)
-            )
-            if pinky_cmc_idx >= 0:
-                theta_init = theta_init.at[pinky_cmc_idx].set(
-                    0.35 * ss01((0.080 - jnp.linalg.norm(pulp_h[4] - pulp_h[0])) / 0.050)
-                )
-            theta_init = jnp.clip(theta_init, q_lo_j, q_hi_j)
-
-            knuckle_rest = jnp.asarray(knuckle_rest_np)
-            tac_link = jnp.asarray(tac_link_np)
-            tac_loc = jnp.asarray(tac_loc_np)
-            p_open, (r_i0, p_i0) = (
-                kp[WRIST][None, :] + gamma[:, None] * (pulp_h - kp[WRIST][None, :]),
-                fk_rp(jnp.zeros(3, dtype=kp.dtype), r_init, theta_init)[:2],
-            )
-            t_init = 0.65 * (
-                0.5 * (kp[INDEX_MCP] + kp[MIDDLE_MCP]) - r_init @ (0.5 * (knuckle_rest[1] + knuckle_rest[2]))
-            ) + 0.35 * jnp.mean(p_open - (jnp.einsum("fij,fj->fi", r_i0[tac_link], tac_loc) + p_i0[tac_link]), axis=0)
-            p_anch = t_init[None, :] + (knuckle_rest @ r_init.T) + gamma[:, None] * (pulp_h - kp[base_ids])
-
-            pair_i = jnp.asarray(pair_i_np)
-            pair_j = jnp.asarray(pair_j_np)
-            pair_prio = jnp.asarray(pair_prio_np)
-            tips_kp = kp[tip_ids]
-            v_pad = pulp_h[pair_j] - pulp_h[pair_i]
-            v_tip = tips_kp[pair_j] - tips_kp[pair_i]
-            d_tip = jnp.linalg.norm(v_tip, axis=-1)
-            b_tip = ss01((jnp.linalg.norm(v_pad, axis=-1) - d_tip) / 0.005) * ss01((0.014 - d_tip) / 0.006)
-            v_hp = (1.0 - b_tip)[:, None] * v_pad + b_tip[:, None] * v_tip
-            d_hp = jnp.linalg.norm(v_hp, axis=-1)
-            pinch_en = 1.0 if w_pinch0 > 0.0 else 0.0
-            g_pinch = pinch_en * ss01((d_act - d_hp) / max(d_act - d_inner, 1e-6))
-            v_tgt_p = ((1.0 - g_pinch) * 0.5 * (gamma[pair_i] + gamma[pair_j]) + g_pinch)[:, None] * v_hp
-            w_pair = pair_prio * w_pinch0 * g_pinch
-
-            jb0 = jnp.argmin(d_hp[:4])
-            fb_opp = jb0 + 1
-            g_app = pinch_en * ss01((0.085 - d_hp[jb0]) / 0.060)
-            mid_po = 0.5 * (p_anch[0] + p_anch[fb_opp])
-            p_target = (
-                p_anch.at[0]
-                .set((1.0 - g_app) * p_anch[0] + g_app * (mid_po - 0.5 * v_tgt_p[jb0]))
-                .at[fb_opp]
-                .set((1.0 - g_app) * p_anch[fb_opp] + g_app * (mid_po + 0.5 * v_tgt_p[jb0]))
-            )
-
-            fg = jnp.zeros(5, dtype=kp.dtype).at[pair_i].max(pair_prio * g_pinch).at[pair_j].max(pair_prio * g_pinch)
-            fg_max = jnp.max(fg)
-            w_tip_v = w_tip0 * (1.0 - 0.50 * fg)
-            w_pad_v = w_pad0 * (1.0 - 0.85 * fg)
-            w_bone_r = jnp.repeat(w_bone0 * (1.0 - 0.85 * fg), 3) * jnp.asarray(style_valid_np)
-            w_init_e = w_init0 * (1.0 - 0.85 * fg_max)
-            w_wp_e = w_wpos * (1.0 - 0.65 * fg_max)
-            w_wr_e = w_wrot * (1.0 - 0.65 * fg_max)
-            e_reg_h = _uvec_xp(kp[jnp.asarray(reg_b_np)] - kp[jnp.asarray(reg_a_np)], jnp)
-
-            c_lim_t = sl(sv, "lim_t")
-            c_lim_vt = sl(sv, "lim_vt")
-            c_lim_th = sl(sv, "lim_th")
-            c_lim_vth = sl(sv, "lim_vth")
-            lim_ready = (~exp_reset) & (sl(sv, "lim_init")[0] > 0.5)
-            lo_t = jnp.where(lim_ready, c_lim_t - float(cfg.vel_cap_wrist_m_s) * dt_in, jnp.full(3, -1e3))
-            hi_t = jnp.where(lim_ready, c_lim_t + float(cfg.vel_cap_wrist_m_s) * dt_in, jnp.full(3, 1e3))
-            th_cap = float(cfg.vel_cap_theta_rad_s)
-            if cfg.acc_cap_theta_rad_s2 is not None:
-                acc_th = float(cfg.acc_cap_theta_rad_s2)
-                th_vcap = min(th_cap, math.sqrt(2.0 * acc_th * _JOINT_STOP_RAD))
-                dv_th = acc_th * dt_in
-                v_hi = jnp.minimum(
-                    jnp.minimum(c_lim_vth + dv_th, th_vcap),
-                    jnp.sqrt(2.0 * acc_th * jnp.maximum(q_hi_j - c_lim_th, 0.0) + dv_th * dv_th) - dv_th,
-                )
-                v_lo = jnp.minimum(
-                    jnp.maximum(
-                        jnp.maximum(c_lim_vth - dv_th, -th_vcap),
-                        dv_th - jnp.sqrt(2.0 * acc_th * jnp.maximum(c_lim_th - q_lo_j, 0.0) + dv_th * dv_th),
-                    ),
-                    v_hi,
-                )
-            else:
-                v_lo = jnp.full(nj, -th_cap)
-                v_hi = jnp.full(nj, th_cap)
-            lo_th = jnp.where(lim_ready, jnp.clip(c_lim_th + v_lo * dt_in, q_lo_j, q_hi_j), q_lo_j)
-            hi_th = jnp.where(lim_ready, jnp.clip(jnp.maximum(c_lim_th + v_hi * dt_in, lo_th), lo_th, q_hi_j), q_hi_j)
-
-            c_qinit_prev = sl(sv, "q_init_prev")
-            q_init_cur = jnp.concatenate([t_init, omega_init, theta_init])
-            dt_init = t_init - c_qinit_prev[:3]
-            dth_init = theta_init - c_qinit_prev[6:]
-            r_init_prev = rodrigues(c_qinit_prev[3:6])
-            is_reset = (
-                (f_idx < 0.5)
-                | exp_reset
-                | recovering
-                | (jnp.linalg.norm(dt_init) > p_jthr)
-                | (0.5 * (jnp.trace(r_init @ r_init_prev.T) - 1.0) < jnp.cos(r_jthr))
-                | (jnp.max(jnp.abs(dth_init)) > 1.0)
-            )
-            has_prev = jnp.where(is_reset, 0.0, 1.0)
-
-            c_x = sl(sv, "x")
-            c_xprev = sl(sv, "x_prev")
-            hist_n = jnp.where(exp_reset, 0.0, sl(sv, "hist_n")[0])
-            has_pred = jnp.where(hist_n >= 1.5, 1.0, 0.0)
-            ratio_dt = dt_in / jnp.maximum(sl(sv, "dt_prev")[0], 1e-9)
-            t_pred = jnp.clip(c_x[:3] + ratio_dt * (c_x[:3] - c_xprev[:3]), lo_t, hi_t)
-            th_pred = jnp.clip(c_x[7:] + ratio_dt * (c_x[7:] - c_xprev[7:]), lo_th, hi_th)
-            r0_p = q_to_rmat(c_xprev[3:7])
-            r1_p = q_to_rmat(c_x[3:7])
-            r_pred = r1_p @ rodrigues(ratio_dt * q_to_aa(rmat_to_q(r0_p.T @ r1_p)))
-            r_sm_tgt = (r_init @ r_init_prev.T) @ r1_p
-            t_sm_tgt = jnp.clip(c_x[:3] + dt_init, lo_t, hi_t)
-            th_sm_tgt = jnp.clip(c_x[7:] + dth_init, lo_th, hi_th)
-            x0 = jnp.where(
-                is_reset,
-                jnp.concatenate([jnp.clip(t_init, lo_t, hi_t), quat_init, jnp.clip(theta_init, lo_th, hi_th)]),
-                jnp.concatenate([t_sm_tgt, rmat_to_q(r_sm_tgt), th_sm_tgt]),
-            )
-            ws_x0 = jnp.where(is_reset, jnp.zeros(nv), sl(sv, "ws_x"))
-            ws_z0 = jnp.where(is_reset, jnp.zeros(n_ineq_2h), sl(sv, "ws_z"))
-
-            tr_step = jnp.concatenate([jnp.full(3, 0.025), jnp.full(3, 0.15), jnp.full(nj, 0.20)])
-            lm_diag = jnp.concatenate([jnp.full(3, 4.0), jnp.full(3, 0.25), jnp.full(nj, 0.15)])
-            d_prior = jnp.concatenate([jnp.full(3, w_wp_e * _MM), jnp.full(3, w_wr_e), jnp.full(nj, w_init_e)])
-            d_smooth = has_prev * jnp.concatenate([jnp.full(3, 8.0 * _MM), jnp.full(3, 20.0), jnp.full(nj, 10.0)])
-            d_acc = (has_prev * has_pred) * jnp.concatenate(
-                [jnp.full(3, _ACC_W_T * _MM), jnp.full(3, _ACC_W_R), jnp.full(nj, _ACC_W_J)]
-            )
-            q_diag_add = 1e-4 * (d_prior * d_prior + d_smooth * d_smooth + d_acc * d_acc) + lm_diag
-
-            belly_loc = jnp.asarray(belly_loc_np)
-            style_link = jnp.asarray(style_link_np)
-            style_axis = jnp.asarray(style_axis_np)
-            cap_link = jnp.asarray(cap_link_np)
-            cap_p0 = jnp.asarray(cap_p0_np)
-            cap_p1 = jnp.asarray(cap_p1_np)
-            cap_r = jnp.asarray(cap_r_np)
-            self_ci = jnp.asarray(self_pairs_np[:, 0])
-            self_cj = jnp.asarray(self_pairs_np[:, 1])
-            self_pid = jnp.asarray(self_pid_np)
-            recess_pair = jnp.asarray(recess_pair_np)
-            palm_eq = jnp.asarray(palm_eq_np)
-            palm_test_link = jnp.asarray(palm_test_link_np)
-            palm_pts = jnp.asarray(sub_palm_pts)
-
-            def build_base_terms(x_cur: jax.Array) -> tuple[Any, ...]:
-                r_all, olinks, jv_a, jw_a = fk_and_jac(x_cur)
-
-                def jpt(lids: Any, pw: Any) -> jax.Array:
-                    return jv_a[lids] - skew(pw - olinks[lids]) @ jw_a[lids]
-
-                t_cur = x_cur[:3]
-                r_cur = r_all[0]
-                th_cur = x_cur[7:]
-                r_tip_l = r_all[tac_link]
-                p_tip_l = olinks[tac_link]
-                ptac = jnp.einsum("fij,fj->fi", r_tip_l, tac_loc) + p_tip_l
-                jtac = jpt(tac_link, ptac)
-                bw = jnp.einsum("fij,fj->fi", r_tip_l, belly_loc)
-                axw = jnp.einsum("rij,rj->ri", r_all[style_link], style_axis)
-                r_tip = (w_tip_v[:, None] * (ptac - p_target) * _MM).reshape(-1)
-                j_tip = (w_tip_v[:, None, None] * _MM * jtac).reshape(15, nv)
-                r_pin = (w_pair[:, None] * ((ptac[pair_j] - ptac[pair_i]) - v_tgt_p) * _MM).reshape(-1)
-                j_pin = (w_pair[:, None, None] * _MM * (jtac[pair_j] - jtac[pair_i])).reshape(30, nv)
-                r_pad = (w_pad_v[:, None] * _SQRT_HALF * (bw - n_h)).reshape(-1)
-                j_pad = (w_pad_v[:, None, None] * _SQRT_HALF * (-skew(bw) @ jw_a[tac_link])).reshape(15, nv)
-                r_bon = (w_bone_r[:, None] * _SQRT_HALF * (axw - e_reg_h)).reshape(-1)
-                j_bon = (w_bone_r[:, None, None] * _SQRT_HALF * (-skew(axw) @ jw_a[style_link])).reshape(45, nv)
-
-                rc_l = r_all[cap_link]
-                pc_l = olinks[cap_link]
-                cp0 = jnp.einsum("cij,cj->ci", rc_l, cap_p0) + pc_l
-                cp1 = jnp.einsum("cij,cj->ci", rc_l, cap_p1) + pc_l
-                pa_s, pb_s = segment_closest_points(cp0[self_ci], cp1[self_ci], cp0[self_cj], cp1[self_cj])
-                dist_cc = jnp.sqrt(jnp.sum((pa_s - pb_s) ** 2, axis=-1) + 1e-30)
-                eff_gap = (dist_cc - cap_r[self_ci] - cap_r[self_cj]) * _MM + (m_self_mm + 9.0) * recess_pair * g_pinch[
-                    self_pid
-                ]
-                per_p = len(self_pairs_np) // n_finger_pairs
-                if self_rows_all:
-                    ksel = jnp.arange(len(self_pairs_np))
-                else:
-                    ksel = jnp.argmin(eff_gap.reshape(n_finger_pairs, per_p), axis=-1) + per_p * jnp.arange(
-                        n_finger_pairs
-                    )
-                gap_p = eff_gap[ksel]
-                pa = pa_s[ksel]
-                pb = pb_s[ksel]
-                r_self = w_self0 * jnp.maximum(m_self_mm - gap_p, 0.0)
-                j_self = (-w_self0 * _MM * ((m_self_mm - gap_p) > 0.0))[:, None] * jnp.einsum(
-                    "pi,pik->pk",
-                    (pa - pb) / dist_cc[ksel, None],
-                    jpt(cap_link[self_ci[ksel]], pa) - jpt(cap_link[self_cj[ksel]], pb),
-                )
-
-                rp = r_all[palm_link_idx]
-                pp = olinks[palm_link_idx]
-                r_tk = r_all[palm_test_link]
-                p_tk = olinks[palm_test_link]
-                xs_w = jnp.einsum("cij,csj->csi", r_tk, palm_pts) + p_tk[:, None, :]
-                vf = (
-                    jnp.einsum("csk,hk->csh", jnp.einsum("ji,csj->csi", rp, xs_w - pp[None, None, :]), palm_eq[:, :3])
-                    + palm_eq[None, None, :, 3]
-                )
-                lbf = jnp.max(vf, axis=-1)
-                arc = jnp.arange(n_palm_rows)
-                pi = jnp.argmin(lbf, axis=-1)
-                xw = xs_w[arc, pi]
-                n_pl = palm_eq[jnp.argmax(vf[arc, pi], axis=-1), :3]
-                g_palm = -_MM * jnp.einsum(
-                    "ci,cik->ck",
-                    n_pl,
-                    jnp.einsum(
-                        "ji,cjk->cik",
-                        rp,
-                        jpt(palm_test_link, xw) - jpt(jnp.full(n_palm_rows, palm_link_idx, dtype=jnp.int64), xw),
-                    ),
-                )
-
-                e_pr = jnp.concatenate([t_cur - t_init, q_to_aa(rmat_to_q(r_init.T @ r_cur)), th_cur - theta_init])
-                e_sm = jnp.concatenate([t_cur - t_sm_tgt, q_to_aa(rmat_to_q(r_sm_tgt.T @ r_cur)), th_cur - th_sm_tgt])
-                e_ac = jnp.concatenate([t_cur - t_pred, q_to_aa(rmat_to_q(r_pred.T @ r_cur)), th_cur - th_pred])
-                c_diag = 1e-4 * (d_prior * d_prior * e_pr + d_smooth * d_smooth * e_sm + d_acc * d_acc * e_ac)
-                lb_r = jnp.concatenate(
-                    [jnp.maximum(lo_t - t_cur, -tr_step[:3]), -tr_step[3:6], jnp.maximum(lo_th - th_cur, -tr_step[6:])]
-                )
-                ub_v = jnp.maximum(
-                    jnp.concatenate(
-                        [jnp.minimum(hi_t - t_cur, tr_step[:3]), tr_step[3:6], jnp.minimum(hi_th - th_cur, tr_step[6:])]
-                    ),
-                    lb_r,
-                )
-                return (
-                    jnp.concatenate([j_tip, j_pin, j_pad, j_bon, j_self], axis=0),
-                    jnp.concatenate([r_tip, r_pin, r_pad, r_bon, r_self]),
-                    c_diag,
-                    g_palm,
-                    lbf[arc, pi] * _MM - 4.2,
-                    jnp.minimum(lb_r, ub_v),
-                    ub_v,
-                    cp0,
-                    cp1,
-                    jpt,
-                )
-
-            def integrate_step(x_cur: jax.Array, vs: jax.Array) -> tuple[jax.Array, jax.Array]:
-                done = (
-                    (jnp.linalg.norm(vs[:3]) < jnp.where(is_reset, 0.0008, 0.0060))
-                    & (jnp.linalg.norm(vs[3:6]) < jnp.where(is_reset, 0.008, 0.050))
-                    & (jnp.max(jnp.abs(vs[6:])) < jnp.where(is_reset, 0.004, 0.065))
-                )
-                return jnp.concatenate(
-                    [
-                        jnp.clip(x_cur[:3] + vs[:3], lo_t, hi_t),
-                        quat_norm_xp(quat_mul_xp(x_cur[3:7], quat_exp_xp(vs[3:6], jnp), jnp), jnp),
-                        jnp.clip(x_cur[7:] + vs[6:], lo_th, hi_th),
-                    ]
-                ), done
-
-            def check_oh(_: None) -> jax.Array:
-                r0_c, p0_c = fk_rp(x0[:3], q_to_rmat(x0[3:7]), x0[7:])[:2]
-                cm = 0.5 * jnp.einsum("cij,cj->ci", r0_c[cap_link], cap_p0 + cap_p1) + p0_c[cap_link]
-                ch = 0.5 * jnp.linalg.norm(cap_p1 - cap_p0, axis=-1) + cap_r
-                oh_h = 0.5 * jnp.linalg.norm(oh_p1_c - oh_p0_c, axis=-1) + cap_r
-                return (
-                    jnp.min(
-                        jnp.linalg.norm(cm[:, None, :] - 0.5 * (oh_p0_c + oh_p1_c)[None, :, :], axis=-1)
-                        - ch[:, None]
-                        - oh_h[None, :]
-                    )
-                    < 0.135
-                )
-
-            k_max = jnp.where(is_reset, jnp.int32(k_first_cfg), jnp.int32(min(k_steady_cfg, 2)))
-            use_2h = jax.lax.cond(has_oh, check_oh, lambda _: jnp.bool_(False), None)
-
-            def one_1h(
-                xc: jax.Array, wx: jax.Array, wz: jax.Array
-            ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-                jk, rk, cd, gp, hp, lbv, ubv, _, _, _ = build_base_terms(xc)
-                res = eqp.solve(
-                    (1e-4 * (jk.T @ jk)).at[diag_nv, diag_nv].add(q_diag_add),
-                    1e-4 * (jk.T @ rk) + cd,
-                    jnp.concatenate([gp, jnp.asarray(g_box_nv)], axis=0),
-                    jnp.concatenate([hp, ubv, -lbv]),
-                    penalty=jnp.asarray(pen_1h_np),
-                    eps_abs=qp_tol,
-                    warm_start=(wx, jnp.zeros(0), wz),
-                    target_kappa=0.0,
-                    ruiz=False,
-                )
-                vs = jnp.clip(res.x, lbv, ubv)
-                xn, dn = integrate_step(xc, vs)
-                return xn, vs, res.z, dn
-
-            def solve_1h(_: None) -> tuple[jax.Array, jax.Array, jax.Array]:
-                x1, vx1, vz1, dn1 = one_1h(
-                    x0, ws_x0, jnp.concatenate([ws_z0[:n_palm_rows], ws_z0[n_palm_rows + n_hh_rows :]])
-                )
-
-                def b1(st: Any) -> Any:
-                    xn, vs, zn, dn = one_1h(st[0], st[1], st[2])
-                    return xn, vs, zn, st[3] + jnp.int32(1), dn
-
-                xf, vxf, vz_out = jax.lax.cond(
-                    (k_max > 1) & (~dn1),
-                    lambda s: jax.lax.while_loop(
-                        lambda st: (st[3] < k_max) & (~st[4]), b1, (s[0], s[1], s[2], jnp.int32(1), jnp.bool_(False))
-                    )[:3],
-                    lambda s: s,
-                    (x1, vx1, vz1),
-                )
-                return xf, vxf, jnp.concatenate([vz_out[:n_palm_rows], jnp.zeros(n_hh_rows), vz_out[n_palm_rows:]])
-
-            def solve_2h(_: None) -> tuple[jax.Array, jax.Array, jax.Array]:
-                def body_2(st: Any) -> Any:
-                    xc, wx, wz, it, _ = st
-                    jk, rk, cd, gp, hp, lbv, ubv, cp0, cp1, jpt = build_base_terms(xc)
-                    qa_all, qb_all = segment_closest_points(
-                        jnp.repeat(cp0, n_caps, axis=0),
-                        jnp.repeat(cp1, n_caps, axis=0),
-                        jnp.tile(oh_p0_c, (n_caps, 1)),
-                        jnp.tile(oh_p1_c, (n_caps, 1)),
-                    )
-                    d_hh = jnp.sqrt(jnp.sum((qa_all - qb_all) ** 2, axis=-1) + 1e-30)
-                    g_mat = (d_hh - jnp.repeat(cap_r, n_caps) - jnp.tile(cap_r, n_caps)).reshape(n_caps, n_caps) * _MM
-                    i0 = jnp.argmin(g_mat, axis=-1)
-                    gm2 = jnp.where(jnp.arange(n_caps)[None, :] == i0[:, None], jnp.inf, g_mat)
-                    i1 = jnp.argmin(gm2, axis=-1)
-                    g_hh = jnp.stack(
-                        [
-                            jnp.take_along_axis(g_mat, i0[:, None], axis=-1)[:, 0],
-                            jnp.take_along_axis(gm2, i1[:, None], axis=-1)[:, 0],
-                        ],
-                        axis=-1,
-                    ).reshape(n_hh_rows)
-                    own_r = jnp.repeat(jnp.arange(n_caps), 2)
-                    fl_hh = own_r * n_caps + jnp.stack([i0, i1], axis=-1).reshape(n_hh_rows)
-                    qa = qa_all[fl_hh]
-                    qb = qb_all[fl_hh]
-                    d_ghh = _MM * jnp.einsum("ci,cik->ck", (qa - qb) / d_hh[fl_hh, None], jpt(cap_link[own_r], qa))
-                    act_s2 = (m_hh_mm - g_hh) > 0.0
-                    act_h2 = g_hh < 80.0
-                    jk2 = jnp.concatenate([jk, jnp.where(act_s2[:, None], -w_hh0 * d_ghh, 0.0)], axis=0)
-                    rk2 = jnp.concatenate([rk, jnp.where(act_s2, w_hh0 * (m_hh_mm - g_hh), 0.0)])
-                    res = eqp.solve(
-                        (1e-4 * (jk2.T @ jk2)).at[diag_nv, diag_nv].add(q_diag_add),
-                        1e-4 * (jk2.T @ rk2) + cd,
-                        jnp.concatenate([gp, jnp.where(act_h2[:, None], -d_ghh, 0.0), jnp.asarray(g_box_nv)], axis=0),
-                        jnp.concatenate([hp, jnp.where(act_h2, g_hh - 3.0, 100.0), ubv, -lbv]),
-                        penalty=jnp.asarray(pen_2h_np),
-                        eps_abs=qp_tol,
-                        warm_start=(wx, jnp.zeros(0), wz),
-                        target_kappa=0.0,
-                        ruiz=False,
-                    )
-                    vs = jnp.clip(res.x, lbv, ubv)
-                    xn, dn = integrate_step(xc, vs)
-                    return xn, vs, res.z, it + jnp.int32(1), dn
-
-                return jax.lax.while_loop(
-                    lambda st: (st[3] < k_max) & (~st[4]), body_2, (x0, ws_x0, ws_z0, jnp.int32(0), jnp.bool_(False))
-                )[:3]
-
-            x_sol, ws_xo, ws_zo = jax.lax.cond(use_2h, solve_2h, solve_1h, None)
-            t_sol = x_sol[:3]
-            r_sol = q_to_rmat(x_sol[3:7])
-            th_sol = x_sol[7:]
-
-            t_lim, vt_lim = joint_limiter_step_xp(
-                t_sol, c_lim_t, c_lim_vt, dt_in, float(cfg.vel_cap_wrist_m_s), isotropic=True, xp=jnp
-            )
-            t_cmd_c = jnp.where(lim_ready, t_lim, t_sol)
-            vt_new = jnp.where(lim_ready, vt_lim, jnp.zeros(3))
-            th_lim, vth_lim = joint_limiter_step_xp(
-                th_sol,
-                c_lim_th,
-                c_lim_vth,
-                dt_in,
-                float(cfg.vel_cap_theta_rad_s),
-                cfg.acc_cap_theta_rad_s2,
-                q_lo_j,
-                q_hi_j,
-                xp=jnp,
-            )
-            th_cmd_c = jnp.where(lim_ready, th_lim, jnp.clip(th_sol, q_lo_j, q_hi_j))
-            vth_new = jnp.where(lim_ready, vth_lim, jnp.zeros(nj))
-
-            quat_sol = rmat_to_q(jnp.where(is_left, mirror_x @ r_sol @ robot_mirror, r_sol))
-            prev_wq = sl(sv, "prev_wq")
-            prev_om = sl(sv, "omega_out")
-            wq_ready = (~exp_reset) & (sl(sv, "wq_init")[0] > 0.5)
-            omega_sol = jnp.where(f_idx > 0.5, aa_nearest(q_to_aa(quat_sol), prev_om), q_to_aa(quat_sol))
-            if cfg.vel_cap_wrist_rad_s is None:
-                quat_cmd = quat_sol
-                omega_cmd = jnp.where(wq_ready, aa_nearest(omega_sol, prev_om), omega_sol)
-            else:
-                ang_w = 2.0 * jnp.arccos(jnp.clip(jnp.abs(jnp.dot(prev_wq, quat_sol)), 0.0, 1.0))
-                max_ang = float(cfg.vel_cap_wrist_rad_s) * dt_in
-                need_sl = wq_ready & (ang_w > max_ang) & (ang_w > 1e-12)
-                q_sl = quat_norm_xp(
-                    quat_mul_xp(
-                        prev_wq,
-                        quat_exp_xp(
-                            (max_ang / jnp.maximum(ang_w, 1e-12))
-                            * quat_log_xp(
-                                quat_mul_xp(
-                                    quat_conj_xp(prev_wq, jnp),
-                                    jnp.where(jnp.dot(prev_wq, quat_sol) < 0.0, -quat_sol, quat_sol),
-                                    jnp,
-                                ),
-                                jnp,
-                            ),
-                            jnp,
-                        ),
-                        jnp,
-                    ),
-                    jnp,
-                )
-                quat_cmd = jnp.where(need_sl, jnp.where(q_sl[0] < 0.0, -q_sl, q_sl), quat_sol)
-                omega_cmd = jnp.where(
-                    wq_ready, aa_nearest(jnp.where(need_sl, q_to_aa(quat_cmd), omega_sol), prev_om), omega_sol
-                )
-
-            th_clip = (jnp.max(jnp.abs(th_cmd_c - th_sol)) > 1e-6) | (
-                jnp.any((th_cmd_c <= lo_th + 1e-5) | (th_cmd_c >= hi_th - 1e-5))
-                & (jnp.max(jnp.abs(th_cmd_c - theta_init)) > 0.1)
-            )
-            rec_next = jnp.where(
-                recovering,
-                jnp.where(
-                    (jnp.linalg.norm(t_cmd_c - t_init) < 0.025)
-                    & (jnp.max(jnp.abs(omega_cmd - omega_sol)) < 1e-6)
-                    & (~th_clip),
-                    0.0,
-                    jnp.maximum(rec_cnt - 1.0, 0.0),
-                ),
-                0.0,
-            )
-
-            r_cmd_c = jnp.where(is_left, mirror_x @ q_to_rmat(quat_cmd) @ robot_mirror.T, q_to_rmat(quat_cmd))
-            q_sync = rmat_to_q(r_cmd_c)
-            x_sync = jnp.concatenate(
-                [t_cmd_c, jnp.where(jnp.dot(q_sync, x_sol[3:7]) >= 0.0, q_sync, -q_sync), th_cmd_c]
-            )
-
-            r_fin, p_fin = fk_rp(t_cmd_c, r_cmd_c, th_cmd_c)[:2]
-            tac_c = jnp.einsum("fij,fj->fi", r_fin[tac_link], tac_loc) + p_fin[tac_link]
-            cp0_c = jnp.einsum("cij,cj->ci", r_fin[cap_link], cap_p0) + p_fin[cap_link]
-            cp1_c = jnp.einsum("cij,cj->ci", r_fin[cap_link], cap_p1) + p_fin[cap_link]
-            tip_err = jnp.mean(jnp.linalg.norm(tac_c - p_target, axis=-1))
-            pinch_err = jnp.linalg.norm((tac_c[fb_opp] - tac_c[0]) - v_tgt_p[jb0])
-            q_out = jnp.concatenate(
-                [
-                    jnp.where(is_left, t_cmd_c @ mirror_x, t_cmd_c),
-                    omega_cmd,
-                    jnp.where(is_left, th_cmd_c * left_sign, th_cmd_c),
-                ]
-            )
-            tips_out = jnp.where(is_left, tac_c @ mirror_x, tac_c)
-            cp0_out = jnp.where(is_left, cp0_c @ mirror_x, cp0_c)
-            cp1_out = jnp.where(is_left, cp1_c @ mirror_x, cp1_c)
-
-            sv = put(
-                sv,
-                x=x_sync,
-                x_prev=c_x,
-                dt_prev=jnp.array([dt_in]),
-                hist_n=jnp.array([jnp.where(recovering | (has_prev < 0.5), 1.0, jnp.minimum(hist_n + 1.0, 2.0))]),
-                q_init_prev=q_init_cur,
-                ws_x=ws_xo,
-                ws_z=ws_zo,
-                f_scale=gamma,
-                frame_idx=jnp.array([jnp.where(exp_reset, 1.0, f_idx + 1.0)]),
-                rec_cnt=jnp.array([rec_next]),
-                lim_t=t_cmd_c,
-                lim_vt=vt_new,
-                lim_th=th_cmd_c,
-                lim_vth=vth_new,
-                lim_init=jnp.array([1.0]),
-                prev_wq=quat_cmd,
-                omega_out=omega_cmd,
-                wq_init=jnp.array([1.0]),
-            )
-            return sv, jnp.concatenate(
-                [
-                    q_out,
-                    quat_cmd,
-                    tips_out.reshape(-1),
-                    cp0_out.reshape(-1),
-                    cp1_out.reshape(-1),
-                    gamma,
-                    jnp.array([tip_err, pinch_err, rec_next]),
-                ]
-            )
-
-        self._step_body = step_body
-        self._step_jit = step_jit = jax.jit(step_body, donate_argnums=(0,))
-        o_c0 = nv + 19
-        o_c1 = nv + 19 + 3 * n_caps
-        o_end = nv + 19 + 6 * n_caps
-        cap_r_j = jnp.asarray(cap_r_np)
-
-        def bimanual_body(
-            sv_r: jax.Array, sv_l: jax.Array, raw_r: jax.Array, raw_l: jax.Array
-        ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
-            sv_rn, out_r = step_jit(sv_r, raw_r)
-            sv_ln, out_l = step_jit(
-                sv_l, raw_l.at[93 : 93 + 6 * n_caps].set(out_r[o_c0:o_end]).at[93 + 6 * n_caps + 5].set(1.0)
-            )
-            cr0 = out_r[o_c0:o_c1].reshape(n_caps, 3)
-            cr1 = out_r[o_c1:o_end].reshape(n_caps, 3)
-            cl0 = out_l[o_c0:o_c1].reshape(n_caps, 3)
-            cl1 = out_l[o_c1:o_end].reshape(n_caps, 3)
-            pa_b, pb_b = segment_closest_points(
-                jnp.repeat(cr0, n_caps, axis=0),
-                jnp.repeat(cr1, n_caps, axis=0),
-                jnp.tile(cl0, (n_caps, 1)),
-                jnp.tile(cl1, (n_caps, 1)),
-            )
-            gap_mm = (
-                jnp.min(
-                    jnp.linalg.norm(pa_b - pb_b, axis=-1).reshape(n_caps, n_caps) - cap_r_j[:, None] - cap_r_j[None, :]
-                )
-                * _MM
-            )
-            return sv_rn, sv_ln, out_r, out_l, gap_mm
-
-        def bimanual_scan_step(
-            carry: tuple[jax.Array, jax.Array, jax.Array], raw_rl: jax.Array
-        ) -> tuple[tuple[jax.Array, jax.Array, jax.Array], jax.Array]:
-            (sv_r, sv_l, prev_lc), d = carry, self._raw_dim
-            rr = (
-                raw_rl[:d]
-                .at[93 : 93 + 6 * n_caps]
-                .set(prev_lc[: 6 * n_caps])
-                .at[93 + 6 * n_caps + 5]
-                .set(prev_lc[6 * n_caps])
-            )
-            sv_rn, sv_ln, out_r, out_l, gap_mm = bimanual_body(sv_r, sv_l, rr, raw_rl[d:])
-            return (sv_rn, sv_ln, jnp.concatenate([out_l[o_c0:o_end], jnp.array([1.0])])), jnp.concatenate(
-                [out_r, out_l, jnp.array([gap_mm])]
-            )
-
-        self._bimanual_body = bimanual_body
-        self._bimanual_scan_step = bimanual_scan_step
+        spec = SimpleNamespace(
+            cfg=cfg,
+            lay=lay,
+            sl=sl,
+            put=put,
+            kf=kf,
+            has_kp_gate=has_kp_gate,
+            dz_cm=dz_cm,
+            dz_mm=dz_mm,
+            num_links=num_links,
+            nj=nj,
+            nv=nv,
+            n_caps=n_caps,
+            raw_dim=self._raw_dim,
+            parents=parents,
+            anc_np=anc_np,
+            c_act_np=c_act_np,
+            orig_r_np=orig_r_np,
+            orig_p_np=orig_p_np,
+            axis_np=axis_np,
+            src_np=src_np,
+            mult_np=mult_np,
+            off_np=off_np,
+            kind_np=kind_np,
+            has_poly=has_poly,
+            poly_row_np=poly_row_np,
+            poly_src_np=poly_src_np,
+            poly_coef_np=poly_coef_np,
+            poly_dcoef_np=poly_dcoef_np,
+            w_r_np=w_r_np,
+            q_lo_np=q_lo_np,
+            q_hi_np=q_hi_np,
+            flex_sign=flex_sign,
+            fused_np=fused_np,
+            fused_bend_np=fused_bend_np,
+            flex_cols_np=flex_cols_np,
+            flex_w_np=flex_w_np,
+            flex_b_np=flex_b_np,
+            has_poly_flex=has_poly_flex,
+            pf_col_np=pf_col_np,
+            pf_hinge_np=pf_hinge_np,
+            pf_coef_np=pf_coef_np,
+            pf_dcoef_np=pf_dcoef_np,
+            abd_fingers=abd_fingers,
+            abd_idx_np=abd_idx_np,
+            abd_sign_np=abd_sign_np,
+            thumb_idx_np=thumb_idx_np,
+            thumb_a_np=thumb_a_np,
+            thumb_b_np=thumb_b_np,
+            pinky_cmc_idx=pinky_cmc_idx,
+            tac_link_np=tac_link_np,
+            tac_loc_np=tac_loc_np,
+            belly_loc_np=belly_loc_np,
+            knuckle_rest_np=knuckle_rest_np,
+            finger_len_r_np=finger_len_r_np,
+            style_link_np=style_link_np,
+            style_axis_np=style_axis_np,
+            style_valid_np=style_valid_np,
+            cap_link_np=cap_link_np,
+            cap_p0_np=cap_p0_np,
+            cap_p1_np=cap_p1_np,
+            cap_r_np=cap_r_np,
+            self_pairs_np=self_pairs_np,
+            self_pid_np=self_pid_np,
+            n_finger_pairs=n_finger_pairs,
+            self_rows_all=self_rows_all,
+            recess_pair_np=recess_pair_np,
+            palm_link_idx=palm_link_idx,
+            palm_eq_np=palm_eq_np,
+            palm_test_link_np=palm_test_link_np,
+            sub_palm_pts=sub_palm_pts,
+            n_palm_rows=n_palm_rows,
+            n_hh_rows=n_hh_rows,
+            n_ineq_2h=n_ineq_2h,
+            bones_a_np=bones_a_np,
+            bones_b_np=bones_b_np,
+            reg_a_np=reg_a_np,
+            reg_b_np=reg_b_np,
+            pair_i_np=pair_i_np,
+            pair_j_np=pair_j_np,
+            pair_prio_np=pair_prio_np,
+            mirror_x_np=mirror_x_np,
+            robot_mirror_np=robot_mirror_np,
+            left_sign_np=left_sign_np,
+            w_tip0=w_tip0,
+            w_pinch0=w_pinch0,
+            d_act=d_act,
+            d_inner=d_inner,
+            m_self_mm=m_self_mm,
+            w_bone0=w_bone0,
+            w_pad0=w_pad0,
+            w_init0=w_init0,
+            w_wpos=w_wpos,
+            w_wrot=w_wrot,
+            w_self0=w_self0,
+            w_hh0=w_hh0,
+            m_hh_mm=m_hh_mm,
+            qp_tol=qp_tol,
+            k_steady_cfg=k_steady_cfg,
+            k_first_cfg=k_first_cfg,
+            diag_nv=diag_nv,
+            g_box_nv=g_box_nv,
+            pen_1h_np=pen_1h_np,
+            pen_2h_np=pen_2h_np,
+        )
+        (
+            self._fk_and_jac,
+            self._step_body,
+            self._step_jit,
+            self._bimanual_body,
+            self._bimanual_scan_step,
+        ) = build_dexterous_kernel(spec)
 
     def _make_initial_state_vec(self) -> jax.Array:
         sv = np.zeros(self._state_dim, dtype=np.float64)
@@ -1834,18 +854,12 @@ class DexterousTeleopRetargeter:
         left_candidates = (right_path.with_name("MANO_LEFT.pkl"), right_path.with_name("MANO_LEFT.npz"))
         left_path = next((c for c in left_candidates if c.is_file()), None)
         if left_path is not None:
-            import smplx
+            from emr.human.mano import load_mano_numpy
 
             self._mano_adapters[side] = (
                 "direct",
                 ManoAdapter(
-                    model=smplx.MANO(
-                        model_path=str(left_path),
-                        is_rhand=False,
-                        use_pca=False,
-                        flat_hand_mean=self._mano_flat_hand_mean,
-                        ext=left_path.suffix.lstrip("."),
-                    )
+                    model=load_mano_numpy(left_path, flat_hand_mean=self._mano_flat_hand_mean),
                 ),
             )
             return self._mano_adapters[side]
@@ -1987,9 +1001,8 @@ class DexterousTeleopRetargeter:
         return val
 
     def _record_ts(self, side: HandSide, frame: HandTeleopFrame) -> None:
-        if frame.timestamp is not None and (
-            self._last_timestamp[side] is None or float(frame.timestamp) > self._last_timestamp[side]
-        ):
+        prev = self._last_timestamp[side]
+        if frame.timestamp is not None and (prev is None or float(frame.timestamp) > prev):
             self._last_timestamp[side] = float(frame.timestamp)
 
     def _result(

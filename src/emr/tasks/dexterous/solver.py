@@ -1270,7 +1270,8 @@ class FraxRetargeter:
         cfg, robot, st, t_all = self.config, self.robot, self.settings, time.perf_counter()
         data = self.frame_data(hand, anchors, object_sdf, q_init, other_hand=other_hand)
         fr, ccfg, pads = data["fr"], data["cfg"], data["pads"]
-        self._last_fr, timing = fr, {**data["timing"], "compile_s": self.warmup(data, log_costs=log_costs)}
+        self._last_fr = fr
+        timing: dict[str, Any] = {**data["timing"], "compile_s": self.warmup(data, log_costs=log_costs)}
         comp, _ = self.compiled(ccfg, fr["obj_n"].shape[1], fr["obj_parts"].shape[1])
         T, windowed = len(fr["q_init"]), resume is not None and window is not None
         if windowed and (st.polish or len(resume["R"]["q"]) != T):
@@ -1402,9 +1403,10 @@ class FraxRetargeter:
                     surface_polish(progs["fn"], q, fr, grid, obj_poses, np.zeros(size, int), hessian=info_mode)
                 if info_mode:
                     apply_change(progs["apply"], q[:1], np.zeros((1, self.fm.m.nv)))
-                if skip_far:
+                far_fn = progs["far"]
+                if skip_far and far_fn is not None and far_grid is not None:
                     z = np.zeros(CHUNK, int)
-                    progs["far"](q[z], pose_args[0][z], pose_args[1][z], *far_grid).block_until_ready()
+                    far_fn(q[z], pose_args[0][z], pose_args[1][z], *far_grid).block_until_ready()
                 progs["warm"] = True
             timing["compile_s"] += time.perf_counter() - tc
 
@@ -1413,7 +1415,8 @@ class FraxRetargeter:
             base_s = resume.get("surface") if (windowed and track) else None
             changed = np.flatnonzero(np.any(q != base_s["q_in"], axis=1)) if base_s is not None else None
             q_in, lb, tf = (q.copy() if track else None), None, time.perf_counter()
-            if skip_far:
+            far_fn = progs["far"]
+            if skip_far and far_fn is not None and far_grid is not None:
                 todo, lb = (
                     (np.arange(T) if base_s is None else changed),
                     (np.array(base_s["lb"], copy=True) if base_s is not None else np.zeros(T)),
@@ -1421,9 +1424,7 @@ class FraxRetargeter:
                 for a in range(0, len(todo), CHUNK):
                     part = todo[a : a + CHUNK]
                     idx = np.r_[part, np.full(CHUNK - len(part), part[-1])]
-                    lb[part] = np.asarray(progs["far"](q[idx], pose_args[0][idx], pose_args[1][idx], *far_grid))[
-                        : len(part)
-                    ]
+                    lb[part] = np.asarray(far_fn(q[idx], pose_args[0][idx], pose_args[1][idx], *far_grid))[: len(part)]
                 frames = np.flatnonzero(lb <= st.surface_skip_far_mm)
             sub: dict[str, float] = {"far_s": time.perf_counter() - tf}
             z_info = {

@@ -76,7 +76,7 @@ def name(request) -> str:
     return request.param
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _robot(name: str) -> RobotHand:
     return RobotHand.from_config(name, dtype=torch.float64)
 

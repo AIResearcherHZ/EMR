@@ -78,7 +78,7 @@ class SolverConfig:
             float(self.w_obj) if self.w_obj is not None else (self.w_obj_mesh if kind == "mesh" else self.w_obj_pseudo)
         )
 
-    def replace(self, **changes: object) -> "SolverConfig":
+    def replace(self, **changes: object) -> SolverConfig:
         """A copy with some fields changed (``dataclasses.replace``)."""
         return dataclasses.replace(self, **changes)
 
@@ -402,7 +402,7 @@ class InteractionMeshSettings:
     contact_sigma: float = 0.01
 
     @classmethod
-    def fast(cls, **overrides: Any) -> "InteractionMeshSettings":
+    def fast(cls, **overrides: Any) -> InteractionMeshSettings:
         """The ``keypoints_fast`` preset (HOI ``hand_first_fast``): fewer iterations, a looser convergence test, strided
         topology, idle hands without a solve and no Ruiz scaling.
         """

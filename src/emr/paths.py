@@ -114,7 +114,13 @@ def use_relative_warning_paths() -> None:
         return
     default = warnings.formatwarning
 
-    def formatwarning(message, category, filename, lineno, line=None):  # type: ignore[no-untyped-def]
+    def formatwarning(
+        message: Warning | str,
+        category: type[Warning],
+        filename: str,
+        lineno: int,
+        line: str | None = None,
+    ) -> str:
         p = Path(filename)
         return default(
             message,
@@ -125,7 +131,7 @@ def use_relative_warning_paths() -> None:
         )
 
     formatwarning._emr_relative = True  # type: ignore[attr-defined]
-    warnings.formatwarning = formatwarning
+    warnings.formatwarning = formatwarning  # ty: ignore[invalid-assignment]
 
 
 __all__ = [

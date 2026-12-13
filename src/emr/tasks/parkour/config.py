@@ -380,7 +380,8 @@ class TrajOptSpec:
     still enter the terrain by more than ``polish_tol`` get that much more margin, and the whole system runs
     ``polish_iters`` more steps (at most ``polish_rounds`` rounds), so the correction is spread over the neighbouring
     frames. ``step_max``: the largest tangent step of a frame in one iteration. ``chunk``: frames per vectorised
-    call."""
+    call. ``direct``: when True (default), solve in a single fused global trajectory optimisation pass
+    (:mod:`.fast_opt`) instead of sequential per-frame Stage 2 + Stage 3."""
 
     enabled: bool = True
     window_size: int = 600
@@ -418,6 +419,7 @@ class TrajOptSpec:
     polish_iters: int = 4
     polish_rounds: int = 2
     chunk: int = 32
+    direct: bool = True
 
 
 @dataclass(frozen=True)

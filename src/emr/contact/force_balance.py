@@ -162,7 +162,8 @@ def balance_forces(
         out[s:e] = forces
     if not converged:
         warnings.warn("grasp balance: the bounded least-squares solver did not converge", RuntimeWarning, stacklevel=2)
-    balanced, report = act.sum(1) >= config.min_contacts, {"converged": bool(converged)}
+    balanced = act.sum(1) >= config.min_contacts
+    report: dict[str, bool | float] = {"converged": bool(converged)}
     for tag, forces in (("before", f0), ("after", out)):
         net_f, net_t = net_wrench(anchors, forces)
         report[f"net_force_{tag}"] = float(np.linalg.norm(net_f[balanced], axis=-1).mean()) if balanced.any() else 0.0

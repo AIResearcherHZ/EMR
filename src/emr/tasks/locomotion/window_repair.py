@@ -807,7 +807,7 @@ def window_repair(
     k = _kernels(eng, s)
     q_sol = np.asarray(result.q, dtype=np.float64)
     fps, n = float(result.fps), len(q_sol)
-    frames = {**frames, "fps": fps}
+    frames_in: dict[str, Any] = {**frames, "fps": fps}
     q = q_sol.copy()
     w, L = 2 * s.half_window + 1, 2 * s.half_window + 1 + 2 * s.context
     stats: dict[str, Any] = {
@@ -822,7 +822,7 @@ def window_repair(
         "log": [],
     }
     c0_ = time.process_time()
-    st = _ClipState(k, s, q_sol, frames)
+    st = _ClipState(k, s, q_sol, frames_in)
     v_step = k.v_cap / fps
     steps_sol = np.abs(np.diff(q_sol[:, 7:], axis=0))
     stats["sqp_s"], stats["compile_s"] = 0.0, 0.0

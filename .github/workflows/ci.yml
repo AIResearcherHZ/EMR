@@ -34,6 +34,12 @@ jobs:
       - name: Check the environment
         run: uv run python scripts/setup/check_env.py
 
+      - name: Lint, typecheck, and skills sync
+        run: |
+          uv run ruff check src/emr scripts tests
+          uv run ty check src/emr
+          uv run python -c "from pathlib import Path; a, b = Path('.agents/skills/emr'), Path('.claude/skills/emr'); fa = {p.relative_to(a): p.read_bytes() for p in a.rglob('*') if p.is_file()}; fb = {p.relative_to(b): p.read_bytes() for p in b.rglob('*') if p.is_file()}; assert fa == fb, 'skills dirs diverged'"
+
       - name: Tests that need no robot models or data
         run: >-
           uv run pytest -q
@@ -61,14 +67,20 @@ jobs:
           tests/test_contact_anchors.py
           tests/test_contact_force_balance.py
           tests/test_contact_keypoint_anchors.py
+          tests/test_contact_pipeline.py
           tests/test_contact_postprocess.py
           tests/test_contact_sources.py
           tests/test_object_bodies.py
           tests/test_dexterous_pair.py
+          tests/test_hoi_body_speed.py
+          tests/test_hoi_finger_mode.py
           tests/test_hoi_humoto.py
+          tests/test_hoi_jitter_options.py
           tests/test_hoi_parts_dataset.py
           tests/test_hoi_hand_first_speed.py
+          tests/test_hoi_profile_harness.py
           tests/test_hoi_two_stage_pipeline.py
+          tests/test_hoi_wrist_knee_couplings.py
           tests/test_solvers_block_programs.py
           tests/test_locomotion_arms.py
           tests/test_locomotion_calibration.py
@@ -76,8 +88,26 @@ jobs:
           tests/test_locomotion_contact.py
           tests/test_locomotion_eval.py
           tests/test_locomotion_lag.py
+          tests/test_locomotion_postfilter.py
+          tests/test_locomotion_window_repair.py
+          tests/test_parkour_data.py
+          tests/test_parkour_eval.py
+          tests/test_parkour_im.py
+          tests/test_parkour_solver.py
+          tests/test_parkour_terrain.py
+          tests/test_robot_agibot_x2.py
+          tests/test_robot_booster_k1.py
+          tests/test_robot_booster_t1.py
+          tests/test_robot_engineai.py
+          tests/test_robot_fourier_n1.py
+          tests/test_robot_limx_oli.py
+          tests/test_robot_roboparty_rp1.py
+          tests/test_robot_tienkung.py
           tests/test_robots_humanoid.py
           tests/test_vis_render.py
           tests/test_vis_dexterous_robot.py
           tests/test_vis_robot.py
           tests/test_dexterous_teleop_inputs.py
+          tests/test_teleop_cli.py
+          tests/test_teleop_foundation.py
+          tests/test_teleop_locomotion_smoothness.py

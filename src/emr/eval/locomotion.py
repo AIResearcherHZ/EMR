@@ -224,12 +224,13 @@ def paired_headings(human_rot: np.ndarray, robot_rot: np.ndarray) -> tuple[np.nd
     horizontal (forward x, or left y minus 90 deg), so that lying frames do not swing the projected yaw.
     """
     ux = np.abs(human_rot[..., 2, 0]) <= np.abs(human_rot[..., 2, 1])
-    return tuple(
-        wrap_angle(
+
+    def _yaw(r: np.ndarray) -> np.ndarray:
+        return wrap_angle(
             np.where(ux, np.arctan2(r[..., 1, 0], r[..., 0, 0]), np.arctan2(r[..., 1, 1], r[..., 0, 1]) - np.pi / 2)
         )
-        for r in (human_rot, robot_rot)
-    )
+
+    return _yaw(human_rot), _yaw(robot_rot)
 
 
 def yaw_matrix(yaw: np.ndarray) -> np.ndarray:
@@ -577,7 +578,7 @@ def joint_jump_frames(q: np.ndarray, thresh: float = LIT_JUMP) -> np.ndarray:
 
 def near_limit_frames(q: np.ndarray, limits: np.ndarray, margin: float = LIT_LIMIT_MARGIN) -> np.ndarray:
     """Frames ``[T]`` with any joint within ``margin`` (rad) of its limit or beyond it (NMR)."""
-    return ((q < limits[:, 0] + margin) | (q > limits[:, 1] - margin)).any(axis=1)
+    return np.asarray(((q < limits[:, 0] + margin) | (q > limits[:, 1] - margin)).any(axis=1), dtype=bool)
 
 
 def feasible_frames(

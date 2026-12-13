@@ -132,7 +132,7 @@ class PseudoObject(_PseudoBase):
         )
 
     @classmethod
-    def from_anchors(cls, hand: Any, anchors: Any, *, exclude: Sequence[str] | None = None) -> "PseudoObject":
+    def from_anchors(cls, hand: Any, anchors: Any, *, exclude: Sequence[str] | None = None) -> PseudoObject:
         """Accumulate the active anchors of ``anchors`` (per human region) over the clip."""
         R, o, local, act = _pseudo_cloud(hand, anchors, PSEUDO_EXCLUDED if exclude is None else exclude)
         return cls(R, o, local[act])
@@ -219,7 +219,7 @@ class LocalPseudoObject(_PseudoBase):
             return built[key][0] is not None
 
         def register(key: tuple[int, int] | None) -> int:
-            if not valid(key):
+            if key is None or not valid(key):
                 return -1
             if key not in used:
                 hull, n_pts, r = built[key]
@@ -278,7 +278,7 @@ class LocalPseudoObject(_PseudoBase):
     @classmethod
     def from_anchors(
         cls, hand: Any, anchors: Any, *, exclude: Sequence[str] | None = None, **kwargs: Any
-    ) -> "LocalPseudoObject":
+    ) -> LocalPseudoObject:
         """Per-frame hulls of ``anchors`` (palm excluded as in :meth:`PseudoObject.from_anchors`)."""
         return cls(*_pseudo_cloud(hand, anchors, PSEUDO_EXCLUDED if exclude is None else exclude), **kwargs)
 

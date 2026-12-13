@@ -153,8 +153,9 @@ def _band_add(
         lo_i = max(0, -fi)
         if lo_i >= k_len:
             continue
-        g[fi + lo_i : fi + k_len] += np.einsum("kai,ka->ki", mi[lo_i:], wr[lo_i:])
-        wm = w[:, :, None] * mi
+        mi_t = mi[lo_i:].swapaxes(-1, -2)
+        g[fi + lo_i : fi + k_len] += np.matmul(mi_t, wr[lo_i:, :, None])[..., 0]
+        wm_t = (w[:, :, None] * mi).swapaxes(-1, -2)
         for j, mj in enumerate(ms):
             fj = first[j]
             if fj > fi:
@@ -162,8 +163,49 @@ def _band_add(
             lo = max(lo_i, -fj)
             if lo >= k_len:
                 continue
-            hb[fi - fj, fi + lo : fi + k_len] += np.einsum("kai,kaj->kij", wm[lo:], mj[lo:])
+            hb[fi - fj, fi + lo : fi + k_len] += np.matmul(wm_t[lo:], mj[lo:])
     return float(0.5 * np.sum(w * r * r))
+
+
+def _motion_band_add(
+    hb: np.ndarray,
+    g: np.ndarray,
+    diag_coefs: list[float],
+    rot_ms: list[np.ndarray],
+    first: list[int],
+    w: np.ndarray,
+    r: np.ndarray,
+    root_scale: float,
+) -> None:
+    """Fast exact block-banded accumulation for motion rows (acc / jerk): scalar-diagonal on root translation ([:3])
+    and actuated joints ([6:]), dense 3x3 blocks on root rotation ([3:6])."""
+    k_len = len(r)
+    if k_len == 0:
+        return
+    wr = w * r
+    nv = g.shape[1]
+    idx_tr = np.arange(3)
+    idx_jt = np.arange(6, nv)
+    for i, ci in enumerate(diag_coefs):
+        fi = first[i]
+        lo_i = max(0, -fi)
+        if lo_i >= k_len:
+            continue
+        sl_g = slice(fi + lo_i, fi + k_len)
+        g[sl_g, :3] += (ci * root_scale) * wr[lo_i:, :3]
+        g[sl_g, 6:] += ci * wr[lo_i:, 6:]
+        for j, cj in enumerate(diag_coefs):
+            fj = first[j]
+            if fj > fi:
+                continue
+            lo = max(lo_i, -fj)
+            if lo >= k_len:
+                continue
+            sl_h = slice(fi + lo, fi + k_len)
+            sub_h = hb[fi - fj, sl_h]
+            sub_h[:, idx_tr, idx_tr] += (ci * cj * root_scale * root_scale) * w[lo:, :3]
+            sub_h[:, idx_jt, idx_jt] += (ci * cj) * w[lo:, 6:]
+    _band_add(hb[:, :, 3:6, 3:6], g[:, 3:6], rot_ms, first, w[:, 3:6], r[:, 3:6])
 
 
 class TrajectoryOptimizer:
@@ -202,6 +244,9 @@ class TrajectoryOptimizer:
         self.v_max = np.asarray(engine.solver.v_max, dtype=np.float64)
         self.q_lo_true = np.asarray(engine.q_min, dtype=np.float64)
         self.q_hi_true = np.asarray(engine.q_max, dtype=np.float64)
+        from emr.tasks.parkour._sparse_hard import SparseHardTerms
+
+        self._sparse = SparseHardTerms(self.robot, self.st, engine.solver.sc, engine.config.solver, float(sp.self_gain))
         del st
 
     # ------------------------------------------------------------------ JAX kernels
@@ -222,32 +267,6 @@ class TrajectoryOptimizer:
             velocity=0.0,
         )
         return w
-
-    def _row_layout(self) -> np.ndarray:
-        """``[R]`` per hard row of :func:`~.costs.hard_values` the share of its Jacobian that moves with the previous
-        frame's step, relative to this frame's: ``(1 - s) / s`` for the rows of the pose at share ``s`` between the
-        two frames, 0 for the rest."""
-        st, spec = self.st, self.engine.config.solver
-        coef = [np.zeros(len(st.env_keep))]
-        for k in range(1, spec.substeps + 1):
-            s = k / (spec.substeps + 1.0)
-            coef.append(np.full(len(st.sub_keep), (1.0 - s) / s))
-        rest = 8 + len(st.cap_joint) + len(st.hull_joint) * spec.edge_rows
-        if self.engine.solver.sc is not None:
-            rest += min(spec.self_rows, int(np.asarray(self.engine.solver.sc.pairs).shape[0]))
-        coef.append(np.zeros(rest))
-        return np.concatenate(coef)
-
-    def _row_gain(self) -> np.ndarray:
-        """``[R]`` per hard row of :func:`~.costs.hard_values` its penalty's factor: ``self_gain`` on the capsule
-        self-collision rows (the last ones: a limb held on a contact must not be pushed through the body), 1 on the
-        rest."""
-        gain = np.ones(len(self._row_layout()))
-        if self.engine.solver.sc is not None:
-            k = min(self.engine.config.solver.self_rows, int(np.asarray(self.engine.solver.sc.pairs).shape[0]))
-            if k:
-                gain[-k:] = float(self.spec.self_gain)
-        return gain
 
     def _reference_steps(self, frames: dict[str, Any], s0: int, e: int) -> tuple[np.ndarray, np.ndarray]:
         """The root's tangent steps of the plan over the frames ``[s0, e)`` (``[n, nv]``, as
@@ -278,92 +297,49 @@ class TrajectoryOptimizer:
 
         from emr.tasks.parkour import costs
 
-        robot, st, sc = self.robot, self.st, self.engine.solver.sc
+        robot, st = self.robot, self.st
         spec = self.engine.config.solver
         w = self._weights()
         margin = float(spec.margin)
-        nv = self.nv
-        coef = jnp.asarray(self._row_layout())
-        gain = jnp.asarray(self._row_gain())
         kp0, off0 = int(st.kp_joint[0]), jnp.asarray(st.kp_off[0])
         eff_j = jnp.asarray(st.eff_joint)
 
-        def tracked(q: Any, fr: Any) -> Any:
+        def tracked_from_tfs(tfs: Any, fr: Any) -> Any:
             """Sole / palm centres ``[4, 3]``, forward axes ``[4, 3]`` and the pelvis point ``[3]``, flat."""
-            tfs = robot.joint_to_world_transforms(q)
             te = tfs[eff_j]
             cen = te[:, :3, 3] + jnp.einsum("eab,eb->ea", te[:, :3, :3], jnp.mean(fr["eff_corners"], axis=1))
             fwd = jnp.einsum("eab,eb->ea", te[:, :3, :3], fr["eff_forward"])
             pel = tfs[kp0, :3, 3] + tfs[kp0, :3, :3] @ off0
             return jnp.concatenate([cen.reshape(-1), fwd.reshape(-1), pel])
 
-        def objective_value(q: Any, fr: Any, lat: Any) -> Any:
-            r, body = costs.residuals(robot, st, w, margin, q, fr, lat)
-            mesh = w["mesh"] * (jnp.sum(body * (fr["A"] @ body + 2.0 * fr["C"])) + fr["K"])
-            return 0.5 * jnp.sum(r * r) + mesh
-
-        def frame(q: Any, qp: Any, fr: Any, cush: Any, heights: Any, meta: Any, rho: Any) -> Any:
+        def frame(q: Any, qp: Any, fr: Any) -> Any:
             fr = {**fr, "q_prev": qp, "vel_w": 0.0, "acc_w": 0.0, "prox_w": 0.0}
             lat = (fr["heading"], fr["on"])  # in the contact the anchor's heading, held (no latch here)
-            c, cache = costs.hard_values(robot, st, sc, spec, q, fr, heights, meta)
-            viol = jnp.maximum(cush - c, 0.0)
-            f_pen = 0.5 * rho * jnp.sum(gain * viol * viol)
-            sub_min = jnp.min(jnp.where(coef > 0, c, jnp.inf))
-            frame_min = jnp.min(jnp.where(coef > 0, jnp.inf, c))
+            tfs = robot.joint_to_world_transforms(q)
             if not linear:
                 return {
-                    "f": objective_value(q, fr, lat),
-                    "f_pen": f_pen,
-                    "track": tracked(q, fr),
-                    "c_min": frame_min,
-                    "c_sub_min": sub_min,
+                    "f": costs.objective(robot, st, w, margin, q, fr, lat, tfs=tfs),
+                    "track": tracked_from_tfs(tfs, fr),
+                    "tfs": tfs,
+                    "v": costs.motion_step(q, qp, st.nq_fb),
                 }
-
-            def at(v: Any) -> Any:
-                return costs.residuals(robot, st, w, margin, robot.integrate(q, v, 1.0), fr, lat)
-
-            zero = jnp.zeros(nv)
-            r, body = at(zero)
-            j_r, j_b = jax.jacfwd(at)(zero)
-            from emr.tasks.parkour.interaction_mesh import interaction_mesh_gn
-
-            h_m, g_m, e_m = interaction_mesh_gn(body, j_b, fr["A"], fr["C"], w["mesh"], fr["K"])
-            jac = costs.hard_rows(robot, st, sc, spec, fr, cache)
-            jac_p = coef[:, None] * jac
-            act = (viol > 0).astype(jac.dtype) * rho * gain
-            mu = rho * gain * viol
-            trk = tracked(q, fr)
-            j_trk = jax.jacfwd(lambda v: tracked(robot.integrate(q, v, 1.0), fr))(zero)
+            jv, jw = robot._joint_jacobians(tfs)
+            f_obj, h_obj, g_obj = costs.residuals_and_gn(robot, st, w, margin, q, fr, lat, tfs=tfs, jvw=(jv, jw))
+            trk, j_trk = costs.tracked_and_jac(tfs, jv, jw, st, fr)
+            v, a_rot, b_rot = costs.motion_step_jac_rot(q, qp, st.nq_fb)
             return {
-                "f": 0.5 * jnp.sum(r * r) + e_m,
-                "h": j_r.T @ j_r + h_m,
-                "g": j_r.T @ r + g_m,
-                "f_pen": f_pen,
-                "h_tt": jac.T @ (act[:, None] * jac),
-                "h_pp": jac_p.T @ (act[:, None] * jac_p),
-                "h_tp": jac.T @ (act[:, None] * jac_p),
-                "g_t": -(mu @ jac),
-                "g_p": -(mu @ jac_p),
+                "f": f_obj,
+                "h": h_obj,
+                "g": g_obj,
                 "track": trk,
                 "j_track": j_trk,
-                "c_min": frame_min,
-                "c_sub_min": sub_min,
+                "tfs": tfs,
+                "v": v,
+                "a_rot": a_rot,
+                "b_rot": b_rot,
             }
 
-        def motion(q: Any, qp: Any) -> Any:
-            def step(x: Any, y: Any) -> Any:
-                return costs.motion_step(robot.integrate(q, x, 1.0), robot.integrate(qp, y, 1.0), st.nq_fb)
-
-            zero = jnp.zeros(nv)
-            v = step(zero, zero)
-            if not linear:
-                return {"v": v}
-            a, b = jax.jacfwd(step, argnums=(0, 1))(zero, zero)
-            return {"v": v, "a": a, "b": b}
-
-        vf = jax.vmap(frame, in_axes=(0, 0, 0, 0, None, None, None))
-        vm = jax.vmap(motion)
-        return jax.jit(vf), jax.jit(vm)
+        return jax.jit(jax.vmap(frame))
 
     def _kernel(self, linear: bool) -> Any:
         if linear not in self._kernels:
@@ -371,32 +347,45 @@ class TrajectoryOptimizer:
         return self._kernels[linear]
 
     def _run_frames(
-        self, linear: bool, q: np.ndarray, qp: np.ndarray, fr: dict[str, np.ndarray], cush: np.ndarray, hm: Any,
-        rho: float,
+        self, linear: bool, q: np.ndarray, qp: np.ndarray, fr: dict[str, np.ndarray], cush: np.ndarray, tbl: Any,
+        rho: float, *, fr_chunks: list[tuple[np.ndarray, int, dict[str, Any]]] | None = None,
     ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:  # fmt: skip
-        """The per-frame kernel over ``q [n, nq]`` (previous poses ``qp``) in chunks, and the motion kernel."""
+        """The fused per-frame objective + motion kernel over ``q [n, nq]`` in chunks, plus sparse exact hard rows."""
         import jax.numpy as jnp
 
-        kf, km = self._kernel(linear)
+        kf = self._kernel(linear)
         n = len(q)
         b = int(self.spec.chunk)
         outs: list[dict[str, np.ndarray]] = []
-        mots: list[dict[str, np.ndarray]] = []
-        heights, meta = hm
-        for s in range(0, n, b):
-            idx = np.arange(s, min(s + b, n))
-            pad = np.concatenate([idx, np.full(b - len(idx), idx[-1])]) if len(idx) < b else idx
-            frs = {k: jnp.asarray(v[pad]) for k, v in fr.items()}
-            o = kf(jnp.asarray(q[pad]), jnp.asarray(qp[pad]), frs, jnp.asarray(cush[pad]), heights, meta, rho)
-            m = km(jnp.asarray(q[pad]), jnp.asarray(qp[pad]))
-            outs.append({k: np.asarray(v)[: len(idx)] for k, v in o.items()})
-            mots.append({k: np.asarray(v)[: len(idx)] for k, v in m.items()})
+        if fr_chunks is None:
+            fr_chunks = []
+            for s in range(0, n, b):
+                idx = np.arange(s, min(s + b, n))
+                pad = np.concatenate([idx, np.full(b - len(idx), idx[-1])]) if len(idx) < b else idx
+                fr_chunks.append((pad, len(idx), {k: jnp.asarray(fr[k][pad]) for k in _FRAME_KEYS}))
+        for pad, klen, frs in fr_chunks:
+            o = kf(jnp.asarray(q[pad]), jnp.asarray(qp[pad]), frs)
+            outs.append({k: np.asarray(v)[:klen] for k, v in o.items()})
         cat = lambda xs: {k: np.concatenate([x[k] for x in xs]) for k in xs[0]}  # noqa: E731
-        return cat(outs), cat(mots)
+        out = cat(outs)
+        mot = {"v": out.pop("v")}
+        if linear:
+            mot["a_rot"] = out.pop("a_rot")
+            mot["b_rot"] = out.pop("b_rot")
+        hard = self._sparse.evaluate(q, qp, out["tfs"], fr, cush, tbl, rho, linear)
+        out.update(hard)
+        return out, mot
 
     # ------------------------------------------------------------------ the merit and its linearisation
     def _terms(
-        self, q: np.ndarray, win: dict[str, Any], rho: float, lam: dict[str, np.ndarray], linear: bool
+        self,
+        q: np.ndarray,
+        win: dict[str, Any],
+        rho: float,
+        lam: dict[str, np.ndarray],
+        linear: bool,
+        *,
+        reuse: tuple[dict[str, np.ndarray], dict[str, np.ndarray], float] | None = None,
     ) -> dict[str, Any]:
         """The merit of the window's trajectory ``q [n, nq]`` and, when ``linear``, its Gauss-Newton blocks
         ``hb [4, n, nv, nv]`` (:func:`_band_add`) and gradient ``g [n, nv]``. The window's first ``win["fixed"]``
@@ -404,7 +393,20 @@ class TrajectoryOptimizer:
         sp, nv = self.spec, self.nv
         n = len(q)
         qp = np.concatenate([q[:1], q[:-1]])
-        out, mot = self._run_frames(linear, q, qp, win["fr"], win["cush"], win["hm"], rho)
+        if reuse is not None and reuse[2] > 0.0:
+            out_old, mot, rho_old = reuse
+            scale_rho = float(rho) / float(rho_old)
+            out = {
+                **out_old,
+                "f_pen": out_old["f_pen"] * scale_rho,
+            }
+            if linear:
+                for k_r in ("h_tt", "h_pp", "h_tp", "g_t", "g_p"):
+                    out[k_r] = out_old[k_r] * scale_rho
+        else:
+            out, mot = self._run_frames(
+                linear, q, qp, win["fr"], win["cush"], win["hm"], rho, fr_chunks=win.get("fr_chunks")
+            )
         hb = np.zeros((4, n, nv, nv)) if linear else None
         g = np.zeros((n, nv)) if linear else None
         parts: dict[str, float] = {"frames": float(np.sum(out["f"])), "terrain": float(np.sum(out["f_pen"]))}
@@ -416,7 +418,9 @@ class TrajectoryOptimizer:
             hb[1, 1:] += out["h_tp"][1:]
             g[:-1] += out["g_p"][1:]
         # ---- motion: acceleration, jerk and the capped excess of the tangent steps v[t] (from t - 1 to t, t >= 1)
-        v, a_mat, b_mat = mot["v"], mot.get("a"), mot.get("b")
+        from emr.tasks.parkour.costs import ROOT_SCALE
+
+        v, a_rot, b_rot = mot["v"], mot.get("a_rot"), mot.get("b_rot")
         # the root's steps against the plan's own (where the plan holds both steps), the joints' against zero
         ref, held = win["v_ref"], win["v_held"]
         parts["acc"] = parts["cap"] = parts["jerk"] = 0.0
@@ -427,19 +431,29 @@ class TrajectoryOptimizer:
             on = excess > 0
             parts["acc"] = float(0.5 * np.sum(wk * acc * acc))
             parts["cap"] = float(0.5 * sp.cap * np.sum(np.where(on, excess, 0.0) ** 2))
-            if linear:
+            if linear and hb is not None and g is not None and a_rot is not None and b_rot is not None:
                 w_tot = wk + sp.cap * on
                 r_eff = (wk * acc + sp.cap * np.where(on, excess * np.sign(acc), 0.0)) / w_tot
-                ms = [a_mat[2:], b_mat[2:] - a_mat[1:-1], -b_mat[1:-1]]
-                _band_add(hb, g, ms, [2, 1, 0], w_tot, r_eff)
+                _motion_band_add(
+                    hb, g, [1.0, -2.0, 1.0], [a_rot[2:], b_rot[2:] - a_rot[1:-1], -b_rot[1:-1]],
+                    [2, 1, 0], w_tot, r_eff, ROOT_SCALE,
+                )
         if n >= 4:  # j_t = v_{t+1} - 2 v_t + v_{t-1}, t = 2 .. n - 2: frames t + 1 .. t - 2
             j_ok = (held[3:] & held[2:-1] & held[1:-2])[:, None]
             jerk = v[3:] - 2.0 * v[2:-1] + v[1:-2] - np.where(j_ok, ref[3:] - 2.0 * ref[2:-1] + ref[1:-2], 0.0)
             wk = np.broadcast_to(sp.jerk * self.dof_scale, jerk.shape)
             parts["jerk"] = float(0.5 * np.sum(wk * jerk * jerk))
-            if linear:
-                ms = [a_mat[3:], b_mat[3:] - 2.0 * a_mat[2:-1], -2.0 * b_mat[2:-1] + a_mat[1:-2], b_mat[1:-2]]
-                _band_add(hb, g, ms, [3, 2, 1, 0], np.array(wk), jerk)
+            if linear and hb is not None and g is not None and a_rot is not None and b_rot is not None:
+                _motion_band_add(
+                    hb,
+                    g,
+                    [1.0, -3.0, 3.0, -1.0],
+                    [a_rot[3:], b_rot[3:] - 2.0 * a_rot[2:-1], -2.0 * b_rot[2:-1] + a_rot[1:-2], b_rot[1:-2]],
+                    [3, 2, 1, 0],
+                    np.array(wk),
+                    jerk,
+                    ROOT_SCALE,
+                )
         # ---- zero slip of planted contacts between frames t and t + 1: centre and heading along the patch
         trk = out["track"]
         pel = trk[:, 24:27]
@@ -478,8 +492,9 @@ class TrajectoryOptimizer:
             "lam_next": new_lam,
             "c_min": out["c_min"],
             "c_sub_min": out["c_sub_min"],
+            "_raw": (out, mot, float(rho)) if linear else None,
         }
-        if linear:
+        if linear and hb is not None and g is not None:
             fixed = int(win["fixed"])
             if fixed:
                 # the held frames: no step (their rows and columns out of the system, a unit diagonal, no gradient)
@@ -534,6 +549,18 @@ class TrajectoryOptimizer:
         idx = np.flatnonzero(mu > 0)
         if not len(idx):
             return
+        m = mu[idx]
+        # Fast O(len(idx)) scalar diagonal path when every part is a single-DOF entry (lo, hi, v_up, v_dn)
+        if all(part[0] == "dof" for part in rows):
+            dofs_parts = [(part[1][idx], part[2][idx], float(part[3])) for part in rows]
+            for fi, di, ci in dofs_parts:
+                ok_i = fi >= 0
+                np.add.at(g, (fi[ok_i], di[ok_i]), -(m[ok_i] * ci))
+                for fj, dj, cj in dofs_parts:
+                    ok = ok_i & (fj >= 0) & (fi >= fj)
+                    if ok.any():
+                        np.add.at(hb, (fi[ok] - fj[ok], fi[ok], di[ok], dj[ok]), rho * ci * cj)
+            return
         nv = self.nv
         dense = []
         for part in rows:
@@ -544,7 +571,6 @@ class TrajectoryOptimizer:
                 dense.append((fr_i[idx], r))
             else:
                 dense.append((part[1][idx], part[2][idx]))
-        m = mu[idx]
         for fi, ri in dense:
             ok_i = fi >= 0
             np.add.at(g, fi[ok_i], -(m[ok_i, None] * ri[ok_i]))
@@ -564,13 +590,17 @@ class TrajectoryOptimizer:
         sp, nv = self.spec, self.nv
         q = q0.copy()
         damping = float(self.engine.config.weights.damping)
-        for rho, steps in schedule:
+        reuse_raw: tuple[dict[str, np.ndarray], dict[str, np.ndarray], float] | None = None
+        for st_idx, (rho, steps) in enumerate(schedule):
             lm = float(sp.lm)
-            cur = self._terms(q, win, rho, lam, linear=True)
-            for _ in range(int(steps)):
+            cur = self._terms(q, win, rho, lam, linear=True, reuse=reuse_raw)
+            last_stage = st_idx == len(schedule) - 1
+            n_steps = int(steps)
+            for it_idx in range(n_steps):
                 hb, g = cur["hb"], cur["g"]
                 diag = np.einsum("tii->ti", hb[0]).copy()
                 accepted = False
+                need_next_lin = not (last_stage and it_idx == n_steps - 1)
                 for attempt in range(8):
                     hd = hb.copy()
                     idx = np.arange(nv)
@@ -584,7 +614,7 @@ class TrajectoryOptimizer:
                     q_try = retract(q, step, self.q_lo_true, self.q_hi_true)
                     # the first trial of a step is linearised at once (a step is accepted far more often than not,
                     # and the accepted trial's linearisation is the next step's); later trials only evaluated
-                    trial = self._terms(q_try, win, rho, lam, linear=attempt == 0)
+                    trial = self._terms(q_try, win, rho, lam, linear=(attempt == 0 and need_next_lin))
                     if trial["merit"] < cur["merit"] - 1e-12 * abs(cur["merit"]):
                         gain = cur["merit"] - trial["merit"]
                         q = q_try
@@ -595,19 +625,22 @@ class TrajectoryOptimizer:
                 if not accepted:
                     break
                 prev_merit = cur["merit"]
-                cur = trial if "hb" in trial else self._terms(q, win, rho, lam, linear=True)
+                cur = (
+                    trial
+                    if ("hb" in trial or not need_next_lin)
+                    else self._terms(q, win, rho, lam, linear=True)
+                )
                 parts = {k: round(v, 4) for k, v in cur["parts"].items()}
                 log.append({"rho": rho, "merit": cur["merit"], "lm": lm, **parts})
                 if gain < 1e-5 * abs(prev_merit):
                     break
             lam = cur["lam_next"]
+            reuse_raw = cur.get("_raw")
         return q, lam
 
     def optimize(self, prepared: dict[str, Any], q2: np.ndarray) -> tuple[np.ndarray, dict[str, Any], dict[str, float]]:
         """Stage 3 of a solved clip: the optimised ``q``, its statistics and the timing (``compile_s``: the first
         call of the kernels on a terrain shape)."""
-        import jax.numpy as jnp
-
         from emr.geometry.terrain import pack_heightfield
         from emr.tasks.parkour.refine import _Swept, accel_rms
 
@@ -615,7 +648,7 @@ class TrajectoryOptimizer:
         frames, terrain = prepared["frames"], prepared["terrain"]
         t_len = len(q2)
         heights, meta = pack_heightfield(terrain, window=self.engine.config.solver.sdf_window + 1)
-        hm = (jnp.asarray(heights), jnp.asarray(meta))
+        tbl = self._sparse.terrain_tables(terrain, heights, meta)
         fr_all = {k: np.asarray(frames[k]) for k in _FRAME_KEYS}
         slip_all = np.asarray(prepared["targets"]["slip_w"], dtype=np.float64)
         timing = {"compile_s": 0.0, "opt_s": 0.0, "polish_s": 0.0}
@@ -626,7 +659,15 @@ class TrajectoryOptimizer:
             sub = {k: v[idx] for k, v in fr_all.items()}
             sub["sub_on"] = np.ones(len(idx), dtype=bool)
             for lin in (True, False):
-                self._run_frames(lin, q2[idx], q2[idx], sub, np.zeros(len(idx)), hm, 1.0)
+                self._run_frames(lin, q2[idx], q2[idx], sub, np.zeros(len(idx)), tbl, 1.0)
+            # Pre-compile common SDF buckets so warm optimize has zero lazy compiles
+            for b in self._sparse._BUCKETS_W1:
+                self._sparse.eval_sdf_batch(np.zeros((b, 3), dtype=np.float64), tbl, 1, need_grad=False)
+                self._sparse.eval_sdf_batch(np.zeros((b, 3), dtype=np.float64), tbl, 1, need_grad=True)
+            w2 = self._sparse.sdf_window
+            for b in self._sparse._BUCKETS_W2:
+                self._sparse.eval_sdf_batch(np.zeros((b, 3), dtype=np.float64), tbl, w2, need_grad=False)
+                self._sparse.eval_sdf_batch(np.zeros((b, 3), dtype=np.float64), tbl, w2, need_grad=True)
             self._kernels[shape_key] = True
             timing["compile_s"] = time.perf_counter() - t0
         t0 = time.perf_counter()
@@ -638,7 +679,7 @@ class TrajectoryOptimizer:
         schedule = [(float(r), int(sp.inner)) for r in sp.rho]
         lams: list[dict[str, np.ndarray]] = []
         for s, e in windows:
-            q, lam = self._run_window(q, s, e, fr_all, slip_all, cush, hm, frames, schedule, {}, log)
+            q, lam = self._run_window(q, s, e, fr_all, slip_all, cush, tbl, frames, schedule, {}, log)
             lams.append(lam)
         timing["opt_s"] = time.perf_counter() - t0
         # polish: frames whose dense meshes still enter the terrain (at the frame or between it and a neighbour) get
@@ -657,7 +698,7 @@ class TrajectoryOptimizer:
             for k, (s, e) in enumerate(windows):
                 if bad[s:e].any():
                     sched = [(float(sp.rho[-1]), int(sp.polish_iters))]
-                    q, lams[k] = self._run_window(q, s, e, fr_all, slip_all, cush, hm, frames, sched, lams[k], log)
+                    q, lams[k] = self._run_window(q, s, e, fr_all, slip_all, cush, tbl, frames, sched, lams[k], log)
             depth = _Swept(self.engine, terrain, q, 4).depth()
         timing["polish_s"] = time.perf_counter() - t0
         q[:, 7:] = np.clip(q[:, 7:], self.q_lo_true, self.q_hi_true)
@@ -691,8 +732,18 @@ class TrajectoryOptimizer:
         fr = {k: v[s0:e] for k, v in fr_all.items()}
         fr["sub_on"] = np.ones(e - s0, dtype=bool)
         fr["sub_on"][0] = False  # (its previous frame is outside the window: the frame is held, or the first)
+        import jax.numpy as jnp
+
+        b = int(self.spec.chunk)
+        n_w = e - s0
+        fr_chunks = []
+        for st_c in range(0, n_w, b):
+            idx = np.arange(st_c, min(st_c + b, n_w))
+            pad = np.concatenate([idx, np.full(b - len(idx), idx[-1])]) if len(idx) < b else idx
+            fr_chunks.append((pad, len(idx), {k: jnp.asarray(fr[k][pad]) for k in _FRAME_KEYS}))
         win = {
             "fr": fr,
+            "fr_chunks": fr_chunks,
             "fixed": s - s0,
             "slip": slip_all[s0 : e - 1],
             "cush": cush[s0:e],

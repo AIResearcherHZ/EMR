@@ -329,15 +329,16 @@ class HandModel:
                 str(urdf_path), joint_ordering=self.joint_names, floating_base="quaternion"
             )
         self.nq, self.nv, self.n_joints = self.robot.nq, self.robot.nv, len(self.joint_names)
-        self.link_src: list[tuple[str, int, Any]] = [("base", 5, None)] + [None] * (len(self.link_names) - 1)
+        link_src: list[tuple[str, int, Any] | None] = [("base", 5, None)] + [None] * (len(self.link_names) - 1)
         jidx = {n: i for i, n in enumerate(frames.joint_names)}
         for k in range(len(R["kin_name"])):
             child, parent, typ = int(R["kin_child"][k]), int(R["kin_parent"][k]), str(R["kin_type"][k])
-            self.link_src[child] = (
+            link_src[child] = (
                 ("fixed", parent, np.asarray(R["kin_origin"][k]))
                 if typ == "fixed"
                 else ("joint", jidx[str(R["kin_name"][k])], None)
             )
+        self.link_src: list[tuple[str, int, Any]] = [src for src in link_src if src is not None]
         f = jnp.asarray
         self.q_lower, self.q_upper, self.pad_link = (
             np.asarray(R["q_lower"]),
@@ -387,7 +388,7 @@ class HandModel:
         self.palm_cand, self.n_pad = int(palm_candidates), len(self.pad_link)
 
     @classmethod
-    def from_robot(cls, robot) -> "HandModel":
+    def from_robot(cls, robot) -> HandModel:
         """Geometry of a :class:`emr.robots.RobotHand` in float64 (rebuilt from its config when
         the given model is float32, so the JAX objective matches CARD's float64 costs).
         """
@@ -447,7 +448,7 @@ class HandModel:
             R[name] = getattr(r, name).detach().cpu().numpy()
         return cls(R, r.config.urdf_path)
 
-    def with_surface(self, surf: np.ndarray, surf_link: np.ndarray) -> "HandModel":
+    def with_surface(self, surf: np.ndarray, surf_link: np.ndarray) -> HandModel:
         """Shallow copy with replaced hand-object collision samples ``(surf [Ns, 3], surf_link [Ns])``, sorted by link
         index so per-link sample blocks stay contiguous.
         """

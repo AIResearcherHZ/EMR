@@ -1,7 +1,7 @@
 [project]
 # The distribution / import name lives here and in the package directory only.
 name = "emr"
-version = "0.2.3"
+version = "0.2.4"
 description = "EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands"
 readme = "README.md"
 license = "Apache-2.0"
@@ -16,7 +16,6 @@ dependencies = [
     "scipy>=1.11,<2",
     "torch>=2.7,<2.12",
     "trimesh>=4.0,<6",
-    "yourdfpy>=0.0.56,<0.1",
     "smplx>=0.1.28,<0.2",
     # robot collision sets and configs (YAML), rendered panels and text overlays (vis)
     "pyyaml>=6.0,<7",
@@ -39,7 +38,12 @@ vis = ["imageio-ffmpeg>=0.8.1,<1"]
 eval = ["mujoco>=3.11,<4"]
 
 [dependency-groups]
-dev = ["pytest>=8,<10"]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.9,<1",
+    "ty>=0.0.1a0",
+    "yourdfpy>=0.0.56,<0.1",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -84,5 +88,16 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B"]
-ignore = ["E741"]
+select = ["E", "F", "W", "B", "UP", "C4"]
+ignore = ["E741", "C408"]
+
+[tool.ty.rules]
+# Strict gate on real cross-module, undefined-name, signature, return, assignment,
+# callable/iterable, and operator bugs while keeping third-party stub noise out of CI.
+invalid-argument-type = "ignore"
+not-subscriptable = "ignore"
+missing-attribute = "ignore"
+missing-union-attribute = "ignore"
+missing-module-member = "ignore"
+no-matching-overload = "ignore"
+import-not-found = "ignore"

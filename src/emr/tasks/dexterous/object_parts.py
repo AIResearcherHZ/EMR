@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
+from collections.abc import Callable, Sequence
 
 import numpy as np
 import torch
@@ -154,7 +155,7 @@ class ConvexPartsObject:
     @classmethod
     def from_bodies(
         cls, body_parts: Sequence[tuple[Sequence[np.ndarray], np.ndarray]], **kw: Any
-    ) -> "ConvexPartsObject":
+    ) -> ConvexPartsObject:
         """From ``(parts, poses)`` per rigid body (parts in the body frame, ``[T, 4, 4]`` body poses): every part moves
         with its body. A single body gives the ordinary one-pose object.
         """
@@ -288,12 +289,15 @@ def _cavity_plug_parts_uncached(
         except QhullError:
             report["dropped_pieces"] += 1
             continue
-        box = np.stack(
-            np.meshgrid(
-                *[np.arange(lo, hi) for lo, hi in zip(idx.min(0) - pad, idx.max(0) + pad + 1, strict=True)],
-                indexing="ij",
+        box = np.asarray(
+            np.stack(
+                np.meshgrid(
+                    *[np.arange(lo, hi) for lo, hi in zip(idx.min(0) - pad, idx.max(0) + pad + 1, strict=True)],
+                    indexing="ij",
+                ),
+                -1,
             ),
-            -1,
+            dtype=np.float64,
         ).reshape(-1, 3)
         box = box[np.all((origin + pitch * box) @ planes[:, :3].T + planes[:, 3] <= 0.0, axis=1)]
         if (
@@ -468,8 +472,9 @@ def mirror_convex_parts_object(obj: ConvexPartsObject, poses: np.ndarray) -> Con
     out.planes_per_part, out.reduction_error = list(obj.planes_per_part), list(obj.reduction_error)
     out.points_local, out.center, out.radius = obj.points_local @ MIRROR_X, obj.center @ MIRROR_X, obj.radius
     out.part_centers, out.part_radii = obj.part_centers @ MIRROR_X, obj.part_radii.copy()
-    if hasattr(obj, "body_parts_local"):
-        out.body_parts_local = [[p @ MIRROR_X for p in ps] for ps in obj.body_parts_local]
+    bpl = getattr(obj, "body_parts_local", None)
+    if bpl is not None:
+        out.body_parts_local = [[p @ MIRROR_X for p in ps] for ps in bpl]
     return out
 
 

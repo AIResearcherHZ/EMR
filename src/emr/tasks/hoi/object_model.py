@@ -98,7 +98,7 @@ def lowest_vertices(parts: Any, poses: np.ndarray) -> np.ndarray:
         z = poses[:, j, 2, :3] @ pts.T + poses[:, j, 2, 3, None]
         low = np.einsum("tij,tj->ti", poses[:, j, :3, :3], pts[np.argmin(z, axis=1)]) + poses[:, j, :3, 3]
         best = low if best is None else np.where((low[:, 2] < best[:, 2])[:, None], low, best)
-    return best
+    return np.zeros((len(poses), 3), dtype=np.float64) if best is None else best
 
 
 def support_heights(clip: HOIInput, scene: SceneMap, xy: np.ndarray) -> np.ndarray:

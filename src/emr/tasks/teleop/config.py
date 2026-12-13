@@ -239,9 +239,15 @@ class TeleopFrameSpec:
         ):
             raise ValueError(f"frame {self.robot}: invalid weights, rot_offset_wxyz, or local_offset")
 
-    rot_joint = FrameSpec.rot_joint
-    rot_offset_matrix = FrameSpec.rot_offset_matrix
-    local_transform = FrameSpec.local_transform
+    @property
+    def rot_joint(self) -> str:
+        return self.human_rot if self.human_rot is not None else self.human
+
+    def rot_offset_matrix(self) -> np.ndarray:
+        return FrameSpec.rot_offset_matrix(self)  # type: ignore[arg-type]
+
+    def local_transform(self) -> np.ndarray:
+        return FrameSpec.local_transform(self)  # type: ignore[arg-type]
 
 
 def _derive_teleop_frames(

@@ -11,7 +11,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -33,17 +33,17 @@ THUMB, THUMB_BONES = FINGERS[0], (1, 2, 3)
 assert [BONES[b] for b in THUMB_BONES] == [(1, 2), (2, 3), (3, 4)]
 
 
-def thumb_joint_names(robot: "RobotHand") -> list[str]:
+def thumb_joint_names(robot: RobotHand) -> list[str]:
     """The robot's thumb joints in the robot's actuated (``theta``) order."""
     return [robot.joint_names[i] for i in sorted(robot.finger_joint_index[THUMB])]
 
 
-def thumb_joint_indices(robot: "RobotHand") -> np.ndarray:
+def thumb_joint_indices(robot: RobotHand) -> np.ndarray:
     """``theta`` indices of :func:`thumb_joint_names`."""
     return np.asarray(sorted(robot.finger_joint_index[THUMB]), dtype=np.int64)
 
 
-def _limits(robot: "RobotHand") -> tuple[np.ndarray, np.ndarray]:
+def _limits(robot: RobotHand) -> tuple[np.ndarray, np.ndarray]:
     idx = thumb_joint_indices(robot)
     return robot._q_lo_np[idx], robot._q_hi_np[idx]
 
@@ -120,7 +120,7 @@ class ThumbAffineMap:
         return path
 
     @classmethod
-    def load(cls, path: str | Path) -> "ThumbAffineMap":
+    def load(cls, path: str | Path) -> ThumbAffineMap:
         """Read a map written by :meth:`save`: ``.json`` or ``.npz`` (the ``.npz`` suffix may be omitted)."""
         if (path := Path(path)).suffix == ".json":
             d = json.loads(path.read_text(encoding="utf-8"))
@@ -145,7 +145,7 @@ def thumb_features_from_arrays(bones: np.ndarray, pad_normal: np.ndarray, R_init
     return np.einsum("tji,tkj->tki", np.asarray(R_init, np.float64), v).reshape(len(v), 12)
 
 
-def thumb_features(hand: "HumanHandSequence", R_init: np.ndarray) -> np.ndarray:
+def thumb_features(hand: HumanHandSequence, R_init: np.ndarray) -> np.ndarray:
     """``x[T, 12] = R_init^T [e_CMC->MCP, e_MCP->IP, e_IP->TIP, n_thumb]`` of Eq. 8."""
     return thumb_features_from_arrays(
         hand.bone_directions()[:, list(THUMB_BONES)], hand.pad_normals()[:, FINGERS.index(THUMB)], R_init
@@ -167,7 +167,7 @@ def _rotation(axis: np.ndarray, angle: float) -> np.ndarray:
 class ThumbChain:
     """Rotation-only forward kinematics of the robot thumb (numpy, float64)."""
 
-    def __init__(self, robot: "RobotHand") -> None:
+    def __init__(self, robot: RobotHand) -> None:
         kin, self.joint_names = robot.kinematics, thumb_joint_names(robot)
         var, by_child, self.links = (
             {n: k for k, n in enumerate(self.joint_names)},
@@ -246,8 +246,38 @@ def _solve_one(
     return np.clip(best, chain.lower, chain.upper), best_cost
 
 
+@overload
 def solve_thumb_lstsq(
-    robot: "RobotHand",
+    robot: RobotHand,
+    x: np.ndarray,
+    weights: Sequence[float] = DEFAULT_BONE_WEIGHTS,
+    w_n: float = DEFAULT_NORMAL_WEIGHT,
+    *,
+    restarts: int = DEFAULT_RESTARTS,
+    restart_cost: float = DEFAULT_RESTART_COST,
+    seed: int = 0,
+    theta0: np.ndarray | None = None,
+    return_cost: Literal[False] = False,
+) -> np.ndarray: ...
+
+
+@overload
+def solve_thumb_lstsq(
+    robot: RobotHand,
+    x: np.ndarray,
+    weights: Sequence[float] = DEFAULT_BONE_WEIGHTS,
+    w_n: float = DEFAULT_NORMAL_WEIGHT,
+    *,
+    restarts: int = DEFAULT_RESTARTS,
+    restart_cost: float = DEFAULT_RESTART_COST,
+    seed: int = 0,
+    theta0: np.ndarray | None = None,
+    return_cost: Literal[True],
+) -> tuple[np.ndarray, np.ndarray]: ...
+
+
+def solve_thumb_lstsq(
+    robot: RobotHand,
     x: np.ndarray,
     weights: Sequence[float] = DEFAULT_BONE_WEIGHTS,
     w_n: float = DEFAULT_NORMAL_WEIGHT,
@@ -299,7 +329,7 @@ def angle_error_stats(pred: np.ndarray, ref: np.ndarray) -> dict[str, float]:
 
 
 def fit_thumb_map(
-    robot: "RobotHand",
+    robot: RobotHand,
     x: np.ndarray,
     theta: np.ndarray,
     ridge: float = DEFAULT_RIDGE,
@@ -339,8 +369,8 @@ def fit_thumb_map(
 
 
 def _hand_thumb_xy(
-    robot: "RobotHand",
-    hand: "HumanHandSequence",
+    robot: RobotHand,
+    hand: HumanHandSequence,
     W_R: np.ndarray,
     weights: Sequence[float] = DEFAULT_BONE_WEIGHTS,
     w_n: float = DEFAULT_NORMAL_WEIGHT,
@@ -352,8 +382,8 @@ def _hand_thumb_xy(
 
 
 def human_thumb_data(
-    robot: "RobotHand",
-    hands: Sequence["HumanHandSequence"],
+    robot: RobotHand,
+    hands: Sequence[HumanHandSequence],
     frames_per_clip: int = 36,
     weights: Sequence[float] = DEFAULT_BONE_WEIGHTS,
     w_n: float = DEFAULT_NORMAL_WEIGHT,
@@ -383,8 +413,8 @@ def human_thumb_data(
 
 
 def fit_thumb_map_on_hands(
-    robot: "RobotHand",
-    hands: Sequence["HumanHandSequence"],
+    robot: RobotHand,
+    hands: Sequence[HumanHandSequence],
     clip_ids: Sequence[str],
     *,
     frames_per_clip: int = 36,
@@ -419,7 +449,7 @@ def fit_thumb_map_on_hands(
 
 
 def synthetic_thumb_data(
-    robot: "RobotHand", presets: Sequence[str], seeds: Sequence[int]
+    robot: RobotHand, presets: Sequence[str], seeds: Sequence[int]
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """Eq. 8 features and App. C least-squares targets on synthetic episodes."""
     from emr.human.synthetic import make_episode
@@ -432,7 +462,7 @@ def synthetic_thumb_data(
 
 
 def synthetic_thumb_sweeps(
-    robot: "RobotHand",
+    robot: RobotHand,
     seeds: Sequence[int],
     *,
     frames: int = SWEEP_FRAMES,
@@ -460,7 +490,7 @@ def synthetic_thumb_sweeps(
 
 
 def thumb_map_cache_key(
-    robot: "RobotHand",
+    robot: RobotHand,
     presets: Sequence[str],
     train_seeds: Sequence[int],
     heldout_seeds: Sequence[int],
@@ -503,7 +533,7 @@ def thumb_map_cache_key(
 
 
 def fit_default_thumb_map(
-    robot: "RobotHand",
+    robot: RobotHand,
     *,
     presets: Sequence[str] | None = None,
     train_seeds: Sequence[int] = DEFAULT_TRAIN_SEEDS,
@@ -581,13 +611,13 @@ def is_default_fit(
     )
 
 
-def default_thumb_map_path(robot: "RobotHand", cache_dir: str | Path | None = None) -> Path:
+def default_thumb_map_path(robot: RobotHand, cache_dir: str | Path | None = None) -> Path:
     """``<cache_dir>/thumb_map_<robot>.npz`` (default ``<CACHE_DIR>/thumb_maps``)."""
     return Path(cache_dir or CACHE_DIR / "thumb_maps") / f"thumb_map_{robot.name}.npz"
 
 
 def default_thumb_map(
-    robot: "RobotHand", *, cache: bool = True, cache_dir: str | Path | None = None, rebuild: bool = False
+    robot: RobotHand, *, cache: bool = True, cache_dir: str | Path | None = None, rebuild: bool = False
 ) -> ThumbAffineMap:
     """The Eq. 8 map fitted on the default synthetic data (:func:`fit_default_thumb_map`)."""
     from emr.human.synthetic import PRESETS

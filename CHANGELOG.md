@@ -2,6 +2,49 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.2.4] - 2026-12-13
+
+**200+ FPS single-stage parkour solver (default), accelerated two-stage fallback, and CI/type hardening.** Redesigns
+parkour retargeting around a fused single-stage direct global trajectory optimizer (`TrajOptSpec.direct = True` by
+default, `--no-direct` to use the two-stage solver), achieving **175–246 FPS single-core** (210–287x over v0.2.2) on
+Unitree G1 and RoboParty RP1 while preserving dense MuJoCo contact/penetration quality and improving unseen held-out
+root tracking.
+
+### Added & Changed
+
+- **Single-stage direct global parkour solver (`emr/tasks/parkour/fast_opt.py`, default in `0.2.4`)**:
+  - **Fused whole-window JAX ALM-BGN**: replaces sequential per-frame SQP + chunked `jacfwd` linearizations with a
+    lightweight 2-step warm-start and whole-window fused analytical-Jacobian Gauss-Newton + block-banded Cholesky solve
+    over 3 penalty continuation stages and adaptive swept-quarter polish.
+  - **Hybrid planar-fast / exact-edge terrain SDF (`emr/geometry/terrain.py`)**: adds `pack_fast_terrain`,
+    `terrain_sdf_2x2`, and `hybrid_terrain_sdf` for O(1) analytical SDF on planar terrain cells with `jax.lax.cond`-gated
+    exact 3D triangle queries near edges and obstacles.
+  - **Targeted local vault-spike repair**: detects rare local joint-acceleration spikes (`max|ddq| > 95 rad/s²`) on
+    high-obstacle vaults and lazily repairs only the affected local span with a monotone `lag_release` recovery pass
+    (`max|ddq| <= 63.4 rad/s²` across all 30 showcase + held-out clips; zero overhead on clean clips).
+  - **Single-core benchmarks (10 showcase / 5 unseen held-out clips, dense MuJoCo evaluator)**:
+    - **Unitree G1**: `246.4 FPS` showcase (`287x` vs v0.2.2, `1.34 / 1.34 / 2.37 mm` mesh/mutual/swept pen, `0%`
+      self-collision, `0%` stuck, `111.3 mm` root p95, `68.0 mm` MPJPE, `99.0% / 91.4%` foot/hand semantic contact);
+      `175.2 FPS` held-out (`210x`, `0.00 / 0.00 / 1.80 mm` pen, `0%` stuck, `118.2 mm` root p95 vs `130.6 mm` in v0.2.2).
+    - **RoboParty RP1**: `202.4 FPS` showcase (`218x`, `0.02 / 0.02 / 0.88 mm` pen, `0%` self-collision, `0.22%` stuck,
+      `107.4 mm` root p95, `75.5 mm` MPJPE, `99.0% / 92.9%` foot/hand semantic contact); `192.8 FPS` held-out (`224x`,
+      `1.81 / 1.81 / 2.17 mm` pen, `0.41%` stuck, `117.9 mm` root p95 vs `130.8 mm` in v0.2.2).
+  - **CLI & config**: `TrajOptSpec.direct` defaults to `True`; `scripts/retarget/parkour.py` supports `--direct` /
+    `--no-direct` (and `ParkourRetargeter(..., direct=False)` selects the two-stage solver).
+- **20–35x two-stage parkour speedup (`--no-direct` fallback)**:
+  - Sparse NumPy + bucketed-JAX hard-row evaluator (`emr/tasks/parkour/_sparse_hard.py`), grid-local terrain SDF,
+    analytical Stage 2/3 Jacobians, exact O(1) flat-cell SDFs, cross-rho stage caching, and active-subset QP fast path
+    yielding `37–39 FPS` single-core with exact metric parity to v0.2.2.
+- **Teleoperation, MANO & HOI improvements**:
+  - Extracted modular fused JAX kernel stages for dexterous and locomotion teleoperation
+    (`emr/tasks/teleop/{_dexterous_kernel,_locomotion_kernel}.py`).
+  - Replaced remaining non-autograd `smplx` MANO loads with pure NumPy (`emr/eval/hoi.py`,
+    `emr/tasks/teleop/dexterous.py`), added differentiable PyTorch LBS directly on `_NumpyManoModel` arrays
+    (`emr/human/penetration_fix.py`), and restored lazy `_JAX`/`_FRAX` init checks (`emr/tasks/hoi/body_solver.py`).
+- **CI, dependencies & static type safety**:
+  - Moved `yourdfpy` to dev dependencies, resolved 93 `ty` static type diagnostics, and enforced `ruff`, strict `ty`
+    rules, skills-directory sync, and 68 test files in `.github/workflows/ci.yml`.
+
 ## [0.2.3] - 2026-12-12
 
 **Lower memory footprint & Linux ARM64 (edge CPU) support.** Substantially reduces resident (`VmRSS`) and peak

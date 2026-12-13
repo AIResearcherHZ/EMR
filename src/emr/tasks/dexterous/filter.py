@@ -97,7 +97,7 @@ def smooth_pose(
     good, every = np.ones(T, bool), np.ones(T, bool)
     for _ in range(spike_iters):
         bad = jumps(x, good, every)
-        if xr is not None:
+        if xr is not None and held is not None:
             bad &= jumps(xr, good, held) | ~held
         good = ~bad
         if good.sum() < order + 2:

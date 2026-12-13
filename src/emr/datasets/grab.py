@@ -232,7 +232,7 @@ class GrabEpisode:
 
     def right_hand_contact_frames(self) -> np.ndarray:
         """``[T]`` bool: frames on which GRAB labels some right-hand contact."""
-        return self.right_hand_object_contact().any(axis=1)
+        return np.asarray(self.right_hand_object_contact().any(axis=1), dtype=bool)
 
     def object_vertices_world(self, t: int) -> np.ndarray:
         """Object vertices of frame ``t`` in the world frame."""

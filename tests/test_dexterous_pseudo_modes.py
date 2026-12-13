@@ -243,7 +243,7 @@ def test_build_pseudo_object_is_the_per_frame_hull():
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
     q = _grasp(robot, 5)
     hand = robot_hand_sequence(robot, q)
-    anchors = robot_contact_anchors(robot, q, {r: None for r in REGIONS}, force=FORCES)
+    anchors = robot_contact_anchors(robot, q, dict.fromkeys(REGIONS), force=FORCES)
     cfg = SolverConfig()
     ref = PseudoObject.from_anchors(hand, anchors)
     default = build_pseudo_object(hand, anchors, cfg)
@@ -316,7 +316,7 @@ def test_metrics_store_shell_and_cavity_separately():
     robot = RobotHand.from_config("sharpa_wave", dtype=torch.float32)
     T = 3
     q = _grasp(robot, T)
-    anchors = robot_contact_anchors(robot, q, {r: None for r in REGIONS}, force=FORCES)
+    anchors = robot_contact_anchors(robot, q, dict.fromkeys(REGIONS), force=FORCES)
     with torch.no_grad():
         surf = robot.hand_surface_world(robot.link_poses(torch.as_tensor(q, dtype=robot.dtype)))[0].double().numpy()
     # An open cup (bottom + side walls) around the hand's centre: the shell is thin, the

@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -77,7 +77,7 @@ def _windows_peak_working_set() -> int | None:
 
 
 @contextlib.contextmanager
-def file_lock(path: Path) -> Iterator[bool]:
+def file_lock(path: Path) -> Generator[bool, None, None]:
     """Hold an exclusive lock on the file ``path`` (created if missing) for the block, waiting for other processes that
     hold it: ``flock`` on POSIX, ``msvcrt.locking`` on Windows. Yields whether the lock is held; where the file cannot
     be opened or the file system cannot lock, the block runs unlocked.

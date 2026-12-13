@@ -231,9 +231,9 @@ def expand_link_pairs(pairs: Iterable[Sequence[str]], mirror: bool) -> tuple[tup
     """
     return tuple(
         dict.fromkeys(
-            tuple(sorted(p))
+            (u, v) if u <= v else (v, u)
             for a, b in pairs
-            for p in (((a, b), (mirror_link(a), mirror_link(b))) if mirror else ((a, b),))
+            for u, v in (((a, b), (mirror_link(a), mirror_link(b))) if mirror else ((a, b),))
         )
     )
 

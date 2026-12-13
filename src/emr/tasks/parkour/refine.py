@@ -95,17 +95,23 @@ def dense_depth(engine: Any, terrain: Any, q: np.ndarray) -> np.ndarray:
     cache = engine.__dict__.setdefault("_edge_points", {})
     key = id(terrain)
     if key not in cache:
+        from scipy.spatial import cKDTree
+
         seg = segment_terrain(terrain)
         cache.clear()
-        cache[key] = (
+        pts_e = (
             np.concatenate([seg.convex_edges, seg.corners]).reshape(-1, 3)
             if len(seg.convex_edges)
             else np.zeros((0, 3))
         )
+        cache[key] = (pts_e, cKDTree(pts_e) if len(pts_e) else None)
+    pts_e, tree_e = cache[key]
     poses = surface.pose(q, engine.model.joint_names)
     depth = mesh_penetration(surface, terrain, poses["geom_pos"], poses["geom_mat"])["depth"]
-    if len(cache[key]):
-        depth = np.maximum(depth, edge_penetration(surface, cache[key], poses["geom_pos"], poses["geom_mat"])["depth"])
+    if len(pts_e):
+        depth = np.maximum(
+            depth, edge_penetration(surface, pts_e, poses["geom_pos"], poses["geom_mat"], tree=tree_e)["depth"]
+        )
     return depth
 
 
@@ -144,18 +150,26 @@ def _anchor_jacobians(engine: Any, q: np.ndarray, chunk: int = 64) -> np.ndarray
     """``[T, 4, 12, nv]`` Jacobians of the four contact points of each effector at ``q``."""
     import jax
     import jax.numpy as jnp
+    from frax.utils.spatial_utils import point_jacobians
 
     if not hasattr(engine, "_anchor_jac_kernel"):
         robot, st = engine.model.robot, engine.solver.statics
+        ej = jnp.asarray(st.eff_joint)
+        corners_local = jnp.asarray(st.eff_corners)
+        nv = int(robot.nv)
 
-        def corners(x: Any, v: Any) -> Any:
-            tfs = robot.joint_to_world_transforms(robot.integrate(x, v, 1.0))[st.eff_joint]
-            c = tfs[:, None, :3, 3] + jnp.einsum("eab,ekb->eka", tfs[:, :3, :3], st.eff_corners)
-            return c.reshape(4, 12)
+        def corners_jac(x: Any) -> Any:
+            tfs = robot.joint_to_world_transforms(x)
+            jv, jw = robot._joint_jacobians(tfs)
+            te = tfs[ej]
+            r_cor = jnp.einsum("eab,ekb->eka", te[:, :3, :3], corners_local)
+            return point_jacobians(
+                jnp.broadcast_to(jv[ej][:, None], (4, 4, 3, nv)).reshape(16, 3, nv),
+                jnp.broadcast_to(jw[ej][:, None], (4, 4, 3, nv)).reshape(16, 3, nv),
+                r_cor.reshape(16, 3),
+            ).reshape(4, 12, nv)
 
-        engine._anchor_jac_kernel = jax.jit(
-            jax.vmap(lambda x: jax.jacfwd(lambda v: corners(x, v))(jnp.zeros(robot.nv)))
-        )
+        engine._anchor_jac_kernel = jax.jit(jax.vmap(corners_jac))
     out = []
     for s in range(0, len(q), chunk):
         c = q[s : s + chunk]

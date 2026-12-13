@@ -6,7 +6,8 @@ import hashlib
 import math
 import time
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
+from collections.abc import Sequence
 
 from scipy.spatial import ConvexHull, cKDTree
 
@@ -105,7 +106,7 @@ def robot_hull_collision(
     from emr.array_cache import array_key, cached_arrays
     from emr.geometry.mesh import voxel_downsample_indices
 
-    tree, excl = robot.kinematics, tuple(sorted(set(str(x) for x in excluded_links)))
+    tree, excl = robot.kinematics, tuple(sorted({str(x) for x in excluded_links}))
     blobs = [
         robot.config.urdf_path.read_bytes(),
         *(

@@ -202,6 +202,7 @@ class RobotAnchor:
     def to_dict(self) -> dict[str, Any]:
         """The anchor as the evaluation reads it (``effector``, ``start``, ``stop``, ``patch_id``, ``point``) plus
         its normal, heading, mode and flags."""
+        assert self.sole_normal is not None and self.corner_height is not None
         return {
             "effector": self.name,
             "start": int(self.start),
@@ -374,7 +375,9 @@ def _place_foot(
             k = int(np.argmax(score))
             gap_k = float(ankle_gap(scene.terrain, base[k : k + 1], n, up, dims, spec)[0])
             fallback = (float(np.linalg.norm(grid[k])) + cost_turn, deg, base[k], f, False, gap_k)
-    cost, deg, point, f, fits, gap = best if best is not None else fallback  # type: ignore[misc]
+    chosen = best if best is not None else fallback
+    assert chosen is not None
+    cost, deg, point, f, fits, gap = chosen
     point = patch.project(point)
     normal = n
     if not wall and fits:
@@ -496,6 +499,7 @@ def _separate_feet(anchors: list[RobotAnchor], robot: RobotDims, scene: ParkourS
             tries = [(o, 1.0) for o in options] + [(o, 0.25) for o in over] + [(o, 1.0) for o in tandem]
             # two feet the human has side by side, which the clamping into a narrow patch has put in line (both
             # on a beam's centre line): across first, so that neither is pushed along the patch
+            assert b.source is not None and a.source is not None
             rh = b.source - a.source
             if abs(rh @ lat) > abs(rh @ f) and abs(r @ lat) < abs(r @ f):
                 sgn = 1.0 if rh @ lat >= 0 else -1.0

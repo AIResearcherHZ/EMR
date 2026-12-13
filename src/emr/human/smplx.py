@@ -191,7 +191,7 @@ def _global_rotations(pose: np.ndarray, parents: np.ndarray) -> np.ndarray:
 
 def smplx_forward_kinematics(
     params: SMPLXParams, model_dir: str | os.PathLike[str] | None = None, batch: int = 2048
-) -> dict[str, np.ndarray]:
+) -> dict[str, Any]:
     """Global joint positions / rotations and the rest pose of an SMPL-X motion (pure NumPy, zero torch/smplx)."""
     from scipy.spatial.transform import Rotation
 

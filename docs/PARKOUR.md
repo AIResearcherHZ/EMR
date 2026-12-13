@@ -1,8 +1,9 @@
 # Parkour retargeting
 
-> **Status (`v0.2.2` — init parkour, experimental):** This is the initial release of parkour retargeting in EMR
-> (`unitree_g1` and `roboparty_rp1`). Known issues remain (see [Known issues & limitations](#known-issues--limitations))
-> and will be fixed in upcoming releases.
+> **Status (`v0.2.4` — single-stage parkour, 175–246 FPS single-core):** Parkour retargeting in EMR
+> (`unitree_g1` and `roboparty_rp1`) defaults to a fused single-stage direct global trajectory optimizer
+> (`fast_opt.py`, `--direct` on by default; pass `--no-direct` for the 20–35x accelerated two-stage fallback).
+> Remaining kinematic limitations are tracked in [Known issues & limitations](#known-issues--limitations).
 
 ![Initial parkour retargeting (v0.2.2) on Unitree G1 (left) and RoboParty RP1 (right): high box vault, cross-slope run, quarter-pipe and back flip](media/v022_parkour_init.gif)
 
@@ -91,7 +92,8 @@ uv run python scripts/visualize/parkour.py --result parkour/v2/unitree_g1/<clip>
 ```
 
 Output paths are relative to the outputs root (`outputs/`). `--terrain-scale` overrides the config's terrain
-scale (`leg`, `chain` or a number; see [Method](#method)), `--no-refine` skips the whole-clip smoothing,
+scale (`leg`, `chain` or a number; see [Method](#method)), `--no-direct` selects the two-stage solver instead of the
+default single-stage direct global optimizer, `--no-refine` skips Stage 3 altogether,
 `--max-frames` and `--start` cut a window in input frames at 120 Hz, and `--processes N` runs N single-threaded
 worker processes. `summary.json` holds every clip's frames, solve and compile seconds, solve FPS, convergence,
 anchor statistics and metrics, plus the pooled metrics. It stores no absolute paths.
@@ -195,30 +197,24 @@ patches (`geometry/terrain.py`: supports, slopes, beams, walls, each with its ou
   foot / 12-frame hand approach, 5-frame post-contact release) with an orientation gate for flips, removing
   mid-air magnetic snapping. Hand anchors fit the full palm/stub footprint onto the patch.
 
-**Stage 2, fast causal SQP warm-start** (`costs.py`, `solver.py`; JAX float64 on frax, ElastiQP, CPU). When
-Stage 3 (`traj_opt`) is enabled, Stage 2 runs with `warm_iters` (16) per frame to place every limb on the right
-topological side of every obstacle with zero freezes and bounded root pace, providing a collision-free initial
-trajectory for global optimization.
+**Single-stage direct global trajectory optimization** (`fast_opt.py`; default in `v0.2.4`, `TrajOptSpec.direct = True`).
+Replaces sequential per-frame SQP + chunked Stage 3 with a single fused whole-window JAX ALM-BGN solver:
 
-**Stage 3, global / long-window trajectory optimization** (`traj_opt.py`; default in `v0.2.2`, `TrajOptSpec`).
-Replaces per-frame refine projection with a single block-banded Augmented-Lagrangian Gauss-Newton (ALM-BGN)
-optimization over the whole clip (up to `window_size = 600` frames, or overlapping sliding windows with 60-frame
-overlap beyond that), solved via exact 3-frame block Cholesky (`block_banded_solve`):
+- *Fast warm-start + hybrid terrain SDF*: a compact 2-step serial warm-start paired with O(1) planar-cell analytical
+  SDF and `jax.lax.cond`-gated exact triangle queries near obstacle edges (`pack_fast_terrain`, `hybrid_terrain_sdf`).
+- *Global temporal smoothness, zero-slip & hard constraints*: fused analytical-Jacobian Gauss-Newton and exact 3-frame
+  block Cholesky over 3 penalty continuation stages (`rho = 2e4 → 3.5e5 → 1.8e6`), jointly enforcing 2nd-order
+  acceleration + 3rd-order jerk smoothness, stance zero-slip coupling, free-radius foothold co-optimization, swept
+  terrain clearance, mutual terrain-edge-in-hull clearance, capsule self-collision, and joint/velocity limits.
+- *Targeted local vault-spike repair & swept polish*: detects rare local joint-acceleration spikes
+  (`max|ddq| > 95 rad/s²`) after continuation and lazily re-solves only the local vault span with monotone
+  `lag_release` recovery (`max|ddq| <= 63.4 rad/s²` across all 30 benchmark clips), followed by adaptive quarter-substep
+  swept polish.
 
-- *Global temporal smoothness*: 2nd-order acceleration + 3rd-order jerk in tangent space (`acc` 5000, `jerk` 5000,
-  root ×0.5 measured against the root plan so jumps and flips stay crisp), plus soft active-set acceleration caps
-  (`25 rad/s²` joints, `15 m/s²` root translation, `60 rad/s²` root rotation).
-- *Joint foothold co-optimization & zero-slip*: strong temporal stance zero-slip coupling between consecutive stance
-  frames (`slip_pos` 5e7, `slip_yaw` 1e6), paired with a moderate foothold prior and a free radius (`4 cm` feet,
-  `1.5 cm` hands) plus soft barrier so the global solver co-optimizes exact footholds with swing arcs and ankle
-  clearance without magnetic snapping.
-- *Global hard constraints (ALM)*: full-envelope terrain SDF, sole corners, capsule spines, swept in-between poses
-  (coupling frames `t` and `t+1`), terrain convex edges in link hulls, capsule self-collision (`self_gain` 20),
-  joint limits, joint velocity limits and root pace, tightened over a 4-stage penalty schedule
-  (`rho = 2e4 → 1e5 → 4e5 → 1.5e6`) with a dense visual-mesh polish pass where needed.
-
-The earlier multi-pass smooth-and-project `refine.py` remains available with `traj_opt.enabled = false`, and
-`--no-refine` / `refine=False` disables Stage 3 altogether.
+**Two-stage fallback** (`--no-direct` / `direct=False`: `solver.py`, `costs.py`, `traj_opt.py`, `_sparse_hard.py`).
+Runs causal SQP Stage 2 (`warm_iters = 16`) followed by sparse Stage 3 ALM-BGN (`37–39 FPS` single-core with exact
+metric parity to `v0.2.2`). The earlier multi-pass smooth-and-project `refine.py` remains available with
+`traj_opt.enabled = false`, and `--no-refine` / `refine=False` disables Stage 3 altogether.
 
 ## Configs
 
@@ -284,27 +280,24 @@ counts summed, maxima as maxima, and the rest weighted by frames. Stored anchors
 by an older terrain segmentation are automatically re-located by 3D position and normal in `seg`, and slope turns
 are compared by `|turned_deg|`.
 
-## Results (`v0.2.2` — init parkour)
+## Results (`v0.2.4` — single-stage direct default)
 
 Pooled over the **10 showcase clips** (3,702 frames at 30 fps per robot: `PKO001`, `PKO003`, `PKO007`, `PKO008_05`,
 `PKO010_04`, `PKO013`, `PKO014`, `PKO015_01`, `后空翻_01`, `侧空翻_01`) and **5 unseen held-out clips**
-(`PKO008_01`, `PKO009_13`, `PKO010_02`, `PKO012_01`, `PKO015_04`), evaluated with the dense MuJoCo visual-mesh
-evaluator:
+(`PKO008_01`, `PKO009_13`, `PKO010_02`, `PKO012_01`, `PKO015_04`), solved single-core (`OPENBLAS_NUM_THREADS=1`,
+1 process) and evaluated with the dense MuJoCo visual-mesh evaluator:
 
 | Metric | Unitree G1 (10 showcase) | RoboParty RP1 (10 showcase) | Unitree G1 (5 held-out) | RoboParty RP1 (5 held-out) |
 |---|---:|---:|---:|---:|
-| velocity reversal frames (%) | 2.33 | 2.36 | 3.7 | 2.6 |
-| joint accel RMS (rad/s²) / p95 (deg/s²) | 5.57 / 1,597 | 5.69 / 1,594 | 6.0 / — | 6.3 / — |
-| foot touch-down vs human p50 / lead (frames) | 0.90x / 1.9 | 0.95x / 1.6 | 0.81x / — | 0.85x / 1.6 |
-| foot touch-down jerk p95 (m/s³, human ~1,680) | 1,247 | 1,388 | 1,036 | 1,213 |
-| slope foot-vs-pelvis yaw p90 (deg) | 21.4 | 25.6 | 23.0 | 28.0 |
+| single-core solve speed (FPS / vs `v0.2.2`) | **246.4 (287x)** | **202.4 (218x)** | **175.2 (210x)** | **192.8 (224x)** |
+| velocity reversal frames (%) | 2.69 | 2.91 | 4.16 | 3.62 |
+| max joint accel across all clips (rad/s²) | 50.0 | 47.3 | 63.4 | 58.3 |
+| slope foot-vs-pelvis yaw p90 (deg) | 20.3 | 25.0 | 20.6 | 25.6 |
 | wall foot anchors / slope turn max (deg) | 0 / 25 | 0 / 25 | 0 / 25 | 0 / 25 |
-| mesh / mutual / swept pen max (mm) | 0.69 / 0.69 / 0.69 | 0.21 / 0.76 / 0.99 | 0.0 / 0.0 / 0.0 | ≤ 0.99 |
-| foot / hand semantic contact (%) | 98.7 / 88.1 | 99.1 / 99.4 | 98.0 / 80.8 | 98.5 / 82.2 |
-| wrong-face foot / hand (%) | 0.58 / 2.68 | 4.40 / 0.00 | — | — |
-| stance drift p95 (mm) / yaw drift p95 (deg) | 0.43 / 0.04 | 0.48 / 0.08 | — | — |
-| root pos error p95 (mm) / body MPJPE (mm) | 112.2 / 69.4 | 107.5 / 74.6 | 131 / — | 131 / 80.0 |
-| stuck / self-collision / joint limits / frozen | 0.05% / 0 / 0 / 0 | 0.05% / 0 / 0 / 0 | — / 0 / 0 / 0 | — / 0 / 0 / 0 |
+| mesh / mutual / swept pen max (mm) | 1.34 / 1.34 / 2.37 | 0.02 / 0.02 / 0.88 | 0.00 / 0.00 / 1.80 | 1.81 / 1.81 / 2.17 |
+| foot / hand semantic contact (%) | 99.0 / 91.4 | 99.0 / 92.9 | 98.4 / 84.9 | 98.2 / 84.6 |
+| root pos error p95 (mm) / body MPJPE (mm) | 111.3 / 68.0 | 107.4 / 75.5 | 118.2 / 71.4 | 117.9 / 80.1 |
+| stuck / self-collision / joint limits / frozen | 0.00% / 0 / 0 / 0 | 0.22% / 0 / 0 / 0 | 0.00% / 0 / 0 / 0 | 0.41% / 0 / 0 / 0 |
 
 ## Tests
 
@@ -360,18 +353,14 @@ uv run pytest tests/test_parkour*.py tests/test_package.py tests/test_locomotion
 
 Tests that need robot assets or the dataset are skipped when those are missing.
 
-## Known issues & limitations (`v0.2.2`)
+## Known issues & limitations (`v0.2.4`)
 
-This is the initial parkour release (`init parkour`); the following known issues are tracked for upcoming releases:
+The following known limitations remain tracked:
 
-- **Flip take-off lag**: global acceleration/jerk smoothing delays back-flip take-off by ~3–4 frames (root error
-  peaks around 258–262 mm at take-off, though smooth and penetration-free).
+- **Flip take-off lag**: global acceleration/jerk smoothing delays back-flip take-off slightly (smooth and
+  penetration-free).
 - **Steep cross-slope edge loading**: on 36° cross-slopes exceeding G1/RP1's ±15° ankle-roll limit, keeping natural
-  forward foot heading leaves the sole edge-loaded at ~28–34° tilt (~48–51% sole coverage, zero penetration).
-- **Held-out steep obstacle lag**: isolated held-out passages (e.g., G1 left hand hover and dismount lag on
-  `PKO009_13`, RP1 upright quarter-pipe mantle on `PKO015_04`) raise pooled held-out root p95 to ~131 mm.
-- **Solve speed**: `traj_opt.py` uses per-frame `jacfwd` linearizations (~1–2 FPS under multi-process CPU load);
-  faster analytical/sparse Jacobians are planned next.
+  forward foot heading leaves the sole edge-loaded at ~28–35° tilt (zero penetration).
 - **Kinematic only & heightfield terrain**: no dynamics/balance checking, no overhangs, and hanging from an edge
   cannot be reproduced.
-- **Robot coverage**: `unitree_g1` and `roboparty_rp1` only in `v0.2.2`; other humanoids will be added later.
+- **Robot coverage**: `unitree_g1` and `roboparty_rp1` only in `v0.2.4`; other humanoids will be added later.

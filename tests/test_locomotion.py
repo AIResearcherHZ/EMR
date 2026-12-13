@@ -97,7 +97,7 @@ def test_rotation_offsets_follow_the_matching_pose(g1):
     for f in cfg.frames:
         target = (
             SMPLX_TO_WORLD
-            @ canonical_rotation(dict((r["robot"], r["match_pose"]) for r in raw["frames"])[f.robot])
+            @ canonical_rotation({r["robot"]: r["match_pose"] for r in raw["frames"]}[f.robot])
             @ f.rot_offset_matrix()
         )
         assert _angle(target, links[f.robot]) < 1e-9, f.robot

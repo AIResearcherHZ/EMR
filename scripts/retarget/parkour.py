@@ -55,6 +55,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--no-self-collision", dest="self_collision", action="store_false", help="drop the capsule rows")
     ap.add_argument("--terrain-scale", default=None, help="'leg', 'chain' or a number (default: the config's)")
     ap.add_argument("--no-refine", dest="refine", action="store_false", help="leave out the whole-clip smoothing")
+    ap.add_argument(
+        "--direct",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="use single-stage direct global trajectory optimisation (default: config, pass --no-direct for two-stage)",
+    )
     ap.add_argument("--processes", type=int, default=1, help="worker processes (one core each)")
     ap.add_argument("--eval", action="store_true", help="add the parkour metrics of each clip to the summary")
     return ap.parse_args(argv)
@@ -101,6 +107,7 @@ def _worker(args: argparse.Namespace, names: list[str], out_dir: str) -> list[di
         self_collision=args.self_collision,
         terrain_scale=args.terrain_scale,
         refine=None if args.refine else False,
+        direct=args.direct,
     )
     rows = []
     for name in names:
