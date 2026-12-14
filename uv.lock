@@ -246,7 +246,7 @@ wheels = [
 
 [[package]]
 name = "emr"
-version = "0.2.5"
+version = "0.2.5.1"
 source = { editable = "." }
 dependencies = [
     { name = "elastiqp", extra = ["jax"] },

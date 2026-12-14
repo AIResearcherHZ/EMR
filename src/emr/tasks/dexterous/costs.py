@@ -39,10 +39,15 @@ def force_priority(
     force: np.ndarray | torch.Tensor, active: np.ndarray | torch.Tensor | None = None, gain: float = 0.5
 ) -> np.ndarray | torch.Tensor:
     """``rho_f = 1 + gain F_f / max_f' F_f'`` of Eq. 3, in ``[1, 1 + gain]``."""
-    xp = torch if isinstance(force, torch.Tensor) else np
-    f = force if active is None else xp.where(active, force, 0.0 * force)
-    fmax = f.max(-1, keepdims=True) if xp is np else f.amax(-1, keepdim=True)
-    return 1.0 + gain * xp.where(fmax > 0, f / xp.where(fmax > 0, fmax, 1.0 + 0.0 * fmax), 0.0 * f)
+    if isinstance(force, torch.Tensor):
+        act_t = None if active is None else torch.as_tensor(active, dtype=torch.bool, device=force.device)
+        f_t = force if act_t is None else torch.where(act_t, force, 0.0 * force)
+        fmax_t = f_t.amax(-1, keepdim=True)
+        denom = torch.where(fmax_t > 0, fmax_t, 1.0 + 0.0 * fmax_t)
+        return 1.0 + gain * torch.where(fmax_t > 0, f_t / denom, 0.0 * f_t)
+    f = force if active is None else np.where(active, force, 0.0 * force)
+    fmax = f.max(-1, keepdims=True)
+    return 1.0 + gain * np.where(fmax > 0, f / np.where(fmax > 0, fmax, 1.0 + 0.0 * fmax), 0.0 * f)
 
 
 def region_fractions(c: np.ndarray, keypoints: np.ndarray, region_names: Sequence[str]) -> np.ndarray:
@@ -211,7 +216,9 @@ class FrameTargets:
             axis_h=None if axis_h is None else tens(axis_h),
             style_pads=None if style_pads is None else torch.as_tensor(np.maximum(style_pads, 0), device=dev),
             finger_weight=None if finger_w is None else tens(finger_w),
-            region_weight=None if style_pads is None else tens(np.repeat(finger_w, 3) * (style_pads >= 0)),
+            region_weight=None
+            if style_pads is None or finger_w is None
+            else tens(np.repeat(finger_w, 3) * (style_pads >= 0)),
             q_prev=None if q_prev is None else torch.as_tensor(q_prev, dtype=dt, device=dev).reshape(-1),
             object_fn=object_fn,
             w_obj=float(w_obj),

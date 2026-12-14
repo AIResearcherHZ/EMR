@@ -21,6 +21,7 @@ import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 
+from emr.geometry import so3  # noqa: E402
 from emr.human.regions import (  # noqa: E402
     FINGER_KEYPOINTS,
     FINGERS,
@@ -59,36 +60,11 @@ _TIP_IDS = np.asarray(TIP_KEYPOINTS)
 
 def quat_wxyz_to_rmat(quat_wxyz: Any) -> jax.Array:
     q = jnp.asarray(quat_wxyz)
-    q = q / jnp.linalg.norm(q)
-    w, x, y, z = q
-    return jnp.array(
-        [
-            [1 - 2 * y * y - 2 * z * z, 2 * x * y - 2 * z * w, 2 * x * z + 2 * y * w],
-            [2 * x * y + 2 * z * w, 1 - 2 * x * x - 2 * z * z, 2 * y * z - 2 * x * w],
-            [2 * x * z - 2 * y * w, 2 * y * z + 2 * x * w, 1 - 2 * x * x - 2 * y * y],
-        ]
-    )
+    return so3.quat_to_matrix(q / jnp.linalg.norm(q), jnp)
 
 
 def rmat_to_quat_wxyz(R: Any) -> jax.Array:
-    R = jnp.asarray(R)
-    tr = R[0, 0] + R[1, 1] + R[2, 2]
-    ww = 1.0 + tr
-    xx = 1.0 + 2.0 * R[0, 0] - tr
-    yy = 1.0 + 2.0 * R[1, 1] - tr
-    zz = 1.0 + 2.0 * R[2, 2] - tr
-    wx, wy, wz = R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]
-    xy, xz, yz = R[0, 1] + R[1, 0], R[0, 2] + R[2, 0], R[1, 2] + R[2, 1]
-    quat = jnp.where(
-        (ww >= xx) & (ww >= yy) & (ww >= zz),
-        jnp.array([ww, wx, wy, wz]),
-        jnp.where(
-            (xx >= yy) & (xx >= zz),
-            jnp.array([wx, xx, xy, xz]),
-            jnp.where(yy >= zz, jnp.array([wy, xy, yy, yz]), jnp.array([wz, xz, yz, zz])),
-        ),
-    )
-    return quat / jnp.linalg.norm(quat)
+    return so3.matrix_to_quat(jnp.asarray(R), jnp)
 
 
 def segment_closest_points(a0: Any, a1: Any, b0: Any, b1: Any, eps: float = 1e-12) -> tuple[Any, Any]:
@@ -168,12 +144,7 @@ def _fit_poly_flex_jnp(
 
 
 def _skew(v: jax.Array) -> jax.Array:
-    z = jnp.zeros_like(v[..., 0])
-    vx, vy, vz = v[..., 0], v[..., 1], v[..., 2]
-    return jnp.stack(
-        [jnp.stack([z, -vz, vy], -1), jnp.stack([vz, z, -vx], -1), jnp.stack([-vy, vx, z], -1)],
-        -2,
-    )
+    return so3.skew(v, jnp)
 
 
 def _ss01(u: jax.Array) -> jax.Array:
@@ -182,15 +153,7 @@ def _ss01(u: jax.Array) -> jax.Array:
 
 
 def _rodrigues(w: jax.Array) -> jax.Array:
-    th2 = jnp.sum(w * w, axis=-1, keepdims=True)
-    sm = th2 < 1e-12
-    th = jnp.sqrt(jnp.where(sm, 1.0, th2))
-    km = _skew(w)
-    return (
-        jnp.broadcast_to(jnp.eye(3, dtype=w.dtype), km.shape)
-        + jnp.where(sm, 1.0 - th2 / 6.0, jnp.sin(th) / th)[..., None] * km
-        + jnp.where(sm, 0.5 - th2 / 24.0, (1.0 - jnp.cos(th)) / th2)[..., None] * (km @ km)
-    )
+    return so3.rodrigues(w, jnp)
 
 
 def _q_to_rmat(q: jax.Array) -> jax.Array:

@@ -62,7 +62,7 @@ class ObjectSDFGrid:
             return cls.build(src, spacing=spacing, margin=margin, surface_samples=surface_samples).reflect_x()
         import trimesh
         from scipy import ndimage
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         from emr.geometry.mesh import (
             points_inside_mesh,
@@ -93,7 +93,7 @@ class ObjectSDFGrid:
             np.zeros(shape, dtype=bool),
         )
         occ[ijk[:, 0], ijk[:, 1], ijk[:, 2]] = True
-        dist, tree = ndimage.distance_transform_edt(~occ) * spacing, cKDTree(pts)
+        dist, tree = ndimage.distance_transform_edt(~occ) * spacing, KDTree(pts)
         coords = lambda flat_idx: np.column_stack([axes[k][u] for k, u in enumerate(np.unravel_index(flat_idx, shape))])  # noqa: E731
 
         def _subgrid(s: int, sel: np.ndarray, fn: Any) -> np.ndarray:

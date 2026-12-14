@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy as np
 
+from emr.solvers.jax_setup import CompiledCache
 from emr.tasks.parkour import costs
 from emr.tasks.parkour.config import ParkourConfig
 
@@ -168,7 +169,7 @@ class FrameSolver:
         for i, hj in enumerate(st.hull_joint):
             if int(hj) in j_to_sphere:
                 self._hull_c[i], self._hull_r[i] = j_to_sphere[int(hj)]
-        self._kernels: dict[Any, Any] = {}
+        self._kernels: CompiledCache = CompiledCache(4)
         self._compiled: set[Any] = set()
 
     # ------------------------------------------------------------------ the kernel
@@ -557,15 +558,17 @@ class FrameSolver:
     def _kernel(self, shape: tuple[int, int]) -> Any:
         import jax
 
-        if shape not in self._kernels:
-            frame = self._frame_fn()
+        if (hit := self._kernels.lookup(shape)) is not None:
+            return hit
+        self._kernels.make_room()
+        frame = self._frame_fn()
 
-            def block(carry: Any, frames: Any, heights: Any, meta: Any, max_h1: Any, flat_w1: Any, flat_w2: Any) -> Any:
-                return jax.lax.scan(
-                    lambda c, fr: frame(c, fr, heights, meta, max_h1, flat_w1, flat_w2), carry, frames
-                )
+        def block(carry: Any, frames: Any, heights: Any, meta: Any, max_h1: Any, flat_w1: Any, flat_w2: Any) -> Any:
+            return jax.lax.scan(
+                lambda c, fr: frame(c, fr, heights, meta, max_h1, flat_w1, flat_w2), carry, frames
+            )
 
-            self._kernels[shape] = jax.jit(block)
+        self._kernels[shape] = jax.jit(block)
         return self._kernels[shape]
 
     # ------------------------------------------------------------------ numpy side
@@ -587,6 +590,7 @@ class FrameSolver:
         max_h1 = window_max_table(heights, 1)
         flat_w1 = window_flat_table(heights, 1, max_h=max_h1)
         flat_w2 = flat_w1 if spec.sdf_window == 1 else window_flat_table(heights, spec.sdf_window)
+        first = heights.shape not in self._kernels or heights.shape not in self._compiled
         kernel = self._kernel(heights.shape)
         t_len = len(frames["A"])
         b = int(spec.block)
@@ -610,7 +614,6 @@ class FrameSolver:
         mh_j, fw1_j, fw2_j = jnp.asarray(max_h1), jnp.asarray(flat_w1), jnp.asarray(flat_w2)
         qs, stats = [], []
         timing = {"compile_s": 0.0, "solve_s": 0.0}
-        first = heights.shape not in self._compiled
         for s in range(0, t_len + pad, b):
             blk = {k: jnp.asarray(v[s : s + b]) for k, v in data.items()}
             t0 = time.perf_counter()

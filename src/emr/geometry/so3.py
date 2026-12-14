@@ -40,6 +40,11 @@ def rodrigues(rotvec: Any, xp: Any = np) -> Any:
     return eye + s[..., None, None] * k + c[..., None, None] * (k @ k)
 
 
+def quat_norm(q: Any, xp: Any = np, *, eps: float = 1e-12) -> Any:
+    """Normalize quaternion(s) ``(w, x, y, z)`` ``[..., 4]`` with floor ``eps``."""
+    return q / xp.maximum(xp.linalg.norm(q, axis=-1, keepdims=True), eps)
+
+
 def quat_conj(q: Any, xp: Any = np) -> Any:
     """Conjugate of quaternion ``(w, x, y, z)`` ``[..., 4]``."""
     return xp.concatenate([q[..., :1], -q[..., 1:]], axis=-1)
@@ -69,6 +74,17 @@ def quat_exp(rotvec: Any, xp: Any = np) -> Any:
     small = th < 1e-4
     s = xp.where(small, 0.5 - th2 / 48.0, xp.sin(half) / xp.where(small, 1.0, th))
     return xp.concatenate([w[..., None], s[..., None] * rotvec], axis=-1)
+
+
+def quat_log(q: Any, xp: Any = np) -> Any:
+    """Principal rotation vector ``log(q)`` (``|rotvec| <= pi``) of unit quaternion ``(w, x, y, z)`` ``[..., 4]``."""
+    qp = q * xp.where(q[..., :1] < 0.0, -1.0, 1.0)
+    v = qp[..., 1:]
+    s2 = xp.sum(v * v, axis=-1, keepdims=True)
+    small = s2 < 1e-16
+    s = xp.sqrt(xp.where(small, 1.0, s2))
+    w = xp.clip(qp[..., :1], -1.0, 1.0)
+    return xp.where(small, 2.0 / xp.maximum(w, 0.5), 2.0 * xp.arctan2(s, w) / s) * v
 
 
 def quat_log_rel(q_prev: Any, q_cur: Any, xp: Any = np) -> Any:
@@ -106,6 +122,32 @@ def quat_slerp(q0: Any, q1: Any, s: Any, xp: Any = np) -> Any:
     b = xp.where(lin, s, xp.sin(s * th) / sn_safe)
     q = a * q0 + b * q1
     return q / xp.linalg.norm(q, axis=-1, keepdims=True)
+
+
+def matrix_to_quat(r: Any, xp: Any = np) -> Any:
+    """Unit quaternion ``(w, x, y, z)`` ``[..., 4]`` of rotation matrix ``[..., 3, 3]`` (Shepperd's method)."""
+    r00, r11, r22 = r[..., 0, 0], r[..., 1, 1], r[..., 2, 2]
+    tr = r00 + r11 + r22
+    ww = 1.0 + tr
+    xx = 1.0 + 2.0 * r00 - tr
+    yy = 1.0 + 2.0 * r11 - tr
+    zz = 1.0 + 2.0 * r22 - tr
+    wx, wy, wz = r[..., 2, 1] - r[..., 1, 2], r[..., 0, 2] - r[..., 2, 0], r[..., 1, 0] - r[..., 0, 1]
+    xy, xz, yz = r[..., 0, 1] + r[..., 1, 0], r[..., 0, 2] + r[..., 2, 0], r[..., 1, 2] + r[..., 2, 1]
+    q_w = xp.stack([ww, wx, wy, wz], axis=-1)
+    q_x = xp.stack([wx, xx, xy, xz], axis=-1)
+    q_y = xp.stack([wy, xy, yy, yz], axis=-1)
+    q_z = xp.stack([wz, xz, yz, zz], axis=-1)
+    q = xp.where(
+        ((ww >= xx) & (ww >= yy) & (ww >= zz))[..., None],
+        q_w,
+        xp.where(
+            ((xx >= yy) & (xx >= zz))[..., None],
+            q_x,
+            xp.where((yy >= zz)[..., None], q_y, q_z),
+        ),
+    )
+    return quat_norm(q, xp)
 
 
 def matrix_to_rotvec(r: Any, xp: Any = np) -> Any:
@@ -154,11 +196,14 @@ def axis_angle_nearest(w: Any, w_ref: Any, xp: Any = np) -> Any:
 
 __all__ = [
     "axis_angle_nearest",
+    "matrix_to_quat",
     "matrix_to_rotvec",
     "quat_conj",
     "quat_exp",
+    "quat_log",
     "quat_log_rel",
     "quat_mul",
+    "quat_norm",
     "quat_slerp",
     "quat_to_matrix",
     "right_jacobian_inv",

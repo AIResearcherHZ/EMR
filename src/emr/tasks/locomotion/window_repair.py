@@ -45,6 +45,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from emr.solvers.jax_setup import CompiledCache
 from emr.tasks.locomotion.result import LocomotionResult
 
 GUARD_TOL = 1e-4  # m / rad: a repaired frame may not be worse than the solved one beyond this
@@ -243,7 +244,7 @@ class _Kernels:
         self.keys = (["sc"] if self.sc is not None else []) + (
             ["floor"] if (self.foot_specs or self.bcon is not None) else []
         )
-        self._sqp: dict[tuple[int, int], Any] = {}
+        self._sqp: CompiledCache = CompiledCache(4)
 
     # ---- per-frame pieces -------------------------------------------------------------------------------------
     def _poses_frame(self, q: jax.Array) -> jax.Array:
@@ -411,8 +412,9 @@ class _Kernels:
         """The compiled batched window SQP for these arguments (one compile per window length and batch size) and
         the compile time it took now (0 when cached)."""
         key = (length, int(args[0].shape[0]))
-        if key in self._sqp:
-            return self._sqp[key], 0.0
+        if (hit := self._sqp.lookup(key)) is not None:
+            return hit, 0.0
+        self._sqp.make_room()
         t0 = time.perf_counter()
         self._sqp[key] = jax.jit(jax.vmap(self._build_sqp(length))).lower(*args).compile()
         return self._sqp[key], time.perf_counter() - t0

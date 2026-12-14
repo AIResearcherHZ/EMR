@@ -1453,7 +1453,11 @@ class FraxRetargeter:
                         q_new, info_k = q.copy(), dict(z_info)
                     else:
                         redo, n_v = (
-                            ((sel if base_s is None else np.intersect1d(sel, changed)) if track else sel),
+                            (
+                                (sel if base_s is None or changed is None else np.intersect1d(sel, changed))
+                                if track
+                                else sel
+                            ),
                             self.fm.m.nv,
                         )
                         dl, Hh = (

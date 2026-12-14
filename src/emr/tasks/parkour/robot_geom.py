@@ -455,7 +455,7 @@ class CoverageAudit:
 
     @property
     def worst_link(self) -> str:
-        return max(self.outside_mm, key=self.outside_mm.get)
+        return max(self.outside_mm, key=self.outside_mm.__getitem__)
 
     @property
     def worst_mm(self) -> float:

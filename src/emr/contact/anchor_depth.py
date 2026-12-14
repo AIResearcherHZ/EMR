@@ -160,7 +160,7 @@ def clamp_anchor_depth_bodies(
         ]
         s_stack, g_stack = (
             np.stack([sb for (sb, _), _ in evals]),
-            np.stack([np.einsum("nij,nj->ni", Rb, gb) for (_, gb), Rb in evals]),
+            np.stack([np.einsum("nij,nj->ni", Rb, np.asarray(gb)) for (_, gb), Rb in evals]),
         )
         best = np.argmin(s_stack, axis=0)
         xw = _step_clamp(

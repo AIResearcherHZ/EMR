@@ -61,7 +61,11 @@ def accessor(gltf: dict[str, Any], bin_: bytes, index: int) -> np.ndarray:
         .view(dtype)
         .reshape(count, width)
     )
-    return out.astype(np.float64) / np.iinfo(dtype).max if acc.get("normalized") and dtype.kind == "u" else out.copy()
+    return (
+        out.astype(np.float64) / np.iinfo(dtype.type).max
+        if acc.get("normalized") and dtype.kind == "u"
+        else out.copy()
+    )
 
 
 def trs_matrix(t: np.ndarray, q: np.ndarray, s: np.ndarray) -> np.ndarray:

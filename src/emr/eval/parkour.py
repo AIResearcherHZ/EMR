@@ -97,6 +97,8 @@ from typing import Any
 
 import numpy as np
 
+from emr.geometry import so3
+
 PEN_TOL = 0.01
 CONTACT_TOL = 0.02
 SKATE_TOL = 0.10
@@ -615,16 +617,7 @@ def robot_surface(robot: str, spacing: float = MESH_SPACING) -> DenseRobotSurfac
 
 def slerp(q0: np.ndarray, q1: np.ndarray, t: float) -> np.ndarray:
     """Spherical interpolation of unit quaternions ``[..., 4]`` (the short way)."""
-    q0, q1 = _unit(np.asarray(q0, dtype=np.float64)), _unit(np.asarray(q1, dtype=np.float64))
-    dot = np.sum(q0 * q1, axis=-1, keepdims=True)
-    q1 = np.where(dot < 0, -q1, q1)
-    dot = np.clip(np.abs(dot), 0.0, 1.0)
-    theta = np.arccos(dot)
-    s = np.sin(theta)
-    small = s < 1e-8
-    w0 = np.where(small, 1.0 - t, np.sin((1.0 - t) * theta) / np.where(small, 1.0, s))
-    w1 = np.where(small, t, np.sin(t * theta) / np.where(small, 1.0, s))
-    return _unit(w0 * q0 + w1 * q1)
+    return so3.quat_slerp(_unit(np.asarray(q0, dtype=np.float64)), _unit(np.asarray(q1, dtype=np.float64)), t)
 
 
 def interpolate_configurations(q: np.ndarray, substeps: int = SUBSTEPS) -> np.ndarray:
@@ -819,7 +812,7 @@ def edge_penetration(
     """Depth of terrain edge samples ``edge_points [E, 3]`` inside the geoms' convex hulls for poses ``geom_pos``,
     ``geom_mat``: ``depth [P]`` (the deepest sample per pose, its distance to the nearest hull face), ``geom_depth
     [G]`` and ``worst`` (geom index, pose, depth)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     p_len = len(geom_pos)
     depth, geom_depth = np.zeros(p_len), np.zeros(len(surface.geom_ids))
@@ -828,7 +821,7 @@ def edge_penetration(
     if not len(e):
         return {"depth": depth, "geom_depth": geom_depth, "worst": worst}
     if tree is None:
-        tree = cKDTree(e)
+        tree = KDTree(e)
     for g, (nrm, off) in enumerate(surface.hulls):
         if not len(nrm):
             continue
@@ -1257,7 +1250,7 @@ def honest_metrics(
                 same[sl] = bear_pid[sl] == pid
                 near[sl] = tang[sl] <= ANCHOR_TOL
                 # the bearing face on the patch: any of the effector's faces (a stub hand has two)
-                faces_w = np.einsum("tab,kb->tka", bmat[a:bb, b], geo.normals)
+                faces_w = np.einsum("tab,kb->tka", bmat[a:bb, b], np.asarray(geo.normals))
                 aligned[sl] = _angle_deg(-faces_w, patch.normal).min(axis=1) <= NORMAL_TOL_DEG
                 on_support[sl] = patch.kind != "wall"
                 on_slope[sl] = patch.kind == "slope"

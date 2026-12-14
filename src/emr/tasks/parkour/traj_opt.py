@@ -41,6 +41,7 @@ from typing import Any
 
 import numpy as np
 
+from emr.solvers.jax_setup import CompiledCache
 from emr.tasks.parkour.config import TrajOptSpec
 
 # keys of the stage 2 frame arrays the per-frame rows read (the motion rows are switched off: they are global here)
@@ -220,7 +221,7 @@ class TrajectoryOptimizer:
         self.nv = int(self.robot.nv)
         self.nq = int(self.robot.nq)
         self.fps = float(engine.config.fps)
-        self._kernels: dict[Any, Any] = {}
+        self._kernels: CompiledCache = CompiledCache(2)
         st, sp = self.st, self.spec
         # per-dof weights of the temporal rows: root translation, root rotation, joints
         names = list(engine.model.joint_names)
@@ -342,8 +343,10 @@ class TrajectoryOptimizer:
         return jax.jit(jax.vmap(frame))
 
     def _kernel(self, linear: bool) -> Any:
-        if linear not in self._kernels:
-            self._kernels[linear] = self._build(linear)
+        if (hit := self._kernels.lookup(linear)) is not None:
+            return hit
+        self._kernels.make_room()
+        self._kernels[linear] = self._build(linear)
         return self._kernels[linear]
 
     def _run_frames(

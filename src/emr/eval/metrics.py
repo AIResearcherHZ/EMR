@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import torch
 import trimesh
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from emr.geometry.certified import certified_enabled, fast_winding_soup, winding_cap
 from emr.geometry.mesh import (
@@ -57,7 +57,7 @@ class _MeshQuery:
             raise ValueError("mesh has no non-degenerate triangle")
         self.a, self.b, self.c, self.centre = tri[:, 0], tri[:, 1], tri[:, 2], tri.mean(dim=1)
         self.radius = (tri - self.centre[:, None]).norm(dim=-1).amax(dim=1)
-        self._centroid_tree, self._k_upper = cKDTree(self.centre.numpy()), int(max(1, min(k_upper, tri.shape[0])))
+        self._centroid_tree, self._k_upper = KDTree(self.centre.numpy()), int(max(1, min(k_upper, tri.shape[0])))
         self.lower, self.upper = v.amin(dim=0).numpy(), v.amax(dim=0).numpy()
 
     def upper_bound(self, points: np.ndarray, k: int | None = None) -> np.ndarray:
@@ -137,14 +137,14 @@ class _MeshQuery:
             ).numpy()
         return out
 
-    def _radius_groups(self) -> list[tuple[cKDTree, np.ndarray, float]]:
+    def _radius_groups(self) -> list[tuple[KDTree, np.ndarray, float]]:
         if (groups := getattr(self, "_groups", None)) is None:
             self._centre_np, self._radius_np = self.centre.numpy(), self.radius.numpy()
             label = np.searchsorted(
                 np.unique(np.quantile(self._radius_np, _RADIUS_QUANTILES)), self._radius_np, side="left"
             )
             self._groups = groups = [
-                (cKDTree(self._centre_np[ids]), ids, float(self._radius_np[ids].max()))
+                (KDTree(self._centre_np[ids]), ids, float(self._radius_np[ids].max()))
                 for g in np.unique(label)
                 for ids in (np.flatnonzero(label == g),)
             ]
@@ -208,9 +208,9 @@ class _LinkGeometry:
 class _HandEvalData:
     links: list[_LinkGeometry]
     pad_finger: list[str]
-    pad_trees: list[cKDTree | None]
+    pad_trees: list[KDTree | None]
     pad_tree_index: list[np.ndarray]
-    palmar_trees: list[cKDTree | None]
+    palmar_trees: list[KDTree | None]
     palmar_tree_index: list[np.ndarray]
     pad_palmar: np.ndarray
     pad_normals: np.ndarray
@@ -283,7 +283,7 @@ def _eval_data(robot: RobotHand) -> _HandEvalData:
     for f in range(len(robot.pad_links)):
         for mask, t_list, i_list in ((valid[f], trees, tree_idx), (palmar[f], ptrees, ptree_idx)):
             idx = np.flatnonzero(mask)
-            t_list.append(cKDTree(pts[f, idx]) if len(idx) else None)
+            t_list.append(KDTree(pts[f, idx]) if len(idx) else None)
             i_list.append(idx)
     _CACHE[robot] = data = _HandEvalData(
         [_link_visual_geometry(robot, link) for link in robot.pad_links],

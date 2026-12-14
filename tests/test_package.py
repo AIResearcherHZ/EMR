@@ -172,6 +172,16 @@ def test_parkour_configs_are_registered():
         assert params.ROBOTS[robot].kind == "humanoid" and params.ROBOTS[robot].status == "implemented"
 
 
+def test_hoi_methods_resolve():
+    """Every registered HOI method entry point (including compatibility shims) must resolve."""
+    from emr.tasks import hoi
+
+    assert hoi.METHODS
+    for name in sorted(hoi.METHODS):
+        cls = hoi.get_method(name)
+        assert isinstance(cls, type), f"HOI method {name!r} resolved to non-class {cls!r}"
+
+
 def test_resolve_data_path_finds_the_task_layout(tmp_path, monkeypatch):
     """Names and stored paths from before the raw_datasets / datasets layout still resolve."""
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)

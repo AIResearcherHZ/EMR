@@ -233,7 +233,7 @@ class ParkourRetargeter:
     def prepare(self, clip: Any) -> dict[str, Any]:
         """Stages 0 and 1 of a clip (any frame rate that subsamples to the config's): the scene, the anchors, the
         interaction mesh and the solver's per-frame arrays."""
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
         from scipy.spatial.transform import Rotation
 
         from emr.tasks.parkour.frames import bone_directions, position_frames
@@ -282,7 +282,7 @@ class ParkourRetargeter:
         edge = np.zeros((t_len, n_e, 3))
         edge_valid = np.zeros((t_len, n_e), dtype=bool)
         if len(e_all):
-            d, i = cKDTree(e_all).query(root, k=min(n_e, len(e_all)), distance_upper_bound=1.1)
+            d, i = KDTree(e_all).query(root, k=min(n_e, len(e_all)), distance_upper_bound=1.1)
             d, i = d.reshape(t_len, -1), i.reshape(t_len, -1)
             ok = np.isfinite(d)
             edge[:, : d.shape[1]] = np.where(ok[..., None], e_all[np.minimum(i, len(e_all) - 1)], 0.0)

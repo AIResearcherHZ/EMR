@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from emr.solvers.jax_setup import configure_jax_env, enable_x64, trim_heap
+from emr.solvers.jax_setup import CompiledCache, configure_jax_env, enable_x64, trim_heap
 
 configure_jax_env()
 
@@ -173,7 +173,7 @@ class LocomotionRetargeter:
         self.self_collision = bool(self_collision)
         self.floor = config.floor.constraint if floor is None else bool(floor)
         self._offline = {}
-        self._packed_compiled = {}
+        self._packed_compiled: CompiledCache = CompiledCache(4)
         self._build()
 
     # ------------------------------------------------------------------ setup
@@ -780,8 +780,9 @@ class LocomotionRetargeter:
 
         keys = tuple(sorted(sample_clip.keys()))
         cache_key = (float(fps), keys)
-        if cache_key in self._packed_compiled:
-            return self._packed_compiled[cache_key], 0.0
+        if (hit := self._packed_compiled.lookup(cache_key)) is not None:
+            return hit, 0.0
+        self._packed_compiled.make_room()
 
         cfg = self.config
         robot = self.model.robot

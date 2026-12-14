@@ -20,6 +20,8 @@ from typing import Any
 
 import numpy as np
 
+from emr.solvers.jax_setup import CompiledCache
+
 
 def build_terrain_tables(
     terrain: Any, heights: np.ndarray, meta: np.ndarray, sdf_window: int, link_r: np.ndarray
@@ -199,7 +201,7 @@ class SparseHardTerms:
         else:
             self.sc_keep_k = 0
 
-        self._sdf_kernels: dict[tuple[int, bool, int], Any] = {}
+        self._sdf_kernels: CompiledCache = CompiledCache(6)
         self._fk_kernel: Any = None
         self._terrain_cache: dict[tuple[int, tuple[int, int]], dict[str, Any]] = {}
 
@@ -213,16 +215,18 @@ class SparseHardTerms:
 
     def _sdf_kernel(self, window: int, need_grad: bool, bucket: int) -> Any:
         key = (window, need_grad, bucket)
-        if key not in self._sdf_kernels:
-            import jax
+        if (hit := self._sdf_kernels.lookup(key)) is not None:
+            return hit
+        self._sdf_kernels.make_room()
+        import jax
 
-            from emr.geometry.terrain import terrain_sdf_jax
+        from emr.geometry.terrain import terrain_sdf_jax
 
-            if need_grad:
-                fn = lambda p, h, m: terrain_sdf_jax(p, h, m, window, need_grad=True)  # noqa: E731
-            else:
-                fn = lambda p, h, m: terrain_sdf_jax(p, h, m, window, need_grad=False)[0]  # noqa: E731
-            self._sdf_kernels[key] = jax.jit(fn)
+        if need_grad:
+            fn = lambda p, h, m: terrain_sdf_jax(p, h, m, window, need_grad=True)  # noqa: E731
+        else:
+            fn = lambda p, h, m: terrain_sdf_jax(p, h, m, window, need_grad=False)[0]  # noqa: E731
+        self._sdf_kernels[key] = jax.jit(fn)
         return self._sdf_kernels[key]
 
     def eval_sdf_batch(

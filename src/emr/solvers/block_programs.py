@@ -11,7 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from emr.solvers.jax_setup import map_count
+from emr.solvers.jax_setup import map_count, trim_heap
 from emr.solvers.jax_setup import raw_map_limit as map_limit
 
 MAP_RESERVE = 20_000
@@ -211,6 +211,7 @@ class ProgramCache(dict):
             self._used.pop(k, None)
         if victims:
             gc.collect()
+            trim_heap()
             self.dropped += len(victims)
         return len(victims)
 

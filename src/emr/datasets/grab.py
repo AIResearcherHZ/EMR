@@ -7,7 +7,6 @@ import json
 import os
 import re
 import warnings
-from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -19,6 +18,7 @@ from scipy.spatial.transform import Rotation
 
 from emr.datasets.bodies import RigidBody
 from emr.human.hand import HumanHandSequence
+from emr.prep import BoundedLRU
 
 GRAB_DIR_ENV, GRAB_SOURCE_FPS, DEFAULT_TARGET_FPS, DEFAULT_CONTACT_PAD_S = "EMR_GRAB_DIR", 120.0, 30.0, 0.5
 _FINGERS = ("Index", "Middle", "Pinky", "Ring", "Thumb")
@@ -39,26 +39,10 @@ HandTemplate = Literal["auto", "subject", "mean"]
 Crop = Literal["contact", "none"]
 ManoLike = Any
 _WARNED_TEMPLATES: set[str] = set()
-_MESH_CACHE: OrderedDict[Path, trimesh.Trimesh] = OrderedDict()
-_ADAPTER_CACHE: OrderedDict[tuple[str, str | None, bool], Any] = OrderedDict()
-_BETA_ADAPTER_CACHE: OrderedDict[tuple, tuple[Any, np.ndarray, np.ndarray, np.ndarray]] = OrderedDict()
-_MIRROR_OFFSET_CACHE: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
-_MESH_CACHE_MAX, _ADAPTER_CACHE_MAX, _BETA_ADAPTER_CACHE_MAX, _MIRROR_OFFSET_CACHE_MAX = 4, 2, 4, 16
-
-
-def _lru_put(cache: dict, key: Any, value: Any, limit: int) -> Any:
-    cache[key] = value
-    if isinstance(cache, OrderedDict):
-        cache.move_to_end(key)
-    while len(cache) > limit:
-        cache.pop(next(iter(cache)))
-    return value
-
-
-def _lru_touch(cache: dict, key: Any) -> Any:
-    if isinstance(cache, OrderedDict):
-        cache.move_to_end(key)
-    return cache[key]
+_MESH_CACHE: BoundedLRU[Path, trimesh.Trimesh] = BoundedLRU(4)
+_ADAPTER_CACHE: BoundedLRU[tuple[str, str | None, bool], Any] = BoundedLRU(2)
+_BETA_ADAPTER_CACHE: BoundedLRU[tuple, tuple[Any, np.ndarray, np.ndarray, np.ndarray]] = BoundedLRU(4)
+_MIRROR_OFFSET_CACHE: BoundedLRU[tuple[str, str], np.ndarray] = BoundedLRU(16)
 
 
 def resolve_grab_root(root: str | os.PathLike[str] | None = None) -> Path:
@@ -116,8 +100,8 @@ def load_mesh(path: Path) -> trimesh.Trimesh:
     """Mesh at ``path`` without processing (vertex order kept for the contact labels), cached."""
     key = path.resolve()
     if key not in _MESH_CACHE:
-        return _lru_put(_MESH_CACHE, key, trimesh.load(key, process=False, force="mesh"), _MESH_CACHE_MAX)
-    return _lru_touch(_MESH_CACHE, key)
+        return _MESH_CACHE.put(key, trimesh.load(key, process=False, force="mesh"))
+    return _MESH_CACHE.touch(key)
 
 
 def object_poses_from_params(global_orient: np.ndarray, transl: np.ndarray) -> np.ndarray:
@@ -276,21 +260,14 @@ def _default_adapter(
                 v_template = np.asarray(left.v_template, np.float64)
             v_template = v_template @ MIRROR_X
         try:
-            _lru_put(
-                _ADAPTER_CACHE,
-                key,
-                ManoAdapter(
-                    model_path, flat_hand_mean=True, v_template=v_template, template_name=template_name
-                ),
-                _ADAPTER_CACHE_MAX,
+            _ADAPTER_CACHE[key] = ManoAdapter(
+                model_path, flat_hand_mean=True, v_template=v_template, template_name=template_name
             )
         except ValueError as exc:
             if template is None:
                 raise
             raise ValueError(f"bad GRAB subject hand template {template_name}: {exc}") from exc
-    else:
-        _lru_touch(_ADAPTER_CACHE, key)
-    return _ADAPTER_CACHE[key]
+    return _ADAPTER_CACHE.touch(key)
 
 
 def beta_mano_adapter(
@@ -321,10 +298,8 @@ def beta_mano_adapter(
             v_template=tmpl if side == "right" else tmpl @ MIRROR_X,
             template_name=label + (" (mirrored)" if side == "left" else ""),
         )
-        _lru_put(_BETA_ADAPTER_CACHE, key, (adapter, tmpl, root, hand_mean), _BETA_ADAPTER_CACHE_MAX)
-    else:
-        _lru_touch(_BETA_ADAPTER_CACHE, key)
-    return _BETA_ADAPTER_CACHE[key]
+        _BETA_ADAPTER_CACHE[key] = (adapter, tmpl, root, hand_mean)
+    return _BETA_ADAPTER_CACHE.touch(key)
 
 
 def mirror_mano_motion(
@@ -391,10 +366,8 @@ def mirror_translation_offset(mano_dir: Any, template_vertices: np.ndarray | Non
             for k, n in (("betas", 10), ("global_orient", 3), ("hand_pose", 45), ("transl", 3))
         }
         offset = (left(**z).vertices[0] @ MIRROR_X - right(**z).vertices[0]).mean(0).astype(np.float64)
-        _lru_put(_MIRROR_OFFSET_CACHE, ck, offset, _MIRROR_OFFSET_CACHE_MAX)
-    else:
-        _lru_touch(_MIRROR_OFFSET_CACHE, ck)
-    return _MIRROR_OFFSET_CACHE[ck]
+        _MIRROR_OFFSET_CACHE[ck] = offset
+    return _MIRROR_OFFSET_CACHE.touch(ck)
 
 
 def _hand_adapter(

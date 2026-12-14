@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from scipy.spatial import ConvexHull, cKDTree
+from scipy.spatial import ConvexHull, KDTree
 
 from emr.solvers.jax_setup import configure_jax_env
 from emr.tasks.dexterous import model as model_mod
@@ -345,7 +345,7 @@ def build_parts_sdf_grid(
         all_chunks.append(sp)
         if np.any(keep := ~_buried_in_hulls(sp, lo_list, hi_list, eqs, seam_eps, skip=p_idx)):
             outer_chunks.append(sp[keep])
-    dist, _ = cKDTree(np.vstack(outer_chunks or all_chunks)).query(G)
+    dist, _ = KDTree(np.vstack(outer_chunks or all_chunks)).query(G)
     inside, band = np.zeros(len(G), bool), np.flatnonzero(dist < margin)
     for a in range(0, len(band), INSIDE_CHUNK):
         part_idx = band[a : a + INSIDE_CHUNK]

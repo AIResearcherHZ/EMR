@@ -114,15 +114,18 @@ def test_null_vectors_householder_equivalence_and_speed():
     big = rng.standard_normal((1248, 6, 7))
     _ = null_vectors(big)
     _ = np.linalg.svd(big)[2][..., -1, :]
+    # Use high-resolution perf_counter (Windows process_time has 15.6 ms ticks that quantize short calls to 0.0).
     qr_times, svd_times = [], []
-    for _ in range(11):
-        c0 = time.process_time()
-        _ = null_vectors(big)
-        qr_times.append(time.process_time() - c0)
-        c1 = time.process_time()
-        _ = np.linalg.svd(big)[2][..., -1, :]
-        svd_times.append(time.process_time() - c1)
-    assert float(np.median(qr_times)) < 0.65 * float(np.median(svd_times))
+    for _ in range(9):
+        c0 = time.perf_counter()
+        for _ in range(5):
+            _ = null_vectors(big)
+        qr_times.append(time.perf_counter() - c0)
+        c1 = time.perf_counter()
+        for _ in range(5):
+            _ = np.linalg.svd(big)[2][..., -1, :]
+        svd_times.append(time.perf_counter() - c1)
+    assert float(np.median(qr_times)) < 0.70 * float(np.median(svd_times))
 
 
 def test_band_assemble_exact_and_fast():

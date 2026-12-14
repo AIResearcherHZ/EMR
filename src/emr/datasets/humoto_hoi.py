@@ -82,12 +82,12 @@ def _hand_inputs(d: dict[str, Any], side: str, idx: np.ndarray, mano_dir: Any) -
 
 
 def _near(verts: np.ndarray, obj: dict[str, Any], frames: np.ndarray, threshold: float) -> np.ndarray:
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     P = obj["poses"][frames]
     local = np.einsum("tji,tvj->tvi", P[:, :3, :3], verts - P[:, None, :3, 3])
     return (
-        cKDTree(obj["vertices"])
+        KDTree(obj["vertices"])
         .query(local.reshape(-1, 3), distance_upper_bound=threshold)[0]
         .reshape(len(frames), -1)
         .min(1)

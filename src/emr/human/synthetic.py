@@ -82,7 +82,8 @@ def _rot(axis: int, angle: np.ndarray) -> np.ndarray:
 
 
 def _transform(r: np.ndarray | None = None, t: np.ndarray | None = None) -> np.ndarray:
-    out = np.zeros((*(np.shape(r)[:-2] if r is not None else np.shape(t)[:-1]), 4, 4))
+    shape = r.shape[:-2] if r is not None else (t.shape[:-1] if t is not None else ())
+    out = np.zeros((*shape, 4, 4))
     out[..., :3, :3], out[..., 3, 3] = (np.eye(3) if r is None else r), 1.0
     if t is not None:
         out[..., :3, 3] = t

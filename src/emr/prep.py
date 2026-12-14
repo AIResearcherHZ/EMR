@@ -8,12 +8,66 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from emr._platform import file_lock
 
+K = TypeVar("K")
+V = TypeVar("V")
 FAST_PREP_ENV, _RESERVED = "EMR_FAST_PREP", 0
 _ALL: weakref.WeakSet[Memo] | None = None
+_LRUS: list[weakref.ReferenceType[BoundedLRU[Any, Any]]] = []
+
+
+class BoundedLRU(OrderedDict[K, V]):
+    """Bounded least-recently-used dictionary (``limit`` entries), weakref-tracked for :func:`clear_all_lrus`.
+
+    Assigning a key refreshes recency and evicts the oldest entries beyond ``limit``; call :meth:`touch` or
+    :meth:`get_touch` on hits to refresh recency.
+    """
+
+    def __init__(self, limit: int) -> None:
+        super().__init__()
+        self.limit = max(int(limit), 1)
+        _LRUS[:] = [r for r in _LRUS if r() is not None]
+        _LRUS.append(weakref.ref(self))
+
+    def __setitem__(self, key: K, value: V) -> None:
+        super().__setitem__(key, value)
+        self.move_to_end(key)
+        while len(self) > self.limit:
+            self.popitem(last=False)
+
+    def touch(self, key: K) -> V:
+        """Mark ``key`` most recently used and return its value."""
+        self.move_to_end(key)
+        return self[key]
+
+    def get_touch(self, key: K, default: Any = None) -> Any:
+        """Return ``self[key]`` (marking it most recently used) if present, else ``default``."""
+        if key in self:
+            self.move_to_end(key)
+            return self[key]
+        return default
+
+    def put(self, key: K, value: V) -> V:
+        """Store ``value`` at ``key`` (evicting oldest entries beyond ``limit``) and return ``value``."""
+        self[key] = value
+        return value
+
+
+def clear_all_lrus() -> int:
+    """Clear every live :class:`BoundedLRU` and :class:`Memo` in this process; returns total entries cleared."""
+    cleared = 0
+    _LRUS[:] = [r for r in _LRUS if r() is not None]
+    for ref in list(_LRUS):
+        if (cache := ref()) is not None:
+            cleared += len(cache)
+            cache.clear()
+    for memo in list(_ALL or ()):
+        cleared += len(memo._d)
+        memo.clear()
+    return cleared
 
 
 def fast_prep() -> bool:
@@ -88,4 +142,4 @@ def reserve(n: int) -> None:
         m.limit = max(m.limit, _RESERVED)
 
 
-__all__ = ["FAST_PREP_ENV", "Memo", "build_lock", "fast_prep", "reserve"]
+__all__ = ["FAST_PREP_ENV", "BoundedLRU", "Memo", "build_lock", "clear_all_lrus", "fast_prep", "reserve"]

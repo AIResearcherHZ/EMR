@@ -146,6 +146,37 @@ class ProgramBudget:
         self._mark, self.dropped = count, self.dropped + n
         return n
 
+    def reclaim_if_needed(self, reserve: int | None = None) -> int:
+        """Drop cached compiled programs (and clear JAX's caches as a last resort) if the process's memory
+        mappings leave less than ``reserve`` below ``vm.max_map_count``. Never imports JAX when not yet loaded."""
+        count = map_count()
+        if count is None:
+            return 0
+        limit = map_limit()
+        self.peak = max(self.peak, count)
+        need = int(self.largest + MAP_SPARE if reserve is None else reserve)
+        dropped, cleared = 0, False
+        while count + need > limit:
+            live_caches = [c for c in (r() for r in self._caches) if c is not None]
+            items = [(c.used.get(k, 0), c, k) for c in live_caches for k in c]
+            if not items:
+                if cleared:
+                    break
+                if "jax" in sys.modules:
+                    sys.modules["jax"].clear_caches()
+                gc.collect()
+                trim_heap()
+                cleared, self.cleared, count = True, self.cleared + 1, map_count() or count
+                continue
+            _, vc, vk = min(items, key=lambda t: t[0])
+            vc.drop(vk)
+            dropped += 1
+            gc.collect()
+            trim_heap()
+            count = map_count() or count
+        self.dropped += dropped
+        return dropped
+
     def summary(self) -> str:
         """One line for a run log: the peak mappings seen, the limit, the sets dropped."""
         self.peak = max(self.peak, map_count() or 0)

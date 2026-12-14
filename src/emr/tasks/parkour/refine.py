@@ -95,7 +95,7 @@ def dense_depth(engine: Any, terrain: Any, q: np.ndarray) -> np.ndarray:
     cache = engine.__dict__.setdefault("_edge_points", {})
     key = id(terrain)
     if key not in cache:
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         seg = segment_terrain(terrain)
         cache.clear()
@@ -104,7 +104,7 @@ def dense_depth(engine: Any, terrain: Any, q: np.ndarray) -> np.ndarray:
             if len(seg.convex_edges)
             else np.zeros((0, 3))
         )
-        cache[key] = (pts_e, cKDTree(pts_e) if len(pts_e) else None)
+        cache[key] = (pts_e, KDTree(pts_e) if len(pts_e) else None)
     pts_e, tree_e = cache[key]
     poses = surface.pose(q, engine.model.joint_names)
     depth = mesh_penetration(surface, terrain, poses["geom_pos"], poses["geom_mat"])["depth"]

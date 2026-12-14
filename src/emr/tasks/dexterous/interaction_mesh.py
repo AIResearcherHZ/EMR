@@ -341,7 +341,7 @@ def nearest_sq_distance(points: np.ndarray, targets: np.ndarray, k: int = 2, rel
     """``[N]`` squared distance from each point to its nearest target: the all-pairs minimum ``min_j sum((p_i -
     t_j)**2)`` (:func:`_all_pairs_sq_distance`), the same numbers bit for bit, without visiting all pairs.
     """
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     P, Tg = (
         np.asarray(points, np.float64).reshape(-1, 3),
@@ -349,7 +349,7 @@ def nearest_sq_distance(points: np.ndarray, targets: np.ndarray, k: int = 2, rel
     )
     if len(Tg) <= k:
         return _all_pairs_sq_distance(P, Tg)
-    dist, idx = cKDTree(Tg).query(P, k=k)
+    dist, idx = KDTree(Tg).query(P, k=k)
     d2 = np.min(np.sum((P[:, None] - Tg[idx]) ** 2, 2), 1)
     if (unsure := ~(dist[:, -1] > dist[:, 0] * (1.0 + rel))).any():
         d2[unsure] = _all_pairs_sq_distance(P[unsure], Tg)
@@ -811,7 +811,7 @@ class InteractionMeshRetargeter:
             - o_in[:, None]
         ) @ R_in
         pts, t0, edges = np.concatenate([lm, obj], 1), time.perf_counter(), None
-        if subset_mode:
+        if subset_mode and isinstance(idx_sl, np.ndarray):
             if reuse_edges:
                 pos, A = (
                     np.clip(
@@ -883,7 +883,11 @@ class InteractionMeshRetargeter:
             np.zeros(F, bool),
             st.smooth_weight * (st.reference_fps / float(fps)) ** 2,
         )
-        gap = np.diff(idx_sl, prepend=idx_sl[0] - 1).astype(np.float64) if subset_mode else np.ones(F)
+        gap = (
+            np.diff(idx_sl, prepend=idx_sl[0] - 1).astype(np.float64)
+            if subset_mode and isinstance(idx_sl, np.ndarray)
+            else np.ones(F)
+        )
         if int(st.iters_smooth) > 0 and F > 1:
             dstep = self._smooth_step(lm, obj, len(obj_local) > 0)
             is_smooth[1:] = (gap[1:] == 1.0) & (dstep < float(st.smooth_disp_tol))

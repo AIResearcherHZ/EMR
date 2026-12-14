@@ -2,6 +2,39 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.2.5.1] - 2026-12-14
+
+**HOI `DecoupledMethod` regression fix, cross-platform CI stability, process-wide cache/map-budget governance, full
+`SO(3)` consolidation, and stricter `ty` gates.**
+
+### Fixed
+
+- **HOI `decoupled` compatibility re-export (`emr/tasks/hoi/decoupled.py`)**: restored `DecoupledMethod` with explicit
+  `__all__` (accidentally dropped during v0.2.5 lint cleanup) and locked every registered HOI method entry point in
+  `tests/test_package.py::test_hoi_methods_resolve`.
+- **Cross-platform CI timing stability**: fixed `tests/test_parkour_terrain.py` macOS shared-runner wall-clock flake
+  (`0.2 s` threshold) by taking the minimum of 3 runs under a `0.5 s` ceiling, and fixed `tests/test_hoi_body_speed.py`
+  Windows `time.process_time()` 15.6 ms coarse-tick quantization flake by switching to batched `time.perf_counter()`.
+
+### Changed & Improved
+
+- **Process-wide `CompiledCache`, `BoundedLRU` & memory-map governance**:
+  - Added weakref-tracked `BoundedLRU` + `clear_all_lrus()` in `emr/prep.py`, replacing hand-rolled `OrderedDict` LRU
+    caches across 10 dataset, evaluation, human-model, and HOI modules.
+  - Added `ProgramBudget.reclaim_if_needed()` in `emr/solvers/jax_setup.py`, wired previously unbounded JAX compile
+    caches in `locomotion/{engine,window_repair}.py` and `parkour/{solver,_sparse_hard,traj_opt}.py` into
+    `CompiledCache`, added `trim_heap()` to `ProgramCache`, and added a module-level map-budget guard in
+    `tests/conftest.py` (eliminating Linux `vm.max_map_count` LLVM SIGSEGV on full-asset multi-task test runs).
+- **Remaining `SO(3)` deduplication & direct-solver modularity**:
+  - Added `quat_norm`, `quat_log`, and `matrix_to_quat` to `emr/geometry/so3.py` and migrated the remaining 7 local
+    copies (`teleop/{filters,_dexterous_kernel}`, `dexterous/model`, `hoi/body_solver`, `eval/parkour`, `human/mano`,
+    `datasets/oakink2`).
+  - Decomposed the 631-line `emr/tasks/parkour/_direct_frame.py::make_frame_terms` into 10 focused helpers plus a
+    shared `_wrench_gn_f32` builder with bit-exact (`0.000e+00`) trajectory parity.
+- **Stricter static type & naming gates**: replaced 16 legacy `scipy.spatial.cKDTree` imports with typed `KDTree`,
+  resolved all 31 diagnostics, enabled `import-not-found`, `missing-module-member`, and `no-matching-overload` in
+  `[tool.ty.rules]`, and extended strict `N803`/`N806` enforcement to `prep.py` and `solvers/jax_setup.py`.
+
 ## [0.2.5] - 2026-12-13
 
 **Unitree R1 & R1 Air humanoids, 53–63% faster parkour cold compile with bounded memory, shared zero-dependency SO(3)

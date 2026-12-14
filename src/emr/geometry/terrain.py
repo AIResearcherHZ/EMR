@@ -1460,14 +1460,14 @@ def audit_human_terrain_misfit(
     without frames), ``non_floor_pct_deeper_3cm`` over the three non-floor classes, and ``flagged``: more than
     ``threshold_pct`` of the slope stance frames (at least 5) or of the non-floor stance frames (at least 10) is
     deeper than ``deep``."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     hf = terrain if terrain is not None else Heightfield.flat()
     seg = seg if seg is not None else segment_terrain(hf)
     fps = float(motion.fps)
     window = min(required_sdf_window(ankle_height + max_height, hf.dx), (min(hf.shape) - 2) // 2)
     radius = hf.dx if edge_radius is None else float(edge_radius)
-    tree = cKDTree(seg.convex_edges) if len(seg.convex_edges) else None
+    tree = KDTree(seg.convex_edges) if len(seg.convex_edges) else None
     kinds = seg.kinds
     vals: dict[str, list[np.ndarray]] = {c: [] for c in TERRAIN_CLASSES}
     for name in joints:

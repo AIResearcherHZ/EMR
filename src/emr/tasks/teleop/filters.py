@@ -59,30 +59,15 @@ def quat_mul_xp(a: Any, b: Any, xp: Any = np) -> Any:
 
 
 def quat_exp_xp(rotvec: Any, xp: Any = np) -> Any:
-    th2 = xp.sum(rotvec * rotvec, axis=-1, keepdims=True)
-    sm = th2 < 1e-12
-    th = xp.sqrt(xp.where(sm, 1.0, th2))
-    return xp.concatenate(
-        [
-            xp.where(sm, 1.0 - th2 / 8.0, xp.cos(0.5 * th)),
-            xp.where(sm, 0.5 - th2 / 48.0, xp.sin(0.5 * th) / th) * rotvec,
-        ],
-        axis=-1,
-    )
+    return so3.quat_exp(rotvec, xp)
 
 
 def quat_log_xp(q: Any, xp: Any = np) -> Any:
-    qp = q * xp.where(q[..., :1] < 0.0, -1.0, 1.0)
-    v = qp[..., 1:]
-    s2 = xp.sum(v * v, axis=-1, keepdims=True)
-    sm = s2 < 1e-16
-    s = xp.sqrt(xp.where(sm, 1.0, s2))
-    w = xp.clip(qp[..., :1], -1.0, 1.0)
-    return xp.where(sm, 2.0 / xp.maximum(w, 0.5), 2.0 * xp.arctan2(s, w) / s) * v
+    return so3.quat_log(q, xp)
 
 
 def quat_norm_xp(q: Any, xp: Any = np) -> Any:
-    return q / xp.maximum(xp.linalg.norm(q, axis=-1, keepdims=True), 1e-12)
+    return so3.quat_norm(q, xp)
 
 
 def quat_slerp_xp(q0: Any, q1: Any, alpha: Any, xp: Any = np) -> Any:

@@ -155,7 +155,7 @@ def soma_rest_from_identity(
     """
     try:
         import torch
-        from soma import SOMALayer
+        from soma import SOMALayer  # ty: ignore[import-not-found]
     except ImportError as e:
         raise ImportError("this SOMA file has no 'rest_joints'; computing them needs SOMA-X ($SOMA_X_ASSETS)") from e
     if not (assets := assets or os.environ.get("SOMA_X_ASSETS")):

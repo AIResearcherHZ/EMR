@@ -47,7 +47,16 @@ def test_quaternion_exp_mul_log_matrix_and_slerp():
     q0 = so3.quat_exp(rv0)
     q1 = so3.quat_exp(rv1)
     np.testing.assert_allclose(np.linalg.norm(q0, axis=-1), 1.0, atol=1e-14)
-    np.testing.assert_allclose(so3.quat_to_matrix(q0), so3.rodrigues(rv0), atol=1e-12)
+    np.testing.assert_allclose(so3.quat_norm(3.0 * q0), q0, atol=1e-14)
+    np.testing.assert_allclose(so3.quat_log(q0), rv0, atol=1e-12)
+    np.testing.assert_allclose(so3.quat_log(-q0), rv0, atol=1e-12)
+    rm0 = so3.quat_to_matrix(q0)
+    np.testing.assert_allclose(rm0, so3.rodrigues(rv0), atol=1e-12)
+    np.testing.assert_allclose(so3.quat_to_matrix(so3.matrix_to_quat(rm0)), rm0, atol=1e-12)
+    # 180-degree rotations exercise all Shepperd branches
+    for axis in np.eye(3):
+        rm_pi = so3.rodrigues(np.pi * axis)
+        np.testing.assert_allclose(so3.quat_to_matrix(so3.matrix_to_quat(rm_pi)), rm_pi, atol=1e-12)
 
     # Relative log matches R0^T R1
     rel = so3.quat_log_rel(q0, q1)
@@ -120,10 +129,17 @@ def test_numpy_and_jax_parity_and_finite_grad():
     np.testing.assert_allclose(np.asarray(so3.rodrigues(jnp.asarray(rv), jnp)), so3.rodrigues(rv), atol=1e-14)
     np.testing.assert_allclose(np.asarray(q0_j), q0_np, atol=1e-14)
     np.testing.assert_allclose(np.asarray(so3.quat_mul(q0_j, q1_j, jnp)), so3.quat_mul(q0_np, q1_np), atol=1e-14)
+    np.testing.assert_allclose(np.asarray(so3.quat_norm(2.5 * q0_j, jnp)), so3.quat_norm(2.5 * q0_np), atol=1e-14)
+    np.testing.assert_allclose(np.asarray(so3.quat_log(q0_j, jnp)), so3.quat_log(q0_np), atol=1e-13)
     np.testing.assert_allclose(
         np.asarray(so3.quat_log_rel(q0_j, q1_j, jnp)), so3.quat_log_rel(q0_np, q1_np), atol=1e-13
     )
     np.testing.assert_allclose(np.asarray(so3.quat_to_matrix(q0_j, jnp)), so3.quat_to_matrix(q0_np), atol=1e-14)
+    np.testing.assert_allclose(
+        np.asarray(so3.matrix_to_quat(so3.rodrigues(jnp.asarray(rv), jnp), jnp)),
+        so3.matrix_to_quat(so3.rodrigues(rv)),
+        atol=1e-14,
+    )
     np.testing.assert_allclose(
         np.asarray(so3.quat_slerp(q0_j[2], q1_j[2], 0.35, jnp)), so3.quat_slerp(q0_np[2], q1_np[2], 0.35), atol=1e-14
     )
@@ -140,6 +156,7 @@ def test_numpy_and_jax_parity_and_finite_grad():
     for fn in (
         lambda x: jnp.sum(so3.rodrigues(x, jnp) ** 2),
         lambda x: jnp.sum(so3.quat_exp(x, jnp) ** 2),
+        lambda x: jnp.sum(so3.quat_log(so3.quat_exp(x, jnp), jnp) ** 2),
         lambda x: jnp.sum(so3.right_jacobian_inv(x, jnp) ** 2),
     ):
         g = np.asarray(jax.grad(fn)(jnp.zeros(3, dtype=jnp.float64)))

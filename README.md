@@ -31,6 +31,7 @@
 
 ## News
 
+- **2026-12-14**: v0.2.5.1: HOI decoupled fix, unified cache/map governance, full SO(3) dedupe & CI stability.
 - **2026-12-13**: v0.2.5: Unitree R1 & R1 Air (14 humanoids), 53–63% faster parkour cold compile & shared SO(3) math.
 - **2026-12-13**: v0.2.4: single-stage parkour solver, 175–246 FPS on one core (210–287x faster).
 - **2026-12-12**: v0.2.3: 30–73% lower memory footprint & Linux ARM64 support.

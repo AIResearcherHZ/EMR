@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,6 +12,7 @@ import numpy as np
 
 from emr import paths
 from emr.human.body import HumanMotion
+from emr.prep import BoundedLRU
 
 SMPLX_BODY_JOINTS: tuple[str, ...] = (
     "pelvis",
@@ -51,8 +51,8 @@ NUM_JOINTS, SMPLX_UP, SMPLX_TO_WORLD = (
     np.array([0.0, 1.0, 0.0]),
     np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
 )
-_MODEL_CACHE: OrderedDict[tuple, Any] = OrderedDict()
-_NP_SMPLX_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+_MODEL_CACHE: BoundedLRU[tuple, Any] = BoundedLRU(2)
+_NP_SMPLX_CACHE: BoundedLRU[tuple[str, str], dict[str, Any]] = BoundedLRU(2)
 _COMPACT_BETAS = 16
 _COMPACT_EXPR = 10
 
@@ -98,7 +98,7 @@ def create_body_model(
     model_dir = Path(model_dir) if model_dir is not None else paths.default_body_models_dir()
     key = (str(model_dir), gender, int(num_betas), bool(flat_hand_mean))
     if v_template is None and key in _MODEL_CACHE:
-        return _MODEL_CACHE[key]
+        return _MODEL_CACHE.touch(key)
     if not (model_dir / "smplx" / f"SMPLX_{gender.upper()}.npz").is_file():
         raise FileNotFoundError(
             f"SMPL-X {gender} model not found under {paths.show_path(model_dir)}/smplx; set {paths.BODY_MODELS_ENV}"
@@ -115,8 +115,6 @@ def create_body_model(
         **kwargs,
     )
     if v_template is None:
-        if len(_MODEL_CACHE) >= 2:
-            _MODEL_CACHE.popitem(last=False)
         _MODEL_CACHE[key] = model
     return model
 
@@ -124,8 +122,7 @@ def create_body_model(
 def _load_smplx_np(model_dir: Path, gender: str) -> dict[str, Any]:
     """Compact pure-NumPy SMPL-X arrays (~4 MB vs ~300 MB smplx.create with unused posedirs)."""
     key = (str(model_dir), gender)
-    if (hit := _NP_SMPLX_CACHE.get(key)) is not None:
-        _NP_SMPLX_CACHE.move_to_end(key)
+    if (hit := _NP_SMPLX_CACHE.get_touch(key)) is not None:
         return hit
     npz_path = model_dir / "smplx" / f"SMPLX_{gender.upper()}.npz"
     if not npz_path.is_file():
@@ -161,10 +158,7 @@ def _load_smplx_np(model_dir: Path, gender: str) -> dict[str, Any]:
         "hands_meanl": hm_l,
         "hands_meanr": hm_r,
     }
-    if len(_NP_SMPLX_CACHE) >= 2:
-        _NP_SMPLX_CACHE.popitem(last=False)
-    _NP_SMPLX_CACHE[key] = data
-    return data
+    return _NP_SMPLX_CACHE.put(key, data)
 
 
 def _smplx_rodrigues_np(rot_vecs: np.ndarray) -> np.ndarray:

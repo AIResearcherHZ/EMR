@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import torch
 import trimesh
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 CERTIFIED_VERSION, DISK_MIN_FACES, CERT_MIN_FACES, LAZY_PAIRS = 3, 200, 64, 65_536
 SAMPLE_EDGE, DIST_TOL, WIND_TOL, SOUP_TIE_TOL, UPPER_GRID_PITCH = 5e-4, 1e-7, 1e-8, 0.005, 2e-3
@@ -295,7 +295,7 @@ class SurfaceBounds:
 
     def __init__(self, samples: np.ndarray, cover: float, slack: float = 0.0) -> None:
         self.samples = np.asarray(samples, dtype=np.float64)
-        self.cover, self.slack, self.tree = float(cover), float(slack), cKDTree(self.samples)
+        self.cover, self.slack, self.tree = float(cover), float(slack), KDTree(self.samples)
 
     @classmethod
     def build(cls, vertices: np.ndarray, faces: np.ndarray, edge: float = SAMPLE_EDGE) -> SurfaceBounds:

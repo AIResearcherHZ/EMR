@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 from scipy import sparse
-from scipy.spatial import ConvexHull, cKDTree
+from scipy.spatial import ConvexHull, KDTree
 
 
 @dataclass(frozen=True)
@@ -277,7 +277,7 @@ def greedy_cover(
     centers, radii, depths = np.concatenate(cands), np.concatenate(rads), np.concatenate(depth)
     if not len(targets):
         return np.zeros((0, 3)), np.zeros(0), np.zeros(0)
-    hits = cKDTree(targets).query_ball_point(centers, radii + settings.tol, return_sorted=False)
+    hits = KDTree(targets).query_ball_point(centers, radii + settings.tol, return_sorted=False)
     rows, cols = (
         np.concatenate([np.full(len(h), k) for k, h in enumerate(hits)]),
         np.concatenate([np.asarray(h, dtype=np.int64) for h in hits]),

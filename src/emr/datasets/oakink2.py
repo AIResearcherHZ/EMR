@@ -8,14 +8,12 @@ import hashlib
 import json
 import os
 import pickle
-from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 import trimesh
-from scipy.spatial.transform import Rotation
 
 from emr.datasets.grab import (
     DEFAULT_CONTACT_PAD_S,
@@ -25,6 +23,8 @@ from emr.datasets.grab import (
     mirror_mesh,
     mirror_poses,
 )
+from emr.geometry import so3
+from emr.prep import BoundedLRU
 
 OAKINK2_SOURCE_FPS: float = 120.0
 _PREFIX, ANNO_CACHE_SUBDIR = {"right": "rh__", "left": "lh__"}, "oakink2_anno"
@@ -47,8 +47,7 @@ _ALLOWED_GLOBALS = {
     ("numpy.core.multiarray", "scalar"),
     ("numpy._core.multiarray", "scalar"),
 }
-_OBJ_MESH_CACHE: OrderedDict[tuple[str, str], trimesh.Trimesh] = OrderedDict()
-_OBJ_MESH_CACHE_MAX = 6
+_OBJ_MESH_CACHE: BoundedLRU[tuple[str, str], trimesh.Trimesh] = BoundedLRU(6)
 
 
 class _SafeUnpickler(pickle.Unpickler):
@@ -171,20 +170,11 @@ def load_object_mesh(obj: str, root: str | os.PathLike[str] | None = None) -> tr
     if key not in _OBJ_MESH_CACHE:
         m = trimesh.load(base / object_mesh_path(obj, base), process=False, force="mesh", skip_materials=True)
         _OBJ_MESH_CACHE[key] = trimesh.Trimesh(np.asarray(m.vertices, np.float64), np.asarray(m.faces), process=False)
-        if len(_OBJ_MESH_CACHE) > _OBJ_MESH_CACHE_MAX:
-            _OBJ_MESH_CACHE.popitem(last=False)
-    else:
-        _OBJ_MESH_CACHE.move_to_end(key)
-    return _OBJ_MESH_CACHE[key]
+    return _OBJ_MESH_CACHE.touch(key)
 
 
 def _quat_wxyz_to_rotvec(q: np.ndarray) -> np.ndarray:
-    q = np.asarray(q, np.float64)
-    return (
-        Rotation.from_quat(np.concatenate([q[..., 1:], q[..., :1]], -1).reshape(-1, 4))
-        .as_rotvec()
-        .reshape(*q.shape[:-1], 3)
-    )
+    return so3.quat_log(so3.quat_norm(np.asarray(q, dtype=np.float64)))
 
 
 def _raw_hand(anno: dict, side: str, fids: list[int], mano_dir: Any) -> dict[str, Any]:

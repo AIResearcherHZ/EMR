@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import os
 import pickle
-from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 
+from emr.geometry import so3
 from emr.human.hand import (
     HumanHandSequence,
     compute_vertex_normals,
@@ -30,6 +29,7 @@ from emr.human.regions import (
     REGION_INDEX,
     SEGMENTS,
 )
+from emr.prep import BoundedLRU
 
 MANO_DIR_ENV, MANO_NUM_JOINTS, THUMB_PAD_TOWARD_INDEX = "EMR_MANO_DIR", 16, 0.5
 MANO_FINGER_ORDER: tuple[str, ...] = ("index", "middle", "pinky", "ring", "thumb")
@@ -43,22 +43,18 @@ for _k, _f in enumerate(FINGERS):
     _ids = FINGER_KEYPOINTS[_f]
     KEYPOINT_FROM_MANO[list(_ids[:3])] = MANO_FINGER_BASE[_f] + np.arange(3)
     KEYPOINT_FROM_MANO[_ids[3]] = MANO_NUM_JOINTS + _k
-_MANO_CACHE: OrderedDict[tuple[str, bool, str], Any] = OrderedDict()
-_MANO_RAW_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
-_MANO_CACHE_MAX = 4
+_MANO_CACHE: BoundedLRU[tuple[str, bool, str], Any] = BoundedLRU(4)
+_MANO_RAW_CACHE: BoundedLRU[str, dict[str, Any]] = BoundedLRU(4)
 
 
 def _rodrigues_np(rot_vecs: np.ndarray, dtype: Any) -> np.ndarray:
-    orig_shape = rot_vecs.shape[:-1]
-    rv = np.asarray(rot_vecs, dtype=np.float64).reshape(-1, 3)
-    return Rotation.from_rotvec(rv).as_matrix().astype(dtype, copy=False).reshape(*orig_shape, 3, 3)
+    return so3.rodrigues(rot_vecs).astype(dtype, copy=False)
 
 
 def _load_raw_mano(path: Path) -> dict[str, Any]:
     key = str(path.resolve())
     if key in _MANO_RAW_CACHE:
-        _MANO_RAW_CACHE.move_to_end(key)
-        return _MANO_RAW_CACHE[key]
+        return _MANO_RAW_CACHE.touch(key)
     ext = path.suffix.lstrip(".").lower()
     if ext == "pkl":
         with open(path, "rb") as f:
@@ -87,10 +83,7 @@ def _load_raw_mano(path: Path) -> dict[str, Any]:
         "faces": np.asarray(raw["f"], dtype=np.int64),
         "hands_mean": np.asarray(raw["hands_mean"], dtype=np.float64).reshape(-1),
     }
-    _MANO_RAW_CACHE[key] = out
-    while len(_MANO_RAW_CACHE) > _MANO_CACHE_MAX:
-        _MANO_RAW_CACHE.popitem(last=False)
-    return out
+    return _MANO_RAW_CACHE.put(key, out)
 
 
 class _NumpyManoModel:
@@ -179,13 +172,10 @@ def load_mano_numpy(
     dt_name = np.dtype(dtype).name
     key = (str(p.resolve()), bool(flat_hand_mean), dt_name)
     if v_template is None and key in _MANO_CACHE:
-        _MANO_CACHE.move_to_end(key)
-        return _MANO_CACHE[key]
+        return _MANO_CACHE.touch(key)
     model = _NumpyManoModel(p, flat_hand_mean=flat_hand_mean, v_template=v_template, dtype=dtype)
     if v_template is None:
         _MANO_CACHE[key] = model
-        while len(_MANO_CACHE) > _MANO_CACHE_MAX:
-            _MANO_CACHE.popitem(last=False)
     return model
 
 

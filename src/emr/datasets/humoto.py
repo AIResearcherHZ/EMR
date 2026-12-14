@@ -681,14 +681,14 @@ def character_fit(clip: MixamoClip, body_models: Any = None, mano_dir: Any = Non
 
 def _near_weight(clip: MixamoClip, side: str, fps: float) -> np.ndarray:
     from scipy.ndimage import binary_dilation, gaussian_filter1d
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     J = clip.positions()[:, [k for k, n in enumerate(clip.joint_names) if n.startswith(f"{_SIDE[side]}Hand")]]
     near = np.zeros(len(J), bool)
     for o in clip.objects:
         P = o["poses"]
         near |= (
-            cKDTree(o["vertices"])
+            KDTree(o["vertices"])
             .query(
                 np.einsum("tji,tkj->tki", P[:, :3, :3], J - P[:, None, :3, 3]).reshape(-1, 3),
                 distance_upper_bound=IK_NEAR_M,

@@ -6,20 +6,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from emr.array_cache import array_key, cached_arrays
+from emr.prep import BoundedLRU
 from emr.tasks.hoi.types import HOIInput, SceneMap
 
-_HULL_POINTS: OrderedDict[tuple[tuple[int, ...], bytes], np.ndarray] = OrderedDict()
-_VERTEX_TREES: OrderedDict[tuple[tuple[int, ...], bytes], Any] = OrderedDict()
-_ROBOT_HEAD_MEMO: OrderedDict[tuple[str, str, int, str], dict[str, Any] | None] = OrderedDict()
-_MAX_MESH_CACHE = 16
-_MAX_HEAD_MEMO = 8
+_HULL_POINTS: BoundedLRU[tuple[tuple[int, ...], bytes], np.ndarray] = BoundedLRU(16)
+_VERTEX_TREES: BoundedLRU[tuple[tuple[int, ...], bytes], Any] = BoundedLRU(16)
+_ROBOT_HEAD_MEMO: BoundedLRU[tuple[str, str, int, str], dict[str, Any] | None] = BoundedLRU(8)
 
 OBJECT_DEFAULTS: dict[str, Any] = {
     "hold_lift_m": (0.005, 0.015),
@@ -42,13 +40,6 @@ def _vertices_key(vertices: Any) -> tuple[np.ndarray, tuple[tuple[int, ...], byt
     return vc, (vc.shape, hashlib.blake2b(memoryview(vc).cast("B"), digest_size=16).digest())
 
 
-def _lru_put(cache: OrderedDict, key: Any, val: Any) -> Any:
-    cache[key] = val
-    if len(cache) > _MAX_MESH_CACHE:
-        cache.popitem(last=False)
-    return val
-
-
 def human_leg(body: Any) -> float:
     """Hip -> knee -> ankle length of the rest pose, mean of both legs (the evaluator's ``s`` uses it)."""
     return float(
@@ -68,16 +59,14 @@ def hull_points(part: Any) -> np.ndarray:
     instead of the whole mesh."""
     if (pts := part.__dict__.get("_hull_points")) is None:
         v, key = _vertices_key(part.vertices)
-        if (pts := _HULL_POINTS.get(key)) is not None:
-            _HULL_POINTS.move_to_end(key)
-        else:
+        if (pts := _HULL_POINTS.get_touch(key)) is None:
             from scipy.spatial import ConvexHull, QhullError
 
             try:
                 pts = v[np.sort(ConvexHull(v).vertices)]
             except (QhullError, ValueError):
                 pts = v
-            _lru_put(_HULL_POINTS, key, pts)
+            _HULL_POINTS[key] = pts
         part.__dict__["_hull_points"] = pts
     return pts
 
@@ -206,13 +195,11 @@ def vertex_tree(part: Any) -> Any:
     tree, raw = part.__dict__.get("_vertex_tree"), part.vertices
     if tree is not None and getattr(tree, "n", -1) == len(raw):
         return tree
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     v, key = _vertices_key(raw)
-    if (tree := _VERTEX_TREES.get(key)) is not None:
-        _VERTEX_TREES.move_to_end(key)
-    else:
-        tree = _lru_put(_VERTEX_TREES, key, cKDTree(v))
+    if (tree := _VERTEX_TREES.get_touch(key)) is None:
+        tree = _VERTEX_TREES.put(key, KDTree(v))
     part.__dict__["_vertex_tree"] = tree
     return tree
 
@@ -419,8 +406,7 @@ def cached_robot_head(robot: str, torso: str, slabs: int) -> dict[str, Any] | No
     cfg_path = resolve_humanoid_config(robot)
     mkey = (str(cfg_path.resolve()), torso, int(slabs), str(paths.ASSETS_DIR))
     if mkey in _ROBOT_HEAD_MEMO:
-        _ROBOT_HEAD_MEMO.move_to_end(mkey)
-        return None if (cached := _ROBOT_HEAD_MEMO[mkey]) is None else dict(cached)
+        return None if (cached := _ROBOT_HEAD_MEMO.touch(mkey)) is None else dict(cached)
     ckey = array_key("hoi_robot_head_v1", cfg_path, torso, int(slabs), robot_head_landmarks(robot))
 
     def build_head() -> dict[str, np.ndarray]:
@@ -449,8 +435,6 @@ def cached_robot_head(robot: str, torso: str, slabs: int) -> dict[str, Any] | No
     dat = cached_arrays("hoi_robot_head", ckey, build_head)
     if int(dat["is_none"][0]) == 1:
         _ROBOT_HEAD_MEMO[mkey] = None
-        if len(_ROBOT_HEAD_MEMO) > _MAX_HEAD_MEMO:
-            _ROBOT_HEAD_MEMO.popitem(last=False)
         return None
     meta = json.loads(bytes(dat["meta"]).decode("utf-8"))
     fit = {k: np.asarray(v, dtype=np.float64) for k, v in meta["fit"].items()}
@@ -472,8 +456,6 @@ def cached_robot_head(robot: str, torso: str, slabs: int) -> dict[str, Any] | No
         "pieces": pieces,
         "fixed_joints": tuple(meta["fixed_joints"]),
     }
-    if len(_ROBOT_HEAD_MEMO) > _MAX_HEAD_MEMO:
-        _ROBOT_HEAD_MEMO.popitem(last=False)
     return dict(out)
 
 

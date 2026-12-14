@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +29,8 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from emr.array_cache import array_key, cached_arrays
+from emr.geometry import so3
+from emr.prep import BoundedLRU
 from emr.solvers.block_programs import MapProgram, ProgramCache, ScanProgram
 from emr.tasks.hoi.config import (
     DEFAULTS,
@@ -58,8 +59,7 @@ GROUP = 4
 HAND_FLOOR = 8
 UNCHECKED = -2.0e3
 FOREARM_LINKS = ("elbow_link", "wrist_roll_link", "wrist_pitch_link", "wrist_yaw_link")
-_SPHERE_TABLE_MEMO: OrderedDict[Any, Any] = OrderedDict()
-_SPHERE_TABLE_MEMO_MAX = 8
+_SPHERE_TABLE_MEMO: BoundedLRU[Any, Any] = BoundedLRU(8)
 _JAX: Any = None
 _FRAX: Any = None
 BODY_DEFAULTS: dict[str, Any] = {
@@ -119,49 +119,11 @@ ARCH_B_DEFAULTS, ARCH_B_TO_HAND_FIRST = TWO_STAGE_DEFAULTS, TWO_STAGE_TO_HAND_FI
 
 
 def _quat_wxyz_to_rmat(q: np.ndarray) -> np.ndarray:
-    q = np.asarray(q, dtype=np.float64)
-    q = q / np.maximum(np.linalg.norm(q, axis=-1, keepdims=True), 1e-15)
-    w = q[..., 0]
-    x = q[..., 1]
-    y = q[..., 2]
-    z = q[..., 3]
-    xx = x * x
-    yy = y * y
-    zz = z * z
-    xy = x * y
-    xz = x * z
-    yz = y * z
-    wx = w * x
-    wy = w * y
-    wz = w * z
-    return np.stack(
-        [
-            np.stack([1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)], -1),
-            np.stack([2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)], -1),
-            np.stack([2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)], -1),
-        ],
-        -2,
-    )
+    return so3.quat_to_matrix(so3.quat_norm(np.asarray(q, dtype=np.float64), eps=1e-15))
 
 
 def _quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    aw = a[..., 0]
-    ax = a[..., 1]
-    ay = a[..., 2]
-    az = a[..., 3]
-    bw = b[..., 0]
-    bx = b[..., 1]
-    by = b[..., 2]
-    bz = b[..., 3]
-    return np.stack(
-        [
-            aw * bw - ax * bx - ay * by - az * bz,
-            aw * bx + ax * bw + ay * bz - az * by,
-            aw * by - ax * bz + ay * bw + az * bx,
-            aw * bz + ax * by - ay * bx + az * bw,
-        ],
-        -1,
-    )
+    return so3.quat_mul(a, b)
 
 
 def _diff_np(q0: np.ndarray, q1: np.ndarray, quat_base: bool) -> np.ndarray:
@@ -482,8 +444,7 @@ def cached_sphere_table(
         None if planes is None else planes.tobytes(),
     )
     if mkey in _SPHERE_TABLE_MEMO:
-        _SPHERE_TABLE_MEMO.move_to_end(mkey)
-        return _SPHERE_TABLE_MEMO[mkey]
+        return _SPHERE_TABLE_MEMO.touch(mkey)
     ckey = array_key(
         "hoi_sphere_table_v1",
         cfg_path,
@@ -520,8 +481,6 @@ def cached_sphere_table(
     _SPHERE_TABLE_MEMO[mkey] = out = SphereTable(
         **{f.name: (int(dat[f.name]) if f.type == "int" else dat[f.name]) for f in dataclasses.fields(SphereTable)}
     )
-    if len(_SPHERE_TABLE_MEMO) > _SPHERE_TABLE_MEMO_MAX:
-        _SPHERE_TABLE_MEMO.popitem(last=False)
     return out
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import trimesh
 from scipy.ndimage import median_filter
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from emr.contact.anchors import ContactAnchors
 from emr.human.regions import FINGER_KEYPOINTS, REGIONS
@@ -50,7 +50,7 @@ def anchors_from_keypoints(
     pts_s, tri_s = trimesh.sample.sample_surface(object_mesh, surface_samples, seed=0)
     nrm_s, tree, uniq_r = (
         np.asarray(object_mesh.face_normals)[tri_s],
-        cKDTree(pts_s),
+        KDTree(pts_s),
         [(r, np.flatnonzero(own == r)) for r in np.unique(own)],
     )
     for t in range(T):

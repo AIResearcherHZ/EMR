@@ -18,6 +18,8 @@ import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 
+from emr.geometry import so3  # noqa: E402
+
 enable_x64()
 warnings.filterwarnings("ignore", message=r"\[frax\]")
 
@@ -27,38 +29,17 @@ _PAD_SHAPE_MEMO: dict[str, np.ndarray] = {}
 
 def skew(a):
     """Cross-product matrix ``[a]_x`` of ``a[..., 3]`` -> ``[..., 3, 3]``."""
-    z = jnp.zeros(a.shape[:-1])
-    return jnp.stack(
-        [
-            jnp.stack([z, -a[..., 2], a[..., 1]], -1),
-            jnp.stack([a[..., 2], z, -a[..., 0]], -1),
-            jnp.stack([-a[..., 1], a[..., 0], z], -1),
-        ],
-        -2,
-    )
+    return so3.skew(a, jnp)
 
 
 def aa_to_quat(w):
     """wxyz quaternion of an axis-angle vector ``w`` (series expansion near zero)."""
-    th2 = jnp.dot(w, w)
-    small = th2 < 1e-12
-    th = jnp.sqrt(jnp.where(small, 1.0, th2))
-    return jnp.concatenate(
-        [
-            jnp.where(small, 1.0 - th2 / 8.0, jnp.cos(0.5 * th))[None],
-            jnp.where(small, 0.5 - th2 / 48.0, jnp.sin(0.5 * th) / th) * w,
-        ]
-    )
+    return so3.quat_exp(w, jnp)
 
 
 def quat_to_aa(q):
     """Principal axis-angle (|omega| <= pi) of a wxyz quaternion."""
-    qn = q / jnp.linalg.norm(q)
-    q = jnp.where(qn[0] < 0.0, -qn, qn)
-    s2 = jnp.dot(q[1:], q[1:])
-    small = s2 < 1e-16
-    s = jnp.sqrt(jnp.where(small, 1.0, s2))
-    return jnp.where(small, 2.0 / q[0], 2.0 * jnp.arctan2(s, q[0]) / s) * q[1:]
+    return so3.quat_log(so3.quat_norm(q, jnp), jnp)
 
 
 def aa_nearest(w, w_ref):

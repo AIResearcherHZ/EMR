@@ -27,7 +27,6 @@ import json
 import os
 import re
 import warnings
-from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -36,6 +35,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from emr import paths
+from emr.prep import BoundedLRU
 
 SIDES: tuple[str, ...] = ("right", "left")
 FPS_DEFAULT = 30.0
@@ -68,9 +68,9 @@ ROBOT_SEGMENTS = {
 ARM_JOINT_KEYS = ("shoulder", "elbow", "wrist")
 TIPS = (4, 8, 12, 16, 20)
 FINGER_BASES = (1, 5, 9, 13, 17)
-_SDF_BASE_MEMO: OrderedDict[bytes, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = OrderedDict()
-_SDF_MEMO: OrderedDict[str, ObjectSDF] = OrderedDict()
-_HULL_VERTS_MEMO: OrderedDict[bytes, np.ndarray] = OrderedDict()
+_SDF_BASE_MEMO: BoundedLRU[bytes, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = BoundedLRU(6)
+_SDF_MEMO: BoundedLRU[str, ObjectSDF] = BoundedLRU(4)
+_HULL_VERTS_MEMO: BoundedLRU[bytes, np.ndarray] = BoundedLRU(32)
 
 
 def _angle_deg(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -145,10 +145,8 @@ def _part_extreme_verts(vertices: np.ndarray) -> np.ndarray:
             hv = v[ConvexHull(v).vertices]
         except Exception:
             hv = v
-        if len(_HULL_VERTS_MEMO) >= 32:
-            _HULL_VERTS_MEMO.popitem(last=False)
         _HULL_VERTS_MEMO[key] = hv
-    return _HULL_VERTS_MEMO[key]
+    return _HULL_VERTS_MEMO.touch(key)
 
 
 def _point_tri_d2(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
@@ -264,7 +262,7 @@ class ObjectSDF:
         that solid minus the pocket the hand occupies in the cavity."""
         import trimesh
         from scipy.ndimage import distance_transform_edt
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         from emr.geometry.cavity import cavity_fill, hand_free_solid, shell_solid
 
@@ -288,19 +286,16 @@ class ObjectSDF:
             path := paths.CACHE_DIR / "hoi" / "sdf" / f"{label}{'_handfree' if pocket else ''}_{h.hexdigest()[:16]}.npz"
         )
         if cache and mkey in _SDF_MEMO:
-            return _SDF_MEMO[mkey]
+            return _SDF_MEMO.touch(mkey)
         if cache and path.is_file():
             with np.load(path) as d:
                 out = cls(
                     d["origin"], float(d["pitch"]), d["grid"], json.loads(str(d["info"])) if "info" in d.files else {}
                 )
-            if len(_SDF_MEMO) >= 4:
-                _SDF_MEMO.popitem(last=False)
-            _SDF_MEMO[mkey] = out
-            return out
+            return _SDF_MEMO.put(mkey, out)
         mesh, base_key = trimesh.Trimesh(vertices, faces, process=False), hashlib.sha1(v_bytes + f_bytes).digest()
         if base_key in _SDF_BASE_MEMO:
-            lo, shape, dist, in_shell = _SDF_BASE_MEMO[base_key]
+            lo, shape, dist, in_shell = _SDF_BASE_MEMO.touch(base_key)
             nodes = np.stack(
                 np.meshgrid(*(lo[k] + SDF_PITCH * np.arange(shape[k]) for k in range(3)), indexing="ij"), -1
             ).reshape(-1, 3)
@@ -319,7 +314,7 @@ class ObjectSDF:
             near_mask = distance_transform_edt(~occ).reshape(-1) * SDF_PITCH <= (SDF_BAND + 2.0 * SDF_PITCH)
             dist = np.full(len(nodes), np.inf)
             if near_mask.any():
-                dist[near_mask], _ = cKDTree(pts_surf, leafsize=32).query(
+                dist[near_mask], _ = KDTree(pts_surf, leafsize=32).query(
                     nodes[near_mask], distance_upper_bound=SDF_BAND
                 )
             if (far := ~np.isfinite(dist)).any():
@@ -329,8 +324,6 @@ class ObjectSDF:
             ok = np.all((ijk >= 0) & (ijk < np.asarray(shell.shape)), axis=1)
             in_shell = np.zeros(len(nodes), dtype=bool)
             in_shell[ok] = shell[ijk[ok, 0], ijk[ok, 1], ijk[ok, 2]]
-            if len(_SDF_BASE_MEMO) >= 6:
-                _SDF_BASE_MEMO.popitem(last=False)
             _SDF_BASE_MEMO[base_key] = (lo, shape, dist, in_shell)
         sdf, info = np.where(in_shell, -dist, dist), {}
         if cavity:
@@ -354,8 +347,6 @@ class ObjectSDF:
                 tmp, origin=out.origin, pitch=np.asarray(out.pitch), grid=out.grid, info=np.asarray(json.dumps(info))
             )
             os.replace(tmp, path)
-            if len(_SDF_MEMO) >= 4:
-                _SDF_MEMO.popitem(last=False)
             _SDF_MEMO[mkey] = out
         return out
 
@@ -608,7 +599,7 @@ def _mesh_digest(meshes: list[Any]) -> str:
 
 def _body_trees(ctx: RobotContext, bodies: list[Any]) -> tuple[list[Any], np.ndarray, list[int]]:
     import trimesh
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     if (tkey := ("_body_trees", _mesh_digest([b.mesh for b in bodies]))) in ctx.extra:
         return ctx.extra[tkey]
@@ -622,7 +613,7 @@ def _body_trees(ctx: RobotContext, bodies: list[Any]) -> tuple[list[Any], np.nda
         for k in range(3):
             np.add.at(a, F[:, k], fa / 3.0)
         areas.append(a)
-        trees.append((V, V.min(0), V.max(0), cKDTree(V, leafsize=32)))
+        trees.append((V, V.min(0), V.max(0), KDTree(V, leafsize=32)))
         offsets.append(off)
         off += len(V)
     return _memo_put(ctx, tkey, (trees, np.concatenate(areas), offsets), 16)
@@ -1710,7 +1701,7 @@ def evaluate_result(
             low[upd] = z[upd]
             xy[upd] = np.einsum("tij,tj->ti", Pr[upd, j, :2, :3], vh[idx[upd]]) + Pr[upd, j, :2, 3]
     support = np.zeros(T)
-    if tab is not None and top_z is not None:
+    if tab is not None and top_z is not None and t_half is not None and t_center is not None:
         lt = np.einsum("tji,tj->ti", tab[:, :3, :3], np.c_[xy, low] - tab[:, :3, 3]) - t_center
         thin = int(np.argmin(t_half))
         support = np.where(

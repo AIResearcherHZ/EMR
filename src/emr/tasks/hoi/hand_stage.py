@@ -13,7 +13,6 @@ from __future__ import annotations
 import dataclasses
 import time
 import warnings
-from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -24,6 +23,7 @@ from scipy.signal import savgol_filter
 from scipy.spatial.transform import Rotation
 
 from emr.datasets.grab import MIRROR_X
+from emr.prep import BoundedLRU
 from emr.tasks.dexterous.interaction_mesh import (
     FINGERTIPS,
     KEYPOINT_MAPS,
@@ -48,8 +48,7 @@ KEYPOINTS_PRESET, KEYPOINTS_FAST_PRESET = "keypoints", "keypoints_fast"
 KEYPOINTS_PRESETS = (KEYPOINTS_PRESET, KEYPOINTS_FAST_PRESET)
 PRESETS = ("surface", "fast", KEYPOINTS_PRESET, KEYPOINTS_FAST_PRESET)
 PARTS_SETTINGS = ("object_parts", "object_parts_arctic", "object_parts_humoto")
-_SPHERE_MEMO: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
-_SPHERE_MEMO_MAX = 8
+_SPHERE_MEMO: BoundedLRU[tuple[str, str, str], dict[str, Any]] = BoundedLRU(8)
 
 DEFAULTS: dict[str, Any] = {
     "contact_ramp": 10,
@@ -1360,8 +1359,7 @@ class HandStage:
         from emr import paths
 
         if (mkey := (self.robot, self.solver.hand_name, str(paths.ASSETS_DIR))) in _SPHERE_MEMO:
-            _SPHERE_MEMO.move_to_end(mkey)
-            self._spheres = _SPHERE_MEMO[mkey]
+            self._spheres = _SPHERE_MEMO.touch(mkey)
             return self._spheres
         import torch
         import yaml
@@ -1413,8 +1411,6 @@ class HandStage:
                 "mount": self.hoi_cfg.mount_transform(side),
             }
         _SPHERE_MEMO[mkey] = self._spheres = out
-        if len(_SPHERE_MEMO) > _SPHERE_MEMO_MAX:
-            _SPHERE_MEMO.popitem(last=False)
         return out
 
     def hand_spheres(self, fingers: np.ndarray) -> np.ndarray:
