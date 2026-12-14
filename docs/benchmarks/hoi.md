@@ -2,6 +2,8 @@
 
 Kinematic whole-body + bimanual hand retargeting with real-size objects (`scale=1.0`), scored on MuJoCo (`src/emr/eval/hoi.py`). Baselines: [baselines.md](baselines.md#human-object-interaction). For exact paper tables (`arXiv 2612.03948`), use `v0.1.9.2`.
 
+See [MetalBrew](any4hdmi_metalbrew.md) for fixed-base arm tracking without object or contact scoring.
+
 ## Setup, Robots & Clips
 
 Install with `--extra vis --extra eval` (MuJoCo required), run `fetch_assets.py` + `derive_dex5.py`. Data: GRAB & ARCTIC (`EMR_GRAB_DIR`, `EMR_ARCTIC_DIR`, plus CoACD `--object-parts` / `--arctic-parts`), optional HUMOTO (`scripts/data/hoi/humoto_to_smplx.py` + `humoto_object_parts.py`).
