@@ -76,7 +76,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--robot", choices=SHIPPED_LOCOMOTION_ROBOTS, default="unitree_g1", help="target humanoid robot")
     ap.add_argument(
-        "--mode", choices=("full", "five_point", "four_point"), default="full", help="streaming tracker input mode"
+        "--mode",
+        choices=("full", "five_point", "four_point", "anchor5"),
+        default="full",
+        help="streaming tracker input mode",
     )
     ap.add_argument(
         "--omit-root-pos",
@@ -289,11 +292,13 @@ def load_input_motion(args: argparse.Namespace):
 
 
 def build_stream_frames(motion, *, mode: str, omit_root_pos: bool):
-    """Per-frame teleop inputs of a motion for ``mode`` (full body, five or four trackers)."""
-    from emr.tasks.teleop.types import FivePointFrame, FourPointFrame, FullBodyFrame
+    """Per-frame teleop inputs of a motion for ``mode`` (full body, five, four, or Anchor 1 5-pose trackers)."""
+    from emr.tasks.teleop.types import Anchor5Frame, FivePointFrame, FourPointFrame, FullBodyFrame
 
     if mode == "full":
         return [FullBodyFrame.from_motion(motion, t) for t in range(motion.num_frames)]
+    if mode == "anchor5":
+        return [Anchor5Frame.from_motion(motion, t) for t in range(motion.num_frames)]
     if mode == "four_point":
         # Pure 4-point teleop has no pelvis/chest tracker: hands and feet only.
         return [
@@ -336,7 +341,7 @@ def build_offline_weights_config(teleop_cfg):
             has_hand[role] = True
         if not (
             (teleop_cfg.mode == "five_point" and role == "limb")
-            or (teleop_cfg.mode == "four_point" and role in ("limb", "chest"))
+            or (teleop_cfg.mode in ("four_point", "anchor5") and role in ("limb", "chest"))
         ):
             frames.append(
                 TeleopFrameSpec(
@@ -474,7 +479,7 @@ def _run_stream(cfg, motion, frames: Sequence[Any], *, omit_root_pos: bool, cali
         if calibration is not None
         else (
             rt.calibrate_from_frame(frames[0], floor_z=float(motion.floor_z))
-            if omit_root_pos or cfg.mode == "four_point"
+            if omit_root_pos or cfg.mode in ("four_point", "anchor5")
             else rt.calibrate_from_motion(motion)
         )
     )

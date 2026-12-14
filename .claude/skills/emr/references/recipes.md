@@ -21,7 +21,8 @@ Missing pieces and their fix:
 | unsupported platform (Intel Mac, Windows on ARM) | no JAX / torch wheels: use Linux, an Apple Silicon Mac or Windows x86_64 |
 | Windows, NVIDIA GPU unused | optional: `uv pip install --reinstall --torch-backend cu128 "torch==2.11.0"`, then `uv run --no-sync ...` or `UV_NO_SYNC=1` (a plain `uv run` puts the CPU build back) |
 | `assets/robots/...` | `uv run python scripts/setup/fetch_assets.py` (then `scripts/setup/derive_dex5.py` for the Dex5-1, `scripts/setup/derive_rp_hand.py` for the RP Hand, `scripts/setup/derive_linker_hand.py` for the Linker Hand L20 / O6, `scripts/setup/derive_revo2.py` for the BrainCo Revo2) |
-| `No module named 'mujoco'` | the `eval` extra (evaluation, HOI `hand_first`, fitting collision spheres, capsules and floor points) |
+| `assets/policies/anchor1/` | `uv sync --extra sim-deploy && uv run python scripts/setup/fetch_anchor1.py` (downloads & SHA-256 verifies Archon Anchor 1 ONNX + MuJoCo assets) |
+| `No module named 'mujoco'` | the `eval` or `sim-deploy` extra (evaluation, HOI `hand_first`, collision fitting, Anchor 1 Sim-Deploy) |
 | MP4 writing fails | the `vis` extra (`imageio-ffmpeg`) |
 | SMPL-X / MANO models | download from the publishers into `<data>/body_models/` (`smplx/SMPLX_*.npz`, `MANO_RIGHT.pkl`) or set `EMR_BODY_MODELS_DIR` / `EMR_MANO_DIR` |
 | GRAB / ARCTIC / OakInk2 | download the releases, set `EMR_GRAB_DIR` / `EMR_ARCTIC_DIR` / `EMR_OAKINK2_DIR` |
@@ -112,6 +113,14 @@ uv run python scripts/teleop/dexterous.py --synthetic --bimanual --robot unitree
 uv run python scripts/teleop/dexterous.py --synthetic --robot linker_hand_l20 --max-frames 40
 # a GRAB hand stream (keypoints only, no object mesh)
 uv run python scripts/teleop/dexterous.py --dataset grab --clip s1/mug_pass_1 --robot sharpa_wave
+
+# Anchor 1 50 Hz sparse H'_5 (zero online IK) + unknown-skeleton calibration + CPU MuJoCo Sim-Deploy
+uv run python scripts/setup/fetch_anchor1.py --check
+uv run python scripts/teleop/calibrate_operator.py --synthetic --mode l3 --out outputs/teleop/operator_scaler.json
+uv run python scripts/teleop/anchor1.py --synthetic --pose-independent --denoise kalman --out-dir teleop_anchor1/synth
+uv run python scripts/teleop/anchor1.py --synthetic --with-revo2 --async-hands --retarget-g1 --out-dir teleop_anchor1/wb
+uv run python scripts/teleop/anchor1_sim.py --zmq-sub tcp://127.0.0.1:5556 --frame relocate --viewer --show-ghost
+uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode anchor5 --fps 50
 ```
 
 Settings, measured accuracy and latency, known limitations and the Python API (`LocomotionTeleopRetargeter`,

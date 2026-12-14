@@ -51,8 +51,10 @@ over the clip) are replaced by causal filters in `filters.py`:
 
 The retargeter takes a `FullBodyFrame` (`mode="full"`, SOMA or SMPL-X joint poses), a `FivePointFrame`
 (`mode="five_point"`: both hands, both feet, chest pose and pelvis rotation; the pelvis position `root_pos` may be
-`None`), or a `FourPointFrame` (`mode="four_point"`: both hands and both feet only, with no chest or pelvis tracker;
-`root_rot` and `root_pos` both default to `None` and are inferred causally). `LocomotionTeleopConfig.from_robot(robot, mode=..., human_model=...)` derives the
+`None`), a `FourPointFrame` (`mode="four_point"`: both hands and both feet only, with no chest or pelvis tracker;
+`root_rot` and `root_pos` both default to `None` and are inferred causally), or an `Anchor5Frame`
+(`mode="anchor5"`: Anchor 1's 5 sparse poses — pelvis, both wrists, and both ankles, with no chest tracker).
+`LocomotionTeleopConfig.from_robot(robot, mode=..., human_model=...)` derives the
 configuration from the robot's offline `LocomotionConfig`.
 
 Each frame passes a rotation gate and One-Euro filters, is scaled by the calibration and then solved by
@@ -200,6 +202,178 @@ from emr.tasks.teleop import (
 body = LocomotionTeleopRetargeter("unitree_g1", mode="five_point", **HYBRID_LOCOMOTION_INPUT_FILTER)
 hand = DexterousTeleopRetargeter("sharpa_wave", **HYBRID_DEXTEROUS_INPUT_FILTER)
 ```
+
+## Archon Robotics Anchor 1 support (`emr.tasks.teleop.anchor1`)
+
+[Anchor 1](https://www.archon.tech/research/anchor1) (`arXiv:2611.00193`, `ArchonRobotics/anchor`) is a 50 Hz RL
+whole-body controller for Unitree G1 that replaces online joint-space IK at deployment with five calibrated sparse
+global poses $H'_5$ (`Hips`, `LeftHand`, `RightHand`, `LeftFoot`, `RightFoot`) packed in a 5-frame causal window over
+ZMQ Protocol v5, plus optional bimanual BrainCo Revo2 6-DoF motor commands
+(`["thumb_flex", "thumb_rot", "index", "middle", "ring", "pinky"]` in `[0, 1]`).
+
+<table>
+  <tr>
+    <td align="center"><img src="media/anchor1_sim_locomotion.gif" width="100%" alt="EMR Anchor 1 MuJoCo Sim-Deploy locomotion with translucent H' reference ghost and trails"></td>
+    <td align="center"><img src="media/anchor1_sim_grab_hands.gif" width="100%" alt="EMR Anchor 1 dual-thread whole-body + BrainCo Revo2 hand teleop with occlusion-free hand close-up PiP and H' ghost"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Closed-loop CPU MuJoCo Sim-Deploy (LAFAN1 SOMA)</b>: 50 Hz EMR <code>H'_5</code> + Anchor 1 ONNX / 200 Hz PD with translucent <code>H'</code> reference ghost & fading trails.</sub></td>
+    <td align="center"><sub><b>Dual-thread Whole-Body + BrainCo Revo2 (GRAB SMPL-X)</b>: Body thread (0.5 ms) + Async Revo2 hand thread (4.9 ms) + occlusion-free Revo2 close-up PiP & ghost.</sub></td>
+  </tr>
+</table>
+
+> **Hardware boundary**: EMR provides operator proportion calibration, causal body + hand retargeting, Protocol-v5 ZMQ
+> transport, and pure-Python CPU MuJoCo Sim-Deploy. EMR intentionally **does not** ship real-robot hardware drivers or
+> headset SDKs (no Unitree SDK2 / CycloneDDS, Revo2 CAN/serial, TensorRT, or vendor XR SDKs). To deploy the exact same
+> ZMQ Protocol-v5 stream onto a physical Unitree G1, use [ArchonRobotics/anchor](https://github.com/ArchonRobotics/anchor).
+
+### Package layout (`src/emr/tasks/teleop/anchor1/`)
+
+All Anchor 1 modules live cleanly under `emr.tasks.teleop.anchor1` (re-exported by `emr.tasks.teleop`) and keep `torch`,
+`jax`, `zmq`, `onnxruntime`, and `mujoco` strictly lazy-imported:
+
+- `common.py`: G1 T-pose constants, built-in skeleton presets (`ANCHOR1_JOINT_PRESETS`: SOMA, SMPL-X, OpenXR, Xsens,
+  OptiTrack, Mixamo), quaternion/resampling helpers, `relocate_sparse_window` (Eq. 5), `compute_unit_pdv` (Eq. 9–12),
+  and BrainCo Revo2 slot mapping (`revo2_joints_to_anchor1_slots` / `anchor1_slots_to_revo2_joints`).
+- `calibration.py`: L1/L2/L3 unknown-skeleton calibration (`calibrate_anchor1_from_{rest_pose,motion,frames,positions,vr5}`,
+  `calibrate_anchor1_operator`), world up-axis normalization (`detect_world_up_transform`), left-handed frame rejection
+  (`validate_right_handed_rotations`), strap orientation offset recovery (`calibrate_anchor1_mount_offsets`),
+  `Anchor1SparseMapper`, and `Anchor1VR5Calibrator` / `Anchor1VR5Mapper`.
+- `protocol.py`: byte-compatible ZMQ Protocol-v5 framing (`pack_anchor1_v5_window`, `unpack_anchor1_v5_window`),
+  `Anchor1CausalWindow`, `Anchor1SampleClock`, `Anchor1ZMQPublisher`, and non-blocking `Anchor1ZMQSubscriber`.
+- `archive.py`: `Anchor1HPrimeTrajectory`, `hprime.npz` I/O, and `soma_sparse_ik_targets_v1` training records.
+- `runtime.py`: `Anchor1SparseTeleop` (pure-NumPy 50 Hz body), `Anchor1AsyncHandWorker` (dedicated JAX Revo2 worker
+  thread with 1-slot latest-frame mailbox & hold-last-pose fault isolation), and `Anchor1WholeBodyTeleop`.
+- `sim.py`: `Anchor1RobotFK`, `Anchor1PolicyRuntime` (`STAND_HOLD` → 200 ms `BLEND_IN` → `TELEOP` → timeout watchdog),
+  `build_anchor1_articulated_revo2_scene`, `draw_anchor1_reference_ghost`, and `Anchor1MuJoCoSim`.
+
+### End-to-end tutorial
+
+#### Step 0 — Install optional Sim-Deploy dependencies & fetch Anchor 1 assets
+
+```bash
+uv sync --python 3.11 --extra vis --extra sim-deploy        # adds mujoco, onnxruntime, pyzmq
+uv run python scripts/setup/fetch_anchor1.py                # downloads & SHA-256 verifies into assets/policies/anchor1/
+uv run python scripts/setup/fetch_anchor1.py --check        # verify installation at any time
+```
+
+For articulated 22-joint BrainCo Revo2 fingers in MuJoCo (optional; falls back cleanly to static hands if absent), also
+fetch and derive BrainCo Revo2 once:
+
+```bash
+uv run python scripts/setup/fetch_assets.py --groups brainco_revo2
+uv run python scripts/setup/derive_revo2.py
+```
+
+#### Step 1 — Unknown-skeleton operator calibration (`scripts/teleop/calibrate_operator.py`)
+
+No manual body measurements or strict T-pose are required. `calibrate_anchor1_operator` auto-detects the sensor level,
+normalizes Y-up or inverted worlds to Z-up, rejects left-handed coordinate systems, and saves a clean unversioned
+`operator_scaler.json` (format version stored inside JSON):
+
+| Level | Input available | How bone scales are recovered | Arm / Leg / Root error (145–199 cm) |
+|---|---|---|---:|
+| **L1** | 14+ joints with positions & rotations (`FullBodyFrame`, any preset or `--joint-map`) | Pose-independent median `R_parent^T (p_child - p_parent)` + optional strap `R_offset` | **0.00% / 0.00% / 0.02–1.06%** (`0.0 mm` $H'_5$ err) |
+| **L2** | 14+ joint 3D positions only (no rotations) | Pairwise median `||p_child - p_parent||` + upright standing envelope | **0.03–0.54% / 0.03–0.54% / 0.46–0.94%** |
+| **L3** | 5-point sparse VR-only (`Anchor5Frame`: Hips + 2 Wrists + 2 Feet) | Upright-filtered outer-envelope arm reach + wingspan observability gate (`half_span / pelvis_h >= 0.55`) + soft G1 reach clamp | **2.57–3.42%** arm (`12–16 mm` on G1) / **0.46–0.94%** root |
+
+During a live ~12-second capture, perform three natural motions (no exact template matching required):
+1. **Stand & walk 2 steps** (0–4 s) — recovers floor plane and standing pelvis/leg height.
+2. **Open both arms wide & sweep a circle** (4–9 s) — excites outer arm-reach envelope so the observability gate passes.
+3. **Reach forward naturally (~1 s) + light squat** (9–12 s) — optional wrist/tracker mounting orientation alignment.
+
+```bash
+# Synthetic smoke test (L1 / L2 / L3, optional --scale-height 1.15 --y-up)
+uv run python scripts/teleop/calibrate_operator.py --synthetic --mode l3 --out outputs/teleop/operator_scaler.json
+
+# Pose-independent blind calibration from a LAFAN1 / GRAB / recorded .npz or .jsonl capture
+uv run python scripts/teleop/calibrate_operator.py --lafan1 walk1_subject1 --blind --out outputs/teleop/operator_scaler.json
+
+# Live guided calibration from a ZMQ Protocol-v5 stream (checks arm-extension observability gate)
+uv run python scripts/teleop/calibrate_operator.py --zmq-sub tcp://127.0.0.1:5556 --duration 12 --strict-observability \
+    --out outputs/teleop/operator_scaler.json
+```
+
+#### Step 2 — Run Pure-Python CPU MuJoCo Sim-Deploy (`scripts/teleop/anchor1_sim.py`)
+
+```bash
+# Standalone closed-loop LAFAN1 demo -> MP4 with translucent H' reference ghost & trails
+uv run python scripts/teleop/anchor1_sim.py --lafan1 walk1_subject1 --duration 8 --show-ghost \
+    --video outputs/teleop/g1_walk.mp4
+
+# Standalone GRAB whole-body + dual-thread Revo2 hands -> MP4 with occlusion-free hand close-up PiP
+uv run python scripts/teleop/anchor1_sim.py --grab s1/mug_drink_1.npz --with-revo2 --async-hands \
+    --show-ghost --hand-pip --video outputs/teleop/g1_mug.mp4
+
+# Live ZMQ Sim-Deploy (connect any VR / mocap publisher on port 5556; interactive viewer + ghost)
+uv run python scripts/teleop/anchor1_sim.py --zmq-sub tcp://127.0.0.1:5556 --frame relocate --viewer --show-ghost
+```
+
+In live `--zmq-sub` mode, `Anchor1PolicyRuntime.step_managed()` starts in safe `STAND_HOLD`, smoothly blends into live
+tracking over 200 ms (`BLEND_IN` → `TELEOP`) when packets arrive, and automatically returns G1 to upright `STAND_HOLD`
+if the source pauses or disconnects for more than `--source-timeout` (default `0.25 s`).
+
+#### Step 3 — Plug in your own VR headset or mocap SDK (~25 lines)
+
+Your device bridge only converts SDK poses into `FullBodyFrame` (or `Anchor5Frame`) + optional `HandTeleopFrame`, feeds
+`Anchor1WholeBodyTeleop(async_hands=True)`, and publishes over `Anchor1ZMQPublisher`. Point `anchor1_sim.py --zmq-sub`
+at the same port during development, then switch the subscriber to `ArchonRobotics/anchor` on real hardware:
+
+```python
+from emr.tasks.teleop import (
+    Anchor1SparseTeleop,
+    Anchor1WholeBodyTeleop,
+    Anchor1ZMQPublisher,
+    Anchor5Frame,      # or FullBodyFrame for 14+ joint mocap
+    HandTeleopFrame,
+    Pose,
+)
+
+pub = Anchor1ZMQPublisher(port=5556, topic="pose")
+body = Anchor1SparseTeleop.from_scaler_json("outputs/teleop/operator_scaler.json", denoise="kalman", publisher=pub)
+teleop = Anchor1WholeBodyTeleop(body, enable_hands=True, async_hands=True)  # 2-thread isolation
+
+with teleop:
+    teleop.warmup()  # one-time ~1.2 s JAX hand compile on background worker thread
+    while running:
+        # Replace read_my_device() with your headset/mocap SDK call (positions in m, quats in wxyz):
+        hips, lh, rh, lf, rf, left_kp21, right_kp21, ts = read_my_device()
+        body_frame = Anchor5Frame(
+            root=Pose(hips.pos, hips.quat_wxyz),
+            left_hand=Pose(lh.pos, lh.quat_wxyz), right_hand=Pose(rh.pos, rh.quat_wxyz),
+            left_foot=Pose(lf.pos, lf.quat_wxyz), right_foot=Pose(rf.pos, rf.quat_wxyz),
+            timestamp=ts,
+        )
+        left_hand = HandTeleopFrame(side="left", input_mode="keypoints", keypoints_21=left_kp21, timestamp=ts)
+        right_hand = HandTeleopFrame(side="right", input_mode="keypoints", keypoints_21=right_kp21, timestamp=ts)
+        teleop.step(body_frame, right_hand=right_hand, left_hand=left_hand)  # publishes Protocol-v5 packet
+```
+
+#### Offline export & kinematic 5-pose retargeting (`scripts/teleop/anchor1.py` & `mode="anchor5"`)
+
+```bash
+# Export 50 Hz hprime.npz + scaler JSON + unit-PDV report (single-thread or --async-hands 2-thread)
+uv run python scripts/teleop/anchor1.py --synthetic --pose-independent --denoise kalman --out-dir teleop_anchor1/synth
+uv run python scripts/teleop/anchor1.py --synthetic --with-revo2 --async-hands --retarget-g1 --out-dir teleop_anchor1/wb
+
+# Kinematic 5-pose (pelvis + wrists + ankles, no chest) retargeting directly to Unitree G1 joints
+uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode anchor5 --fps 50
+```
+
+#### Measured Anchor 1 closed-loop accuracy & CPU latency
+
+- **Parity vs official Archon fixtures**: `encoder.onnx` matches `numeric_fixture.npz` bit-exact (`0.0`), `decoder.onnx`
+  matches to `2.15e-6`, `Anchor1RobotFK` matches MuJoCo FK to `3.7e-16 m`, and frontend `H -> H'` relative end-effector
+  orientation error is `0.000°` (`<= 7.9e-6°`).
+- **Closed-loop CPU MuJoCo (50 Hz policy / 200 Hz physics, 0 falls & 0 torque saturations across all 8 clips)**:
+  - **LAFAN1 SOMA (3 clips: walk, aiming, dance/crouch)**: EMR body `0.30 ms` + Anchor 1 ONNX `5.04 ms` ≈ **`5.3 ms/tick`**
+    (< 27% of the 20 ms budget); wrist pos error `11.8–29.0 mm`, wrist orientation error `2.39°–6.04°`.
+  - **GRAB SMPL-X + Dual-Thread Revo2 (5 clips: mug, banana, binoculars, bottle, camera)**: body thread **`0.47–0.57 ms`**
+    mean (`2.0–3.6 ms` p99), async Revo2 hand thread **`4.84–5.06 ms`** mean (`10.7–12.2 ms` p99, `1.2 s` compile, 0 drops),
+    Anchor 1 ONNX `5.78–5.98 ms`; wrist orientation error `2.27°–3.81°`.
+  - **Extreme-stature blind calibration ablation (145 cm & 199 cm actors in MuJoCo)**: uncalibrated 170 cm default causes
+    `126.7 mm` ankle error on 199 cm and forced crouch (`0.691 m`) on 145 cm; blind functional calibration achieves
+    `12.2–12.4 mm` wrist / `23.9–24.2 mm` ankle error, matching the known-T-pose Oracle within `0.1 mm`.
 
 ## Measured accuracy and latency
 

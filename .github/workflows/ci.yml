@@ -47,7 +47,7 @@ jobs:
           tests/test_check_env.py
           tests/test_paths.py
           tests/test_package.py
-          tests/test_v019_contracts.py
+          tests/test_release_contracts.py
           tests/test_scripts_platform.py
           tests/test_array_cache.py
           tests/test_prep.py
@@ -111,6 +111,7 @@ jobs:
           tests/test_vis_dexterous_robot.py
           tests/test_vis_robot.py
           tests/test_dexterous_teleop_inputs.py
+          tests/test_teleop_anchor1.py
           tests/test_teleop_cli.py
           tests/test_teleop_foundation.py
           tests/test_teleop_locomotion_smoothness.py

@@ -38,6 +38,7 @@ from emr import paths
 KIND, SIDES = "humanoid_with_hands", ("right", "left")
 CACHE_SUBDIR = "robots/hoi"
 BUILD_VERSION = 1
+PACK_VERSION = 2
 _AXES = {"x": 0, "y": 1, "z": 2}
 _CFG_MEMO: dict[tuple[str, str], HOIRobotConfig] = {}
 _URDF_EL_MEMO: dict[tuple[str, str, str], tuple[list[ET.Element], list[ET.Element]]] = {}
@@ -464,20 +465,21 @@ def robot_pack(name_or_cfg: str | HOIRobotConfig) -> HOIRobotPack:
     pkey = (cfg.name, str(paths.ASSETS_DIR), str(paths.CACHE_DIR))
     if pkey in _PACK_MEMO:
         return _PACK_MEMO[pkey]
-    cache_path = paths.CACHE_DIR / CACHE_SUBDIR / f"{cfg.name}_{build_key(cfg)}.pack_v2.npz"
+    cache_path = paths.CACHE_DIR / CACHE_SUBDIR / f"{cfg.name}_{build_key(cfg)}.pack.npz"
     if cache_path.is_file():
         with np.load(cache_path) as d:
             meta = json.loads(str(d["meta"]))
-            _PACK_MEMO[pkey] = HOIRobotPack(
-                cfg,
-                tuple(meta["body_joints"]),
-                tuple(meta["full_joints"]),
-                np.asarray(d["q_min"], float),
-                np.asarray(d["q_max"], float),
-                float(meta["robot_leg"]),
-                float(meta["ankle_height"]),
-            )
-            return _PACK_MEMO[pkey]
+            if meta.get("pack_version") == PACK_VERSION:
+                _PACK_MEMO[pkey] = HOIRobotPack(
+                    cfg,
+                    tuple(meta["body_joints"]),
+                    tuple(meta["full_joints"]),
+                    np.asarray(d["q_min"], float),
+                    np.asarray(d["q_max"], float),
+                    float(meta["robot_leg"]),
+                    float(meta["ankle_height"]),
+                )
+                return _PACK_MEMO[pkey]
     body_cfg, urdf_path = cfg.body_config(), paths.CACHE_DIR / ensure_urdf(cfg)[6:]
     body_joints = tuple(body_cfg.joint_names)
     full_joints = body_joints + hand_joints(cfg, "right") + hand_joints(cfg, "left")
@@ -521,6 +523,7 @@ def robot_pack(name_or_cfg: str | HOIRobotConfig) -> HOIRobotPack:
             meta=np.asarray(
                 json.dumps(
                     {
+                        "pack_version": PACK_VERSION,
                         "body_joints": list(body_joints),
                         "full_joints": list(full_joints),
                         "robot_leg": robot_leg,

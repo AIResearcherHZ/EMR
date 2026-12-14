@@ -273,7 +273,9 @@ def _derive_teleop_frames(
         role = classify_frame_role(f)
         if role in has_hand:
             has_hand[role] = True
-        if (mode == "five_point" and role == "limb") or (mode == "four_point" and role in ("limb", "chest")):
+        if (mode == "five_point" and role == "limb") or (
+            mode in ("four_point", "anchor5") and role in ("limb", "chest")
+        ):
             continue
         if role == "root":
             pw = max(f.pos_weight, ee_pos_weight) if root_pos_weight is None else root_pos_weight
@@ -436,7 +438,7 @@ class LocomotionTeleopConfig:
 
     def __post_init__(self) -> None:
         if (
-            self.mode not in ("full", "five_point", "four_point")
+            self.mode not in ("full", "five_point", "four_point", "anchor5")
             or not (0.0 < self.fps < math.inf)
             or not (0.0 < self.max_step_dt < math.inf)
             or (self.gain is not None and not (0.0 < self.gain < math.inf))
@@ -722,9 +724,54 @@ ROBUST_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {
     "input_kp_gate_m": 0.025,
 }
 HYBRID_DEXTEROUS_INPUT_FILTER: dict[str, Any] = {"input_kalman": HAND_KEYPOINT_KALMAN, "input_kp_palm_local": True}
+ANCHOR1_LOCOMOTION_TELEOP_PRESET: dict[str, Any] = {
+    "fps": 50.0,
+    "ee_pos_weight": 260.0,
+    "foot_pos_weight": 320.0,
+    "ee_rot_weight": 100.0,
+    "root_z_weight_scale": 2.0,
+    "causal_stance_lock": True,
+    "input_foot_rot_min_cutoff_hz": 6.0,
+    "joint_accel_weight": 45.0,
+    "input_kalman": SE3KalmanParams(),
+    "input_pos_deadzone_m": (0.0008, 0.0025),
+    "input_rot_deadzone_rad": (math.radians(0.20), math.radians(0.60)),
+}
+ANCHOR1_REVO2_TELEOP_PRESET: dict[str, Any] = {
+    "fps": 50.0,
+    "bimanual": True,
+    "pinch_weight": 100.0,
+    "input_kalman": HAND_KEYPOINT_KALMAN,
+    "input_kp_palm_local": True,
+}
+
+
+def anchor1_hprime_teleop_config(
+    robot: str = "unitree_g1",
+    *,
+    human_model: str = "soma",
+    **overrides: Any,
+) -> LocomotionTeleopConfig:
+    """Derive a ``mode='anchor5'`` config for retargeting pre-calibrated Anchor 1 ``H'_5`` targets directly.
+
+    Because Anchor 1 ``H'_5`` poses are already calibrated to Unitree G1 scale and link frames, every
+    frame's rotation offset is reset to identity ``(1, 0, 0, 0)``. Pair with
+    ``CalibrationData(1.0, 1.0, 0.0)`` when streaming :class:`~emr.tasks.teleop.types.Anchor5Frame`
+    targets from an Anchor 1 ``hprime.npz`` or :class:`~emr.tasks.teleop.anchor1.Anchor1SparseTeleop`.
+    """
+    cfg_kw: dict[str, Any] = {**ANCHOR1_LOCOMOTION_TELEOP_PRESET, **overrides}
+    cfg = LocomotionTeleopConfig.from_robot(robot, mode="anchor5", human_model=human_model, **cfg_kw)
+    identity_frames = tuple(
+        dataclasses.replace(f, rot_offset_wxyz=(1.0, 0.0, 0.0, 0.0)) for f in cfg.frames
+    )
+    return dataclasses.replace(cfg, frames=identity_frames)
+
+
 load_locomotion_teleop_config = LocomotionTeleopConfig.from_robot
 load_dexterous_teleop_config = DexterousTeleopConfig.from_robot
 __all__ = [
+    "ANCHOR1_LOCOMOTION_TELEOP_PRESET",
+    "ANCHOR1_REVO2_TELEOP_PRESET",
     "DexterousTeleopConfig",
     "FrameRole",
     "HAND_KEYPOINT_SPECS",
@@ -739,6 +786,7 @@ __all__ = [
     "SHIPPED_DEXTEROUS_ROBOTS",
     "SHIPPED_LOCOMOTION_ROBOTS",
     "TeleopFrameSpec",
+    "anchor1_hprime_teleop_config",
     "classify_frame_role",
     "load_dexterous_teleop_config",
     "load_locomotion_teleop_config",

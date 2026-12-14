@@ -13,7 +13,8 @@ optimization runs on frax (JAX kinematics, QPs solved by ElastiQP) on the CPU in
 | Locomotion | SOMA or SMPL-X body motion, one `.npz` per clip | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1`, `booster_t1`, `roboparty_rp1`, `limx_oli`, `fourier_n1`, `engineai_pm01`, `engineai_t800`, `unitree_r1`, `unitree_r1_air` | `scripts/retarget/locomotion.py` |
 | Dexterous | MANO hand + object mesh and poses: GRAB, ARCTIC, OakInk2; one or two hands | `sharpa_wave`, `unitree_dex5`, `wuji_hand2`, `rp_hand`, `linker_hand_l20`, `linker_hand_o6`, `brainco_revo2` | `scripts/retarget/dexterous.py` |
 | HOI | SMPL-X body + both MANO hands + object: GRAB, ARCTIC, HUMOTO | `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave`, `unitree_h2_dex5`, `roboparty_rp1_rp_hand` | `scripts/retarget/hoi.py` |
-| Teleop (locomotion) | Causal frame-by-frame `FullBodyFrame`, `FivePointFrame`, or `FourPointFrame` | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1`, `booster_t1`, `roboparty_rp1`, `limx_oli`, `fourier_n1`, `engineai_pm01`, `engineai_t800`, `unitree_r1`, `unitree_r1_air` (`SHIPPED_LOCOMOTION_ROBOTS`) | `scripts/teleop/locomotion.py` |
+| Teleop (locomotion) | Causal frame-by-frame `FullBodyFrame`, `FivePointFrame`, `FourPointFrame`, or `Anchor5Frame` | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1`, `booster_t1`, `roboparty_rp1`, `limx_oli`, `fourier_n1`, `engineai_pm01`, `engineai_t800`, `unitree_r1`, `unitree_r1_air` (`SHIPPED_LOCOMOTION_ROBOTS`) | `scripts/teleop/locomotion.py` |
+| Teleop (Anchor 1) | Zero-IK 50 Hz sparse `H'_5` (Protocol v5, `hprime.npz`), L1/L2/L3 unknown-skeleton calibration, dual-thread `brainco_revo2` hands, and CPU MuJoCo Sim-Deploy | `unitree_g1` (+ `brainco_revo2`) | `scripts/teleop/anchor1.py`, `scripts/teleop/calibrate_operator.py`, `scripts/teleop/anchor1_sim.py` |
 | Teleop (dexterous) | Causal frame-by-frame object-mesh-free 21 keypoints or MANO hand, single-hand or bimanual | `sharpa_wave`, `unitree_dex5`, `linker_hand_l20`, `linker_hand_o6`, `brainco_revo2`, `rp_hand` (`SHIPPED_DEXTEROUS_ROBOTS`) | `scripts/teleop/dexterous.py` |
 
 ## How to help
@@ -92,4 +93,5 @@ flag.
   and compare the arrays ([references/recipes.md](references/recipes.md), "Check that results are
   unchanged"). Floating-point results can differ between CPU core types, so compare on one.
 - Add a new option as a setting that is off by default; never store absolute paths.
+- Never put version suffixes (e.g. `_v2`, `_v6`) in file names; keep version metadata inside file contents or comments.
 - Adding a robot, a hand or a dataset: [references/recipes.md](references/recipes.md).

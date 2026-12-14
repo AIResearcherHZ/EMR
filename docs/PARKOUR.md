@@ -6,7 +6,7 @@
 > 20–35x accelerated two-stage fallback). Remaining kinematic limitations are tracked in
 > [Known issues & limitations](#known-issues--limitations).
 
-![Initial parkour retargeting (v0.2.2) on Unitree G1 (left) and RoboParty RP1 (right): high box vault, cross-slope run, quarter-pipe and back flip](media/v022_parkour_init.gif)
+![Initial parkour retargeting (v0.2.2) on Unitree G1 (left) and RoboParty RP1 (right): high box vault, cross-slope run, quarter-pipe and back flip](media/parkour_init.gif)
 
 `emr.tasks.parkour` retargets human parkour clips to humanoids on terrain. Each clip is a
 human motion plus the obstacles it runs over: boxes, trapezoids, slopes, a balance beam and combined courses, plus

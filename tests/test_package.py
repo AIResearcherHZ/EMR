@@ -255,6 +255,54 @@ def test_source_file_naming_conventions():
     assert not bad_tests, f"non-conforming test files: {bad_tests}"
 
 
+def test_no_versioned_filenames_in_repo():
+    """Forbid version numbers in tracked/non-ignored repository filenames and generated cache names.
+
+    Version metadata belongs inside file contents, headers, or comments (e.g. ``pack_version``
+    in NPZ metadata or ``config_version`` in JSON), never in filenames such as ``foo_v2.py``,
+    ``v018_demo.gif``, or ``scaler_v6.json``.
+    """
+    import re
+    import shutil
+
+    version_token = re.compile(r"(^|[._\-])v\d+([._\-]|$)", re.IGNORECASE)
+    scanned_roots = ("src", "scripts", "tests", "docs", ".github", ".agents", ".claude")
+    skip_dirs = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+
+    rel_paths: list[Path]
+    if (paths.REPO_ROOT / ".git").exists() and shutil.which("git"):
+        out = subprocess.check_output(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=paths.REPO_ROOT,
+            text=True,
+        )
+        rel_paths = [Path(line) for line in out.splitlines() if line]
+    else:
+        rel_paths = [p.relative_to(paths.REPO_ROOT) for p in sorted(paths.REPO_ROOT.iterdir()) if p.is_file()]
+        for root_name in scanned_roots:
+            root = paths.REPO_ROOT / root_name
+            if not root.is_dir():
+                continue
+            for p in sorted(root.rglob("*")):
+                if any(part in skip_dirs for part in p.parts):
+                    continue
+                if p.is_file():
+                    rel_paths.append(p.relative_to(paths.REPO_ROOT))
+
+    bad_files: list[str] = []
+    for rel in rel_paths:
+        for part in rel.parts:
+            stem = Path(part).stem if part == rel.name else part
+            if version_token.search(part) or version_token.search(stem):
+                bad_files.append(rel.as_posix())
+                break
+    assert not bad_files, f"versioned filenames are forbidden (keep version inside file content): {bad_files}"
+
+    # Generated HOI robot cache filenames must not carry a version suffix either.
+    hoi_src = (paths.REPO_ROOT / "src" / "emr" / "robots" / "hoi_robot.py").read_text(encoding="utf-8")
+    assert ".pack_v" not in hoi_src and "PACK_VERSION" in hoi_src
+
+
 def test_task_and_layer_dependency_dag():
     """Enforce architectural boundaries mechanically:
     - core foundation packages (geometry, human, solvers, contact) never import tasks, eval, or vis;

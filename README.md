@@ -31,6 +31,7 @@
 
 ## News
 
+- **2026-12-14**: v0.2.6: Archon Anchor 1 teleop, L1/L2/L3 unknown-skeleton calibration, dual-thread Revo2 & CPU MuJoCo Sim-Deploy ([docs/TELEOP.md](docs/TELEOP.md)).
 - **2026-12-14**: v0.2.5.1: HOI decoupled fix, unified cache/map governance, full SO(3) dedupe & CI stability.
 - **2026-12-13**: v0.2.5: Unitree R1 & R1 Air (14 humanoids), 53–63% faster parkour cold compile & shared SO(3) math.
 - **2026-12-13**: v0.2.4: single-stage parkour solver, 175–246 FPS on one core (210–287x faster).
@@ -97,7 +98,19 @@ uv run python scripts/retarget/hoi.py --robot unitree_g1_sharpa_wave \
 # Real-time streaming teleoperation (synthetic smoke tests)
 uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode five_point --omit-root-pos
 uv run python scripts/teleop/dexterous.py --synthetic --bimanual --robot unitree_dex5
+
+# Archon Anchor 1 operator calibration & pure-Python CPU MuJoCo Sim-Deploy (G1 + BrainCo Revo2)
+uv sync --python 3.11 --extra vis --extra sim-deploy && uv run python scripts/setup/fetch_anchor1.py
+uv run python scripts/teleop/calibrate_operator.py --synthetic --mode l3 --out outputs/teleop/operator_scaler.json
+uv run python scripts/teleop/anchor1_sim.py --zmq-sub tcp://127.0.0.1:5556 --frame relocate --viewer --show-ghost
 ```
+
+<table>
+  <tr>
+    <td><img src="docs/media/anchor1_sim_locomotion.gif" width="100%" alt="EMR Anchor 1 MuJoCo Sim-Deploy locomotion with translucent H' reference ghost"></td>
+    <td><img src="docs/media/anchor1_sim_grab_hands.gif" width="100%" alt="EMR Anchor 1 dual-thread whole-body and BrainCo Revo2 hand teleop in MuJoCo"></td>
+  </tr>
+</table>
 
 <sub>Full CLI options, Python API (`import emr`), evaluation and rendering: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) & [docs/TELEOP.md](docs/TELEOP.md). To reproduce the tables in [arXiv:2612.03948](https://arxiv.org/abs/2612.03948), use `v0.1.9.2` (`release/0.1`).</sub>
 

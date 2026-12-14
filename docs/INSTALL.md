@@ -38,6 +38,7 @@ The extras are optional:
 |---|---|---|
 | `vis` | `imageio-ffmpeg` | MP4 output of the `scripts/visualize/` scripts |
 | `eval` | `mujoco` | the locomotion and HOI evaluation, robot collision fitting (`scripts/setup/fit_collision_spheres.py`, `fit_collision_capsules.py`, `fit_floor_points.py`), and the HOI methods `hand_first`, `hand_first_fast` and `two_stage` (they build the robot head from the MuJoCo model) |
+| `sim-deploy` | `mujoco`, `onnxruntime`, `pyzmq` | pure-Python CPU MuJoCo Sim-Deploy and live ZMQ Protocol-v5 streaming for Archon Robotics Anchor 1 (`scripts/teleop/anchor1_sim.py`, `scripts/setup/fetch_anchor1.py`, `Anchor1MuJoCoSim`, `Anchor1ZMQPublisher` / `Anchor1ZMQSubscriber`) |
 
 `uv.lock` pins every dependency: frax at a fixed commit, and torch 2.11.0 on every OS (on Linux from
 the CUDA 12.8 index). The solver is CPU-only. Some preprocessing (mesh inside tests and object

@@ -12,7 +12,7 @@ from scipy.spatial.transform import Rotation
 if TYPE_CHECKING:
     from emr.human.body import HumanMotion
 
-TeleopMode = Literal["full", "five_point", "four_point"]
+TeleopMode = Literal["full", "five_point", "four_point", "anchor5"]
 HandSide = Literal["right", "left"]
 HandInputMode = Literal["keypoints", "mano"]
 FIVE_POINT_JOINTS: dict[str, dict[str, str]] = {
@@ -287,6 +287,86 @@ class FourPointFrame:
 
 
 @dataclass(frozen=True)
+class Anchor5Frame:
+    """Single-frame Anchor 1 five-pose sparse input: pelvis, both wrists, and both ankles (no chest tracker).
+
+    Matches Archon Robotics' Anchor 1 VR-5 link order
+    ``(Hips, LeftHand, RightHand, LeftFoot, RightFoot)``.
+    """
+
+    pelvis: Pose
+    left_hand: Pose
+    right_hand: Pose
+    left_foot: Pose
+    right_foot: Pose
+    timestamp: float | None = None
+
+    def __post_init__(self) -> None:
+        _check_ts(self.timestamp)
+
+    @classmethod
+    def from_vr5_arrays(
+        cls,
+        position_vr5: np.ndarray,
+        quaternion_wxyz_vr5: np.ndarray,
+        *,
+        timestamp: float | None = None,
+    ) -> Anchor5Frame:
+        """Build an :class:`Anchor5Frame` from ``(5, 3)`` positions and ``(5, 4)`` wxyz quaternions."""
+        pos = _finite_f64(position_vr5, "position_vr5", (5, 3))
+        quat = normalize_quat_wxyz(_finite_f64(quaternion_wxyz_vr5, "quaternion_wxyz_vr5", (5, 4)))
+        return cls(
+            pelvis=Pose._fast(pos[0], quat[0]),
+            left_hand=Pose._fast(pos[1], quat[1]),
+            right_hand=Pose._fast(pos[2], quat[2]),
+            left_foot=Pose._fast(pos[3], quat[3]),
+            right_foot=Pose._fast(pos[4], quat[4]),
+            timestamp=timestamp,
+        )
+
+    @classmethod
+    def from_motion(
+        cls,
+        motion: HumanMotion,
+        index: int,
+        *,
+        use_toe_rot: bool = True,
+        joint_map: Mapping[str, str] | None = None,
+    ) -> Anchor5Frame:
+        t, ri, po = _sparse_from_motion(motion, index, FOUR_POINT_JOINTS, joint_map)
+        pelvis = Pose.from_matrix(motion.rotations[t, ri], motion.positions[t, ri])
+        lf_rot = "left_toe" if use_toe_rot else None
+        rf_rot = "right_toe" if use_toe_rot else None
+        return cls(
+            pelvis=pelvis,
+            left_hand=po("left_hand"),
+            right_hand=po("right_hand"),
+            left_foot=po("left_ankle", lf_rot),
+            right_foot=po("right_ankle", rf_rot),
+            timestamp=t / float(motion.fps),
+        )
+
+    def to_vr5_arrays(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return ``(pos_vr5 [5,3] f32, quat_wxyz_vr5 [5,4] f32)`` in Anchor 1 VR-5 order."""
+        poses = (self.pelvis, self.left_hand, self.right_hand, self.left_foot, self.right_foot)
+        pos = np.stack([p.pos for p in poses], axis=0).astype(np.float32)
+        quat = np.stack([p.quat_wxyz for p in poses], axis=0).astype(np.float32)
+        return pos, quat
+
+    def to_four_point_frame(self) -> FourPointFrame:
+        """Convert to :class:`FourPointFrame` carrying full pelvis pose in ``root_pos`` and ``root_rot``."""
+        return FourPointFrame(
+            left_hand=self.left_hand,
+            right_hand=self.right_hand,
+            left_foot=self.left_foot,
+            right_foot=self.right_foot,
+            root_rot=self.pelvis.quat_wxyz,
+            root_pos=self.pelvis.pos,
+            timestamp=self.timestamp,
+        )
+
+
+@dataclass(frozen=True)
 class HandTeleopFrame:
     """Single-frame human hand teleoperation input (21 keypoints and/or MANO mesh/params)."""
 
@@ -428,6 +508,7 @@ class DexterousStepResult:
 
 
 __all__ = [
+    "Anchor5Frame",
     "FIVE_POINT_JOINTS",
     "FOUR_POINT_JOINTS",
     "CalibrationData",

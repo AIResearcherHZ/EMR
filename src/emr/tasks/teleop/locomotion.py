@@ -48,6 +48,7 @@ from emr.tasks.teleop.filters import (  # noqa: E402
 from emr.tasks.teleop.types import (  # noqa: E402
     FIVE_POINT_JOINTS,
     FOUR_POINT_JOINTS,
+    Anchor5Frame,
     CalibrationData,
     FivePointFrame,
     FourPointFrame,
@@ -894,18 +895,21 @@ class LocomotionTeleopRetargeter:
         )
 
     def calibrate_from_frame(
-        self, frame: FullBodyFrame | FivePointFrame | FourPointFrame, *, floor_z: float | None = None
+        self, frame: FullBodyFrame | FivePointFrame | FourPointFrame | Anchor5Frame, *, floor_z: float | None = None
     ) -> CalibrationData:
         """One-shot calibration from a standing frame.
 
         A full-body frame gives the subject's chain lengths and hip center directly. A five-point frame uses the
-        chest height above the ankles; a four-point frame (hands + feet, no chest tracker) uses ``root_pos``
-        height when provided, or estimates standing root height from hand height and span."""
+        chest height above the ankles; an :class:`Anchor5Frame` or :class:`FourPointFrame` (hands + feet, no chest
+        tracker) uses ``root_pos`` / ``pelvis.pos`` height when provided, or estimates standing root height from hand
+        height and span."""
         base = self.config.base_config
         hm = self.config.human_model
         r_sum = self._robot_leg_length + self._robot_upper_length
         hip_c, ch_c, hc_r, ch_r = _RATIOS.get(hm, _RATIOS["smplx"])
         self._rest_arm_dirs.clear()
+        if isinstance(frame, Anchor5Frame):
+            frame = frame.to_four_point_frame()
         if isinstance(frame, FourPointFrame):
             ankle_z = min(float(frame.left_foot.pos[2]), float(frame.right_foot.pos[2]))
             b_tp = float(
@@ -1094,7 +1098,7 @@ class LocomotionTeleopRetargeter:
         )
 
     def _pack_raw_input(
-        self, frame: FullBodyFrame | FivePointFrame | FourPointFrame, step_dt: float, buf: np.ndarray
+        self, frame: FullBodyFrame | FivePointFrame | FourPointFrame | Anchor5Frame, step_dt: float, buf: np.ndarray
     ) -> None:
         mode = self.config.mode
         n_rp = self._n_raw_poses
@@ -1172,12 +1176,16 @@ class LocomotionTeleopRetargeter:
             )
         else:
             if isinstance(frame, FullBodyFrame):
+                jm4 = FOUR_POINT_JOINTS.get(self.config.human_model, FOUR_POINT_JOINTS["smplx"])
+                rp = frame.joints.get(jm4["root"]) if mode == "anchor5" else None
                 fr4 = FourPointFrame(
-                    *self._sparse_poses(
-                        frame, FOUR_POINT_JOINTS.get(self.config.human_model, FOUR_POINT_JOINTS["smplx"])
-                    ),
+                    *self._sparse_poses(frame, jm4),
+                    root_rot=None if rp is None else rp.quat_wxyz,
+                    root_pos=None if rp is None else rp.pos,
                     timestamp=frame.timestamp,
                 )
+            elif isinstance(frame, Anchor5Frame):
+                fr4 = frame.to_four_point_frame()
             elif isinstance(frame, FivePointFrame):
                 fr4 = FourPointFrame(
                     frame.left_hand,
@@ -1192,8 +1200,8 @@ class LocomotionTeleopRetargeter:
                 fr4 = frame
             else:
                 raise TypeError(
-                    "LocomotionTeleopRetargeter in mode='four_point' requires FullBodyFrame, FivePointFrame, "
-                    "or FourPointFrame"
+                    f"LocomotionTeleopRetargeter in mode={mode!r} requires FullBodyFrame, FivePointFrame, "
+                    "FourPointFrame, or Anchor5Frame"
                 )
             for k_i, ps in enumerate((fr4.left_hand, fr4.right_hand, fr4.left_foot, fr4.right_foot)):
                 p_view[k_i, :3], p_view[k_i, 3:7] = ps.pos, ps.quat_wxyz
@@ -1222,7 +1230,9 @@ class LocomotionTeleopRetargeter:
             (self._default_root_to_hc if cal.root_to_hip_center is None else cal.root_to_hip_center),
         )
 
-    def _resolve_dt(self, frame: FullBodyFrame | FivePointFrame | FourPointFrame, dt: float | None) -> float:
+    def _resolve_dt(
+        self, frame: FullBodyFrame | FivePointFrame | FourPointFrame | Anchor5Frame, dt: float | None
+    ) -> float:
         if dt is not None:
             if dt <= 0.0 or not math.isfinite(dt):
                 raise ValueError(f"dt must be finite and > 0, got {dt}")
@@ -1240,9 +1250,9 @@ class LocomotionTeleopRetargeter:
         return min(step_dt, self.config.max_step_dt)
 
     def step(
-        self, frame: FullBodyFrame | FivePointFrame | FourPointFrame, dt: float | None = None
+        self, frame: FullBodyFrame | FivePointFrame | FourPointFrame | Anchor5Frame, dt: float | None = None
     ) -> LocomotionStepResult:
-        """Retarget one streaming human body frame (full-body, five-point, or four-point) to the humanoid."""
+        """Retarget one streaming human body frame (full-body, five-point, four-point, or anchor5) to the humanoid."""
         if not self._is_compiled:
             self.warmup()
         t_start = time.perf_counter()
@@ -1274,7 +1284,7 @@ class LocomotionTeleopRetargeter:
         )
 
     def retarget_stream(
-        self, frames: Sequence[FullBodyFrame | FivePointFrame | FourPointFrame], dt: float | None = None
+        self, frames: Sequence[FullBodyFrame | FivePointFrame | FourPointFrame | Anchor5Frame], dt: float | None = None
     ) -> LocomotionResult:
         fps_eff = (1.0 / float(dt)) if (dt is not None and dt > 0.0) else float(self.config.fps)
         self.reset()

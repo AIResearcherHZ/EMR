@@ -324,7 +324,7 @@ def _filter_loco_inputs(sv: jax.Array, raw_in: jax.Array, s: SimpleNamespace) ->
         if s.has_pos_gate:
             sv, p_chan = _apply_loco_pos_gate(sv, p_chan[: s.n_pg], p_chan[s.n_pg : s.n_pg + 1], dt_in, has_rp_in, s)
         imask = jnp.full((s.n_pose, 2), f_init).at[s.n_pg, 0].set(rp_init & has_rp_in)
-        if mode == "four_point":
+        if mode in ("four_point", "anchor5"):
             imask = imask.at[4, 1].set(rr_init & has_rr_in)
 
     if s.has_rot_gate:

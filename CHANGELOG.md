@@ -2,6 +2,74 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.2.6] - 2026-12-14
+
+**Archon Robotics Anchor 1 end-to-end teleoperation, unknown-skeleton L1/L2/L3 operator calibration, dual-thread
+G1 + BrainCo Revo2 streaming, and pure-Python CPU MuJoCo Sim-Deploy.**
+
+<table>
+  <tr>
+    <td><img src="docs/media/anchor1_sim_locomotion.gif" width="100%" alt="Anchor 1 MuJoCo Sim-Deploy locomotion with translucent H' reference ghost and trails"></td>
+    <td><img src="docs/media/anchor1_sim_grab_hands.gif" width="100%" alt="Anchor 1 dual-thread G1 + BrainCo Revo2 hand teleop in MuJoCo with hand close-up PiP"></td>
+  </tr>
+</table>
+
+### Added
+
+- **Modular Anchor 1 package (`src/emr/tasks/teleop/anchor1/`)**:
+  - `common.py`: G1 T-pose constants, multi-ecosystem joint presets (`ANCHOR1_JOINT_PRESETS`: SOMA, SMPL-X, OpenXR,
+    Xsens, OptiTrack, Mixamo), quaternion/resampling helpers, `relocate_sparse_window` (Eq. 5), `compute_unit_pdv`
+    (Eq. 9–12), and BrainCo Revo2 motor-slot adapters (`revo2_joints_to_anchor1_slots` / `anchor1_slots_to_revo2_joints`).
+  - `calibration.py`:
+    - Exact Anchor 1 v6 calibration (`calibrate_anchor1_from_{rest_pose,motion,frames}`) + `Anchor1SparseMapper`.
+    - **General unknown-skeleton calibration (L1 / L2 / L3)** via `calibrate_anchor1_operator`:
+      - **L1 (14+ joint rigid skeleton)**: pose-independent bone offset recovery `median_t(R_parent^T Δp)` with custom
+        `joint_map` / presets, automatic world up-axis normalization (`detect_world_up_transform`, Y-up → Z-up),
+        left-handed frame rejection (`validate_right_handed_rotations`), and tracker strap offset recovery
+        (`calibrate_anchor1_mount_offsets` for N-pose / T-pose / forward-reach). `0.00%` arm/leg error across 145–199 cm
+        BONES-SEED & GRAB actors.
+      - **L2 (14+ joint 3D positions only, zero rotations)**: `calibrate_anchor1_from_positions` (`0.03–0.54%` arm/leg
+        error).
+      - **L3 (5-point sparse VR-only: Hips + 2 Wrists + 2 Feet)**: `Anchor1VR5Calibrator` & `Anchor1VR5Mapper` with
+        upright-pelvis filtering, elbow-bend-aware outer-envelope arm reach fit (`2.57–3.42%` arm error, `12–16 mm` on
+        G1), automatic arm-extension observability gate (`half_span / pelvis_h >= 0.55`), and soft G1 reach clamping.
+  - `protocol.py`: byte-compatible ZMQ Protocol-v5 wire framing (`pack_anchor1_v5_window` / `unpack_anchor1_v5_window`),
+    5-frame causal window (`Anchor1CausalWindow`), v5 monotonic timing (`Anchor1SampleClock`), `Anchor1ZMQPublisher`,
+    and non-blocking `Anchor1ZMQSubscriber` (latest-packet drain with zero backlog lag).
+  - `archive.py`: `Anchor1HPrimeTrajectory`, `hprime.npz` I/O, and `soma_sparse_ik_targets_v1` training sidecars.
+  - `runtime.py`: pure-NumPy 50 Hz `Anchor1SparseTeleop` (auto-dispatches L1/L2 `Anchor1SparseMapper` or L3
+    `Anchor1VR5Mapper`), dedicated-thread `Anchor1AsyncHandWorker` (1-slot latest-frame mailbox + hold-last-pose fault
+    isolation), and unified `Anchor1WholeBodyTeleop` supporting both single-thread (`async_hands=False`) and dual-thread
+    (`async_hands=True`) execution.
+  - `sim.py`: pure-Python CPU MuJoCo Sim-Deploy (`Anchor1RobotFK` matching MuJoCo FK to `3.7e-16 m`,
+    `Anchor1PolicyRuntime` matching `encoder.onnx` bit-exact and `decoder.onnx` to `2.15e-6` with managed `STAND_HOLD` →
+    200 ms `BLEND_IN` → `TELEOP` → timeout watchdog, `build_anchor1_articulated_revo2_scene` for 22-joint Revo2 display
+    with static-hand fallback, `draw_anchor1_reference_ghost`, occlusion-free hand close-up PiP, and `Anchor1MuJoCoSim`).
+- **New CLIs & `sim-deploy` optional extra**:
+  - `pyproject.toml`: added `sim-deploy = ["mujoco>=3.11,<4", "onnxruntime>=1.18,<2", "pyzmq>=26.0,<28"]` (strictly
+    lazy-imported; `import emr` remains zero-torch/jax/onnxruntime/mujoco/zmq).
+  - `scripts/setup/fetch_anchor1.py`: downloads & SHA-256 verifies Archon's public Anchor 1 release into gitignored
+    `assets/policies/anchor1/` (`--check`, `--local-tarballs`).
+  - `scripts/teleop/calibrate_operator.py`: guided unknown-skeleton L1/L2/L3 calibration CLI with QA report output.
+  - `scripts/teleop/anchor1_sim.py`: live `--zmq-sub` and standalone replay MuJoCo Sim-Deploy CLI (`--viewer`,
+    `--video`, `--show-ghost`, `--hand-pip`, `--with-revo2 --async-hands`).
+  - `scripts/teleop/anchor1.py` & `mode="anchor5"` on `LocomotionTeleopRetargeter`.
+- **Measured closed-loop CPU benchmarks (50 Hz policy / 200 Hz MuJoCo PD, 0 falls, 0 torque saturations)**:
+  - LAFAN1 SOMA (walk, aiming, dance/crouch): EMR `0.30 ms` + ONNX `5.04 ms` ≈ `5.3 ms/tick`; wrist `11.8–29.0 mm` /
+    `2.39°–6.04°`.
+  - GRAB SMPL-X + Dual-Thread Revo2 (5 clips): body thread `0.47–0.57 ms` mean, async Revo2 thread `4.84–5.06 ms` mean
+    (`0` drops), ONNX `5.78–5.98 ms`; wrist `2.27°–3.81°`.
+  - Extreme-stature blind calibration (145 cm & 199 cm in MuJoCo): `12.2–12.4 mm` wrist / `23.9–24.2 mm` ankle, matching
+    known-T-pose Oracle within `0.1 mm`.
+- **Documentation & Tutorials**: complete Anchor 1 calibration, Sim-Deploy, and ~25-line custom device adapter tutorial
+  in `docs/TELEOP.md`, plus ghost-overlay showcase GIFs under `docs/media/`.
+
+### Changed & Improved
+
+- **Unversioned filename hygiene & CI gate**: removed historical version suffixes (`_v2`, `_v6`, `v018_`) across repo
+  media, test files, and generated HOI cache files (`.pack.npz` with internal `PACK_VERSION = 2`), and added a permanent
+  CI gate `tests/test_package.py::test_no_versioned_filenames_in_repo`.
+
 ## [0.2.5.1] - 2026-12-14
 
 **HOI `DecoupledMethod` regression fix, cross-platform CI stability, process-wide cache/map-budget governance, full
@@ -159,7 +227,7 @@ lightweight CPU-only PyTorch wheels.
 (`emr.tasks.parkour`) for Unitree G1 and RoboParty RP1. Some known issues remain and will be fixed in upcoming
 releases (see *Known issues* below). Existing locomotion, dexterous, HOI and teleop tasks are unchanged.
 
-![Initial parkour retargeting (v0.2.2) on Unitree G1 (left) and RoboParty RP1 (right): high box vault, cross-slope run, quarter-pipe and back flip](docs/media/v022_parkour_init.gif)
+![Initial parkour retargeting (v0.2.2) on Unitree G1 (left) and RoboParty RP1 (right): high box vault, cross-slope run, quarter-pipe and back flip](docs/media/parkour_init.gif)
 
 ### Added
 
@@ -465,7 +533,7 @@ Final stabilization release of the `0.1.x` series (branched as `release/0.1` for
 - **Assets, packaging, docs & `0.1.x` contract freeze**:
   - Pinned SHA-256 digests for all **31 vendor model files across all 16 asset groups** and made `scripts/setup/fetch_assets.py --check` fail non-zero on missing/changed files; resolved RoboParty license entries and documented upstream-unlicensed groups and `release/0.1` offline `--link-from` reuse in `docs/ASSETS.md`.
   - Fixed documented dexterous compare/render CLI paths, `--max-frames` rendering and exit codes, and `profile_hoi.py` core-tier detection.
-  - Declared direct `pyyaml` / `pillow` dependencies, `frax == 0.2.0`, and upper bounds in `pyproject.toml`; added asset-free `0.1.x` contract tests (`tests/test_v019_contracts.py`) and capsule tests (`tests/test_locomotion_capsules.py`) to 3-OS GitHub CI.
+  - Declared direct `pyyaml` / `pillow` dependencies, `frax == 0.2.0`, and upper bounds in `pyproject.toml`; added asset-free `0.1.x` contract tests (`tests/test_release_contracts.py`) and capsule tests (`tests/test_locomotion_capsules.py`) to 3-OS GitHub CI.
 
 ### Changed (names & hygiene; every old name still works, no output changes)
 
@@ -526,19 +594,19 @@ uv run python scripts/teleop/dexterous.py --synthetic --bimanual --robot linker_
 
 #### Offline locomotion — Human (SOMA) → EngineAI PM01 / T800, LimX Oli, Fourier N1, Booster T1 (LAFAN1 dance & fight)
 
-![Offline locomotion retargeting of LAFAN1 dance and fight clips from the SOMA human to EngineAI PM01, EngineAI T800, LimX Dynamics Oli, Fourier N1 and Booster T1](docs/media/v018_humanoids_offline.gif)
+![Offline locomotion retargeting of LAFAN1 dance and fight clips from the SOMA human to EngineAI PM01, EngineAI T800, LimX Dynamics Oli, Fourier N1 and Booster T1](docs/media/humanoids_offline.gif)
 
 #### Streaming teleop — five trackers, no pelvis position, on EngineAI PM01 / T800, LimX Oli, Fourier N1, Booster T1, RoboParty RP1
 
-![Causal five-point streaming teleoperation (hands, feet and chest, no pelvis position) on six humanoids](docs/media/v018_humanoids_teleop.gif)
+![Causal five-point streaming teleoperation (hands, feet and chest, no pelvis position) on six humanoids](docs/media/humanoids_teleop.gif)
 
 #### Dexterous manipulation — Linker Hand L20 & O6 on GRAB (mug pass, bimanual binoculars)
 
-![Human MANO hand vs Linker Hand L20 and O6 on GRAB mug pass and bimanual binoculars, palm and dorsal views](docs/media/v018_linker_hand_grab.gif)
+![Human MANO hand vs Linker Hand L20 and O6 on GRAB mug pass and bimanual binoculars, palm and dorsal views](docs/media/linker_hand_grab.gif)
 
 #### Hand teleop — object-mesh-free 21 keypoints on Linker Hand L20 & O6
 
-![Object-mesh-free 21-keypoint streaming teleoperation on Linker Hand L20 and O6 (eyeglasses pinch)](docs/media/v018_linker_hand_teleop.gif)
+![Object-mesh-free 21-keypoint streaming teleoperation on Linker Hand L20 and O6 (eyeglasses pinch)](docs/media/linker_hand_teleop.gif)
 
 ---
 

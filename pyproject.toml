@@ -1,7 +1,7 @@
 [project]
 # The distribution / import name lives here and in the package directory only.
 name = "emr"
-version = "0.2.5.1"
+version = "0.2.6"
 description = "EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands"
 readme = "README.md"
 license = "Apache-2.0"
@@ -36,6 +36,13 @@ vis = ["imageio-ffmpeg>=0.8.1,<1"]
 # The HOI evaluator and the HOI hand_first method need it too (hand_first builds the robot head from the MuJoCo
 # model when it solves).
 eval = ["mujoco>=3.11,<4"]
+# Pure-Python CPU MuJoCo Sim-Deploy & live ZMQ streaming for Archon Robotics Anchor 1
+# (scripts/teleop/anchor1_sim.py, Anchor1MuJoCoSim, Anchor1ZMQPublisher/Subscriber).
+sim-deploy = [
+    "mujoco>=3.11,<4",
+    "onnxruntime>=1.18,<2",
+    "pyzmq>=26.0,<28",
+]
 
 [dependency-groups]
 dev = [
@@ -94,7 +101,7 @@ ignore = ["E741", "C408"]
 [tool.ruff.lint.per-file-ignores]
 # Legacy math modules keep uppercase matrix symbols (R, J, H, T, A, K);
 # hardened core & single-stage parkour modules enforce full pep8-naming including N803/N806.
-"!src/emr/{prep,geometry/so3,solvers/jax_setup,tasks/parkour/{fast_opt,_direct_*}}.py" = ["N803", "N806"]
+"!src/emr/{prep,geometry/so3,solvers/jax_setup,tasks/parkour/{fast_opt,_direct_*},tasks/teleop/anchor1/*}.py" = ["N803", "N806"]
 
 [tool.ty.rules]
 # Strict gate on real cross-module, undefined-name, signature, return, assignment,
