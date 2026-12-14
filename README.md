@@ -31,32 +31,32 @@
 
 ## News
 
-- **2026-12-14**: v0.2.6: Archon Anchor 1 teleop, L1/L2/L3 unknown-skeleton calibration, dual-thread Revo2 & CPU MuJoCo Sim-Deploy ([docs/TELEOP.md](docs/TELEOP.md)).
-- **2026-12-14**: v0.2.5.1: HOI decoupled fix, unified cache/map governance, full SO(3) dedupe & CI stability.
-- **2026-12-13**: v0.2.5: Unitree R1 & R1 Air (14 humanoids), 53–63% faster parkour cold compile & shared SO(3) math.
-- **2026-12-13**: v0.2.4: single-stage parkour solver, 175–246 FPS on one core (210–287x faster).
-- **2026-12-12**: v0.2.3: 30–73% lower memory footprint & Linux ARM64 support.
+- **2026-12-14**: v0.2.6: Anchor 1 teleop, body calibration & MuJoCo sim ([docs/TELEOP.md](docs/TELEOP.md)).
+- **2026-12-14**: v0.2.5.1: HOI bug fix, lower memory usage & stability fixes.
+- **2026-12-13**: v0.2.5: Unitree R1 & R1 Air (14 humanoids) & 2x faster parkour startup.
+- **2026-12-13**: v0.2.4: fast parkour solver — 175–246 FPS on 1 core (210–287x faster).
+- **2026-12-12**: v0.2.3: 30–73% lower memory usage & Linux ARM64 support.
 - **2026-12-11**: v0.2.2: experimental parkour for Unitree G1 & RoboParty RP1 ([docs/PARKOUR.md](docs/PARKOUR.md)).
-- **2026-12-11**: EMR reached 100+ GitHub stars! Thank you all for the support and contributions.
-- **2026-12-10**: v0.2.1: `src/emr` layout, RP Hand teleop (#5), and loco/dex/HOI quality fixes.
-- **2026-12-09**: v0.2.0: faster solvers & evaluators (3-40x), BrainCo Revo2 & `--window-repair`.
-- **2026-12-08**: v0.1.9.2: jitter fixes on by default for locomotion, teleop, dexterous hands & HOI.
+- **2026-12-11**: EMR reached 100+ GitHub stars! Thank you all for the support!
+- **2026-12-10**: v0.2.1: RP Hand teleop, cleaner package layout & motion quality fixes.
+- **2026-12-09**: v0.2.0: 3–40x faster retargeting, BrainCo Revo2 hand & spike repair.
+- **2026-12-08**: v0.1.9.2: jitter reduction on by default for all retargeting tasks.
 - **2026-12-03**: [Video](https://youtu.be/x8dq0EiZ_So) and [Paper](https://arxiv.org/abs/2612.03948).
 
 <details>
 <summary>Earlier news</summary>
 
-- **2026-12-08**: v0.1.9.1: opt-in smoothed locomotion output (`--smooth-output`) for playback & demo videos.
-- **2026-12-07**: v0.1.9: 0.1.x stable release — smoother motion/teleop, symmetric capsules & RP1 HOI.
-- **2026-12-07**: v0.1.8: EngineAI PM01/T800, LimX Oli, Fourier N1, Booster T1 & Linker Hand L20/O6.
-- **2026-12-06**: v0.1.7: faster HOI retargeting (up to 280 FPS, 1 core) & two-stage HOI solver for G1/H2.
-- **2026-12-05**: v0.1.6: real-time humanoid & dexterous hand teleoperation ([docs/TELEOP.md](docs/TELEOP.md)).
-- **2026-12-05**: v0.1.5: RoboParty RP1 (locomotion), RP Hand (dexterous), and RP1 + RP Hand HOI.
-- **2026-12-05**: v0.1.4: Wuji Hand 2.2 dexterous manipulation & convex-parts collision projection.
-- **2026-12-05**: v0.1.3: cross-platform support for Linux, macOS (Apple Silicon), and Windows.
+- **2026-12-08**: v0.1.9.1: optional output smoothing for cleaner playback & demo videos.
+- **2026-12-07**: v0.1.9: 0.1.x stable release — smoother motion, better collisions & RP1 HOI.
+- **2026-12-07**: v0.1.8: 5 new humanoids (PM01/T800, Oli, N1, T1) & Linker Hand L20/O6.
+- **2026-12-06**: v0.1.7: faster whole-body HOI (up to 280 FPS) & upgraded G1/H2 HOI solver.
+- **2026-12-05**: v0.1.6: real-time humanoid & hand teleoperation ([docs/TELEOP.md](docs/TELEOP.md)).
+- **2026-12-05**: v0.1.5: RoboParty RP1, RP Hand & RP1 + RP Hand whole-body HOI.
+- **2026-12-05**: v0.1.4: Wuji Hand 2.2 support & tighter hand-object collision avoidance.
+- **2026-12-05**: v0.1.3: cross-platform support for Linux, macOS (Apple Silicon) & Windows.
 - **2026-12-04**: v0.1.2: AgiBot Expedition A3 locomotion & [CalTennis](https://huggingface.co/datasets/nosuke113/caltennis-human-stroke-joints) input corrector.
-- **2026-12-04**: v0.1.1: X-Humanoid Tien Kung 3.0, AgiBot Lingxi X2 Ultra, and Booster K1 locomotion.
-- **2026-12-02**: Initial code release (locomotion, dexterous, and HOI retargeting + benchmarks).
+- **2026-12-04**: v0.1.1: Tien Kung 3.0, AgiBot X2 Ultra & Booster K1 locomotion.
+- **2026-12-02**: Initial release: locomotion, dexterous hand & HOI retargeting + benchmarks.
 
 </details>
 
