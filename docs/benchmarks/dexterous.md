@@ -2,6 +2,8 @@
 
 Kinematic retargeting of a MANO hand + real-size object to SHARPA Wave (22 DoF) and Unitree Dex5-1 (20 DoF). Baselines: [baselines.md](baselines.md#dexterous). For exact paper tables (`arXiv 2612.03948`), use `v0.1.9.2`.
 
+[MetalBrew](any4hdmi_metalbrew.md) uses OakInk2 for wrist tracking only.
+
 ## Getting the data
 
 | Data | Source & Licence | Env var (default) |

@@ -7,6 +7,7 @@
 | [Locomotion](locomotion.md) | Unitree G1 / H2 | LAFAN1 (Unitree-40), 100STYLE (`bench800`), BONES-SEED (`bench1200`) | `scripts/eval/locomotion.py` |
 | [Dexterous](dexterous.md) | SHARPA Wave, Dex5-1 | GRAB 100 & bimanual, ARCTIC, OakInk2 | `scripts/eval/compare_dexterous_runs.py` |
 | [HOI](hoi.md) | G1/H2 + SHARPA/Dex5-1 | GRAB + ARCTIC (`hoi_small17`), HUMOTO (`hoi_humoto5`) | `scripts/eval/hoi.py` |
+| [MetalBrew](any4hdmi_metalbrew.md) | Dual Arm, Semi | Any4HDMI (fork only, outside paper tables) | `scripts/eval/metalbrew.py` |
 | [Baselines](baselines.md) | All tasks | Pinned commits, configs & caveats for every compared method | External repos (not bundled) |
 
 ## Shared conventions

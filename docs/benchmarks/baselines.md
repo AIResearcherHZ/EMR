@@ -2,6 +2,8 @@
 
 Every external method compared in the paper runs unmodified at a pinned commit in its own environment, scored by EMR's evaluators on identical clips and real-size objects (`scale=1.0`). Wrapper/converter glue is not bundled in this repo.
 
+The [MetalBrew benchmark](any4hdmi_metalbrew.md) reports GMR and UMR smoothness separately because the target model hashes differ.
+
 ## Locomotion
 
 Robots: G1 (29 DoF) & H2 (31 DoF), scored against SMPL-X references on MuJoCo.

@@ -2,6 +2,8 @@
 
 Whole-body retargeting to Unitree G1 (29 DoF) and H2 (31 DoF). Baselines: [baselines.md](baselines.md#locomotion). For exact paper tables (`arXiv 2612.03948`), use `v0.1.9.2`.
 
+See [MetalBrew](any4hdmi_metalbrew.md) for shoulder-relative tracking on fixed-base robots.
+
 ## Data & Splits
 
 Download raw datasets into `data/raw_datasets/locomotion/<dataset>/` and convert to `data/datasets/locomotion/<set>/` via `scripts/data/locomotion/` (converter envs in [scripts/data/README.md](../../scripts/data/README.md#converter-environments)):
