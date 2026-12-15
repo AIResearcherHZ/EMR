@@ -1277,7 +1277,7 @@ class LocomotionTeleopRetargeter:
             joint_vel,
             {r: Pose._fast(ee_p[i], ee_q[i]) for i, r in enumerate(_EE_ROLES)},
             {r: float(ee_pe[i]) for i, r in enumerate(_EE_ROLES)},
-            {r: float(ee_re[i]) for i, r in enumerate(_EE_ROLES)},
+            {r: float(ee_re[i]) for i, r in enumerate(_EE_ROLES) if self._ee_has_rot[i]},
             latency_ms,
             bool(out_np[base_o + 36] > 0.5),
             self._step_index - 1,

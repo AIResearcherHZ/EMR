@@ -628,3 +628,40 @@ def test_fit_thumb_map_default_manifest_exists(monkeypatch):
     mod = load(monkeypatch, "setup/fit_thumb_map.py", "emr_test_fit_thumb_map")
     assert mod.DEFAULT_MANIFEST.is_file()
     assert len(read_manifest(mod.DEFAULT_MANIFEST)) > 0
+
+
+def test_checkout_disables_autocrlf_and_preserves_lf(monkeypatch, fetch, tmp_path):
+    commands = []
+
+    with monkeypatch.context() as mp:
+        mp.setattr(fetch, "run", lambda cmd, cwd=None: (commands.append(cmd), "")[1])
+        fetch._checkout("https://example.invalid/repo.git", "deadbeef", tmp_path / "dst")
+    clone_cmd = next(c for c in commands if c[:2] == ["git", "clone"])
+    assert "core.autocrlf=false" in clone_cmd
+
+    # End-to-end check against a local git repo with autocrlf=true forced via git env config.
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }
+    subprocess.run(["git", "init", "-q"], cwd=origin, check=True, env=git_env)
+    subprocess.run(["git", "config", "uploadpack.allowFilter", "true"], cwd=origin, check=True, env=git_env)
+    (origin / "model.xml").write_bytes(b"<mujoco>\n  <worldbody/>\n</mujoco>\n")
+    subprocess.run(["git", "add", "model.xml"], cwd=origin, check=True, env=git_env)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=origin, check=True, env=git_env)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=origin, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    # Global config with autocrlf=true simulates Git for Windows' system default; the clone's local
+    # core.autocrlf=false must override it during checkout.
+    global_cfg = tmp_path / "gitconfig"
+    global_cfg.write_text("[core]\n\tautocrlf = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_cfg))
+    checked_out = tmp_path / "checked_out"
+    fetch._checkout(origin.as_uri(), commit, checked_out)
+    assert (checked_out / "model.xml").read_bytes() == b"<mujoco>\n  <worldbody/>\n</mujoco>\n"

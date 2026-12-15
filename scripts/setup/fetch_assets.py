@@ -339,6 +339,8 @@ def _checkout(repo: str, commit: str, src: Path, sparse: list[str] | None = None
             "--quiet",
             "--filter=blob:none",
             "--no-checkout",
+            "-c",
+            "core.autocrlf=false",
             *(["--sparse"] if sparse is not None else []),
             repo,
             str(src),

@@ -47,6 +47,24 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
     from emr.human.soma import is_soma_npz, load_soma_npz
 
     hm = dict(meta["human_meta"])
+    if reference_dir is None and (
+        hm.get("format") == "synthetic_teleop" or (hm.get("format") is None and hm.get("dataset") == "synthetic")
+    ):
+        import importlib.util
+
+        frames = hm.get("frames")
+        n_total = int(hm.get("num_frames", frames[1] if frames is not None else 60))
+        fps = float(hm.get("fps", 60.0))
+        key = ("synthetic_teleop", n_total, fps)
+        if key not in cache:
+            script = Path(__file__).resolve().parents[1] / "teleop" / "locomotion.py"
+            spec = importlib.util.spec_from_file_location("emr_scripts_teleop_locomotion", script)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            cache[key] = mod.generate_synthetic_locomotion_motion(num_frames=n_total, fps=fps)
+        motion = cache[key]
+        return motion.slice(*frames) if frames is not None else motion
     if hm.get("format") == "auto":
         root_dir = {"data": paths.DATA_DIR, "repo": paths.REPO_ROOT}[hm.get("source_root", "data")]
         hm["format"] = "soma_npz" if is_soma_npz(root_dir / hm["source"]) else "amass_npz"

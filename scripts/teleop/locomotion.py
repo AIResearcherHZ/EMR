@@ -194,8 +194,11 @@ def generate_synthetic_locomotion_motion(num_frames: int = 60, fps: float = 60.0
         rest[idx["left_ankle"], 1] - np.minimum(pos_can[:, idx["left_ankle"], 1], pos_can[:, idx["right_ankle"], 1])
     )[:, None]
     meta: dict[str, Any] = {
+        "format": "synthetic_teleop",
         "dataset": "synthetic",
         "clip": "standing_squat_reach_twist",
+        "num_frames": int(num_frames),
+        "fps": float(fps),
         "frames": [0, int(num_frames), 1],
         **({"single_frame": True} if num_frames == 1 else {}),
     }
@@ -393,10 +396,12 @@ def build_offline_weights_config(teleop_cfg):
 
 def summarize_ee_errors(steps: Sequence[Any], cfg) -> dict[str, Any]:
     """Mean and max end-effector position (mm) and rotation (deg) errors of the steps, per
-    link and per hand / foot group."""
+    link and per hand / foot group. Untracked groups report ``None``."""
     import numpy as np
 
     link_to_role = {f.robot: f.role for f in cfg.frames}
+    pos_tracked_roles = {f.role for f in cfg.frames if float(f.pos_weight) > 0.0}
+    rot_tracked_roles = {f.role for f in cfg.frames if float(f.rot_weight) > 0.0}
     hand_roles = {"left_hand", "right_hand"}
     foot_roles = {"left_foot", "right_foot"}
     pos_by_key = {}
@@ -408,14 +413,16 @@ def summarize_ee_errors(steps: Sequence[Any], cfg) -> dict[str, Any]:
     foot_rot = []
     all_rot = []
     for step in steps:
-        for src, scale, by_key, h_l, f_l, a_l in (
-            (step.ee_pos_error_m, 1000.0, pos_by_key, hand_pos, foot_pos, all_pos),
-            (step.ee_rot_error_deg, 1.0, rot_by_key, hand_rot, foot_rot, all_rot),
+        for src, scale, tracked, by_key, h_l, f_l, a_l in (
+            (step.ee_pos_error_m, 1000.0, pos_tracked_roles, pos_by_key, hand_pos, foot_pos, all_pos),
+            (step.ee_rot_error_deg, 1.0, rot_tracked_roles, rot_by_key, hand_rot, foot_rot, all_rot),
         ):
             for key, val in src.items():
+                role = key if key in (hand_roles | foot_roles) else link_to_role.get(key)
+                if role is not None and role not in tracked:
+                    continue
                 v = float(val) * scale
                 by_key.setdefault(key, []).append(v)
-                role = key if key in (hand_roles | foot_roles) else link_to_role.get(key)
                 if role in hand_roles:
                     h_l.append(v)
                     a_l.append(v)
@@ -423,9 +430,9 @@ def summarize_ee_errors(steps: Sequence[Any], cfg) -> dict[str, Any]:
                     f_l.append(v)
                     a_l.append(v)
 
-    def _agg(vals: Sequence[float]) -> tuple[float, float]:
+    def _agg(vals: Sequence[float]) -> tuple[float | None, float | None]:
         if not vals:
-            return 0.0, 0.0
+            return None, None
         a = np.asarray(vals, dtype=np.float64)
         return float(np.mean(a)), float(np.max(a))
 
@@ -537,10 +544,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "offline_weights": {"ee_error": ee_off, "safety": safety_off, "latency": dataclasses.asdict(stats_off)},
             "teleop": {"ee_error": ee_summary, "safety": safety, "latency": dataclasses.asdict(stats)},
         }
-        print(
-            f"hand_pos_mm: offline {ee_off['hand_pos_mean_mm']:.2f} vs teleop {ee_summary['hand_pos_mean_mm']:.2f}",
-            flush=True,
-        )
+        off_hp = "n/a" if ee_off["hand_pos_mean_mm"] is None else f"{ee_off['hand_pos_mean_mm']:.2f}"
+        tel_hp = "n/a" if ee_summary["hand_pos_mean_mm"] is None else f"{ee_summary['hand_pos_mean_mm']:.2f}"
+        print(f"hand_pos_mm: offline {off_hp} vs teleop {tel_hp}", flush=True)
     out_dir = args.out_dir if args.out_dir is not None else Path("teleop_locomotion") / args.robot
     out_dir = out_dir if out_dir.is_absolute() else paths.OUTPUTS_DIR / out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -593,10 +599,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         **({"comparison": comparison} if comparison is not None else {}),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
+    hand_pos_str = (
+        "n/a" if ee_summary["hand_pos_mean_mm"] is None else f"{ee_summary['hand_pos_mean_mm']:.1f} mm"
+    )
+    hand_rot_str = (
+        "n/a" if ee_summary["hand_rot_mean_deg"] is None else f"{ee_summary['hand_rot_mean_deg']:.2f} deg"
+    )
     print(
         f"{clip_name} ({cfg.robot}, {args.mode}): {loco_res.num_frames} frames, "
-        f"p50={stats.p50_ms:.2f} ms ({stats.hz:.1f} Hz), hand_pos={ee_summary['hand_pos_mean_mm']:.1f} mm, "
-        f"hand_rot={ee_summary['hand_rot_mean_deg']:.2f} deg -> {paths.show_path(out_dir)}",
+        f"p50={stats.p50_ms:.2f} ms ({stats.hz:.1f} Hz), hand_pos={hand_pos_str}, "
+        f"hand_rot={hand_rot_str} -> {paths.show_path(out_dir)}",
         flush=True,
     )
     return 0

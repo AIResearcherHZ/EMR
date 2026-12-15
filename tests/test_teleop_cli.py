@@ -367,6 +367,106 @@ def test_cli_pipeline_output_contract_with_stub_retargeters(tmp_path: Path, monk
     assert dex_summary["clearance"]["hand_gap_min_mm"] == pytest.approx(8.5)
 
 
+def test_untracked_hand_rot_reports_none_and_prints_na(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import emr.tasks.teleop as teleop_pkg
+
+    r1_args = loco_cli.parse_args(["--synthetic", "--robot", "unitree_r1", "--mode", "full"])
+    r1_cfg = loco_cli.build_teleop_config(r1_args, "smplx")
+    n_dof = len(r1_cfg.robot_config.joint_names)
+    q = np.zeros(7 + n_dof, dtype=np.float64)
+    q[3] = 1.0
+    # Include fake 0.0 hand rot in one step and omit it in another: both must be ignored for untracked hand rot.
+    steps = [
+        LocomotionStepResult(
+            q=q,
+            joint_vel=np.zeros(n_dof, dtype=np.float64),
+            ee_poses={},
+            ee_pos_error_m={"left_hand": 0.004, "right_hand": 0.006, "left_foot": 0.002, "right_foot": 0.002},
+            ee_rot_error_deg={"left_hand": 0.0, "right_hand": 0.0, "left_foot": 1.2, "right_foot": 1.6},
+            latency_ms=0.3,
+        ),
+        LocomotionStepResult(
+            q=q,
+            joint_vel=np.zeros(n_dof, dtype=np.float64),
+            ee_poses={},
+            ee_pos_error_m={"left_hand": 0.004, "right_hand": 0.006, "left_foot": 0.002, "right_foot": 0.002},
+            ee_rot_error_deg={"left_foot": 1.2, "right_foot": 1.6},
+            latency_ms=0.3,
+        ),
+    ]
+    ee = loco_cli.summarize_ee_errors(steps, r1_cfg)
+    assert ee["hand_rot_mean_deg"] is None and ee["hand_rot_max_deg"] is None
+    assert ee["foot_rot_mean_deg"] == pytest.approx(1.4)
+    assert ee["ee_rot_mean_deg"] == pytest.approx(1.4)
+    assert "rot_mean_deg" not in ee["per_target"]["left_hand"]
+    assert "rot_mean_deg" not in ee["per_target"]["right_hand"]
+
+    class StubR1Retargeter:
+        def __init__(self, robot: str = "unitree_r1", config: Any = None, **_: Any) -> None:
+            self.config = config
+            self.calibration = CalibrationData(0.9, 0.9, 0.0)
+
+        def calibrate_from_motion(self, motion: Any) -> CalibrationData:
+            return self.calibration
+
+        def warmup(self) -> float:
+            return 0.05
+
+        def reset(self, q0: np.ndarray | None = None) -> None:
+            del q0
+
+        def step(self, frame: Any, dt: float | None = None) -> LocomotionStepResult:
+            del frame, dt
+            return steps[1]
+
+        def latency_stats(self) -> LatencyStats:
+            return LatencyStats.from_samples_ms([0.3, 0.3], compile_s=0.05)
+
+    monkeypatch.setitem(teleop_pkg.__dict__, "LocomotionTeleopRetargeter", StubR1Retargeter)
+    out_dir = tmp_path / "stub_r1"
+    rc = loco_cli.main(["--synthetic", "--robot", "unitree_r1", "--max-frames", "4", "--out-dir", str(out_dir)])
+    assert rc == 0
+    captured = capsys.readouterr().out
+    assert "hand_rot=n/a" in captured
+    summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["ee_error"]["hand_rot_mean_deg"] is None
+    assert summary["ee_error"]["hand_rot_max_deg"] is None
+    assert summary["ee_error"]["foot_rot_mean_deg"] == pytest.approx(1.4)
+
+
+def test_load_human_reconstructs_synthetic_teleop_motion() -> None:
+    from emr.vis.robot import human_skeleton
+
+    evaluator = _load_script_module("eval_locomotion_cli_test", paths.REPO_ROOT / "scripts" / "eval" / "locomotion.py")
+    expected = loco_cli.generate_synthetic_locomotion_motion(num_frames=24, fps=50.0)
+    assert expected.meta["format"] == "synthetic_teleop"
+    assert expected.meta["num_frames"] == 24
+    assert expected.meta["fps"] == pytest.approx(50.0)
+
+    loaded = evaluator.load_human({"human_meta": dict(expected.meta)}, {}, None)
+    assert loaded.num_frames == 24 and loaded.fps == pytest.approx(50.0)
+    np.testing.assert_allclose(loaded.positions, expected.positions)
+    np.testing.assert_allclose(loaded.rotations, expected.rotations)
+
+    # Slicing preserves the full synthetic length via num_frames.
+    sliced_expected = expected.slice(4, 20, 2)
+    sliced_loaded = evaluator.load_human({"human_meta": dict(sliced_expected.meta)}, {}, None)
+    assert sliced_loaded.num_frames == sliced_expected.num_frames
+    np.testing.assert_allclose(sliced_loaded.positions, sliced_expected.positions)
+
+    # Legacy results saved before format="synthetic_teleop" was recorded still load.
+    legacy_meta = {"human_meta": {"dataset": "synthetic", "clip": "standing_squat_reach_twist", "frames": [0, 24, 1]}}
+    legacy_loaded = evaluator.load_human(legacy_meta, {}, None)
+    assert legacy_loaded.num_frames == 24
+    np.testing.assert_allclose(legacy_loaded.positions, expected.positions)
+
+    sk = human_skeleton(legacy_loaded, 0.9, 0.01)
+    assert sk["points"].shape == (24, len(expected.joint_names), 3)
+    assert np.all(np.isfinite(sk["points"]))
+
+
 def test_teleop_docs_gitignore_and_skill_parity() -> None:
     teleop_doc = paths.REPO_ROOT / "docs" / "TELEOP.md"
     assert teleop_doc.is_file()
