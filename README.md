@@ -31,7 +31,7 @@
 
 ## News
 
-- **2026-12-14**: v0.2.6: Anchor 1 teleop, body calibration & MuJoCo sim ([docs/TELEOP.md](docs/TELEOP.md)).
+- **2026-12-14**: v0.2.6: [Anchor 1](https://github.com/ArchonRobotics/anchor) teleop, body calibration & MuJoCo sim ([docs/TELEOP.md](docs/TELEOP.md)).
 - **2026-12-14**: v0.2.5.1: HOI bug fix, lower memory usage & stability fixes.
 - **2026-12-13**: v0.2.5: Unitree R1 & R1 Air (14 humanoids) & 2x faster parkour startup.
 - **2026-12-13**: v0.2.4: fast parkour solver — 175–246 FPS on 1 core (210–287x faster).
