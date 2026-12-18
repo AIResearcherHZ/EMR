@@ -3,7 +3,20 @@
 Scripts that turn published datasets into the motions EMR and the baselines read, one folder per
 task:
 
-- `locomotion/`: human locomotion datasets (e.g. LAFAN1, 100STYLE) -> SOMA / SMPL-X motions.
+- `locomotion/`: human locomotion datasets (`lafan1`, `100style`, `bones_seed`) -> SOMA / SMPL-X motions,
+  and screened canonical `hoi_dataset` v2 whole-body sets (`omomo`, `parahome`, `grab`, `arctic`) -> grounded
+  AMASS-style SMPL-X via `hoi_to_smplx.py` (reads `$EMR_HOI_DATASET_DIR`, default
+  `<data root>/datasets/hoi/hoi_dataset`; supports `--filter-preset {strict,calibrated}`, default `strict`).
+  HUMOTO standing-active, non-sitting `.glb` clips are converted via `humoto_to_smplx.py` (reuses
+  `emr.datasets.humoto` + `emr.datasets.hoi_body`). The loader `emr.datasets.hoi_body` is also dispatched
+  automatically by `scripts/retarget/locomotion.py --motion`. Lower-quality or non-locomotion HOI body datasets
+  (`core4d`, `hodome`, `hoi_m3`, `behave`, `ace_data_0`, `oakink2`) remain excluded. Flat-floor, support-free
+  filtering and reproducible `manifests/{included,excluded}_clips.json` generation are handled by
+  `filter_flat_locomotion.py`; multi-core memory-bounded retargeting and chunk packing are in
+  `scripts/retarget/locomotion_sharded.py`.
+  For OMOMO on Unitree G1, use `src/emr/configs/locomotion/smplx_to_unitree_g1_omomo.json`
+  (`pelvis.rot_weight=40` so deep forward bends exceeding `+0.52 rad` waist pitch hinge naturally at the hips;
+  the shipped `smplx_to_unitree_g1.json` default remains `200`).
 - `dexterous/`: hand-object datasets. GRAB, ARCTIC and OakInk2 need no conversion: their loaders in
   `src/emr/datasets/` read the original release. `oakink2_manifest.py` selects the
   OakInk2 benchmark subset (`configs/datasets/oakink2_sub48.json`).

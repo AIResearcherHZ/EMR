@@ -30,13 +30,13 @@ class ParkourResult(LocomotionResult):
     contacts: np.ndarray | None = None
 
     def save(self, path: str | os.PathLike[str]) -> Path:
-        path = Path(path)
+        from emr.io import atomic_savez
+
         check_relative(self.meta)
-        path.parent.mkdir(parents=True, exist_ok=True)
         extra: dict[str, Any] = {} if self.terrain is None else self.terrain.to_dict()
         if self.contacts is not None:
             extra["contacts"] = np.asarray(self.contacts, dtype=bool)
-        np.savez(
+        return atomic_savez(
             path,
             q=np.asarray(self.q, dtype=np.float64),
             fps=np.float64(self.fps),
@@ -53,7 +53,6 @@ class ParkourResult(LocomotionResult):
             ),
             **extra,
         )
-        return path
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> ParkourResult:

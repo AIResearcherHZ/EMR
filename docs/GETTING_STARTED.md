@@ -25,6 +25,7 @@ uv run python scripts/eval/locomotion.py --run g1=<run> --out <eval_dir>
 
 - **Robots (`--robot`)**: `unitree_g1`, `unitree_h2`, `unitree_r1`, `unitree_r1_air`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1`, `booster_t1`, `roboparty_rp1`, `limx_oli`, `fourier_n1`, `engineai_pm01`, `engineai_t800`.
 - **Optional cleanup flags** (both off by default): `--window-repair` re-solves 21-frame windows around 1-frame contact/limit pops; `--smooth-output` applies a limit- and collision-safe Savitzky-Golay filter (`--smooth-window 9`).
+- **Crash-safe resume (all 4 offline scripts)**: completed clips are saved atomically and skipped automatically on restart (`locomotion.py` flushes every `--chunk-size 64` clips); pass `--overwrite` to force re-solving.
 
 ```python
 from emr.human.soma import load_soma_npz

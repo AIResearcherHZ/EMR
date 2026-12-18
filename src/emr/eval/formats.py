@@ -95,11 +95,11 @@ class RetargetResult:
         return self
 
     def save(self, path: str | os.PathLike[str]) -> Path:
+        from emr.io import atomic_savez
+
         self.validate()
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(
-            p,
+        return atomic_savez(
+            path,
             format=np.str_(FORMAT),
             method=np.str_(self.method),
             robot=np.str_(self.robot),
@@ -112,7 +112,6 @@ class RetargetResult:
             reference_start=np.int64(self.reference_start),
             meta_json=np.str_(json.dumps(self.meta, sort_keys=True)),
         )
-        return p
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> RetargetResult:

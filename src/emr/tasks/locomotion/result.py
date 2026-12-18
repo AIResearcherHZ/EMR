@@ -66,10 +66,10 @@ class LocomotionResult:
         return self.q[:, 7:]
 
     def save(self, path: str | os.PathLike[str]) -> Path:
-        path = Path(path)
+        from emr.io import atomic_savez
+
         check_relative(self.meta)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(
+        return atomic_savez(
             path,
             q=np.asarray(self.q, dtype=np.float64),
             fps=np.float64(self.fps),
@@ -85,7 +85,6 @@ class LocomotionResult:
                 )
             ),
         )
-        return path
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> LocomotionResult:

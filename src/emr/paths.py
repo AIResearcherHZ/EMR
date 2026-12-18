@@ -12,6 +12,7 @@ REPO_ROOT: Path = PACKAGE_DIR.parent.parent
 CONFIG_DIR: Path = PACKAGE_DIR / "configs"
 ASSETS_ENV, DATA_ENV, CACHE_ENV, OUTPUTS_ENV = "EMR_ASSETS_DIR", "EMR_DATA_DIR", "EMR_CACHE_DIR", "EMR_OUTPUTS_DIR"
 GRAB_ENV, ARCTIC_ENV, OAKINK2_ENV = "EMR_GRAB_DIR", "EMR_ARCTIC_DIR", "EMR_OAKINK2_DIR"
+HOI_DATASET_ENV = "EMR_HOI_DATASET_DIR"
 MANO_ENV, BODY_MODELS_ENV, RAW_DATASETS, DATASETS = "EMR_MANO_DIR", "EMR_BODY_MODELS_DIR", "raw_datasets", "datasets"
 TASKS: tuple[str, ...] = ("locomotion", "dexterous", "hoi", "parkour")
 
@@ -59,6 +60,13 @@ def default_oakink2_dir() -> Path:
     or ``<DATA_DIR>/raw_datasets/dexterous/oakink2``.
     """
     return _root(OAKINK2_ENV, str(DATA_DIR / RAW_DATASETS / "dexterous" / "oakink2"))
+
+
+def default_hoi_dataset_dir() -> Path:
+    """Unified ``hoi_dataset`` root (with ``original/motions/`` and ``metadata/tiers/``): ``$EMR_HOI_DATASET_DIR``
+    or ``<DATA_DIR>/datasets/hoi/hoi_dataset``.
+    """
+    return _root(HOI_DATASET_ENV, str(DATA_DIR / DATASETS / "hoi" / "hoi_dataset"))
 
 
 def default_mano_dir() -> Path:
@@ -146,6 +154,7 @@ __all__ = [
     "DATA_ENV",
     "DATASETS",
     "GRAB_ENV",
+    "HOI_DATASET_ENV",
     "MANO_ENV",
     "OAKINK2_ENV",
     "OUTPUTS_DIR",
@@ -158,6 +167,7 @@ __all__ = [
     "default_arctic_dir",
     "default_body_models_dir",
     "default_grab_dir",
+    "default_hoi_dataset_dir",
     "default_mano_dir",
     "default_oakink2_dir",
     "resolve_data_path",

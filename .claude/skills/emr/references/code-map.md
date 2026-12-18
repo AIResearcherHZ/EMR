@@ -8,6 +8,7 @@ below). Every module starts with a docstring that explains it in detail.
 | Path | What |
 |---|---|
 | `emr/paths.py` | path roots (`ASSETS_DIR`, `DATA_DIR`, `CACHE_DIR`, `OUTPUTS_DIR`, `CONFIG_DIR`), `resolve_data_path` |
+| `emr/io.py` | crash-safe atomic persistence (`atomic_savez`, `atomic_write_text`, `atomic_write_json`, `atomic_write_bytes`) and `.npz` integrity check (`is_valid_npz`) |
 | `emr/_platform.py` | every OS-specific step: core pinning, the pinned subprocess command (`taskset` / `systemd-run` on Linux), peak memory, file locks, symlink with the Windows junction / copy fallback and its removal, ffmpeg concat entries, the torch device (CUDA or CPU, never MPS) |
 | `emr/params.py` | registry: robots (`ROBOTS`), human models, tasks and their config files |
 | `emr/array_cache.py` | disk cache of derived tables under `cache/derived/`, keyed by their inputs and builder source (`EMR_ARRAY_CACHE=0` turns it off) |
@@ -19,7 +20,7 @@ below). Every module starts with a docstring that explains it in detail.
 | `emr/configs/robots/` | one JSON per robot (links, joints, end effectors, evaluation model, sphere sets); `collision/<robot>.yml` fitted spheres and foot floor points, `collision/<robot>_capsules.yml` self-collision capsules and `exclude_pairs`, `collision/<robot>_floor_points.yml` floor points of the other links |
 | `emr/eval/` | `formats.py` (`RetargetResult`, the method-agnostic result format), `metrics.py` (hand-object contact and penetration metrics), `robot_model.py` (MuJoCo evaluation model), `locomotion.py`, `hoi.py`, `bench.py` / `grab_bench.py` (dexterous benchmark clips and scoring) |
 | `emr/vis/` | CPU rasterizer, MP4 / GIF writers, humanoid renderer |
-| `emr/datasets/` | dataset loaders: `grab.py`, `arctic.py`, `oakink2.py` (hands and objects), `*_hoi.py` + `hoi_clips.py` (whole-body HOI clips), `humoto.py` |
+| `emr/datasets/` | dataset loaders: `grab.py`, `arctic.py`, `oakink2.py` (hands and objects), `*_hoi.py` + `hoi_clips.py` (whole-body HOI clips), `hoi_body.py` (whole-body OMOMO/ParaHome/GRAB/ARCTIC screening & grounding), `humoto.py` |
 
 ## Locomotion (`emr/tasks/locomotion/`)
 
@@ -31,10 +32,10 @@ below). Every module starts with a docstring that explains it in detail.
 | `constraints.py` | self-collision rows (`CapsuleSelfCollision`, `LinkPairSelfCollision`), floor constraints on foot points and on the body floor points of every link (`PointFloorConstraint`, `LinkPointFloorConstraint`), no-slip task, multi-step frames |
 | `result.py` | `LocomotionResult` (`q [T, 7 + n]`, `root_pos`, `root_quat_wxyz`, `dof_pos`, `fps`, `meta`) |
 
-Scripts: `retarget/locomotion.py`, `eval/locomotion.py`, `visualize/locomotion.py`,
+Scripts: `retarget/locomotion.py`, `retarget/locomotion_sharded.py`, `eval/locomotion.py`, `visualize/locomotion.py`,
 `setup/fit_collision_spheres.py` (spheres and foot floor points), `setup/fit_collision_capsules.py`
 (self-collision capsules), `setup/fit_floor_points.py` (floor points of the other links),
-`data/locomotion/*` (LAFAN1, 100STYLE, BONES-SEED -> SOMA / SMPL-X).
+`data/locomotion/*` (LAFAN1, 100STYLE, BONES-SEED, HOI/HUMOTO -> SOMA / SMPL-X; flat-floor filter).
 
 ## Dexterous (`emr/tasks/dexterous/`, `emr/contact/`)
 

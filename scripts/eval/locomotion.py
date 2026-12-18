@@ -43,6 +43,7 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
     in that folder (format read from the file).
     """
     from emr import paths
+    from emr.datasets.hoi_body import is_hoi_dataset_npz, load_hoi_body
     from emr.human.smplx import load_smplx_npz
     from emr.human.soma import is_soma_npz, load_soma_npz
 
@@ -67,15 +68,24 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
         return motion.slice(*frames) if frames is not None else motion
     if hm.get("format") == "auto":
         root_dir = {"data": paths.DATA_DIR, "repo": paths.REPO_ROOT}[hm.get("source_root", "data")]
-        hm["format"] = "soma_npz" if is_soma_npz(root_dir / hm["source"]) else "amass_npz"
+        hm["format"] = (
+            "soma_npz"
+            if is_soma_npz(root_dir / hm["source"])
+            else ("hoi_dataset_npz" if is_hoi_dataset_npz(root_dir / hm["source"]) else "amass_npz")
+        )
     if reference_dir is not None:
         src = Path(reference_dir) / (Path(hm["source"]).stem + ".npz")
+        ref_path = paths.resolve_data_path(src)
         hm.update(
             source=src.as_posix(),
             source_root="data",
-            format="soma_npz" if is_soma_npz(paths.resolve_data_path(src)) else "amass_npz",
+            format=(
+                "soma_npz"
+                if is_soma_npz(ref_path)
+                else ("hoi_dataset_npz" if is_hoi_dataset_npz(ref_path) else "amass_npz")
+            ),
         )
-    if hm.get("format") not in ("amass_npz", "soma_npz"):
+    if hm.get("format") not in ("amass_npz", "soma_npz", "hoi_dataset_npz"):
         raise NotImplementedError(f"human source format {hm.get('format')!r}")
     root = hm.get("source_root", "data")
     if root not in ("data", "repo"):
@@ -85,9 +95,12 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
         hm["source"],
     )
     if key not in cache:
-        cache[key] = (
-            load_soma_npz(source) if hm["format"] == "soma_npz" else load_smplx_npz(source, model_dir=body_models)
-        )
+        if hm["format"] == "soma_npz":
+            cache[key] = load_soma_npz(source)
+        elif hm["format"] == "hoi_dataset_npz":
+            cache[key] = load_hoi_body(source, model_dir=body_models)
+        else:
+            cache[key] = load_smplx_npz(source, model_dir=body_models)
     motion = cache[key]
     return motion.slice(*hm["frames"]) if "frames" in hm else motion
 

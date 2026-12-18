@@ -2,6 +2,36 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.2.7] - 2026-12-19
+
+**Crash-safe atomic saves & automatic checkpoint resume across all offline retargeting tasks, 7-dataset flat-floor locomotion data pipeline & sharded driver, OMOMO Unitree G1 preset, and Parkour -> SuperVisualMimic `.npz` export.**
+
+### Added
+
+- **Crash-safe atomic persistence & integrity checks (`src/emr/io.py`)**:
+  - Added zero-heavy-import `atomic_savez`, `atomic_write_bytes`, `atomic_write_text`, `atomic_write_json`, and `is_valid_npz` (write sibling temp file -> close -> `os.replace`, POSIX-atomic and Windows-safe).
+  - Wired into `LocomotionResult.save`, `ParkourResult.save`, `HOIResult.save`, `RetargetResult.save`, `save_smplx_npz`, `scripts/retarget/dexterous.py`, and `scripts/retarget/locomotion_sharded.py`.
+- **Automatic checkpoint / resume across all offline retargeting CLIs**:
+  - `scripts/retarget/locomotion.py`: validates existing `<out-dir>/<clip>.npz` integrity and solver settings before running human FK or JAX compilation, skips finished clips automatically, flushes progress incrementally every `--chunk-size` (default `64`, `0` = single batch) clips with atomic `summary.json`, and supports `--overwrite`.
+  - `scripts/retarget/parkour.py`: validates existing `<out-dir>/<clip>.npz` integrity and solver/slice settings before dispatching only pending clips evenly across `--processes N`, supports evaluating resumed clips cleanly with `--eval`, and adds `--overwrite`.
+  - `scripts/retarget/hoi.py`: validates both `.json` and `.npz` integrity (re-solving automatically on missing/corrupt outputs) and filters completed clips before spawning `--cores` workers.
+  - `scripts/retarget/dexterous.py` & `emr.eval.grab_bench.load_clip`: added `--overwrite` alias for `--no-resume`, atomic per-clip/summary writes, and `zipfile.BadZipFile` / `EOFError` recovery on truncated `.npz` files.
+- **Whole-body locomotion dataset preparation, flat-floor filtering & sharded retargeting**:
+  - `src/emr/datasets/hoi_body.py` & `scripts/data/locomotion/hoi_to_smplx.py`: canonical `+Z`-up `hoi_dataset` v2 whole-body loader (`omomo`, `parahome`, `grab`, `arctic`), strict/calibrated quality screening, optional quaternion median + SavGol smoothing, `sole_p01 -> z=0` grounding, automatic dispatch in `load_motion_npz` / `scripts/eval/locomotion.py`, and crash-safe `--skip-existing` manifest preservation.
+  - `scripts/data/locomotion/humoto_to_smplx.py`: converts standing-active, support-free HUMOTO `.glb` sequences (directory or path-traversal-safe selective `--humoto-zip` extraction) to grounded AMASS-style SMPL-X `.npz`.
+  - `scripts/data/locomotion/filter_flat_locomotion.py`: flat-floor, support-free filtering (`bones_seed_flat` word-boundary metadata filter + streaming `part_*.npz` repacking, `omomo` low-pelvis bounds, `humoto` support keyword & height bounds) and reproducible `manifests/{included,excluded}_clips.json` generation (destructive flags off by default).
+  - `scripts/retarget/locomotion_sharded.py`: cross-platform resumable, memory-bounded sharded driver (`--mode clips` and `--mode packed` with background prefetch, atomic chunking, `--overwrite`, and `--pack-only` verification).
+  - `src/emr/configs/locomotion/smplx_to_unitree_g1_omomo.json`: OMOMO Unitree G1 preset (`pelvis.rot_weight: 200 -> 40` for deep forward bends; default `smplx_to_unitree_g1.json` unchanged; registered in `docs/ASSETS.md`).
+- **Parkour -> SuperVisualMimic `.npz` export (`src/emr/tasks/parkour/export_svm.py`, `scripts/tools/export_supervisualmimic.py`)**:
+  - Exports EMR parkour / flat locomotion trajectories to 50 Hz MJCF-joint-order SuperVisualMimic `.npz` clips with yawed box terrain fitting, 10 safe obstacle-widening variants, 15-way PHP direction commands, `--max-height-err` screening, and `--trim-idle-s` active-window trimming (documented in `docs/PARKOUR.md`).
+- **Regression tests**: added `tests/test_resume_checkpoint.py`, `tests/test_hoi_body.py`, `tests/test_locomotion_p1_pipeline.py`, and `tests/test_export_supervisualmimic.py` (all registered in CI).
+
+### Fixed & Improved
+
+- Streamlined all `docs/` guides for readability and linked `ArchonRobotics/anchor` in `README.md`.
+- `scripts/setup/fetch_assets.py`: force `-c core.autocrlf=false` during sparse checkout so SHA-256 verification stays clean on Windows.
+- `scripts/teleop/locomotion.py` & `scripts/eval/locomotion.py`: display `n/a` (`null` in JSON) for untracked wrist rotation errors and support `--human` visualization on `--synthetic` teleop outputs.
+
 ## [0.2.6] - 2026-12-14
 
 **Archon Robotics Anchor 1 end-to-end teleoperation, unknown-skeleton L1/L2/L3 operator calibration, dual-thread

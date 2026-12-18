@@ -146,6 +146,27 @@ def run_dir(args: argparse.Namespace) -> Path:
     return paths.OUTPUTS_DIR / args.out_dir / f"{args.method}{args.tag}"
 
 
+def _load_resumable_hoi(out: Path, name: str) -> tuple[dict | None, str | None]:
+    """Return ``(info, None)`` when both ``<name>.json`` and ``<name>.npz`` are intact, else ``(None, reason)``."""
+    from emr.io import is_valid_npz
+
+    js, npz = out / f"{name}.json", out / f"{name}.npz"
+    if not js.is_file() and not npz.is_file():
+        return None, None
+    if not js.is_file():
+        return None, "missing .json sidecar"
+    if not is_valid_npz(npz, required_keys=("q",)):
+        return None, "missing or corrupt .npz"
+    try:
+        info = json.loads(js.read_text(encoding="utf-8"))
+        timing = info.get("timing")
+        if not isinstance(info, dict) or not isinstance(timing, dict):
+            return None, "malformed .json"
+    except (OSError, json.JSONDecodeError, ValueError, TypeError):
+        return None, "corrupt .json"
+    return info, None
+
+
 def run_clips(args: argparse.Namespace, entries: list) -> list[dict]:
     """Retarget and store the clips in this process (existing results are skipped unless ``--overwrite``);
     one summary row per clip."""
@@ -155,15 +176,22 @@ def run_clips(args: argparse.Namespace, entries: list) -> list[dict]:
     from emr.tasks.hoi import HOIRetargeter
 
     out = run_dir(args)
-    rt = HOIRetargeter(args.robot, config=method_config(args), method=args.method)
+    rt: HOIRetargeter | None = None
     rows = []
     for e in entries:
         name = e.name
-        if (out / f"{name}.json").is_file() and not args.overwrite:
-            info = json.loads((out / f"{name}.json").read_text(encoding="utf-8"))
-            rows.append({"clip": name, "status": "exists", **{k: info["timing"].get(k) for k in ("solve_s", "frames")}})
-            print(f"{name}: exists", flush=True)
-            continue
+        if not args.overwrite:
+            info, reason = _load_resumable_hoi(out, name)
+            if info is not None:
+                rows.append(
+                    {"clip": name, "status": "exists", **{k: info["timing"].get(k) for k in ("solve_s", "frames")}}
+                )
+                print(f"{name}: exists", flush=True)
+                continue
+            if reason is not None:
+                print(f"{name}: re-solving ({reason})", flush=True)
+        if rt is None:
+            rt = HOIRetargeter(args.robot, config=method_config(args), method=args.method)
         t0 = time.perf_counter()
         clip = load_hoi_clip(e, hand_template=args.hand_template, max_frames=args.max_frames)
         load_s, t1 = time.perf_counter() - t0, time.perf_counter()
@@ -225,10 +253,20 @@ def main(argv: list[str] | None = None) -> int:
             sys.modules["torch"].set_num_threads(1)
         rows = run_clips(args, entries)
     else:
+        out = run_dir(args)
         per = max(int(args.clips_per_process), 1)
         env = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
         base = strip_args(argv if argv is not None else sys.argv[1:])
-        queue = list(entries)
+        queue = []
+        for e in entries:
+            if not args.overwrite:
+                info, reason = _load_resumable_hoi(out, e.name)
+                if info is not None:
+                    print(f"{e.name}: exists", flush=True)
+                    continue
+                if reason is not None:
+                    print(f"{e.name}: re-solving ({reason})", flush=True)
+            queue.append(e)
         running = {}
         failed = []
         while queue or running:
@@ -260,18 +298,11 @@ def main(argv: list[str] | None = None) -> int:
         if failed:
             print(f"clips failed: {failed}", file=sys.stderr)
             return 1
-        out = run_dir(args)
-        rows = [
-            {
-                "clip": e.name,
-                **{
-                    k: json.loads((out / f"{e.name}.json").read_text(encoding="utf-8"))["timing"][k]
-                    for k in ("solve_s", "frames")
-                },
-            }
-            for e in entries
-            if (out / f"{e.name}.json").is_file()
-        ]
+        rows = []
+        for e in entries:
+            info, _ = _load_resumable_hoi(out, e.name)
+            if info is not None:
+                rows.append({"clip": e.name, **{k: info["timing"].get(k) for k in ("solve_s", "frames")}})
     done = [r for r in rows if r.get("solve_s")]
     if done:
         frames, solve = sum(r["frames"] for r in done), sum(r["solve_s"] for r in done)

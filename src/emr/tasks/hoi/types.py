@@ -264,11 +264,10 @@ class HOIResult:
             **({} if self.table_poses is None else {"table_poses": self.table_poses}),
             **{f"extra_{k}": np.asarray(v) for k, v in self.extra.items()},
         }
-        npz = run_dir / f"{self.clip}.npz"
-        tmp = npz.with_name(f"{npz.stem}.{os.getpid()}.tmp.npz")
-        np.savez_compressed(tmp, **arrays)
-        os.replace(tmp, npz)
-        (run_dir / f"{self.clip}.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
+        from emr.io import atomic_savez, atomic_write_json
+
+        npz = atomic_savez(run_dir / f"{self.clip}.npz", compressed=True, **arrays)
+        atomic_write_json(run_dir / f"{self.clip}.json", info, indent=1)
         return npz
 
     @classmethod

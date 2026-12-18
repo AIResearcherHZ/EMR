@@ -30,7 +30,31 @@ result = ParkourRetargeter("unitree_g1").retarget(clip)   # root + joints @ 30 f
 result.save("outputs/parkour/unitree_g1/PKO001_low_01.npz")
 ```
 
-Useful flags: `--terrain-scale <leg|chain|float>` (default `leg`), `--no-direct` (two-stage fallback), `--no-refine`, `--processes N`, `--start` / `--max-frames` (at 120 Hz). Data root overrides via `$EMR_PARKOUR_DIR`.
+Useful flags: `--terrain-scale <leg|chain|float>` (default `leg`), `--no-direct` (two-stage fallback), `--no-refine`, `--processes N`, `--start` / `--max-frames` (at 120 Hz), `--overwrite` (force re-solving; existing valid clips are skipped automatically on resume). Data root overrides via `$EMR_PARKOUR_DIR`.
+
+---
+
+## Export to SuperVisualMimic
+
+```bash
+# results (parkour on terrain or locomotion on flat ground) -> <out>/train, <out>/test, <out>/manifest.json
+uv run python scripts/tools/export_supervisualmimic.py --input parkour/roboparty_rp1 --out-dir svm/rp1 --prefix rp1
+# several runs, preferred first; held-out clips; drop clips whose boxes miss the path's terrain by > 10 cm
+uv run python scripts/tools/export_supervisualmimic.py --input parkour/rp1_final parkour/all/roboparty_rp1 \
+    --out-dir svm/rp1_parkour --prefix rp1 --test-clips PKO008_梯形越障_斜坡_01 --max-height-err 0.10 \
+    --trim-idle-s 0.5   # cut the standing ends, keeping 0.5 s around the motion
+```
+
+Each clip is one [SuperVisualMimic](https://github.com/SuperVisualMimic/SuperVisualMimic) `<prefix>__<name>.npz` (ASCII names; `--no-ascii-names` keeps the originals):
+
+- **Root and joints at 50 Hz** (`--fps`). The root is resampled with cubic splines and slerp, and velocities are finite differences (angular velocity in the world frame).
+- **Joint order of the robot's MJCF**, which `mjlab`'s `MotionLoader` asserts. For `roboparty_rp1` this differs from the URDF order of EMR results.
+- **Floor at `z = 0`.**
+- **Terrain as at most 16 ground-resting yawed boxes** (`--max-boxes`). Flat tops are fitted exactly; ramps get stepped tiers.
+- **10 terrain variants** (`--num-variants`). Variant 0 is the fit. The others widen each obstacle across the reference's path by up to 0.3 m (`--max-widen`), never shrinking the support under the reference and never moving into its links.
+- **PHP's 15-way direction command per frame**: stand, walk or run (forward, 45 or 90 deg/s to either side), or backward. It is read off the root's smoothed speed and yaw rate.
+
+`manifest.json` lists every clip's original name, source folder, frames, box count and fit errors (`height_rmse_m`, `height_max_err_m`, `path_height_err_m`, `body_sink_m`). The terrains of cross-slope runs (`PKO010`) and combined courses (`PKO015`) do not fit in 16 boxes within a few centimetres; screen them with `--max-height-err`. Python: `emr.tasks.parkour.export_supervisualmimic_clip` / `export_supervisualmimic_dir` / `heightfield_to_boxes`.
 
 ---
 

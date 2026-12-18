@@ -17,7 +17,9 @@ humanoid's joint positions and a heightfield) is retargeted to a humanoid that r
   projection and a guard), used when it is off;
 * :mod:`.engine`: :class:`ParkourRetargeter` (imports JAX; loaded lazily), :mod:`.config`: the JSON configs
   (``configs/parkour/<human>_to_<robot>.json``), :mod:`.result`: :class:`ParkourResult`, :mod:`.robot_geom`: the
-  robot's soles, palms, envelope points, hull planes and capsules.
+  robot's soles, palms, envelope points, hull planes and capsules;
+* :mod:`.export_svm`: results as SuperVisualMimic clips (``.npz`` with box terrain and direction commands,
+  :func:`export_supervisualmimic_clip`, :func:`export_supervisualmimic_dir`).
 
 Example::
 
@@ -47,7 +49,20 @@ from emr.tasks.parkour.config import (
 )
 from emr.tasks.parkour.result import ParkourResult
 
-_LAZY = {"ParkourRetargeter": "emr.tasks.parkour.engine"}
+_LAZY = {
+    "ParkourRetargeter": "emr.tasks.parkour.engine",
+    **dict.fromkeys(
+        (
+            "HeightfieldBoxFit",
+            "heightfield_to_boxes",
+            "infer_direction_commands",
+            "resample_trajectory",
+            "export_supervisualmimic_clip",
+            "export_supervisualmimic_dir",
+        ),
+        "emr.tasks.parkour.export_svm",
+    ),
+}
 
 
 def __getattr__(name: str) -> Any:

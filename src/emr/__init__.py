@@ -9,4 +9,4 @@ every optimization solved on frax (JAX kinematics, SQP with ElastiQP, and block-
 Importing the package is cheap: subpackages (and JAX / torch) are loaded on use.
 """
 
-__version__ = "0.2.6"
+__version__ = "0.2.7"

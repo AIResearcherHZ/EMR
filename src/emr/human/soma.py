@@ -261,9 +261,13 @@ def is_soma_npz(path: str | os.PathLike[str]) -> bool:
 def load_motion_npz(
     path: str | os.PathLike[str], model_dir: Any = None, data_root: str | os.PathLike[str] | None = None
 ) -> HumanMotion:
-    """A SOMA-X or AMASS-like SMPL-X ``.npz``, by its content."""
+    """A SOMA-X, AMASS-like SMPL-X, or canonical ``hoi_dataset`` v2 whole-body ``.npz``, by its content."""
     if is_soma_npz(path):
         return load_soma_npz(path, data_root)
+    from emr.datasets.hoi_body import is_hoi_dataset_npz, load_hoi_body
+
+    if is_hoi_dataset_npz(path):
+        return load_hoi_body(path, model_dir=model_dir, data_root=data_root)
     from emr.human.smplx import load_smplx_npz
 
     return load_smplx_npz(path, model_dir=model_dir, data_root=data_root)

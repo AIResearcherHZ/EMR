@@ -8,6 +8,7 @@ import json
 import os
 import re
 import time
+import zipfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -355,7 +356,7 @@ def load_clip(
     js, npz = run_dir / f"{label}.json", run_dir / f"{label}.npz"
     if not (js.is_file() and npz.is_file()):
         return None
-    with contextlib.suppress(OSError, KeyError, ValueError, json.JSONDecodeError):
+    with contextlib.suppress(OSError, EOFError, KeyError, ValueError, json.JSONDecodeError, zipfile.BadZipFile):
         row = json.loads(js.read_text(encoding="utf-8"))
         if (
             row.get("settings_key") == key

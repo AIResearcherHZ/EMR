@@ -48,6 +48,7 @@ jobs:
           tests/test_paths.py
           tests/test_package.py
           tests/test_release_contracts.py
+          tests/test_resume_checkpoint.py
           tests/test_scripts_platform.py
           tests/test_array_cache.py
           tests/test_prep.py
@@ -73,6 +74,7 @@ jobs:
           tests/test_contact_sources.py
           tests/test_object_bodies.py
           tests/test_dexterous_pair.py
+          tests/test_hoi_body.py
           tests/test_hoi_body_speed.py
           tests/test_hoi_finger_mode.py
           tests/test_hoi_humoto.py
@@ -89,9 +91,11 @@ jobs:
           tests/test_locomotion_contact.py
           tests/test_locomotion_eval.py
           tests/test_locomotion_lag.py
+          tests/test_locomotion_p1_pipeline.py
           tests/test_locomotion_postfilter.py
           tests/test_locomotion_window_repair.py
           tests/test_parkour_data.py
+          tests/test_export_supervisualmimic.py
           tests/test_parkour_eval.py
           tests/test_parkour_im.py
           tests/test_parkour_solver.py

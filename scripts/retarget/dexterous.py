@@ -21,6 +21,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from emr.io import atomic_savez, atomic_write_text
 from emr.paths import (
     CONFIG_DIR,
     OUTPUTS_DIR,
@@ -186,6 +187,14 @@ _CLI_SPECS = (
     ),
     ("--threads", dict(type=int, default=1, help="torch threads of this process (JAX always uses one)")),
     ("--no-resume", dict(action="store_true", help="rerun clips whose per-clip result already exists")),
+    (
+        "--overwrite",
+        dict(
+            dest="no_resume",
+            action="store_true",
+            help="alias for --no-resume: rerun clips whose per-clip result already exists",
+        ),
+    ),
     (
         "--out-dir",
         dict(
@@ -801,8 +810,8 @@ def main(argv: list[str] | None = None) -> None:
                 pipe.score_seconds - score0,
                 {"fast_prep": bool(args.fast_prep), "queue": claims is not None, "order": args.order},
             )
-            np.savez_compressed(run_dir / f"{clip.name}.npz", **arrays)
-            (run_dir / f"{clip.name}.json").write_text(json.dumps(to_jsonable(row), indent=1), encoding="utf-8")
+            atomic_savez(run_dir / f"{clip.name}.npz", compressed=True, **arrays)
+            atomic_write_text(run_dir / f"{clip.name}.json", json.dumps(to_jsonable(row), indent=1) + "\n")
             clip_metrics, status = {m: r.metrics for m, r in runs.items()}, f"{row['clip_seconds']:.1f}s"
         rows.append(row)
         if args.no_score:
@@ -856,7 +865,7 @@ def main(argv: list[str] | None = None) -> None:
         ]
         md += bimanual_summary(robot, run_dir, rows, metrics, args.methods, args.pair_rounds, paired_methods)
     stem = f"{args.dataset}_results{args.tag}" + ("" if claims is None else f"_w{os.getpid()}")
-    (out_dir / f"{stem}.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    atomic_write_text(out_dir / f"{stem}.md", "\n".join(md) + "\n")
     payload = {
         "settings": {
             **settings,
@@ -868,7 +877,7 @@ def main(argv: list[str] | None = None) -> None:
         "results": {m: {k: v for k, v in a.items() if k != "per_clip"} for m, a in results.items()},
         "clips": [{k: v for k, v in r.items() if k != "settings"} for r in rows],
     }
-    (out_dir / f"{stem}.json").write_text(json.dumps(to_jsonable(payload), indent=1), encoding="utf-8")
+    atomic_write_text(out_dir / f"{stem}.json", json.dumps(to_jsonable(payload), indent=1) + "\n")
     print("\n".join(md))
     print(f"wrote {stem}.md / .json to {show_path(out_dir)}")
 
