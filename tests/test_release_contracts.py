@@ -553,7 +553,8 @@ def expand_braces(token: str) -> list[str]:
 
 def test_docs_assets_names_every_shipped_config():
     """Every file under configs/robots, configs/locomotion and configs/dexterous is named in docs/ASSETS.md, as a
-    path, a ``{a,b}`` / ``*`` pattern, or ``<robot>`` with the robots of the same table row or paragraph."""
+    path, a ``{a,b}`` / ``*`` pattern, or ``<robot>`` with the robots of the same table row or paragraph; and every
+    config file of the shipped-configs table exists."""
     text = (REPO / "docs" / "ASSETS.md").read_text(encoding="utf-8")
     blocks, current = [], []
     for line in text.splitlines():
@@ -565,14 +566,17 @@ def test_docs_assets_names_every_shipped_config():
             blocks.append(current)
             current = []
     blocks.append(current)
-    patterns = set()
+    table_rows = text.split("## Shipped with the package", 1)[1].split("\n## ", 1)[0].splitlines()
+    patterns, in_table = set(), set()
     for block in blocks:
         tokens = [e for tok in re.findall(r"`([^`]+)`", " ".join(block)) for e in expand_braces(tok)]
         robots = {t[:-5].rsplit("/", 1)[-1] for t in tokens if t.endswith(".json")} | {
             t for t in tokens if t in params.ROBOTS
         }
-        for tok in tokens:
-            patterns.update(tok.replace("<robot>", r) for r in robots) if "<robot>" in tok else patterns.add(tok)
+        named = {tok.replace("<robot>", r) for tok in tokens if "<robot>" in tok for r in robots}
+        named |= {tok for tok in tokens if "<robot>" not in tok}
+        patterns |= named
+        in_table |= named if block[0] in table_rows else set()
     files = sorted(
         p.relative_to(CONFIGS).as_posix()
         for sub in ("robots", "locomotion", "dexterous")
@@ -582,6 +586,9 @@ def test_docs_assets_names_every_shipped_config():
     assert len(files) >= 100
     missing = [f for f in files if not any(fnmatch.fnmatchcase(f, pat) for pat in patterns)]
     assert not missing, missing
+    shipped = sorted(n for n in in_table if re.fullmatch(r"[\w/*]+\.(json|yml)", n))
+    stale = [n for n in shipped if not any(CONFIGS.glob(n))]
+    assert len(shipped) >= 100 and not stale, stale
 
 
 def test_agent_skill_copies_are_byte_identical():

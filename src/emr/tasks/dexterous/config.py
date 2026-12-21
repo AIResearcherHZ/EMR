@@ -395,9 +395,6 @@ class InteractionMeshSettings:
     iters_smooth: int = 0
     iters_smooth_clean: int = 0
     smooth_disp_tol: float = 0.008
-    # Opt-in (0 = off): the Laplacian rows of keypoints near the object are weighted
-    # 1 + contact_weight * exp(-d / contact_sigma), d the distance (m) to the nearest object part, normalised per frame
-    # (interaction_mesh.keypoint_row_weights).
     contact_weight: float = 0.0
     contact_sigma: float = 0.01
 

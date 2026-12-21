@@ -47,9 +47,6 @@ _WIRE_TO_DTYPE: dict[str, np.dtype[Any]] = {
 _WIRE_HEADER_CACHE: dict[tuple[int, int, tuple[tuple[str, str, tuple[int, ...]], ...]], bytes] = {}
 
 
-# --------------------------------------------------------------------------- timing & causal window
-
-
 def monotonic_clock_id() -> int:
     """Identify a Linux boot and time namespace via FNV-1a (0 on non-Linux or unavailable)."""
     try:
@@ -234,9 +231,6 @@ class Anchor1CausalWindow:
             np.stack(self.left_hand_revo2).astype(np.float32, copy=False),
             np.stack(self.right_hand_revo2).astype(np.float32, copy=False),
         )
-
-
-# --------------------------------------------------------------------------- ZMQ Protocol-v5 wire format
 
 
 def _build_wire_header(
@@ -497,8 +491,7 @@ class Anchor1ZMQPublisher:
 class Anchor1ZMQSubscriber:
     """Non-blocking ZMQ SUB receiver for Anchor 1 Protocol-v5 windows (body ``H'_5`` + optional Revo2).
 
-    Drains queued packets on each :meth:`recv_latest` call so real-time simulation or calibration
-    always operates on the freshest 50 Hz packet with zero backlog lag. Pass a custom ``socket``
+    Drains queued packets on each :meth:`recv_latest` call. Pass a custom ``socket``
     (supporting ``recv(flags)`` / raising ``BlockingIOError`` when empty) for in-process testing
     without installing ``pyzmq``.
     """
@@ -552,10 +545,6 @@ class Anchor1ZMQSubscriber:
                 break
             raw_latest = pkt
             drained += 1
-            if self.context is None:
-                # For simple custom sockets that return one packet at a time without NOBLOCK semantics,
-                # keep draining until empty/None/BlockingIOError.
-                continue
 
         if raw_latest is None:
             return None

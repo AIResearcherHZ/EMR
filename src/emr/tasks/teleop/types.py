@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -59,6 +60,24 @@ def normalize_quat_wxyz(quat: np.ndarray, *, canonical: bool = False) -> np.ndar
         raise ValueError(f"invalid quaternion shape {q.shape} or zero norm")
     q = q / norm
     return np.ascontiguousarray(q * np.where(q[..., :1] < 0.0, -1.0, 1.0) if canonical else q, dtype=np.float64)
+
+
+def resolve_step_dt(
+    timestamp: float | None, prev_timestamp: float | None, dt: float | None, fps: float, max_dt: float
+) -> tuple[float, float | None]:
+    """The step length of a streamed frame and the latest timestamp seen: ``dt`` when given, else the gap
+    to the previous timestamp, else ``1 / fps``, capped at ``max_dt``."""
+    if dt is not None:
+        if dt <= 0.0 or not math.isfinite(dt):
+            raise ValueError(f"dt must be finite and > 0, got {dt}")
+        step_dt = float(dt)
+    elif timestamp is not None and prev_timestamp is not None and timestamp > prev_timestamp:
+        step_dt = float(timestamp - prev_timestamp)
+    else:
+        step_dt = 1.0 / fps
+    if timestamp is not None and (prev_timestamp is None or float(timestamp) > prev_timestamp):
+        prev_timestamp = float(timestamp)
+    return min(step_dt, max_dt), prev_timestamp
 
 
 def _check_ts(ts: float | None) -> None:

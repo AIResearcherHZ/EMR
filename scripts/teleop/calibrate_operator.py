@@ -4,7 +4,7 @@ Supports three calibration regimes automatically (all saving a clean unversioned
 ``operator_scaler.json`` whose version metadata lives inside the JSON content):
 
 - **L1 (14-joint rigid skeleton with rotations)**: pose-independent bone-offset recovery from
-  arbitrary moving frames (``0.0%`` bone error, no T-pose required), supporting SOMA, SMPL-X,
+  arbitrary moving frames (no T-pose required), supporting SOMA, SMPL-X,
   OpenXR, Xsens, OptiTrack, Mixamo presets, or custom ``--joint-map`` JSON.
 - **L2 (14-joint 3D positions only, no rotations)**: median pairwise bone lengths + standing height.
 - **L3 (5-point sparse VR-only: Hips + 2 Wrists + 2 Feet)**: upright-filtered outer-envelope arm
@@ -50,7 +50,6 @@ from emr.tasks.teleop.types import Anchor5Frame, FullBodyFrame, Pose
 
 
 def _load_recording(path: Path) -> list[FullBodyFrame] | list[Anchor5Frame] | np.ndarray:
-    """Load recorded frames from ``.npz`` or ``.jsonl``."""
     if path.suffix.lower() == ".jsonl":
         fb_frames: list[FullBodyFrame] = []
         vr5_frames: list[Anchor5Frame] = []
@@ -109,7 +108,6 @@ def _extract_samples_from_motion(
     step = max(1, (motion.num_frames - start) // 250)
     indices = list(range(start, motion.num_frames, step))
 
-    # Optional uniform scale + Y-up transform for synthetic multi-stature validation
     rot_y_up = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]], dtype=np.float64)
     from emr.geometry.so3 import matrix_to_quat, quat_mul
 
@@ -141,7 +139,6 @@ def _extract_samples_from_motion(
     if mode == "l2":
         return pos_14, None
 
-    # L3 5-point sparse VR-only
     rot_14 = np.stack([motion.rotations[indices, motion.index(table[nm])] for nm in ANCHOR1_H_PRIME_LINKS], axis=1)
     quat_14 = np.asarray(matrix_to_quat(rot_14), dtype=np.float64)
     if y_up:

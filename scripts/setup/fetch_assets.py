@@ -141,16 +141,6 @@ RP_HAND_ARCHIVE_URL = (
     "https://github.com/Roboparty/rp_dexhand/releases/download/resources-2026.10.05/DH116S_URDF_MJCF_Files_2026_4_9.7z"
 )
 RP_HAND_ARCHIVE_SHA256 = "8143715828fe7196ff2906aee25f929c1b5b15127d6b6c45c66fd93e60560617"
-LINKER_HAND_URDF_SHA256 = {
-    "linker_hand_l20": (
-        "right/linkerhand_l20_right.urdf",
-        "171c28116fe6f1e7b885fd5cf046044c4367c7d0b8036ab4743946cc8e619b9a",
-    ),
-    "linker_hand_o6": (
-        "right/linkerhand_o6_right.urdf",
-        "6ad8cca6ff8a385086eb3b805cd9c8df3b05ee96edfcc8b6ab92fc6ce0ce1838",
-    ),
-}
 CHECKSUMS: dict[str, dict[str, str]] = {
     "sharpa_wave": {
         "robots/sharpa_wave/right_sharpa_wave.urdf": "7a9ab7f824482d23765b2da40b7e96fc605e7e70eda4615a5ca51fea88afb845"
@@ -220,17 +210,17 @@ CHECKSUMS: dict[str, dict[str, str]] = {
         "robots/engineai_t800/urdf/serial_t800.urdf": "9be27e1d774559cbfcfe15ea96f9be885092aed82d4c61e829e84c2868a57505"
     },
     "linker_hand_l20": {
-        f"robots/linker_hand_l20/{LINKER_HAND_URDF_SHA256['linker_hand_l20'][0]}": LINKER_HAND_URDF_SHA256[
-            "linker_hand_l20"
-        ][1],
+        "robots/linker_hand_l20/right/linkerhand_l20_right.urdf": (
+            "171c28116fe6f1e7b885fd5cf046044c4367c7d0b8036ab4743946cc8e619b9a"
+        ),
         "robots/linker_hand_l20/left/linkerhand_l20_left.urdf": (
             "2c29f77a892d026ad92dfba6a61b3c5b70e90784c4a6dabdc09503f7f0209e3e"
         ),
     },
     "linker_hand_o6": {
-        f"robots/linker_hand_o6/{LINKER_HAND_URDF_SHA256['linker_hand_o6'][0]}": LINKER_HAND_URDF_SHA256[
-            "linker_hand_o6"
-        ][1],
+        "robots/linker_hand_o6/right/linkerhand_o6_right.urdf": (
+            "6ad8cca6ff8a385086eb3b805cd9c8df3b05ee96edfcc8b6ab92fc6ce0ce1838"
+        ),
         "robots/linker_hand_o6/left/linkerhand_o6_left.urdf": (
             "e1e42ccd1ff55a28153acb025046f42d810ac97367f7bbfdaebe042d01cd75ba"
         ),
@@ -244,21 +234,7 @@ CHECKSUMS: dict[str, dict[str, str]] = {
         ),
     },
 }
-SHARPA_URDF_SHA256, WUJI_HAND2_URDF_SHA256, RP1_URDF_SHA256 = (
-    CHECKSUMS["sharpa_wave"]["robots/sharpa_wave/right_sharpa_wave.urdf"],
-    CHECKSUMS["wuji_hand2"]["robots/wuji_hand2/urdf/right.urdf"],
-    CHECKSUMS["roboparty_rp1"]["robots/roboparty_rp1/urdf/rp1.urdf"],
-)
-LIMX_OLI_URDF_SHA256, FOURIER_N1_URDF_SHA256, BOOSTER_T1_URDF_SHA256 = (
-    CHECKSUMS["limx_oli"]["robots/limx_oli/urdf/HU_D04_01.urdf"],
-    CHECKSUMS["fourier_n1"]["robots/fourier_n1/urdf/N1_raw.urdf"],
-    CHECKSUMS["booster_t1"]["robots/booster_t1/T1_29dof.urdf"],
-)
-ENGINEAI_PM01_URDF_SHA256, ENGINEAI_T800_URDF_SHA256, RP_HAND_URDF_SHA256 = (
-    CHECKSUMS["engineai_pm01"]["robots/engineai_pm01/urdf/serial_pm01_edu.urdf"],
-    CHECKSUMS["engineai_t800"]["robots/engineai_t800/urdf/serial_t800.urdf"],
-    CHECKSUMS["rp_hand"]["robots/rp_hand/DH116S-R000-A1/urdf/DH116S-R000-A1.urdf"],
-)
+BOOSTER_T1_URDF_SHA256 = CHECKSUMS["booster_t1"]["robots/booster_t1/T1_29dof.urdf"]
 TIENKUNG_URDF, TIENKUNG_EMR_URDF, TIENKUNG_PACKAGE_PREFIX, TIENKUNG_MAX_FACES = (
     "urdf/tiangong3.urdf",
     "urdf/tiangong3_emr.urdf",

@@ -1,5 +1,3 @@
-"""Tests for streaming teleoperation CLIs, synthetic stream generators, and teleop docs."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -33,8 +31,6 @@ from emr.tasks.teleop import (
 
 LOCO_SCRIPT = paths.REPO_ROOT / "scripts" / "teleop" / "locomotion.py"
 DEX_SCRIPT = paths.REPO_ROOT / "scripts" / "teleop" / "dexterous.py"
-LOCO_SOLVER_FILE = paths.PACKAGE_DIR / "tasks" / "teleop" / "locomotion.py"
-DEX_SOLVER_FILE = paths.PACKAGE_DIR / "tasks" / "teleop" / "dexterous.py"
 
 
 def _load_script_module(name: str, script_path: Path) -> ModuleType:
@@ -48,6 +44,11 @@ def _load_script_module(name: str, script_path: Path) -> ModuleType:
 
 loco_cli = _load_script_module("teleop_locomotion_cli", LOCO_SCRIPT)
 dex_cli = _load_script_module("teleop_dexterous_cli", DEX_SCRIPT)
+
+
+def test_cli_robot_choices_match_the_package_lists() -> None:
+    assert loco_cli.SHIPPED_LOCOMOTION_ROBOTS == SHIPPED_LOCOMOTION_ROBOTS
+    assert dex_cli.SHIPPED_DEXTEROUS_ROBOTS == SHIPPED_DEXTEROUS_ROBOTS
 
 
 def test_locomotion_cli_parse_args_and_config_builders() -> None:
@@ -377,7 +378,6 @@ def test_untracked_hand_rot_reports_none_and_prints_na(
     n_dof = len(r1_cfg.robot_config.joint_names)
     q = np.zeros(7 + n_dof, dtype=np.float64)
     q[3] = 1.0
-    # Include fake 0.0 hand rot in one step and omit it in another: both must be ignored for untracked hand rot.
     steps = [
         LocomotionStepResult(
             q=q,
@@ -450,13 +450,11 @@ def test_load_human_reconstructs_synthetic_teleop_motion() -> None:
     np.testing.assert_allclose(loaded.positions, expected.positions)
     np.testing.assert_allclose(loaded.rotations, expected.rotations)
 
-    # Slicing preserves the full synthetic length via num_frames.
     sliced_expected = expected.slice(4, 20, 2)
     sliced_loaded = evaluator.load_human({"human_meta": dict(sliced_expected.meta)}, {}, None)
     assert sliced_loaded.num_frames == sliced_expected.num_frames
     np.testing.assert_allclose(sliced_loaded.positions, sliced_expected.positions)
 
-    # Legacy results saved before format="synthetic_teleop" was recorded still load.
     legacy_meta = {"human_meta": {"dataset": "synthetic", "clip": "standing_squat_reach_twist", "frames": [0, 24, 1]}}
     legacy_loaded = evaluator.load_human(legacy_meta, {}, None)
     assert legacy_loaded.num_frames == 24
@@ -503,7 +501,6 @@ def test_teleop_docs_gitignore_and_skill_parity() -> None:
     assert "scripts/teleop/dexterous.py" in skill_text
 
 
-@pytest.mark.skipif(not LOCO_SOLVER_FILE.is_file(), reason="awaiting LocomotionTeleopRetargeter implementation")
 @pytest.mark.parametrize(
     ("mode", "extra_flags"),
     [
@@ -555,7 +552,6 @@ def test_locomotion_cli_end_to_end(tmp_path: Path, mode: str, extra_flags: tuple
     assert math.isfinite(summary["ee_error"]["ee_rot_mean_deg"])
 
 
-@pytest.mark.skipif(not DEX_SOLVER_FILE.is_file(), reason="awaiting DexterousTeleopRetargeter implementation")
 @pytest.mark.parametrize(
     ("robot", "extra_flags", "expected_stem"),
     [

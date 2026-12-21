@@ -47,10 +47,6 @@ _MANO_CACHE: BoundedLRU[tuple[str, bool, str], Any] = BoundedLRU(4)
 _MANO_RAW_CACHE: BoundedLRU[str, dict[str, Any]] = BoundedLRU(4)
 
 
-def _rodrigues_np(rot_vecs: np.ndarray, dtype: Any) -> np.ndarray:
-    return so3.rodrigues(rot_vecs).astype(dtype, copy=False)
-
-
 def _load_raw_mano(path: Path) -> dict[str, Any]:
     key = str(path.resolve())
     if key in _MANO_RAW_CACHE:
@@ -137,7 +133,7 @@ class _NumpyManoModel:
         B = full_pose.shape[0]
         v_shaped = self.v_template[None, :, :] + np.einsum("bl,mkl->bmk", b, self.shapedirs)
         J = np.einsum("bik,ji->bjk", v_shaped, self.J_regressor)
-        rot_mats = _rodrigues_np(full_pose.reshape(B, MANO_NUM_JOINTS, 3), dt)
+        rot_mats = so3.rodrigues(full_pose.reshape(B, MANO_NUM_JOINTS, 3)).astype(dt, copy=False)
         ident = np.eye(3, dtype=dt)
         pose_feat = (rot_mats[:, 1:] - ident[None, None]).reshape(B, -1)
         v_posed = v_shaped + (pose_feat @ self.posedirs).reshape(B, -1, 3)

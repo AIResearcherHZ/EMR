@@ -23,7 +23,7 @@ centre, the hand sphere's centre, ...).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -47,7 +47,6 @@ PARC_JOINT_NAMES: tuple[str, ...] = (
     "left_foot",
 )
 PARC_PARENTS: tuple[int, ...] = (-1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13)
-# ``pos`` of each <body> of PARC's data/assets/humanoid.xml: the rest offset from the parent body (m)
 PARC_LOCAL_TRANSLATION: np.ndarray = np.array(
     [
         [0.0, 0.0, 0.0],
@@ -68,14 +67,12 @@ PARC_LOCAL_TRANSLATION: np.ndarray = np.array(
     ]
 )
 PARC_UP: np.ndarray = np.array([0.0, 0.0, 1.0])
-# foot geom of humanoid.xml in the foot (ankle) frame: box centre and half sizes (m)
 PARC_FOOT_BOX: tuple[tuple[float, float, float], tuple[float, float, float]] = (
     (0.045, 0.0, -0.0225),
     (0.0885, 0.045, 0.0275),
 )
-PARC_SOLE_OFFSET: float = PARC_FOOT_BOX[0][2] - PARC_FOOT_BOX[1][2]  # -0.05: the sole below the ankle joint
-PARC_HAND_RADIUS: float = 0.04  # hand geom: a sphere at the wrist body origin
-# contact point of each body in its frame (the centre of its geom's lowest face / its sphere), for contact checks
+PARC_SOLE_OFFSET: float = PARC_FOOT_BOX[0][2] - PARC_FOOT_BOX[1][2]
+PARC_HAND_RADIUS: float = 0.04
 PARC_CONTACT_OFFSETS: dict[str, tuple[float, float, float]] = {
     "pelvis": (0.0, 0.0, 0.07),
     "torso": (0.0, 0.0, 0.12),
@@ -93,7 +90,6 @@ PARC_CONTACT_OFFSETS: dict[str, tuple[float, float, float]] = {
     "left_shin": (0.0, 0.0, -0.19),
     "left_foot": (0.045, 0.0, PARC_SOLE_OFFSET),
 }
-# radius of each body's geom around its contact point (m): how far its surface reaches out of the point
 PARC_CONTACT_RADII: dict[str, float] = {
     "pelvis": 0.09,
     "torso": 0.11,
@@ -185,14 +181,20 @@ def parc_motion(
     )
 
 
-# Limbs of the PARC humanoid: (upper segment, lower segment, end body), the rest bone direction of all three in their
-# rest frames, and the rest hinge axis of the middle joint (the axis the knee / elbow flexes about: the knees bend the
-# shin backward, the elbows the forearm forward)
-PARC_LIMBS: dict[str, tuple[tuple[str, str, str], tuple[float, float, float], tuple[float, float, float]]] = {
-    "left_leg": (("left_thigh", "left_shin", "left_foot"), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)),
-    "right_leg": (("right_thigh", "right_shin", "right_foot"), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)),
-    "left_arm": (("left_upper_arm", "left_lower_arm", "left_hand"), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)),
-    "right_arm": (("right_upper_arm", "right_lower_arm", "right_hand"), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
+class ParcLimb(NamedTuple):
+    """A limb of the PARC humanoid. ``rest_hinge`` is the axis its middle joint flexes about: the knees bend the shin
+    backward, the elbows the forearm forward."""
+
+    bodies: tuple[str, str, str]
+    rest_bone: tuple[float, float, float]
+    rest_hinge: tuple[float, float, float]
+
+
+PARC_LIMBS: dict[str, ParcLimb] = {
+    "left_leg": ParcLimb(("left_thigh", "left_shin", "left_foot"), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)),
+    "right_leg": ParcLimb(("right_thigh", "right_shin", "right_foot"), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)),
+    "left_arm": ParcLimb(("left_upper_arm", "left_lower_arm", "left_hand"), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)),
+    "right_arm": ParcLimb(("right_upper_arm", "right_lower_arm", "right_hand"), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
 }
 
 
@@ -253,6 +255,7 @@ __all__ = [
     "PARC_PARENTS",
     "PARC_SOLE_OFFSET",
     "PARC_UP",
+    "ParcLimb",
     "parc_contact_points",
     "parc_foot_sole_points",
     "parc_forward_kinematics",

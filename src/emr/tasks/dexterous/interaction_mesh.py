@@ -6,6 +6,7 @@ import gc
 import math
 import time
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 import jax
@@ -26,7 +27,7 @@ CHAIN_EDGES = np.asarray(
 )
 FINGERTIPS = (4, 8, 12, 16, 20)
 OPERATOR2MANO_RIGHT = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-unwrap_rotvec = _unwrap_rotvec = model_mod.unwrap_rotvec
+unwrap_rotvec = model_mod.unwrap_rotvec
 
 
 @dataclass(frozen=True)
@@ -143,7 +144,7 @@ def palm_frame(keypoints: np.ndarray) -> np.ndarray:
     return np.stack([x, n, np.cross(x, n)], axis=-1)
 
 
-_palm_frame = palm_frames = palm_frame
+palm_frames = palm_frame
 
 
 def _euler_xyz_to_matrix(e: np.ndarray) -> np.ndarray:
@@ -627,7 +628,7 @@ class InteractionMeshRetargeter:
     def keypoint_palm_frames(self, keypoints: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """``(R_in [T, 3, 3], o_in [T, 3])``: the keypoints' palm frames composed with the robot's alignment."""
         L = np.asarray(keypoints, np.float64)
-        R_in = _palm_frame(L) @ (OPERATOR2MANO_RIGHT @ self.align)
+        R_in = palm_frame(L) @ (OPERATOR2MANO_RIGHT @ self.align)
         return R_in, self.root_origins(L, R_in)
 
     def object_sample_sets(
@@ -870,7 +871,7 @@ class InteractionMeshRetargeter:
                     A[t_s:t_e] = _edge_laplacians(pts[t_s:t_e], *delaunay_neighbors(pts[t_s]), st.exp_decay_k, N_KP)
                 n_delaunay = len(kfs)
         fr_planes = self.part_planes(parts, R_in, o_in, idx_sl) if float(st.contact_weight) > 0.0 else None
-        if fr_planes is not None:  # opt-in: keypoints at the object keep their relation to it more tightly
+        if fr_planes is not None:
             A = A * keypoint_row_weights(lm, fr_planes, st.contact_weight, st.contact_sigma, A.shape[1])[..., None]
         AtA, topo_s = np.swapaxes(A, 1, 2) @ A, time.perf_counter() - t0
         e = lm[:, CHAIN_EDGES[:, 1]] - lm[:, CHAIN_EDGES[:, 0]]
@@ -1183,7 +1184,7 @@ class InteractionMeshRetargeter:
             jnp.asarray(CHAIN_EDGES[:, 0]),
             jnp.asarray(CHAIN_EDGES[:, 1]),
         )
-        fm, ruiz_flag, eye_box = self._fast_model(), bool(st.qp_ruiz), jnp.vstack([jnp.eye(nq), -jnp.eye(nq)])
+        fm, ruiz_flag, eye_box = self._fast_model, bool(st.qp_ruiz), jnp.vstack([jnp.eye(nq), -jnp.eye(nq)])
         iters_far, it_clean = int(st.iters_far), int(st.iters_smooth_clean)
 
         def kin(q):
@@ -1609,9 +1610,7 @@ class InteractionMeshRetargeter:
         )
         return {"q": qs, "n1": n1, "n2": n2, "pen_mm": pen_mm, "scan_s": scan_s, "compile_s": compile_s}
 
-    def frame_depths(
-        self, planes: dict, qs: np.ndarray, n_obj: int = 0, wrist: bool = False
-    ) -> tuple[np.ndarray, float]:
+    def frame_depths(self, planes: dict, qs: np.ndarray) -> tuple[np.ndarray, float]:
         """``[F]`` deepest penetration (m; negative: clear by that much, -inf: no link within ``pen_query``) of the hand
         at ``q_solver`` ``qs [F, nq]`` into the parts ``planes`` (:meth:`part_planes` of the same frames), as the
         solve's rows measure it, and the compile seconds (0 once compiled).
@@ -1644,12 +1643,11 @@ class InteractionMeshRetargeter:
         jax.clear_caches()
         trim_heap()
 
-    def _fast_model(self):
-        if getattr(self, "_fm", None) is None:
-            from emr.tasks.dexterous.solver import FastModel
+    @cached_property
+    def _fast_model(self) -> Any:
+        from emr.tasks.dexterous.solver import FastModel
 
-            self._fm = FastModel(self.model)
-        return self._fm
+        return FastModel(self.model)
 
     def retarget(
         self,
@@ -1724,11 +1722,9 @@ class InteractionMeshRetargeter:
             (st.collision_geometry, int(st.samples_per_link), int(st.cluster_size)),
             (self.settings.collision_geometry, int(self.settings.samples_per_link), int(self.settings.cluster_size)),
         )
-        eng_owner = (
-            self
-            if geom_key == own_geom
-            else self._variants.setdefault(geom_key, InteractionMeshRetargeter(self.robot, st, self.kmap))
-        )
+        if geom_key != own_geom and geom_key not in self._variants:
+            self._variants[geom_key] = InteractionMeshRetargeter(self.robot, st, self.kmap)
+        eng_owner = self if geom_key == own_geom else self._variants[geom_key]
         fr = data["fr"]
         T_s, (P, H) = len(fr["first"]), fr["planes"].shape[1:3]
         eng, timing = (

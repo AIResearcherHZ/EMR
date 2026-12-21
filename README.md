@@ -31,6 +31,7 @@
 
 ## News
 
+- **2026-12-21**: v0.2.8: HumanML3D loader, 1.2–1.5x faster parkour polish, bug fixes & codebase cleanup.
 - **2026-12-19**: v0.2.7: auto-resume saves, HOI/HUMOTO locomotion prep & parkour export.
 - **2026-12-14**: v0.2.6: [Anchor 1](https://github.com/ArchonRobotics/anchor) teleop, body calibration & MuJoCo sim ([docs/TELEOP.md](docs/TELEOP.md)).
 - **2026-12-14**: v0.2.5.1: HOI bug fix, lower memory usage & stability fixes.

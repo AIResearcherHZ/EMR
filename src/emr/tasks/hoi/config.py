@@ -15,10 +15,7 @@ HUMAN_MODEL = "smplx"
 TORSO_HUMAN_JOINT = "spine3"
 FOOT_EFFECTORS = ("left_foot", "right_foot")
 FINGER_MODES = ("frozen", "track", "joint")
-# finger_mode values the 0.2 body solver does not run: in 0.1.9 they solved the finger joints inside the whole-body
-# QP of the former 80-DoF body stage (paper HOI ablation rows); the v0.1.9.2 tag still has them
 FINGER_MODES_0_1 = ("track", "joint")
-# hand_first settings removed in 0.2.0 (they were read by the former body stage only)
 REMOVED_SETTINGS = {
     "smooth_elbow_extra_iters": "the 0.2 body solver has no extra elbow-row iterations",
     "smooth_elbow_start_iter": "the 0.2 body solver has no elbow-row start iteration",
@@ -150,19 +147,12 @@ _HF_SPEC = {
     "head_slabs": 6,
     "rest_speed_mps": 0.01,
     "feedback": "shift",
-    # jitter fixes, defaults since 0.1.9.2 (2026-12-08); the off values give the former output:
-    # stance target lock of the feet (0: off, the no-slip hold only): the stance foot comes to rest and leaves with
-    # continuous velocity (H2 swing-foot snaps)
     "stance_lock_frames": 8,
     "stance_lock_settle": 5,
     "stance_ramp_frames": 4,
-    # joint-limit rows in the trajectory smoothing (per degree past a limit; 0: off, the joints are only clipped
-    # after the smoothing, a kink where a joint stops dead at a limit and leaves it at full speed)
     "smooth_w_limit_deg": 30.0,
-    # rest-hold ramp of the object: "smooth" (half-cosine, flicker-split rests merged) or "linear" (former, 4 frames)
     "rest_ramp_frames": 8,
     "rest_ramp": "smooth",
-    # running median (frames) of the gated projection's correction (None: BODY_DEFAULTS, 3; 0: off)
     "projection_median": None,
 }
 
@@ -211,7 +201,6 @@ _TS_SPEC = {
     "head_max_offset_m": 0.08,
     "head_clearance_m": 0.003,
     "rest_speed_mps": 0.01,
-    # running median (frames) of the gated projection's correction (None: BODY_DEFAULTS, 3; 0: off)
     "projection_median": None,
 }
 
@@ -230,8 +219,6 @@ def _hoi_fast(cls: Any, overrides: dict[str, Any] | None = None, *, robot: str |
             "smooth_elbow_hold_iters": 1,
             "track_steps": 1,
             "head_robot_hull_points": 64,
-            # the jitter fixes made default for hand_first in 0.1.9.2 were not measured on hand_first_fast: it keeps
-            # the former settings
             "stance_lock_frames": 0,
             "rest_ramp": "linear",
             "rest_ramp_frames": 4,
@@ -298,9 +285,6 @@ HOI_BODY_SELF_COLLISION: dict[str, dict[str, Any]] = {
     "roboparty_rp1": {**_SC_BASE, "margin": 0.006},
 }
 HOI_UNLOCKED_JOINTS = ("head_pitch_joint", "head_yaw_joint")
-# HOI's stance settings in place of the locomotion defaults: the no-slip stance task without the stance target lock
-# (target_lock_frames 0, no_slip_weight 600, no ramp-in, a 2-frame blend, no push-off speed gate (speed_fade 0)); HOI's
-# own no_slip_weight / plant_weight and stance_lock_* settings apply on top
 HOI_BODY_CONTACT_LOCK = {
     "target_lock_frames": 0,
     "no_slip_weight": 600.0,

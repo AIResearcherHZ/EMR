@@ -23,6 +23,7 @@ from __future__ import annotations
 import dataclasses
 import time
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 import numpy as np
@@ -82,9 +83,6 @@ BODY_DEFAULTS: dict[str, Any] = {
     "body_head_max_offset_m": None,
     "two_hand_scale": 1.25,
     "refine_contact_palm_scale": 1.9,
-    # caps on the refine's accelerations (joints rad/s^2, pelvis translation m/s^2 per axis; 0: off) and their rows'
-    # weight per unit past a cap, as a multiple of the acceleration rows' (BodySolver.refine). Since 0.2.1; the
-    # evaluator's gates are 10.3 rad/s^2 (p99) and 0.64 m/s^2 (pelvis RMS)
     "refine_acc_cap": 7.0,
     "refine_pelvis_acc_cap": 1.5,
     "refine_acc_cap_scale": 6.0,
@@ -100,13 +98,7 @@ BODY_DEFAULTS: dict[str, Any] = {
     "projection_tol_m": 0.0005,
     "projection_pad": 4,
     "qp_ruiz": False,
-    # running median (frames, odd; 0 / 1: off, the former output) of the projection's correction along each window:
-    # the per-frame projection can return a one-frame outlier where a hard row switches on (G1 + Dex5
-    # s1/eyeglasses_wear_1 frame 130: +6.3 deg of the left elbow for one frame, within +-0.4 deg around it), a
-    # visible arm twitch. Default 3 since 0.1.9.2
     "projection_median": 3,
-    # two_stage keeps the former stance hold, limit clip and linear rest-hold ramp; hand_first passes its own values
-    # (HOIConfig: the jitter fixes of 0.1.9.2)
     "stance_lock_frames": 0,
     "stance_lock_settle": 5,
     "stance_ramp_frames": 4,
@@ -122,14 +114,10 @@ def _quat_wxyz_to_rmat(q: np.ndarray) -> np.ndarray:
     return so3.quat_to_matrix(so3.quat_norm(np.asarray(q, dtype=np.float64), eps=1e-15))
 
 
-def _quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    return so3.quat_mul(a, b)
-
-
 def _diff_np(q0: np.ndarray, q1: np.ndarray, quat_base: bool) -> np.ndarray:
     if not quat_base:
         return q1 - q0
-    qr = _quat_mul(q0[:, 3:7] * np.array([1.0, -1.0, -1.0, -1.0]), q1[:, 3:7])
+    qr = so3.quat_mul(q0[:, 3:7] * np.array([1.0, -1.0, -1.0, -1.0]), q1[:, 3:7])
     return np.concatenate(
         [
             q1[:, :3] - q0[:, :3],
@@ -143,7 +131,7 @@ def _diff_np(q0: np.ndarray, q1: np.ndarray, quat_base: bool) -> np.ndarray:
 def _integ_np(q: np.ndarray, v: np.ndarray, quat_base: bool) -> np.ndarray:
     if not quat_base:
         return q + v
-    qn = _quat_mul(q[:, 3:7], Rotation.from_rotvec(v[:, 3:6]).as_quat(scalar_first=True))
+    qn = so3.quat_mul(q[:, 3:7], Rotation.from_rotvec(v[:, 3:6]).as_quat(scalar_first=True))
     return np.concatenate(
         [q[:, :3] + v[:, :3], qn / np.maximum(np.linalg.norm(qn, axis=-1, keepdims=True), 1e-15), q[:, 7:] + v[:, 6:]],
         1,
@@ -258,7 +246,6 @@ def build_sphere_table(
     model: Any,
     hoi_loco: Any,
     hoi_cfg: Any,
-    lcfg: Any,
     hand_size: int,
     object_size: int,
     hand_hand_margin: float,
@@ -412,7 +399,6 @@ def cached_sphere_table(
     body_config: str,
     model: Any,
     hoi_cfg: Any,
-    lcfg: Any,
     hand_size: int,
     object_size: int,
     hand_hand_margin: float,
@@ -466,7 +452,6 @@ def cached_sphere_table(
             model,
             LocomotionRetargeter(robot_name, config=load_body_config(body_config), self_collision=True),
             hoi_cfg,
-            lcfg,
             hand_size,
             object_size,
             hand_hand_margin,
@@ -629,9 +614,6 @@ def _jax_parts() -> dict[str, Any]:
     def sphere_jac(tfa: Any, jva: Any, jwa: Any, fr: Any, world: Any) -> Any:
         return point_jacobians(jva[fr], jwa[fr], world - tfa[fr, :3, 3])
 
-    def palm_frames(robot: Any, tfs: Any, jv: Any, jw: Any, wrists: Any, mounts: Any) -> tuple[Any, Any, Any]:
-        return offset_transforms_and_jacobians(tfs[wrists], jv[wrists], jw[wrists], jnp.asarray(mounts))
-
     def relative_rows_kin(kin: tuple[Any, ...], wrists: Any, mounts: Any, ref: dict[str, Any]) -> tuple[Any, Any]:
         tfs, jv, jw = kin[:3]
         P, Pv, Pw = offset_transforms_and_jacobians(tfs[wrists], jv[wrists], jw[wrists], jnp.asarray(mounts))
@@ -673,17 +655,8 @@ def _jax_parts() -> dict[str, Any]:
                 table.floor,
             )
 
-        @staticmethod
-        def _sc_hf(
-            tb: SphereTable,
-            ref: dict[str, Any],
-            tfa: Any,
-            sc_rows: int,
-            floor_idx: Any,
-            floor_rows: int,
-            floor_margin: float,
-            hand_table_margin: float,
-        ) -> tuple[Any, ...]:
+        def _sc_hf(self, ref: dict[str, Any], tfa: Any) -> tuple[Any, ...]:
+            tb, sc_rows, floor_rows = self.tb, self.sc_rows, self.floor_rows
             fr, _loc, rad, world = spheres(tb, ref, tfa)
             gfr = jnp.concatenate(
                 [
@@ -712,7 +685,7 @@ def _jax_parts() -> dict[str, Any]:
             i = jnp.take_along_axis(ia, (arg // GROUP)[:, None], axis=1)[:, 0]
             j = jnp.take_along_axis(ib, (arg % GROUP)[:, None], axis=1)[:, 0]
             hs = jnp.minimum(jnp.take_along_axis(h, arg[:, None], axis=1)[:, 0], SC_FAR)
-            bi = jnp.asarray(floor_idx)
+            bi = jnp.asarray(self.floor_idx)
             hfr = jnp.repeat(jnp.asarray(tb.wrist), HAND_FLOOR)
             hloc = ref["hand_fc"].reshape(-1, 3)
             hrad = ref["hand_fr"].reshape(-1)
@@ -721,7 +694,7 @@ def _jax_parts() -> dict[str, Any]:
             ffr = jnp.concatenate([fr[bi], hfr])
             fw = jnp.concatenate([world[bi], hw])
             frad = jnp.concatenate([rad[bi], hrad])
-            trad = jnp.concatenate([rad[bi], hrad + hand_table_margin])
+            trad = jnp.concatenate([rad[bi], hrad + self.hand_table_margin])
             loc_t = jnp.einsum("ij,nj->ni", ref["tab_inv"][:3, :3], fw) + ref["tab_inv"][:3, 3]
             above = (
                 (ref["tab_top"] > -100.0)
@@ -729,36 +702,18 @@ def _jax_parts() -> dict[str, Any]:
                 & (fw[:, 2] + frad > ref["tab_top"] - 0.04)
             )
             hf_all = jnp.minimum(
-                fw[:, 2] - frad - floor_margin, jnp.where(above, fw[:, 2] - trad - ref["tab_top"], SC_FAR)
+                fw[:, 2] - frad - self.floor_margin, jnp.where(above, fw[:, 2] - trad - ref["tab_top"], SC_FAR)
             )
             low = lowest(hf_all, floor_rows)
             return fr, world, i, j, hs, ffr, fw, low, hf_all[low]
 
         def min_gap(self, tfa: Any, ref: dict[str, Any]) -> Any:
-            _, _, _, _, hs, _, _, _, hf = self._sc_hf(
-                self.tb,
-                ref,
-                tfa,
-                self.sc_rows,
-                self.floor_idx,
-                self.floor_rows,
-                self.floor_margin,
-                self.hand_table_margin,
-            )
+            _, _, _, _, hs, _, _, _, hf = self._sc_hf(ref, tfa)
             return jnp.minimum(hs.min(), hf.min())
 
         def evaluate_kin(self, kin: tuple[Any, ...], ref: dict[str, Any]) -> tuple[Any, Any]:
             _, _, _, tfa, jva, jwa = kin
-            fr, world, i, j, hs, ffr, fw, low, hf = self._sc_hf(
-                self.tb,
-                ref,
-                tfa,
-                self.sc_rows,
-                self.floor_idx,
-                self.floor_rows,
-                self.floor_margin,
-                self.hand_table_margin,
-            )
+            fr, world, i, j, hs, ffr, fw, low, hf = self._sc_hf(ref, tfa)
             delta = world[j] - world[i]
             n = delta / jnp.maximum(jnp.linalg.norm(delta, axis=-1, keepdims=True), 1e-9)
             Gs = -jnp.einsum(
@@ -961,7 +916,6 @@ def _jax_parts() -> dict[str, Any]:
         "ForearmTask": ForearmTask,
         "RelativePalmTask": RelativePalmTask,
         "relative_rows_kin": relative_rows_kin,
-        "palm_frames": palm_frames,
         "kinematics": kinematics,
         "kin_act": kin_act,
         "DEFAULT_PENALTY": DEFAULT_PENALTY,
@@ -1215,11 +1169,6 @@ class BodySolver:
         lcfg = dataclasses.replace(lcfg, frames=tuple(lframes))
         cl = {k: float(cfg[k]) for k in ("plant_weight", "no_slip_weight") if cfg.get(k) is not None}
         if int(cfg["stance_lock_frames"]) > 0:
-            # the locomotion stance target lock (LocomotionRetargeter.lock_stance_targets): in each human foot contact
-            # the ankle target holds the contact's mean position, faded in / out over stance_lock_frames around it
-            # and following the ankle over its first / last stance_lock_settle frames, and the contact rows ramp in /
-            # out over stance_ramp_frames: the stance foot comes to rest and leaves with continuous velocity instead
-            # of being held by the no-slip rows where the human ankle still moves and snapping after lift-off
             ramp = int(cfg["stance_ramp_frames"])
             cl.update(
                 target_lock_frames=int(cfg["stance_lock_frames"]),
@@ -1262,7 +1211,6 @@ class BodySolver:
             cfg["body_config"],
             self.model,
             self.hoi_cfg,
-            lcfg,
             self._hand_size(),
             32,
             float(cfg["sc_hand_hand_margin_m"]),
@@ -1472,13 +1420,15 @@ class BodySolver:
         self.hard = tuple(hard) + (self.sphere_rows,) + ((self.object_rows,) if self.object_rows is not None else ())
         self.regularization, self.solver_tol = old.regularization, old.solver_tol
 
+    @cached_property
+    def _hand_stage(self) -> Any:
+        from emr.tasks.hoi.hand_stage import HandStage
+
+        return HandStage(self.robot_name, self.cfg)
+
     def hand_spheres(self, fingers: np.ndarray) -> np.ndarray:
         """``[T, 2, S, 4]`` the hand's collision spheres in the wrist frames for finger angles ``fingers [T, 2, F]``
         (hand joint order): used when the hand plan brings none."""
-        from emr.tasks.hoi.hand_stage import HandStage
-
-        if getattr(self, "_hand_stage", None) is None:
-            self._hand_stage = HandStage(self.robot_name, self.cfg)
         return self._hand_stage.hand_spheres(fingers)
 
     def frames(
@@ -1792,7 +1742,7 @@ class BodySolver:
         import jax
         import jax.numpy as jnp
         from frax.utils.rotation_utils import orientation_error_quat
-        from frax.utils.spatial_utils import point_jacobians
+        from frax.utils.spatial_utils import offset_transforms_and_jacobians, point_jacobians
 
         from emr.tasks.hoi.posture_rows import hip_links
 
@@ -1816,7 +1766,7 @@ class BodySolver:
         def one(q: Any, pos: Any, rmat: Any, trot: Any, rel: dict[str, Any]) -> tuple[Any, ...]:
             kin = J_["kin_act"](robot, q, act)
             tfs, Jv, Jw = kin[:3]
-            P, Pv, Pw = J_["palm_frames"](robot, tfs, Jv, Jw, wrists, mounts)
+            P, Pv, Pw = offset_transforms_and_jacobians(tfs[wrists], Jv[wrists], Jw[wrists], jnp.asarray(mounts))
             e = jnp.concatenate([P[:, :3, 3] - pos, jax.vmap(orientation_error_quat)(P[:, :3, :3], rmat)], axis=1)
             r, x = jnp.einsum("kab,kb->ka", tfs[fj, :3, :3], fp), tfs[elbows, :3, 0]
             er2, Jrel = J_["relative_rows_kin"](kin, wrists, mounts, rel)
@@ -2009,16 +1959,9 @@ class BodySolver:
         Wf = (np.asarray(foot_w)[:, :, None] * w_foot[None, None]) ** 2
         Ws = (wsw * (1.0 - np.clip(np.asarray(foot_w, dtype=np.float64), 0.0, 1.0))) ** 2
         hold_iters, costs = min(int(cfg["refine_elbow_hold_iters"]), max(n_iters - 1, 0)), []
-        # joint-limit rows (per degree past a limit; 0: off, the joints are only clipped after the smoothing): a
-        # trajectory smoothed without them runs past a limit and the clip leaves a kink (the joint stops dead at the
-        # limit and leaves it at full speed); with them it eases into and out of the limit
         wlim = np.degrees(1.0) * float(cfg["smooth_w_limit_deg"])
         lim_lo, lim_hi = self.loco.q_min[self.active[6:] - nvf], self.loco.q_max[self.active[6:] - nvf]
         lim_cols, prev_l = np.arange(6, n), None
-        # acceleration-cap rows (joints rad/s^2, pelvis translation m/s^2 per axis; 0: off): a hinge on each
-        # acceleration past its cap, in an active set as the joint-limit rows; the acceleration rows weigh every frame
-        # alike (an RMS), the cap rows the few frames that would carry a joint past it (the tail the evaluator's p99
-        # reads). The pelvis cap keeps a capped arm from handing its peak to the pelvis on the same frames
         caps = np.zeros(n)
         caps[:3], caps[6:] = float(cfg.get("refine_pelvis_acc_cap") or 0.0), float(cfg.get("refine_acc_cap") or 0.0)
         cap_cols = np.flatnonzero(caps > 0)
@@ -2098,8 +2041,6 @@ class BodySolver:
             ga = -(D.T @ (a * wa**2)).reshape(-1) - (V.T @ ((V @ y) * wv**2)).reshape(-1)
             static, ga_c, on_c = ab_static, 0.0, None
             if len(cap_cols):
-                # the set starts from the previous iteration's (none at first): an acceleration of the start past the
-                # cap (the sweep's) may smooth out below it without the row, so rows come from the solved step
                 ac = a[:, cap_cols]
                 on_c = np.zeros(ac.shape, bool) if prev_c is None else prev_c
                 tgt = cap * np.sign(ac)
@@ -2109,7 +2050,6 @@ class BodySolver:
             Hf = None
             Hs = None
             if wlim > 0:
-                # rows on the joints past a limit, kept on those still at it from the previous iteration
                 yl = y[:, 6:]
                 near_l = (yl > lim_hi - 1e-4) | (yl < lim_lo + 1e-4)
                 on_l = (yl > lim_hi) | (yl < lim_lo)
@@ -2144,8 +2084,6 @@ class BodySolver:
                     same_l, on_l = bool((new_l == on_l).all()), new_l
                 same_c = True
                 if on_c is not None:
-                    # rows on the accelerations the step carries past the cap; off where the step leaves one inside it
-                    # (a row that binds leaves its acceleration just past the cap, one that does not just inside)
                     a_new = ac + (D @ d)[:, cap_cols]
                     new_c = (on_c & (np.abs(a_new) >= cap)) | (np.abs(a_new) > cap * (1.0 + 1e-3))
                     if not (same_c := bool((new_c == on_c).all())):
@@ -2313,7 +2251,7 @@ class BodySolver:
             if (k := int(cfg["projection_median"] or 0)) > 1:
                 from scipy.ndimage import median_filter
 
-                for seg in np.split(np.arange(len(idx)), np.flatnonzero(start)[1:]):  # each window on its own
+                for seg in np.split(np.arange(len(idx)), np.flatnonzero(start)[1:]):
                     dq[seg] = median_filter(dq[seg], size=(k, 1), mode="nearest")
             out[idx] = _integ_np(q[idx], contact_blend(bad, pad)[idx, None] * dq, qb)
         else:

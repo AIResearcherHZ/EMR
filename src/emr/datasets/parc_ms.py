@@ -61,7 +61,6 @@ TASK_NAMES: dict[str, str] = {
 }
 _PORTABLE_MISC = ("library_folder_label", "source_skeleton_bvh", "terrain_heightfield_frame", "obstacle_pairs")
 _MAX_PICKLE_BYTES = 256 * 1024 * 1024
-# the globals a PARC MS pickle may name: NumPy's array reconstruction only
 _ALLOWED_GLOBALS = {
     ("numpy._core.multiarray", "_reconstruct"),
     ("numpy.core.multiarray", "_reconstruct"),
@@ -274,8 +273,7 @@ def load_parkour_clip(
     td = ms.get("terrain_data")
     terrain = Heightfield.from_ms_terrain_data(td) if isinstance(td, dict) and "hf" in td else None
     out = ParkourClip(name, motion, contacts[t0:], terrain, meta)
-    json.dumps(out.meta)  # metadata stays JSON (results store it)
-    paths.check_relative(out.meta)
+    paths.check_relative(json.loads(json.dumps(out.meta)))
     return out.resample(fps) if fps is not None else out
 
 

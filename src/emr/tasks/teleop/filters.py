@@ -50,32 +50,12 @@ def lowpass_alpha(cutoff_hz: np.ndarray | float, dt: float) -> np.ndarray | floa
     return float(a) if np.ndim(cutoff_hz) == 0 else a
 
 
-def quat_conj_xp(q: Any, xp: Any = np) -> Any:
-    return so3.quat_conj(q, xp)
-
-
-def quat_mul_xp(a: Any, b: Any, xp: Any = np) -> Any:
-    return so3.quat_mul(a, b, xp)
-
-
-def quat_exp_xp(rotvec: Any, xp: Any = np) -> Any:
-    return so3.quat_exp(rotvec, xp)
-
-
-def quat_log_xp(q: Any, xp: Any = np) -> Any:
-    return so3.quat_log(q, xp)
-
-
-def quat_norm_xp(q: Any, xp: Any = np) -> Any:
-    return so3.quat_norm(q, xp)
-
-
 def quat_slerp_xp(q0: Any, q1: Any, alpha: Any, xp: Any = np) -> Any:
-    delta = quat_log_xp(
-        quat_mul_xp(quat_conj_xp(q0, xp), xp.where(xp.sum(q0 * q1, axis=-1, keepdims=True) < 0.0, -q1, q1), xp), xp
+    delta = so3.quat_log(
+        so3.quat_mul(so3.quat_conj(q0, xp), xp.where(xp.sum(q0 * q1, axis=-1, keepdims=True) < 0.0, -q1, q1), xp), xp
     )
     a = xp.asarray(alpha, dtype=q0.dtype)
-    qn = quat_norm_xp(quat_mul_xp(q0, quat_exp_xp((a[..., None] if a.ndim < delta.ndim else a) * delta, xp), xp), xp)
+    qn = so3.quat_norm(so3.quat_mul(q0, so3.quat_exp((a[..., None] if a.ndim < delta.ndim else a) * delta, xp), xp), xp)
     return qn * xp.where(xp.sum(q0 * qn, axis=-1, keepdims=True) < 0.0, -1.0, 1.0)
 
 
@@ -190,7 +170,7 @@ def _so3_euro_step_xp(
 ) -> tuple[Any, Any, Any, Any]:
     qn_al = xp.where(xp.sum(qraw * qn, axis=-1, keepdims=True) < 0.0, -qn, qn)
     ad = _alpha_xp(d_fc, dt)
-    om_n = ad * (quat_log_xp(quat_mul_xp(quat_conj_xp(qraw, xp), qn_al, xp), xp) / dt) + (1.0 - ad) * omf
+    om_n = ad * (so3.quat_log(so3.quat_mul(so3.quat_conj(qraw, xp), qn_al, xp), xp) / dt) + (1.0 - ad) * omf
     qf_n = quat_slerp_xp(qf, qn, _alpha_xp(min_fc + beta * xp.linalg.norm(om_n, axis=-1), dt), xp)
     return qf_n, qn_al, om_n, (qf_n if dz_rad is None else _so3_dz_xp(qout, qf_n, dz_rad, xp))
 
@@ -235,11 +215,6 @@ class OneEuroFilter(_EuroBase):
         self._s = None if arr is None else (arr, arr.copy(), np.zeros_like(arr), arr.copy())
 
     def step(self, x: np.ndarray, dt: float) -> np.ndarray:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         _check_pos("dt", dt)
         arr = _check_arr(x, None if self._s is None else self._s[0], min_ndim=1 if self.isotropic else 0)
         if self._s is None:
@@ -274,11 +249,6 @@ class CausalSO3Filter(_EuroBase):
         self._s = None if qn is None else (qn, qn.copy(), np.zeros(qn.shape[:-1] + (3,)), qn.copy())
 
     def step(self, q: np.ndarray, dt: float) -> np.ndarray:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         _check_pos("dt", dt)
         qn = normalize_quat_wxyz(q)
         if self._s is None:
@@ -323,11 +293,6 @@ class CausalPoseFilter:
         self.rot_filter.reset(arr[..., 3:7])
 
     def step(self, pose: Pose, dt: float) -> Pose:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         return Pose(self.pos_filter.step(pose.pos, dt), self.rot_filter.step(pose.quat_wxyz, dt))
 
     def step_array(self, poses_vec7: np.ndarray, dt: float) -> np.ndarray:
@@ -345,9 +310,8 @@ class CausalPositionGate:
     A sample further than ``max_innovation`` from both the point's last output (it stopped) and that output
     moved on at the point's velocity (it kept going) is replaced by the latter, leaving the velocity unchanged,
     for at most ``hold_s`` seconds; after that the sample is accepted as the new truth, moving at the velocity of
-    the last two raw samples (true for a fast move and for a held offset alike). ``speed_gain`` widens the gate
-    by that fraction of the point's last step, since a fast point can turn further in one sample. Run it before
-    any filter that differentiates its input, so a spike never opens the filter's bandwidth."""
+    the last two raw samples. ``speed_gain`` widens the gate by that fraction of the point's last step. Run it
+    before any filter that differentiates its input."""
 
     def __init__(self, max_innovation: float, hold_s: float, speed_gain: float = 0.0) -> None:
         _check_pos("max_innovation", max_innovation)
@@ -363,11 +327,6 @@ class CausalPositionGate:
         self.rejected: np.ndarray | None = None
 
     def step(self, x: np.ndarray, dt: float) -> np.ndarray:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         _check_pos("dt", dt)
         arr = _check_arr(x, min_ndim=1)
         if self._s is None or arr.shape != self._s[0].shape:
@@ -390,11 +349,11 @@ class SE3KalmanParams:
     its white-noise spread, or a single innovation beyond ``adapt_jump_sigma``, is read as unmodelled acceleration
     (times ``adapt_gain``) and raises the process noise, at most to ``*_accel_std_max``. An innovation beyond
     ``huber_k`` Mahalanobis sigmas is down-weighted; one beyond ``*_gate_sigma``, or an orientation innovation beyond
-    ``rot_gate_rad`` (a tracker flip: no limb turns that much more than predicted within a frame), is rejected and the
+    ``rot_gate_rad``, is rejected and the
     filter coasts; with ``joint_gate`` a pose filter rejects position and orientation together (for at most
     ``resync_s`` of the other channel's rejection). A position rejection lasting longer than ``resync_s`` re-syncs to
-    the measurement (a real jump that persists), an orientation rejection after ``rot_resync_s`` (as long as the
-    One-Euro path holds a flip). ``None`` turns the Huber weight or a gate off."""
+    the measurement, an orientation rejection after ``rot_resync_s``. ``None`` turns the Huber weight or a gate
+    off."""
 
     pos_meas_std: float = 0.004
     pos_accel_std: float = 1.0
@@ -464,9 +423,9 @@ def _kf_begin_xp(
     xp: Any = np,
 ) -> tuple[Any, Any, Any, Any, Any]:
     if is_so3:
-        pred = quat_norm_xp(quat_mul_xp(s0, quat_exp_xp(rate * dt, xp), xp), xp)
+        pred = so3.quat_norm(so3.quat_mul(s0, so3.quat_exp(rate * dt, xp), xp), xp)
         meas = xp.where(xp.sum(pred * v_in, axis=-1, keepdims=True) < 0.0, -v_in, v_in)
-        inn = quat_log_xp(quat_mul_xp(quat_conj_xp(pred, xp), meas, xp), xp)
+        inn = so3.quat_log(so3.quat_mul(so3.quat_conj(pred, xp), meas, xp), xp)
         m_var = prm.rot_meas_std**2
         g_sig = prm.rot_gate_sigma
         g_abs = prm.rot_gate_rad
@@ -545,11 +504,11 @@ def _kf_finish_xp(
     ic = xp.broadcast_to(xp.array([m_var, 0.0, iv_var], dtype=cov.dtype), cov.shape)
     if is_so3:
         s0_n = xp.where(
-            res[..., None], meas, quat_norm_xp(quat_mul_xp(pred, quat_exp_xp(k_p[..., None] * inn, xp), xp), xp)
+            res[..., None], meas, so3.quat_norm(so3.quat_mul(pred, so3.quat_exp(k_p[..., None] * inn, xp), xp), xp)
         )
         rt_n = xp.where(
             res[..., None],
-            quat_log_xp(quat_mul_xp(quat_conj_xp(klr, xp), meas, xp), xp) / dt,
+            so3.quat_log(so3.quat_mul(so3.quat_conj(klr, xp), meas, xp), xp) / dt,
             rate + k_v[..., None] * inn,
         )
         out_n = s0_n if dz is None else xp.where(res[..., None], s0_n, _so3_dz_xp(kout, s0_n, dz, xp))
@@ -691,11 +650,6 @@ class _KalmanBase:
         return self._st[3].copy()
 
     def step(self, val: np.ndarray, dt: float) -> np.ndarray:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         ctx = self._begin(val, dt)
         if ctx is None:
             assert self._st is not None
@@ -744,9 +698,7 @@ class CausalSO3ESKF(_KalmanBase):
 class CausalSE3KalmanFilter(CausalPoseFilter):
     """Paired adaptive constant-velocity Kalman position filter and SO(3) error-state Kalman orientation filter.
 
-    With ``params.joint_gate`` a sample whose position or orientation fails its gate is rejected whole: a tracker
-    glitch corrupts the pose, and the orientation flip that usually comes with it is far easier to detect than the
-    jump, which at 30 Hz can be as large as a real punch or kick."""
+    With ``params.joint_gate`` a sample whose position or orientation fails its gate is rejected whole."""
 
     def __init__(
         self,
@@ -781,11 +733,6 @@ class CausalSE3KalmanFilter(CausalPoseFilter):
         return pf._finish(cp, dt, cp[4] | (cq[4] & (r_rej <= w))), rf._finish(cq, dt, cq[4] | (cp[4] & (p_rej <= w)))
 
     def step(self, pose: Pose, dt: float) -> Pose:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         return Pose(*self._step_pq(pose.pos, pose.quat_wxyz, dt))
 
     def step_array(self, poses_vec7: np.ndarray, dt: float) -> np.ndarray:
@@ -878,11 +825,6 @@ class CausalJointLimiter:
         return None if self._v is None else self._v.copy()
 
     def step(self, q_target: np.ndarray, dt: float) -> np.ndarray:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         _check_pos("dt", dt)
         tgt = _clamp_xp(_check_arr(q_target, self._q), self.q_min, self.q_max)
         if self._q is None:
@@ -1103,8 +1045,7 @@ def flat_se3_kf_step_xp(
 
 def make_chunked_scan(body_fn: Any, slice_end: int | None = None) -> Any:
     """A ``lax.scan`` over a fixed-size block of inputs that stops updating the state after
-    the first ``n_val`` items (so streams of any length reuse one compiled block); outputs are cut to
-    ``slice_end``."""
+    the first ``n_val`` items; outputs are cut to ``slice_end``."""
     import jax
     import jax.numpy as jnp
 
@@ -1120,6 +1061,18 @@ def make_chunked_scan(body_fn: Any, slice_end: int | None = None) -> Any:
         return sv_e, outs_b
 
     return jax.jit(scan_blk)
+
+
+def scan_chunks(scan: Any, carry: Any, xs: np.ndarray, n_valid: int, blk: int) -> tuple[Any, Any]:
+    """Run a :func:`make_chunked_scan` function over ``xs`` (whole ``blk``-row blocks, the first ``n_valid``
+    rows real); returns the final state and the ``n_valid`` outputs."""
+    import jax.numpy as jnp
+
+    outs = []
+    for b0 in range(0, len(xs), blk):
+        carry, out = scan(carry, xs[b0 : b0 + blk], jnp.int32(min(blk, n_valid - b0)))
+        outs.append(out)
+    return carry, jnp.concatenate(outs, axis=0)[:n_valid]
 
 
 __all__ = [
@@ -1142,13 +1095,9 @@ __all__ = [
     "lowpass_alpha",
     "make_chunked_scan",
     "pos_gate_step_xp",
-    "quat_conj_xp",
-    "quat_exp_xp",
-    "quat_log_xp",
-    "quat_mul_xp",
-    "quat_norm_xp",
     "quat_slerp_step",
     "quat_slerp_xp",
     "rot_gate_step_xp",
+    "scan_chunks",
     "soft_deadzone_gain",
 ]

@@ -44,6 +44,7 @@ from emr.tasks.teleop.filters import (  # noqa: E402
     SE3KalmanParams,
     make_chunked_scan,
     quat_slerp_step,
+    scan_chunks,
 )
 from emr.tasks.teleop.types import (  # noqa: E402
     FIVE_POINT_JOINTS,
@@ -58,6 +59,7 @@ from emr.tasks.teleop.types import (  # noqa: E402
     Pose,
     TeleopMode,
     normalize_quat_wxyz,
+    resolve_step_dt,
 )
 
 if TYPE_CHECKING:
@@ -65,13 +67,10 @@ if TYPE_CHECKING:
 
 _EE_ROLES: tuple[str, str, str, str] = ("left_hand", "right_hand", "left_foot", "right_foot")
 _EE_DAMPING_TOKENS = ("wrist", "ankle", "hand", "foot", "toe")
+_POSTURE_PROJECTOR_DAMPING_M2 = 5e-4
+_SPARSE_MODE_MIN_KNEE_BEND_RAD = 0.05
 _LIMB_DAMPING_TOKENS = ("shoulder", "elbow", "arm", "hip", "knee")
 _RATIOS = {"smplx": (0.670, 1.588, 0.891, 2.113), "soma": (0.754, 1.724, 0.901, 2.082)}
-# Share of each human segment in its group's length (rest poses of 12 LAFAN1 subjects): the "arm" group is the
-# hip center -> shoulder -> elbow -> wrist chain the ratios above count as the upper body, the "leg" group hip -> knee
-# -> ankle. A config's scaling chains are measured as the sum of their segments' shares, so a chain that ends at the
-# elbow (Booster K1, Fourier N1) or repeats the legs (leg-only scale: Booster T1, EngineAI PM01 / T800) gets the
-# matching human length instead of the full arm's.
 _HUMAN_SEGMENT_SHARES: dict[str, dict[tuple[str, str], tuple[str, float]]] = {
     "smplx": {
         ("hip_center", "shoulder"): ("arm", 0.510),
@@ -112,8 +111,6 @@ _HUMAN_JOINT_KIND = {
 def _human_chain_group_lengths(
     chains: Sequence[Sequence[str | Sequence[str]]], human_model: str
 ) -> tuple[float, float] | None:
-    """Mean length of ``chains`` as ``(leg, arm)`` multiples of the standard human leg and upper-body chains, or
-    None when a segment is not in :data:`_HUMAN_SEGMENT_SHARES`. A standard chain counts exactly 1 of its group."""
     shares = _HUMAN_SEGMENT_SHARES.get(human_model, _HUMAN_SEGMENT_SHARES["smplx"])
     totals = []
     for chain in chains:
@@ -134,11 +131,7 @@ def hip_gimbal_ranges(robot: Any, margin: float) -> list[tuple[int, float, float
     """``(actuated index, lower, upper)`` of each leg's middle hip joint: the range of the middle joint that keeps
     ``margin`` (rad) from the values where the gimbal's first and third axes line up, on the side of 0 (the default
     pose). A leg's hip joints are the first three of the last six revolute joints on its foot's chain; a leg whose
-    first / second or second / third hip axes are not about perpendicular (|cos| > 0.1) is left out.
-
-    The third axis turns about the second with the middle joint, so with both others perpendicular to the second it
-    lines up with the first at ``theta = phi`` and against it at ``phi + pi``, ``phi`` the angle from the third axis
-    to the first about the second at the default pose."""
+    first / second or second / third hip axes are not about perpendicular (|cos| > 0.1) is left out."""
     q0 = np.asarray(robot.default_configuration, dtype=np.float64)
     tfs = np.asarray(robot.joint_to_world_transforms(q0))
     axes = np.asarray(robot.joint_axes, dtype=np.float64)
@@ -251,8 +244,6 @@ class LocomotionTeleopRetargeter:
         self._robot_upper_length = float(
             np.mean([chain_length([m.link_position(p, tfs0) for p in c]) for c in base.scaling.upper.robot])
         )
-        # straight-leg hip -> ankle distance (the knees are straight at the zero pose): the reach the hip target is
-        # held within, so a stance knee keeps a few degrees of bend instead of locking at its straight limit
         self._robot_leg_reach = float(
             np.mean(
                 [
@@ -323,8 +314,6 @@ class LocomotionTeleopRetargeter:
         )
 
     def _hand_frame_zero(self, hand_role: str) -> tuple[int, np.ndarray]:
-        """The frax joint and zero-pose position of the tracked point of one hand (its first position frame, else
-        the robot config's end effector)."""
         m = self._model
         tfs0 = self._zero_tfs
         cfg = self.config
@@ -337,13 +326,6 @@ class LocomotionTeleopRetargeter:
         return j, (tfs0[j] @ ee.transform())[:3, 3]
 
     def _arm_points_zero(self, side: int) -> list[np.ndarray]:
-        """Zero-pose shoulder, elbow, wrist and tracked hand point of one arm (``side`` 0 left, 1 right).
-
-        The anchor is the robot's own arm: its evaluation keypoints (``l_/r_shoulder``, ``_elbow``, ``_wrist``);
-        without them the upper-body scaling chain, if every link of it after the hip center lies on this hand's
-        kinematic chain; else the origins of the joints that move this hand and not the other one. The scaling
-        chain is not trusted blindly because leg-only scaling configs (Booster T1, EngineAI PM01 / T800) repeat
-        the leg chains there, which put the "shoulder" at the knee."""
         m = self._model
         tfs0 = self._zero_tfs
         kp = self.config.robot_config.evaluation.get("keypoints") or {}
@@ -399,8 +381,6 @@ class LocomotionTeleopRetargeter:
             waist_mask = vm[
                 self._model.link_joint_index(bc[0].robot if bc else cfg.robot_config.root_link), robot.nv_floating :
             ]
-            # No chest orientation task in four_point: keep waist out of arm nullspace blocks
-            # and leave it in decoupled_act_cols for upright posture regularization.
             used_mask = np.zeros(robot.nv - robot.nv_floating, dtype=bool)
         for foot_role in ("left_foot", "right_foot"):
             used_mask |= np.any(
@@ -440,10 +420,7 @@ class LocomotionTeleopRetargeter:
             gain=cfg.posture_gain,
             q_nominal=np.clip(np.zeros(robot.nv - robot.nv_floating), self._q_min, self._q_max),
             nullspace=cfg.nullspace_posture,
-            # projector damping (m^2): 1e-4 let the projector flip near a straight arm (four- / five-point walking),
-            # a saw-tooth on the elbow and wrist of RoboParty RP1 and Fourier N1; 5e-4 keeps its first-order pull
-            # on the hands small enough that the trajectory stays the same at 20-90 Hz
-            mu=5e-4,
+            mu=_POSTURE_PROJECTOR_DAMPING_M2,
             arm_blocks=arm_blocks,
             decoupled_act_cols=dec_cols,
             decoupled_weights=dec_w,
@@ -471,15 +448,11 @@ class LocomotionTeleopRetargeter:
             ]
         )
         if mode != "full":
-            # no knee targets: keep every knee bent at least 0.05 rad, in its own flexion direction (RoboParty RP1's
-            # left knee flexes negative)
             q_min, q_max = (
-                np.where(knee_flex > 0.0, np.maximum(q_min, 0.05), q_min),
-                np.where(knee_flex < 0.0, np.minimum(q_max, -0.05), q_max),
+                np.where(knee_flex > 0.0, np.maximum(q_min, _SPARSE_MODE_MIN_KNEE_BEND_RAD), q_min),
+                np.where(knee_flex < 0.0, np.minimum(q_max, -_SPARSE_MODE_MIN_KNEE_BEND_RAD), q_max),
             )
         if cfg.hip_gimbal_margin_deg is not None:
-            # stay off the twisted branch of each hip gimbal: the middle hip joint keeps the margin from the values
-            # where the first and third hip axes line up
             q_min, q_max = q_min.copy(), q_max.copy()
             for k_mid, lo_mid, hi_mid in hip_gimbal_ranges(robot, math.radians(cfg.hip_gimbal_margin_deg)):
                 q_min[k_mid], q_max[k_mid] = max(q_min[k_mid], lo_mid), min(q_max[k_mid], hi_mid)
@@ -576,10 +549,6 @@ class LocomotionTeleopRetargeter:
             ]
         )
         diag_idx = np.arange(nv)
-        # frame-to-frame velocity smoothing |v_frame - v_frame_prev|^2 (the reference is the previous frame's total
-        # velocity minus this frame's substeps so far), weighted per velocity coordinate at >= 30 Hz and by
-        # 30 dt less below 30 Hz, so a slow stream is not held back; it enters each substep's QP through
-        # AccelSmoothSolver's per-step "lam_local" term
         acc_reg = np.zeros(nv)
         eye_act = np.hstack([np.zeros((n_act, nv_fb)), np.eye(n_act)])
         acc_reg[:3], acc_reg[nv_fb:] = cfg.root_accel_weight, cfg.joint_accel_weight
@@ -650,8 +619,6 @@ class LocomotionTeleopRetargeter:
         kf: SE3KalmanParams | None = cfg.input_kalman
         has_pos_gate = cfg.input_pos_gate_m is not None
         has_rot_gate = kf is None and cfg.input_rot_gate_rad is not None
-        # foot orientation filter: its own One-Euro SO(3) filter on the two foot rotation rows (frame rows in full,
-        # tracker rows 2-3 in the sparse modes), in place of the shared input filter's output
         foot_fc = cfg.input_foot_rot_min_cutoff_hz
         foot_rows = np.array(
             [self._left_foot_rot_idx, self._right_foot_rot_idx] if mode == "full" else [2, 3], dtype=np.int32
@@ -880,10 +847,6 @@ class LocomotionTeleopRetargeter:
         return self.calibration
 
     def _sparse_human_lengths(self, leg_std: float, upper_std: float) -> tuple[float, float]:
-        """Human ``(leg, upper)`` chain lengths of the config's scaling chains, from the standard leg and upper-body
-        lengths a sparse frame estimates (``leg_std``: hip -> knee -> ankle, ``upper_std``: hip center -> shoulder ->
-        elbow -> wrist). Configs whose upper chain ends at the elbow or repeats the legs get their own length, so the
-        sparse scale matches the scale of the full-body calibration (:meth:`calibrate_from_motion`)."""
         base = self.config.base_config
         hm = self.config.human_model
         leg = _human_chain_group_lengths(base.scaling.leg.human, hm)
@@ -1233,21 +1196,10 @@ class LocomotionTeleopRetargeter:
     def _resolve_dt(
         self, frame: FullBodyFrame | FivePointFrame | FourPointFrame | Anchor5Frame, dt: float | None
     ) -> float:
-        if dt is not None:
-            if dt <= 0.0 or not math.isfinite(dt):
-                raise ValueError(f"dt must be finite and > 0, got {dt}")
-            step_dt = float(dt)
-        elif (
-            frame.timestamp is not None and self._prev_timestamp is not None and frame.timestamp > self._prev_timestamp
-        ):
-            step_dt = float(frame.timestamp - self._prev_timestamp)
-        else:
-            step_dt = 1.0 / self.config.fps
-        if frame.timestamp is not None and (
-            self._prev_timestamp is None or float(frame.timestamp) > self._prev_timestamp
-        ):
-            self._prev_timestamp = float(frame.timestamp)
-        return min(step_dt, self.config.max_step_dt)
+        step_dt, self._prev_timestamp = resolve_step_dt(
+            frame.timestamp, self._prev_timestamp, dt, self.config.fps, self.config.max_step_dt
+        )
+        return step_dt
 
     def step(
         self, frame: FullBodyFrame | FivePointFrame | FourPointFrame | Anchor5Frame, dt: float | None = None
@@ -1317,18 +1269,13 @@ class LocomotionTeleopRetargeter:
         raw_mat = np.zeros((n_pad, self._raw_dim), dtype=np.float64)
         for i, fr in enumerate(frames):
             self._pack_raw_input(fr, self._resolve_dt(fr, dt), raw_mat[i])
-        if n_pad > n_f:
-            raw_mat[n_f:] = raw_mat[n_f - 1]
+        raw_mat[n_f:] = raw_mat[n_f - 1]
         if self._compiled_scan is None:
             self._compiled_scan = make_chunked_scan(self._step_body, self._robot.nq)
             jax.block_until_ready(self._compiled_scan(self._state_vec, raw_mat[:blk], jnp.int32(1))[1])
         t0 = time.perf_counter()
-        sv_cur = self._state_vec
-        q_blks = []
-        for b0 in range(0, n_pad, blk):
-            sv_cur, qb = self._compiled_scan(sv_cur, raw_mat[b0 : b0 + blk], jnp.int32(min(blk, n_f - b0)))
-            q_blks.append(qb)
-        q_arr = np.asarray(jnp.concatenate(q_blks, axis=0), dtype=np.float64)[:n_f].copy()
+        sv_cur, q_out = scan_chunks(self._compiled_scan, self._state_vec, raw_mat, n_f, blk)
+        q_arr = np.asarray(q_out, dtype=np.float64).copy()
         solve_s = max(time.perf_counter() - t0, 1e-12)
         self._state_vec = sv_cur
         self._q_prev = q_arr[-1].copy()

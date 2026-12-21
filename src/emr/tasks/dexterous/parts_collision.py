@@ -28,15 +28,8 @@ STEP_T_M, STEP_ROT_RAD, STEP_JOINT_RAD = 0.003, 0.05, 0.10
 TOTAL_T_M, TOTAL_ROT_RAD, TOTAL_JOINT_RAD = 0.012, 0.18, 0.40
 NEAR_SKIP_M, PAIR_BAND_M = 0.003, 0.012
 MAX_PAIRS, ROWS_PER_DIR, MAX_PEN_ROWS = 48, 4, 128
-# Convex-parts projection: samples per hand hull / object part, closest pairs, rows per pair and direction, penetration
-# rows per iteration and sample groups (0: every sample is tested at every iteration; k > 0: the samples are split into
-# k spatially compact groups, the pairs and their candidate samples are chosen from the groups' bounding spheres at the
-# frame's start and again whenever the iterations converge, :func:`pair_candidates`, and the iterations test only the
-# candidates). Rows: 4 per pair and direction and 128 per iteration, as in 0.1.9.2 (with 3 / 64 a frame with many
-# penetrating samples converges before its deepest ones are cleared, e.g. 4.8 mm left on an ARCTIC ketchup frame);
-# pairs: 32 (48 costs about 40% more time and changed nothing measured).
 PROJ_COUNTS = (384, 32, 4, 128, 32)
-DENSE_GROUPS = 6  # per pair and direction, every sample of the groups reaching deepest is a candidate
+DENSE_GROUPS = 6
 
 
 def part_bucket(n: int) -> int:
@@ -883,9 +876,7 @@ def make_parts_projector(
                         )[:3]
 
                     if n_groups > 0:
-                        # The candidates were chosen at the frame's start: once the iterations converge on them,
-                        # choose afresh at the result and keep iterating within the same iteration budget while the
-                        # new candidates still find a penetration.
+
                         def rounds(o):
                             x, delta, it_c, _, sel, _ = o
                             x, delta, it_c = iterate(x, delta, it_c, sel)

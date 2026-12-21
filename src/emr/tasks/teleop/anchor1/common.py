@@ -171,8 +171,6 @@ ANCHOR1_SMPLX_TO_SOMA: dict[str, str] = {
 }
 _SOMA_TO_SMPLX: dict[str, str] = {v: k for k, v in ANCHOR1_SMPLX_TO_SOMA.items()}
 
-# Built-in joint-name presets (canonical Anchor 1 SOMA link -> source ecosystem joint name)
-# for automatic skeleton resolution across mocap & XR ecosystems.
 ANCHOR1_JOINT_PRESETS: dict[str, dict[str, str]] = {
     "soma": {name: name for name in ANCHOR1_H_PRIME_LINKS},
     "smplx": {soma: _SOMA_TO_SMPLX[soma] for soma in ANCHOR1_H_PRIME_LINKS},
@@ -251,10 +249,8 @@ ANCHOR1_REVO2_SLOT_NAMES: tuple[str, ...] = (
     "ring",
     "pinky",
 )
-# Permutation from EMR's brainco_revo2 actuated joint order
-# [thumb_metacarpal, thumb_proximal, index, middle, ring, pinky] -> Anchor 1 slot order.
 ANCHOR1_REVO2_EMR_JOINT_INDICES: tuple[int, ...] = (1, 0, 2, 3, 4, 5)
-# Mimic-bounded upper joint limits (rad) of EMR's brainco_revo2 URDF in Anchor 1 slot order.
+_ANCHOR1_SLOT_TO_EMR_JOINT_INDICES: tuple[int, ...] = tuple(int(i) for i in np.argsort(ANCHOR1_REVO2_EMR_JOINT_INDICES))
 ANCHOR1_REVO2_UPPER_LIMITS: tuple[float, ...] = (
     1.0472,
     1.55334,
@@ -263,7 +259,7 @@ ANCHOR1_REVO2_UPPER_LIMITS: tuple[float, ...] = (
     1.35221246,
     1.33199843,
 )
-# Uncoupled vendor URDF upper limits (rad) in Anchor 1 slot order (for exact vendor parity if desired).
+# Uncoupled vendor URDF upper limits (rad) in Anchor 1 slot order.
 ANCHOR1_REVO2_VENDOR_UPPER_LIMITS: tuple[float, ...] = (
     1.0472,
     1.55334,
@@ -302,9 +298,6 @@ _ALIGNED_PELVIS_RELATIVE_SEGMENT_MODES = frozenset(
 )
 
 _REST_CANONICAL_QUAT_WXYZ: np.ndarray = np.asarray(matrix_to_quat(SMPLX_TO_WORLD), dtype=np.float64)
-
-
-# --------------------------------------------------------------------------- quaternion & geometry helpers
 
 
 def quat_wxyz_to_xyzw(quat_wxyz: np.ndarray) -> np.ndarray:
@@ -405,7 +398,6 @@ def _resolve_joint_table(
             f"Unsupported human_model preset {human_model!r}; expected one of {sorted(ANCHOR1_JOINT_PRESETS)}"
         )
 
-    # Auto-detect best matching preset (prefer SOMA and SMPL-X first for exact parity).
     best_table: dict[str, str] = {}
     for preset_name in ("soma", "smplx", "xsens", "openxr", "optitrack", "mixamo"):
         preset = ANCHOR1_JOINT_PRESETS[preset_name]
@@ -421,9 +413,6 @@ def _resolve_joint_table(
         "Unable to infer skeleton naming (pass human_model or joint_map); "
         f"human_model={human_model!r}, sample_joints={list(joint_names)[:6]}"
     )
-
-
-# --------------------------------------------------------------------------- sequence & metric helpers
 
 
 def select_anchor1_vr5(
@@ -574,9 +563,6 @@ def compute_unit_pdv(
     }
 
 
-# --------------------------------------------------------------------------- BrainCo Revo2 slot adapter
-
-
 def revo2_joints_to_anchor1_slots(
     joint_pos: np.ndarray,
     *,
@@ -611,5 +597,4 @@ def anchor1_slots_to_revo2_joints(
     if limits.shape != (6,) or np.any(limits <= 0.0):
         raise ValueError(f"upper_limits must be 6 positive floats, got {limits.shape}")
     angles_slot_order = np.clip(s, 0.0, 1.0) * limits
-    # Inverse permutation of (1, 0, 2, 3, 4, 5) is itself (1, 0, 2, 3, 4, 5).
-    return np.ascontiguousarray(angles_slot_order[..., list(ANCHOR1_REVO2_EMR_JOINT_INDICES)], dtype=np.float64)
+    return np.ascontiguousarray(angles_slot_order[..., list(_ANCHOR1_SLOT_TO_EMR_JOINT_INDICES)], dtype=np.float64)

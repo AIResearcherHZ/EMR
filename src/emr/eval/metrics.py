@@ -27,8 +27,6 @@ from emr.robots.hand_model import RobotHand
 
 DELTA_C, CONE_DEG, PALM_LABEL = 0.002, 45.0, "palm"
 _MAX_PAIRS, _MAX_EXACT_PAIRS, _K_UPPER, _PEN_BATCH, _RADIUS_QUANTILES = 1 << 22, 1 << 18, 8, 64, (0.5, 0.9, 0.99)
-# Largest Eq. 18 ordering grid (cells of UPPER_GRID_PITCH = 2 mm): a 0.32 m cube, larger than any GRAB object; a
-# cold build of a larger grid (e.g. 15.6M cells for a 0.5 m box) costs more than the exact per-point bound.
 _UPPER_GRID_MAX_CELLS = 4_000_000
 _COUNT_KEYS = (
     "n_clips",
@@ -764,7 +762,7 @@ def _penetration_lazy(local: np.ndarray, cand: np.ndarray, object_mesh: trimesh.
         bool(object_mesh.is_watertight),
         np.full(len(cand), -1, dtype=np.int8),
     )
-    if not watertight:  # points outside the cap's box are decided by the cap at once
+    if not watertight:
         cap, q_c = winding_cap(object_mesh), local[cand]
         far = np.flatnonzero(cap.outside_box(q_c))
         if len(far):
@@ -774,7 +772,7 @@ def _penetration_lazy(local: np.ndarray, cand: np.ndarray, object_mesh: trimesh.
     order = np.lexsort((-upper, frame))
     starts = np.searchsorted(frame[order], np.arange(T + 1))
     pos, end = starts[:-1].copy(), starts[1:]
-    while True:  # frames with candidates left whose upper bound can still raise the frame's depth
+    while True:
         live = np.flatnonzero(pos < end)
         if not len(live):
             break

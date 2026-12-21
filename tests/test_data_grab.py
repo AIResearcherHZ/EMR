@@ -49,6 +49,7 @@ from emr.human.mano import MANO_DIR_ENV, MANO_FINGER_ORDER, ManoAdapter
 from emr.human.regions import FINGERS, TIP_KEYPOINTS
 from emr.human.synthetic import build_hand
 from emr.paths import check_relative
+from emr.prep import BoundedLRU
 
 T_SRC = 48  # source frames at 120 fps
 OBJ = "ball"
@@ -342,7 +343,7 @@ def test_default_adapter_with_subject_template(grab_root: Path, tmp_path_factory
     model_file.write_bytes(b"stand-in")
     monkeypatch.setattr(mano_mod, "ManoAdapter", RecordingAdapter)
     monkeypatch.setattr(mano_mod, "resolve_mano_path", lambda model_dir=None: model_file)
-    monkeypatch.setattr(grab, "_ADAPTER_CACHE", {})
+    monkeypatch.setattr(grab, "_ADAPTER_CACHE", BoundedLRU(2))
     monkeypatch.setattr(RecordingAdapter, "calls", [])
     rel = "tools/subject_meshes/male/s1_rhand.ply"
     tdir = grab_root / "tools" / "subject_meshes" / "male"
@@ -365,8 +366,8 @@ def test_default_adapter_with_subject_template(grab_root: Path, tmp_path_factory
                                1.1 * (ep_mean.hand.vertices[0] - ep_mean.hand.vertices[0].mean(0)), atol=1e-6)
     # A malformed template names its GRAB-root-relative path.
     trimesh.Trimesh(scaled[:10], np.array([[0, 1, 2]]), process=False).export(tdir / "s1_rhand.ply")
-    monkeypatch.setattr(grab, "_ADAPTER_CACHE", {})
-    monkeypatch.setattr(grab, "_MESH_CACHE", {})
+    monkeypatch.setattr(grab, "_ADAPTER_CACHE", BoundedLRU(2))
+    monkeypatch.setattr(grab, "_MESH_CACHE", BoundedLRU(4))
     with pytest.raises(ValueError, match=rel):
         load_grab_sequence("s1/ball_lift", grab_root, crop="none")
 

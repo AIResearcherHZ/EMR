@@ -336,10 +336,12 @@ def correct_smplx22_joints(
         1.0 / fps,
     )
 
-    def acc_fn(a):  # p95 wrist acceleration (joints 20, 21), m/s^2
+    wrists = [_IDX["left_wrist"], _IDX["right_wrist"]]
+
+    def wrist_p95_acc(a):
         if len(a) < 3:
             return 0.0
-        return float(np.percentile(np.linalg.norm(np.diff(a[:, [20, 21]], n=2, axis=0), axis=-1) / (dt * dt), 95))
+        return float(np.percentile(np.linalg.norm(np.diff(a[:, wrists], n=2, axis=0), axis=-1) / (dt * dt), 95))
 
     x, outlier_stats = (
         _repair_outliers(raw.copy(), fps, cfg, person_detected)
@@ -357,8 +359,8 @@ def correct_smplx22_joints(
     return x, {
         **outlier_stats,
         **ground_stats,
-        "raw_wrist_p95_acc_mps2": acc_fn(raw),
-        "post_wrist_p95_acc_mps2": acc_fn(x),
+        "raw_wrist_p95_acc_mps2": wrist_p95_acc(raw),
+        "post_wrist_p95_acc_mps2": wrist_p95_acc(x),
         "mean_joint_disp_mm": float(np.mean(np.linalg.norm(x - raw, axis=-1)) * 1000.0),
     }
 
@@ -404,15 +406,15 @@ def _build_soma_rest_from_smplx22(
         joints[:, _IDX["left_shoulder"]] - joints[:, _IDX["right_shoulder"]],
     )
 
-    def med_local(frame, c, p):  # median offset of joint c from its parent p, in the frame's axes
-        return np.median(np.einsum("tji,tj->ti", frame, joints[:, _IDX[c]] - joints[:, _IDX[p]]), axis=0)
+    def median_offset_in(frame, child, parent):
+        return np.median(np.einsum("tji,tj->ti", frame, joints[:, _IDX[child]] - joints[:, _IDX[parent]]), axis=0)
 
     lh_off, rh_off, s1_off, lc_off, rc_off = (
-        med_local(R_pel, "left_hip", "pelvis"),
-        med_local(R_pel, "right_hip", "pelvis"),
-        med_local(R_pel, "spine1", "pelvis"),
-        med_local(R_ch, "left_collar", "spine3"),
-        med_local(R_ch, "right_collar", "spine3"),
+        median_offset_in(R_pel, "left_hip", "pelvis"),
+        median_offset_in(R_pel, "right_hip", "pelvis"),
+        median_offset_in(R_pel, "spine1", "pelvis"),
+        median_offset_in(R_ch, "left_collar", "spine3"),
+        median_offset_in(R_ch, "right_collar", "spine3"),
     )
     l_foot = 0.5 * (L[_IDX["left_foot"]] + L[_IDX["right_foot"]])
     foot_dy = float(

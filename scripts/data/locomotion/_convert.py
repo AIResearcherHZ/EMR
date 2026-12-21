@@ -337,15 +337,18 @@ def rest_positions(path: Path) -> dict[str, np.ndarray]:
     return dict(zip(names, pos, strict=True))
 
 
-def read_windows(split: str) -> dict[str, list[int]]:
-    """``{clip: [start, stop)}`` (60 fps source frames) of a split: a name in
-    ``src/emr/configs/benchmarks/`` or a JSON path.
-    """
-    p = (
+def split_file(split: str) -> Path:
+    """A split's JSON: a name in ``src/emr/configs/benchmarks/`` or a path."""
+    return (
         Path(split)
         if Path(split).suffix
         else roots.REPO_ROOT / "src" / "emr" / "configs" / "benchmarks" / f"{split}.json"
     )
+
+
+def read_windows(split: str) -> dict[str, list[int]]:
+    """``{clip: [start, stop)}`` (60 fps source frames) of a split (:func:`split_file`)."""
+    p = split_file(split)
     d = json.loads(p.read_text(encoding="utf-8"))
     w = d.get("windows_60fps")
     if w is None:
@@ -397,7 +400,7 @@ def fit_smplx_betas(
     )
     opt = torch.optim.LBFGS([betas], lr=0.5, max_iter=200, line_search_fn="strong_wolfe")
 
-    def lengths(b):  # limb lengths of the SMPL-X rest skeleton for betas b
+    def lengths(b):
         j = bm(betas=b).joints[0]
         return torch.stack([torch.linalg.norm(j[idx[a]] - j[idx[b2]]) for a, b2, _, _ in limbs])
 
@@ -603,7 +606,7 @@ class Body:
 
         x = np.concatenate([self.identity[0, :n_coeffs].numpy(), self.scale[0, shoulders].numpy()]).astype(float)
 
-        def err(xv):  # mean marker error per target, mm
+        def err(xv):
             dist = [np.linalg.norm(a - t, axis=-1) for a, t in zip(apply(xv), targets, strict=False)]
             return (1e3 * np.concatenate(dist).mean(0)).round(1).tolist()
 
@@ -1238,12 +1241,7 @@ def main_bones_seed_smplx(argv: list[str] | None = None) -> None:
     torch.set_num_threads(1)
     moves = list(args.moves or [])
     if args.split:
-        p = (
-            Path(args.split)
-            if Path(args.split).suffix
-            else roots.REPO_ROOT / "src" / "emr" / "configs" / "benchmarks" / f"{args.split}.json"
-        )
-        moves += json.loads(p.read_text(encoding="utf-8"))["clips"]
+        moves += json.loads(split_file(args.split).read_text(encoding="utf-8"))["clips"]
     if not moves:
         ap.error("give --split or --moves")
     i, n = (int(x) for x in args.shard.split("/"))

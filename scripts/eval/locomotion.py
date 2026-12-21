@@ -44,6 +44,7 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
     """
     from emr import paths
     from emr.datasets.hoi_body import is_hoi_dataset_npz, load_hoi_body
+    from emr.datasets.humanml3d import is_humanml3d_smplx_npz, load_humanml3d_smplx
     from emr.human.smplx import load_smplx_npz
     from emr.human.soma import is_soma_npz, load_soma_npz
 
@@ -68,10 +69,15 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
         return motion.slice(*frames) if frames is not None else motion
     if hm.get("format") == "auto":
         root_dir = {"data": paths.DATA_DIR, "repo": paths.REPO_ROOT}[hm.get("source_root", "data")]
+        src_p = root_dir / hm["source"]
         hm["format"] = (
             "soma_npz"
-            if is_soma_npz(root_dir / hm["source"])
-            else ("hoi_dataset_npz" if is_hoi_dataset_npz(root_dir / hm["source"]) else "amass_npz")
+            if is_soma_npz(src_p)
+            else (
+                "hoi_dataset_npz"
+                if is_hoi_dataset_npz(src_p)
+                else ("humanml3d_smplx_npz" if is_humanml3d_smplx_npz(src_p) else "amass_npz")
+            )
         )
     if reference_dir is not None:
         src = Path(reference_dir) / (Path(hm["source"]).stem + ".npz")
@@ -82,10 +88,14 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
             format=(
                 "soma_npz"
                 if is_soma_npz(ref_path)
-                else ("hoi_dataset_npz" if is_hoi_dataset_npz(ref_path) else "amass_npz")
+                else (
+                    "hoi_dataset_npz"
+                    if is_hoi_dataset_npz(ref_path)
+                    else ("humanml3d_smplx_npz" if is_humanml3d_smplx_npz(ref_path) else "amass_npz")
+                )
             ),
         )
-    if hm.get("format") not in ("amass_npz", "soma_npz", "hoi_dataset_npz"):
+    if hm.get("format") not in ("amass_npz", "soma_npz", "hoi_dataset_npz", "humanml3d_smplx_npz"):
         raise NotImplementedError(f"human source format {hm.get('format')!r}")
     root = hm.get("source_root", "data")
     if root not in ("data", "repo"):
@@ -99,6 +109,8 @@ def load_human(meta: dict, cache: dict, body_models: str | None, reference_dir: 
             cache[key] = load_soma_npz(source)
         elif hm["format"] == "hoi_dataset_npz":
             cache[key] = load_hoi_body(source, model_dir=body_models)
+        elif hm["format"] == "humanml3d_smplx_npz":
+            cache[key] = load_humanml3d_smplx(source, model_dir=body_models)
         else:
             cache[key] = load_smplx_npz(source, model_dir=body_models)
     motion = cache[key]

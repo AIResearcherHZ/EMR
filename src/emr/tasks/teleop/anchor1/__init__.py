@@ -1,17 +1,5 @@
 """Anchor 1 (Archon Robotics) sparse H' teleoperation, unknown-skeleton calibration, and MuJoCo Sim-Deploy.
 
-Organized cleanly under ``emr.tasks.teleop.anchor1``:
-
-- ``common.py``: constants, ecosystem joint presets, quaternion/sequence helpers, unit-PDV, Revo2 slots.
-- ``calibration.py``: L1/L2/L3 unknown-skeleton calibration, exact v6 parity, ``Anchor1SparseMapper``,
-  and ``Anchor1VR5Mapper``.
-- ``protocol.py``: ZMQ Protocol-v5 wire framing, timing metadata, 5-frame causal window, ``Anchor1ZMQPublisher``,
-  and ``Anchor1ZMQSubscriber``.
-- ``archive.py``: ``Anchor1HPrimeTrajectory``, ``hprime.npz`` I/O, and ``soma_sparse_ik_targets_v1`` sidecars.
-- ``runtime.py``: ``Anchor1SparseTeleop``, ``Anchor1AsyncHandWorker``, and ``Anchor1WholeBodyTeleop``.
-- ``sim.py``: pure-Python CPU MuJoCo Sim-Deploy (``Anchor1RobotFK``, ``Anchor1PolicyRuntime``,
-  ``Anchor1MuJoCoSim``, articulated Revo2 display builder, and translucent reference ghost overlay).
-
 Imports neither ``torch``, ``jax``, ``zmq``, ``onnxruntime``, nor ``mujoco`` at import time.
 """
 

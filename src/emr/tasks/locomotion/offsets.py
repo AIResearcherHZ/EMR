@@ -29,7 +29,6 @@ from collections.abc import Mapping
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-# SMPL-X canonical frame (x left, y up, z forward) -> z-up world, subject facing +x.
 from emr.human.smplx import SMPLX_TO_WORLD
 
 

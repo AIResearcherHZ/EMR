@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree, cKDTree
 
 from emr.paths import DATA_DIR, REPO_ROOT
 
@@ -107,13 +107,13 @@ def test_vertex_tree_memo_across_clips_and_distinct_meshes(monkeypatch):
         object_stage._VERTEX_TREES.clear()
 
     builds = {"n": 0}
-    orig_tree = cKDTree
+    orig_tree = KDTree
 
     def counting_tree(data, *a, **kw):
         builds["n"] += 1
         return orig_tree(data, *a, **kw)
 
-    monkeypatch.setattr("scipy.spatial.cKDTree", counting_tree)
+    monkeypatch.setattr("scipy.spatial.KDTree", counting_tree)
 
     d1 = object_stage.hand_object_distance(clip1, "right", upper=0.25)
     assert builds["n"] == 1
@@ -143,9 +143,10 @@ def test_retarget_program_release_and_fast_solver_config(monkeypatch):
 
     calls = {"release": 0, "jax_clear": 0}
     m = HOIPipeline.__new__(HOIPipeline)
-    m._floating = SimpleNamespace(release_programs=lambda: calls.__setitem__("release", calls["release"] + 1))
+    m.hands = SimpleNamespace(release_programs=lambda: calls.__setitem__("release", calls["release"] + 1))
     monkeypatch.setattr(jax, "clear_caches", lambda: calls.__setitem__("jax_clear", calls["jax_clear"] + 1))
     monkeypatch.setattr(pipe_mod, "map_limit", lambda: 65_530)
+    monkeypatch.setenv("EMR_FAST_PREP", "1")
 
     monkeypatch.setattr(pipe_mod, "map_count", lambda: 50_000)
     m._release_hand_programs()
@@ -158,6 +159,11 @@ def test_retarget_program_release_and_fast_solver_config(monkeypatch):
     monkeypatch.setattr(pipe_mod, "map_count", lambda: 59_000)
     m._release_hand_programs()
     assert calls["release"] == 1 and calls["jax_clear"] == 0
+
+    monkeypatch.setenv("EMR_FAST_PREP", "0")
+    monkeypatch.setattr(pipe_mod, "map_count", lambda: 50_000)
+    m._release_hand_programs()
+    assert calls["release"] == 2 and calls["jax_clear"] == 0
 
     fast = HOIFastPipeline("unitree_g1_sharpa_wave")
     bcfg, hcfg = fast._body_and_hand_cfg()

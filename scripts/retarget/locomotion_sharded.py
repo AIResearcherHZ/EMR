@@ -35,6 +35,7 @@ import json
 import os
 import shutil
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -172,6 +173,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--mode", choices=("clips", "packed"), default="clips")
     ap.add_argument("--robot", default="unitree_g1")
     ap.add_argument("--human-model", choices=("smplx", "soma"), default="smplx")
+    ap.add_argument(
+        "--loader",
+        choices=("auto", "smplx", "soma"),
+        default=None,
+        help="input loader (default: matches --human-model; use 'auto' for HumanML3D or hoi_dataset)",
+    )
     ap.add_argument("--config", type=Path, default=None, help="optional custom retargeting config JSON")
     ap.add_argument("--in-dir", type=Path, default=None, help="input .npz directory")
     ap.add_argument("--out-dir", type=Path, required=True, help="output directory (or packed destination)")
@@ -202,25 +209,90 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def _run_clips(args: argparse.Namespace) -> int:
-    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    os.environ.setdefault("OMP_NUM_THREADS", "1")
-    os.environ.setdefault("MKL_NUM_THREADS", "1")
+def _engine(args: argparse.Namespace) -> tuple[Any, Any]:
+    """Single-threaded engine and clip loader of one shard."""
+    for var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ.setdefault(var, "1")
     from emr.solvers import configure_jax_env, set_cpu_device_count
-    from emr.solvers.jax_setup import trim_heap
 
     configure_jax_env()
     set_cpu_device_count(1)
-    import jax
     import torch
 
     torch.set_num_threads(1)
     from emr.human.smplx import load_smplx_npz
-    from emr.human.soma import load_soma_npz
+    from emr.human.soma import load_motion_npz, load_soma_npz
     from emr.tasks.locomotion.engine import LocomotionRetargeter
 
+    loader = {"auto": load_motion_npz, "soma": load_soma_npz}.get(args.loader or args.human_model, load_smplx_npz)
+    eng = LocomotionRetargeter(
+        args.robot, args.config, human_model=args.human_model, self_collision=args.self_collision
+    )
+    return eng, loader
+
+
+def _status(args: argparse.Namespace, eng: Any, kind: str, assigned: int, **extra: float) -> dict[str, Any]:
+    return {
+        "robot": args.robot,
+        "config": eng.config.path,
+        "human_model": args.human_model,
+        "self_collision": args.self_collision,
+        "shard": args.shard,
+        f"{kind}_assigned": assigned,
+        "done": 0,
+        "frames": 0,
+        "solve_s": 0.0,
+        **extra,
+        f"nonfinite_{kind}": [],
+        "max_limit_viol": 0.0,
+        "min_sphere_bottom_mm": 1e9,
+    }
+
+
+def _units(names: list[str], pad: Callable[[str], int], chunk: int) -> list[list[str]]:
+    """``names`` in runs of at most ``chunk`` sharing one padded length."""
+    units: list[list[str]] = []
+    for c in names:
+        if not units or pad(units[-1][-1]) != pad(c) or len(units[-1]) == chunk:
+            units.append([])
+        units[-1].append(c)
+    return units
+
+
+def _check(eng: Any, st: dict[str, Any], kind: str, name: str, res: Any) -> None:
+    checks = eng.sanity(res.q)
+    if int(checks["nonfinite"]) > 0 or not np.isfinite(res.q).all():
+        st[f"nonfinite_{kind}"].append(name)
+    st["max_limit_viol"] = max(st["max_limit_viol"], float(checks["limit_violation_config"]))
+    sb_mm = float(checks.get("sphere_bottom_min", float("nan"))) * 1e3
+    if np.isfinite(sb_mm):
+        st["min_sphere_bottom_mm"] = min(st["min_sphere_bottom_mm"], sb_mm)
+    st["frames"] += res.num_frames
+
+
+def _release_compiled(eng: Any) -> None:
+    """Drop the compiled programs of the last padded length so the shard's memory stays flat."""
+    import jax
+
+    from emr.solvers.jax_setup import trim_heap
+
+    for off in getattr(eng, "_offline", {}).values():
+        off.compiled.clear()
+    jax.clear_caches()
+    gc.collect()
+    trim_heap()
+
+
+def _write_status(path: Path, st: dict[str, Any], t_wall: float) -> None:
+    st["wall_s"] = round(time.perf_counter() - t_wall, 2)
+    st["solve_fps"] = round(st["frames"] / max(st["solve_s"], 1e-9), 1)
+    atomic_write_json(path, st, indent=1)
+
+
+def _run_clips(args: argparse.Namespace) -> int:
     if args.in_dir is None:
         raise SystemExit("--in-dir is required for --mode clips")
+    eng, loader = _engine(args)
     t_wall = time.perf_counter()
     manifest_path = args.in_dir / "_prep_manifest.json"
     if args.clips_json is not None:
@@ -251,36 +323,10 @@ def _run_clips(args: argparse.Namespace) -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     shard_dir = args.out_dir / "_shards"
     shard_dir.mkdir(exist_ok=True)
-    loader = load_soma_npz if args.human_model == "soma" else load_smplx_npz
-    eng = LocomotionRetargeter(
-        args.robot, args.config, human_model=args.human_model, self_collision=args.self_collision
-    )
-    st: dict[str, Any] = {
-        "robot": args.robot,
-        "config": eng.config.path,
-        "human_model": args.human_model,
-        "self_collision": args.self_collision,
-        "shard": args.shard,
-        "clips_assigned": len(clips),
-        "done": 0,
-        "frames": 0,
-        "solve_s": 0.0,
-        "compile_s": 0.0,
-        "nonfinite_clips": [],
-        "max_limit_viol": 0.0,
-        "min_sphere_bottom_mm": 1e9,
-    }
-
-    def _eff_len(c: str) -> int:
-        length = clip_frames[c]
-        return min(length, args.max_frames) if args.max_frames else length
-
-    padded = {c: -(-_eff_len(c) // args.bucket) * args.bucket for c in clips}
-    units: list[list[str]] = []
-    for c in clips:
-        if not units or padded[units[-1][-1]] != padded[c] or len(units[-1]) == args.chunk:
-            units.append([])
-        units[-1].append(c)
+    st = _status(args, eng, "clips", len(clips), compile_s=0.0)
+    lengths = {c: min(clip_frames[c], args.max_frames) if args.max_frames else clip_frames[c] for c in clips}
+    padded = {c: -(-lengths[c] // args.bucket) * args.bucket for c in clips}
+    units = _units(clips, padded.__getitem__, args.chunk)
 
     for u, unit in enumerate(units):
         part = (
@@ -297,30 +343,15 @@ def _run_clips(args: argparse.Namespace) -> int:
             st["solve_s"] += sum(t["batch_solve_s"] for t in batches.values())
             st["compile_s"] += sum(t["batch_compile_s"] for t in batches.values())
             for c, res in zip(part, results, strict=True):
-                st["frames"] += res.num_frames
-                checks = eng.sanity(res.q)
-                if int(checks["nonfinite"]) > 0 or not np.isfinite(res.q).all():
-                    st["nonfinite_clips"].append(c)
-                st["max_limit_viol"] = max(st["max_limit_viol"], float(checks["limit_violation_config"]))
-                sb_mm = float(checks.get("sphere_bottom_min", float("nan"))) * 1e3
-                if np.isfinite(sb_mm):
-                    st["min_sphere_bottom_mm"] = min(st["min_sphere_bottom_mm"], sb_mm)
+                _check(eng, st, "clips", c, res)
                 res.save(args.out_dir / f"{c}.npz")
         if u + 1 < len(units) and padded[units[u + 1][0]] != padded[unit[0]]:
-            for off in getattr(eng, "_offline", {}).values():
-                off.compiled.clear()
-            jax.clear_caches()
-            gc.collect()
-            trim_heap()
+            _release_compiled(eng)
         st["done"] += len(unit)
         if part and (u + 1 == len(units) or st["done"] // args.log_every != (st["done"] - len(unit)) // args.log_every):
-            st["wall_s"] = round(time.perf_counter() - t_wall, 2)
-            st["solve_fps"] = round(st["frames"] / max(st["solve_s"], 1e-9), 1)
-            atomic_write_json(shard_dir / f"shard_{i}.json", st, indent=1)
+            _write_status(shard_dir / f"shard_{i}.json", st, t_wall)
 
-    st["solve_fps"] = round(st["frames"] / max(st["solve_s"], 1e-9), 1)
-    st["wall_s"] = round(time.perf_counter() - t_wall, 2)
-    atomic_write_json(shard_dir / f"shard_{i}.json", st, indent=1)
+    _write_status(shard_dir / f"shard_{i}.json", st, t_wall)
     print(
         f"DONE [{args.in_dir.name} s{i}/{n}] clips={st['done']} frames={st['frames']:,} "
         f"solve_fps={st['solve_fps']} nonfinite={len(st['nonfinite_clips'])} "
@@ -341,25 +372,11 @@ def _run_packed(args: argparse.Namespace) -> int:
             flush=True,
         )
         return 0
-
-    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    os.environ.setdefault("OMP_NUM_THREADS", "1")
-    os.environ.setdefault("MKL_NUM_THREADS", "1")
-    from emr.solvers import configure_jax_env, set_cpu_device_count
-    from emr.solvers.jax_setup import trim_heap
-
-    configure_jax_env()
-    set_cpu_device_count(1)
-    import jax
-    import torch
-
-    torch.set_num_threads(1)
-    from emr.human.smplx import load_smplx_npz
-    from emr.human.soma import load_soma_npz
-    from emr.tasks.locomotion.engine import LocomotionRetargeter
-
-    if args.in_dir is None or expected is None:
-        raise SystemExit("--in-dir and --clips-json are required for --mode packed solve")
+    if args.in_dir is None:
+        raise SystemExit("--in-dir is required for --mode packed solve")
+    eng, loader = _engine(args)
+    if expected is None:
+        expected = sorted(p.stem for p in args.in_dir.glob("*.npz"))
     t_wall = time.perf_counter()
     i, n = (int(x) for x in args.shard.split("/"))
     frames120: dict[str, int] = {}
@@ -374,32 +391,11 @@ def _run_packed(args: argparse.Namespace) -> int:
     moves = sorted(expected, key=lambda m: (_pad_len(m), m))[i::n]
     if args.limit is not None:
         moves = moves[: args.limit]
-    units: list[list[str]] = []
-    for m in moves:
-        if not units or _pad_len(units[-1][-1]) != _pad_len(m) or len(units[-1]) == args.chunk:
-            units.append([])
-        units[-1].append(m)
+    units = _units(moves, _pad_len, args.chunk)
 
     shard_dir = args.chunks_dir / f"s{i}"
     shard_dir.mkdir(parents=True, exist_ok=True)
-    loader = load_soma_npz if args.human_model == "soma" else load_smplx_npz
-    eng = LocomotionRetargeter(
-        args.robot, args.config, human_model=args.human_model, self_collision=args.self_collision
-    )
-    st: dict[str, Any] = {
-        "robot": args.robot,
-        "config": eng.config.path,
-        "human_model": args.human_model,
-        "self_collision": args.self_collision,
-        "shard": args.shard,
-        "moves_assigned": len(moves),
-        "done": 0,
-        "frames": 0,
-        "solve_s": 0.0,
-        "nonfinite_moves": [],
-        "max_limit_viol": 0.0,
-        "min_sphere_bottom_mm": 1e9,
-    }
+    st = _status(args, eng, "moves", len(moves))
 
     def _load_unit(unit: list[str]) -> list[Any]:
         return [loader(args.in_dir / f"{m}.npz") for m in unit]
@@ -424,23 +420,14 @@ def _run_packed(args: argparse.Namespace) -> int:
             results = eng.retarget_many(motions, devices=1, bucket=args.bucket)
             batches = {r.timing["batch_index"]: r.timing for r in results}
             st["solve_s"] += sum(t["batch_solve_s"] for t in batches.values())
-            qs = []
             for m, res in zip(unit, results, strict=True):
-                checks = eng.sanity(res.q)
-                if int(checks["nonfinite"]) > 0 or not np.isfinite(res.q).all():
-                    st["nonfinite_moves"].append(m)
-                st["max_limit_viol"] = max(st["max_limit_viol"], float(checks["limit_violation_config"]))
-                sb_mm = float(checks.get("sphere_bottom_min", float("nan"))) * 1e3
-                if np.isfinite(sb_mm):
-                    st["min_sphere_bottom_mm"] = min(st["min_sphere_bottom_mm"], sb_mm)
-                qs.append(np.asarray(res.q, dtype=np.float32))
-                st["frames"] += res.num_frames
+                _check(eng, st, "moves", m, res)
+            qs = [np.asarray(res.q, dtype=np.float32) for res in results]
             lengths = np.array([len(q) for q in qs], dtype=np.int64)
-            starts = np.concatenate([[0], np.cumsum(lengths)[:-1]])
             atomic_savez(
                 out_npz,
                 names=np.array(unit),
-                start=starts,
+                start=np.concatenate([[0], np.cumsum(lengths)[:-1]]),
                 length=lengths,
                 q=np.concatenate(qs, axis=0),
                 joint_names=np.array(results[0].joint_names),
@@ -448,18 +435,10 @@ def _run_packed(args: argparse.Namespace) -> int:
             )
             st["done"] += len(unit)
             if u + 1 < len(units) and _pad_len(units[u + 1][0]) != _pad_len(unit[0]):
-                for off in getattr(eng, "_offline", {}).values():
-                    off.compiled.clear()
-                jax.clear_caches()
-                gc.collect()
-                trim_heap()
-            st["wall_s"] = round(time.perf_counter() - t_wall, 2)
-            st["solve_fps"] = round(st["frames"] / max(st["solve_s"], 1e-9), 1)
-            atomic_write_json(shard_dir / "status.json", st, indent=1)
+                _release_compiled(eng)
+            _write_status(shard_dir / "status.json", st, t_wall)
 
-    st["wall_s"] = round(time.perf_counter() - t_wall, 2)
-    st["solve_fps"] = round(st["frames"] / max(st["solve_s"], 1e-9), 1)
-    atomic_write_json(shard_dir / "status.json", st, indent=1)
+    _write_status(shard_dir / "status.json", st, t_wall)
     print(
         f"DONE packed s{i}/{n}: moves={st['done']} frames={st['frames']:,} nonfinite={len(st['nonfinite_moves'])}",
         flush=True,

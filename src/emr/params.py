@@ -77,7 +77,6 @@ _HUMANOIDS = (
     "unitree_r1",
     "unitree_r1_air",
 )
-# humanoids with a tuned parkour config (configs/parkour/parc_to_<robot>.json); the others follow the same recipe
 _PARKOUR_HUMANOIDS = ("unitree_g1", "roboparty_rp1")
 ROBOTS: dict[str, RobotEntry] = {
     "sharpa_wave": RobotEntry(

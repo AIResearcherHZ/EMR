@@ -78,10 +78,8 @@ def segment_closest_points(a0: Any, a1: Any, b0: Any, b1: Any, eps: float = 1e-1
     b = xp.sum(d1 * d2, -1)
     denom = a * e - b * b
     s = xp.where(denom > eps, xp.clip((b * f - c * e) / xp.where(denom > eps, denom, 1.0), 0.0, 1.0), 0.0)
-    # b a point: its foot on a
     s = xp.where(a > eps, xp.where(e > eps, s, xp.clip(-c / xp.where(a > eps, a, 1.0), 0.0, 1.0)), 0.0)
     t = xp.where(e > eps, (b * s + f) / xp.where(e > eps, e, 1.0), 0.0)
-    # t outside [0, 1]: clamp it and recompute s for the clamped t
     tc = xp.clip(t, 0.0, 1.0)
     s = xp.where((t != tc) & (a > eps), xp.clip((tc * b - c) / xp.where(a > eps, a, 1.0), 0.0, 1.0), s)
     return a0 + s[..., None] * d1, b0 + tc[..., None] * d2
@@ -236,7 +234,7 @@ class LinkPairSelfCollision(SelfCollisionConstraint):
             raise ValueError("a self-collision pair inside one frame")
         link_pairs, lp = np.unique(np.stack([a, b], axis=1), axis=0, return_inverse=True)
         lp, n, radii = lp.reshape(-1), len(link_pairs), np.asarray(robot.flat_collision_radii, dtype=np.float64)
-        offsets = np.full((n, k, k), -np.inf)  # h = d - offset: +inf where there is no pair
+        offsets = np.full((n, k, k), -np.inf)
         index = np.zeros((n, k, k), dtype=np.int64)
         offsets[lp, sa, sb] = (
             radii[pairs[:, 0]]
@@ -256,10 +254,10 @@ class LinkPairSelfCollision(SelfCollisionConstraint):
         """Per link pair: the smallest ``h`` and the index (into ``sc_pairs``) of its sphere pair, from
         the dense blocks. Also returns the sphere centres ``[N, 3]`` for the Jacobian."""
         bl = self.blocks
-        padded = jax.vmap(transform_points)(joint_tfs, self.robot.padded_collision_positions)  # [nv, K, 3]
+        padded = jax.vmap(transform_points)(joint_tfs, self.robot.padded_collision_positions)
         pos = padded.reshape(-1, 3)[self.robot.collision_slice_indices]
-        p = padded - joint_tfs[0, :3, 3]  # near the origin, for the |x|^2 + |y|^2 - 2 x.y form below
-        pa = p[bl["a"]]  # [L, K, 3]
+        p = padded - joint_tfs[0, :3, 3]
+        pa = p[bl["a"]]
         pb = p[bl["b"]]
         h = (
             jnp.sqrt(
@@ -272,7 +270,7 @@ class LinkPairSelfCollision(SelfCollisionConstraint):
             ).reshape(len(bl["a"]), -1)
             - bl["offsets"]
         )
-        if self.pairs_per_link > 1:  # the whole [L, K * K] blocks; rows() picks the extra pairs
+        if self.pairs_per_link > 1:
             return h, jnp.asarray(bl["index"]), pos
         arg = jnp.argmin(h, axis=1)
         return (
@@ -288,17 +286,15 @@ class LinkPairSelfCollision(SelfCollisionConstraint):
         ``max_rows`` closest link pairs; ``pairs_per_link`` pairs for the ``multi_links`` closest)."""
         joint_tfs = self.robot.joint_to_world_transforms(q) if tfs is None else tfs
         h_min, idx, pos = self.closest_per_link_pair(joint_tfs)
-        if self.pairs_per_link > 1:  # h_min, idx: the whole blocks [L, K * K]
+        if self.pairs_per_link > 1:
             arg = jnp.argmin(h_min, axis=1)
             h1 = jnp.take_along_axis(h_min, arg[:, None], axis=1)[:, 0]
             i1 = jnp.take_along_axis(idx, arg[:, None], axis=1)[:, 0]
-            # link pairs chosen by their closest sphere pair, closest first
             sel = jax.lax.top_k(-h1, self.num_link_pairs if self.max_rows is None else self.max_rows)[1]
             multi = sel[: self.multi_links]
             keep = jnp.concatenate(
                 [
                     i1[sel],
-                    # the next closest pairs
                     jnp.take_along_axis(
                         idx[multi], jax.lax.top_k(-h_min[multi], self.pairs_per_link)[1][:, 1:], axis=1
                     ).reshape(-1),
@@ -306,7 +302,6 @@ class LinkPairSelfCollision(SelfCollisionConstraint):
             )
         else:
             keep = idx if self.max_rows is None else idx[jax.lax.top_k(-h_min, self.max_rows)[1]]
-        # h of the kept pairs, exactly as frax computes it (the dense form only selects them)
         pairs = jnp.asarray(self.robot.sc_pairs)[keep]
         margin = self.margin if np.ndim(self.margin) == 0 else jnp.asarray(self.margin)[keep]
         h_keep = (
@@ -364,7 +359,7 @@ class CapsuleSelfCollision(InequalityConstraint):
         if margin.ndim and margin.shape != (len(self.pairs),):
             raise ValueError(f"margin: one value per capsule pair ({len(self.pairs)}), got {margin.shape}")
         self.margin = float(margin) if not margin.ndim else margin
-        self.offset = self.radius[self.pairs[:, 0]] + self.radius[self.pairs[:, 1]] + margin  # [M]
+        self.offset = self.radius[self.pairs[:, 0]] + self.radius[self.pairs[:, 1]] + margin
         self.gain = gain
         self.penalty = DEFAULT_PENALTY if penalty is None else penalty
         self.max_rows = None if max_rows is None or max_rows >= len(self.pairs) else int(max_rows)
@@ -601,7 +596,7 @@ class LinkPointFloorConstraint(InequalityConstraint):
         if len(pts) != len(self.joint_idx) or not pts or min(len(p) for p in pts) == 0:
             raise ValueError("LinkPointFloorConstraint needs one non-empty point array per joint index")
         n = max(len(p) for p in pts)
-        self.points = np.zeros((len(pts), n, 3))  # [L, P_max, 3], padded
+        self.points = np.zeros((len(pts), n, 3))
         self.valid = np.zeros((len(pts), n), dtype=bool)
         for i, p in enumerate(pts):
             self.points[i, : len(p)], self.valid[i, : len(p)] = p, True
@@ -853,8 +848,6 @@ class NoSlipTask(Task):
         shares = self.bearing_shares(z_ns)
         if self._single_link_per_foot:
             fj = self.foot_joints
-            # one link per foot: the share-weighted point Jacobian is the link's Jv + Jw x r at the shares'
-            # mean point rb (the shares sum to 1); x and y rows of Jw x rb
             rb = jax.ops.segment_sum(shares[:, None] * r_ns, foot, num_segments=self.num_feet)
             jc = jnp.stack(
                 [
@@ -999,7 +992,6 @@ class MultiStepRetargeter(Retargeter):
     def __init__(self, *args: Any, steps: int = 2, sc_correct: dict | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.steps = int(steps)
-        # {"caps": CapsuleSelfCollision, "frame_joints" [F], "steps", "tol" (m), "dt" (s)} or None
         self.sc_correct = sc_correct
 
     def sc_correct_steps(self, s: SolverState, ref: Any) -> SolverState:
@@ -1029,11 +1021,6 @@ class MultiStepRetargeter(Retargeter):
         return s
 
     def step(self, state: Any, frame: Any, dt: float) -> tuple[Any, Any]:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         ref = self.preprocess(frame)
         info = None
         for _ in range(self.steps):
@@ -1048,9 +1035,9 @@ class SmoothState(NamedTuple):
     q: jax.Array
     qp_warm_start: tuple[jax.Array, jax.Array, jax.Array]
     v_prev: jax.Array
-    act: jax.Array  # [nv] capsule-proximity activity of each velocity coordinate (SCA-local smoothing; zeros if off)
-    vact: jax.Array | None = None  # [nv] speed-cap activity of each velocity coordinate (near-cap smoothing; zeros)
-    tgt: tuple[jax.Array, jax.Array] | None = None  # the previous frame's FrameTask targets (lag_keep; else None)
+    act: jax.Array
+    vact: jax.Array | None = None
+    tgt: tuple[jax.Array, jax.Array] | None = None
 
 
 @jax.tree_util.register_static
@@ -1076,13 +1063,9 @@ class AccelSmoothSolver(DiffIKSolver):
         else:
             P, c, G, h, A, b, cost = super()._qp(q, ref)
         if isinstance(ref, dict) and "v_ref" in ref:
-            # SCA-local term: near an active capsule pair (and for a few frames after) the joints of its two chains
-            # are pulled toward their previous-frame velocity; near-cap term: likewise the joints near their speed
-            # cap and their chains (they ease into and out of the cap), and the root translation (it eases through
-            # the cap instead of popping to make up the legs' lag)
             lam = jnp.asarray(self.accel_weight)
             P, c = P + jnp.diag(lam), c - lam * ref["v_ref"]
-        if isinstance(ref, dict) and "lam_local" in ref:  # SCA-local term (AccelSmoothRetargeter)
+        if isinstance(ref, dict) and "lam_local" in ref:
             P, c = P + jnp.diag(ref["lam_local"]), c - ref["lam_local"] * ref["v_ref_local"]
         return P, c, G, h, A, b, cost
 
@@ -1144,11 +1127,8 @@ class AccelSmoothRetargeter(MultiStepRetargeter):
         self, *args: Any, sca: dict | None = None, vcap: dict | None = None, lag: dict | None = None, **kwargs: Any
     ) -> None:
         super().__init__(*args, **kwargs)
-        self.sca = sca  # SCA-local smoothing: {"caps", "pair_mask" [P, nv], "weight", "near", "decay"} or None
-        # near-cap smoothing: {"v_max" [nv] per IK step (inf: none), "chain" [nv, nv], "weight", "root_weight", "near",
-        # "decay"} or None
+        self.sca = sca
         self.vcap = vcap
-        # tracking-error inertia (solver.lag_keep): {"keep", "feet" [n, F], "frame_joints" [n]} or None
         self.lag = lag
 
     def init(self, frame: Any) -> tuple[Any, Any]:
@@ -1186,17 +1166,12 @@ class AccelSmoothRetargeter(MultiStepRetargeter):
         )
 
     def step(self, state: Any, frame: Any, dt: float) -> tuple[Any, Any]:
-        """Retarget one frame of one hand (the hand ``frame.side`` names), or of both from a mapping.
-
-        Raises ``ValueError`` for keypoints without a palm frame; the retargeter state is then
-        unchanged, so a caller can skip the frame and go on.
-        """
         ref = self.preprocess(frame)
         s = SolverState(q=state.q, qp_warm_start=state.qp_warm_start)
         info = None
         vs = []
         ref_track = ref
-        if self.lag is not None:  # the targets keep lag_keep of the error left at the end of the last frame
+        if self.lag is not None:
             tfs_f = self.solver.robot.joint_to_world_transforms(state.q)[np.asarray(self.lag["frame_joints"])]
             keep = lag_keep_frames(self.lag["keep"], self.lag["feet"], ref.get("contact"))
             lp, lr = lag_targets(tfs_f, *state.tgt, ref["frame_pos"], ref["frame_rmat"], keep)
@@ -1215,8 +1190,6 @@ class AccelSmoothRetargeter(MultiStepRetargeter):
             else (vact0, 0.0)
         )
         for k in range(self.steps):
-            # root velocity reference: the root target's velocity in the first IK step (the one that moves the root
-            # to the new target), zero in the later steps of a frame (they only correct)
             v_ref = (
                 state.v_prev[k].at[:3].set(ref["root_vel"] if k == 0 else jnp.zeros(3, state.q.dtype))
                 if "root_vel" in ref
@@ -1224,10 +1197,6 @@ class AccelSmoothRetargeter(MultiStepRetargeter):
             )
             local = {}
             if self.sca is not None or self.vcap is not None:
-                # SCA-local term: near an active capsule pair (and for a few frames after) the joints of its two
-                # chains are pulled toward their previous-frame velocity; near-cap term: likewise the joints near
-                # their speed cap and their chains (they ease into and out of the cap), and the root translation (it
-                # eases through the cap instead of popping to make up the legs' lag)
                 local = {
                     "lam_local": (self.sca["weight"] * act if self.sca is not None else jnp.zeros_like(act)) + lam_cap,
                     "v_ref_local": state.v_prev[k],

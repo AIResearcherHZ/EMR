@@ -42,6 +42,7 @@ from typing import Any
 import numpy as np
 
 from emr import paths
+from emr.datasets.humoto import HUMOTO_SUPPORT_PAT
 from emr.io import atomic_savez, atomic_write_json
 
 P1_DATASETS: tuple[str, ...] = ("lafan1", "100style", "bones_seed_flat", "omomo", "grab", "arctic", "humoto")
@@ -57,11 +58,6 @@ BONES_BAD_PROPS_PAT = re.compile(
 )
 BONES_BAD_TOM_PAT = re.compile(
     r"\b(climb|climbing|stair|stairs|vault|ladder|crawling|sit|sitting|lying)\b",
-    re.I,
-)
-HUMOTO_SUPPORT_PAT = re.compile(
-    r"(sit|seat|sitting|sofa|couch|bench|bed|lie|lying|recline|squat|kneel|crouch|lean|"
-    r"stair|climb|ladder|ramp|slope|under_the_table|on_the_floor|stand_on|step_stool)",
     re.I,
 )
 
@@ -292,9 +288,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.apply_bones_filter and extra:
                 tmp_dir = root / "_tmp_bones_seed_flat"
                 rep = filter_packed_npz(ds_dir, tmp_dir, set(extra.keys()))
-                for fn in ("split_bones_seed_flat.json",):
-                    if (ds_dir / fn).is_file():
-                        shutil.copy2(ds_dir / fn, tmp_dir / fn)
+                if (ds_dir / "split_bones_seed_flat.json").is_file():
+                    shutil.copy2(ds_dir / "split_bones_seed_flat.json", tmp_dir / "split_bones_seed_flat.json")
                 atomic_write_json(
                     tmp_dir / "_support_filter_applied.json",
                     {"extra_removed_found": len(rep["removed_found"])},
@@ -332,9 +327,7 @@ def main(argv: list[str] | None = None) -> int:
                 excl_map[p.stem] = [reason]
                 if (ds == "omomo" and args.apply_omomo_low_pelvis) or (ds == "humoto" and args.apply_humoto_filter):
                     p.unlink()
-                    continue
-                if ds in ("omomo", "humoto"):
-                    continue
+                continue
             with np.load(p, allow_pickle=False) as z:
                 frames += int(z["q"].shape[0])
             kept_names.append(p.stem)

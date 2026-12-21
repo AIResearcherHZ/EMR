@@ -303,7 +303,7 @@ def _cavity_plug_parts_uncached(
         box = box[np.all((origin + pitch * box) @ planes[:, :3].T + planes[:, 3] <= 0.0, axis=1)]
         if (
             bool(np.all((box >= 0) & (box < shape)))
-            and float(depth[box[:, 0], box[:, 1], box[:, 2]].min(initial=np.inf)) > 0.0
+            and float(depth[tuple(box.astype(np.intp).T)].min(initial=np.inf)) > 0.0
         ):
             parts.append(hv)
             covered[idx[:, 0], idx[:, 1], idx[:, 2]] = True

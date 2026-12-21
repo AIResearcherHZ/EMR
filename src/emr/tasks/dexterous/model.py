@@ -828,7 +828,7 @@ def merged_rows(model: HandModel, x, ref, cfg, sel, margin_mm: float, slide: boo
         * (jnp.einsum("fij,fj->fi", T[:, :3, :3], model.palmar_dir) - ref["d"])
     )
     depth = model.depth_at(P, ref, sel["pts"], sel["planes"])
-    gate = ref.get("prior_gate", hp)  # has_prev, or 1 under FraxSettings.prior_first
+    gate = ref.get("prior_gate", hp)
     r_prior = gate * jnp.concatenate(
         [
             ref["prior_wt"] * MM * (q[:3] - tgt[:3]),

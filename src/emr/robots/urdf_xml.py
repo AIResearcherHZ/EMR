@@ -165,8 +165,8 @@ def parse_urdf_xml(
     joints: list[JointSpec] = []
     for j in root.findall("joint"):
         jname, jtype = j.attrib["name"], j.attrib["type"]
-        parent = j.find("parent").attrib["link"]  # type: ignore[union-attr]
-        child = j.find("child").attrib["link"]  # type: ignore[union-attr]
+        parent = j.find("parent").attrib["link"]
+        child = j.find("child").attrib["link"]
         origin = _origin_matrix(j.find("origin"))
         ax_el = j.find("axis")
         axis = (

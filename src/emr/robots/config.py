@@ -17,14 +17,10 @@ from typing import Any
 from emr.paths import ASSETS_DIR
 from emr.paths import CONFIG_DIR as _PACKAGE_CONFIG_DIR
 
-# Robot configs shipped with the package (src/emr/configs/robots/<name>.json).
 CONFIG_DIR = _PACKAGE_CONFIG_DIR / "robots"
 
 FINGERS: tuple[str, ...] = ("thumb", "index", "middle", "ring", "pinky")
 SEGMENTS: tuple[str, ...] = ("proximal", "middle", "distal")
-# A finger whose middle and distal phalanges are one rigid link (RP Hand: the PIP drives a link that
-# runs to the fingertip, no DIP) lists only these two segments; its distal link takes the human
-# middle and distal regions.
 FUSED_SEGMENTS: tuple[str, ...] = ("proximal", "distal")
 PALM_KEYPOINTS: tuple[str, ...] = ("hand_centre", "index_knuckle", "middle_knuckle", "pinky_knuckle")
 
@@ -36,7 +32,9 @@ class FingerConfig:
     ``flexion_joints[k]`` is the own flexion joint of segment ``segments[k]`` (for the thumb
     CMC_FE, MCP_FE, IP), ordered base to tip; the hinge pairs of Eq. 5 and the synergy of
     the tactile tracker use the same list. A flexion joint may be a URDF mimic follower (RP
-    Hand: the PIPs), which the hand model maps to its actuated source.
+    Hand: the PIPs), which the hand model maps to its actuated source. A finger whose middle and
+    distal phalanges are one rigid link lists only ``FUSED_SEGMENTS``; its distal link takes the
+    human middle and distal regions.
     """
 
     name: str
@@ -90,69 +88,60 @@ class JointCoupling:
 
 @dataclass(frozen=True)
 class GeometryParams:
-    """Parameters of the pad-geometry derivation. None of them is given in the paper."""
+    """Parameters of the pad-geometry derivation (lengths in m). None of them is given in the paper.
 
-    # ASSUMPTION: 1.5 mm pad sample spacing (task guidance: 1-2 mm), coarsened per link
-    # until at most `max_pad_samples` remain (keeps the padded [F, S_max] tensors small;
-    # only the large palm and metacarpal bodies are affected).
+    Pad samples lie ``pad_spacing`` apart, coarsened per link to at most ``max_pad_samples``; the
+    whole-hand collision samples (Eq. 12 / Eq. 18) ``surface_spacing`` apart. A pad sample is palmar
+    (App. G) when its normal is within ``acos(palmar_cos)`` of the link's palmar direction or it lies
+    on a tactile pad link (``RobotConfig.pad_geometry``). The pad apex is sought in the distal
+    ``apex_distal_fraction`` of the distal pad, as the centre of the samples within
+    ``apex_plateau_tol`` of the largest palmar protrusion; its belly axis averages the normals within
+    ``belly_radius``. The palmar centerline (psi_f of Eq. 2) follows the outermost front-facing samples
+    within ``centerline_band`` of the plane of the long axis and the palmar direction, stored as
+    ``centerline_nodes`` nodes uniform in u. A capsule's radius is the ``capsule_radius_percentile``
+    percentile of the lateral half-width of the link's samples about their PCA axis.
+    """
+
     pad_spacing: float = 0.0015
     max_pad_samples: int = 2048
-    # ASSUMPTION: 3 mm spacing for the whole-hand collision samples of Eq. 12 / Eq. 18.
     surface_spacing: float = 0.003
-    # ASSUMPTION: a pad sample is on the palmar face (App. G, S^pal) if its normal is within
-    # 60 deg of the link's palmar direction, or if it lies on a tactile pad component (the
-    # extra links of `RobotConfig.pad_geometry`, e.g. the SHARPA fingertip elastomer).
     palmar_cos: float = 0.5
-    # ASSUMPTION: the pad apex is searched in the distal 2/3 of the distal pad's extent
-    # along the long axis, as the centre of the samples within 1 mm of the maximum palmar
-    # protrusion; its belly axis averages normals within 3 mm of the apex.
     apex_distal_fraction: float = 2.0 / 3.0
     apex_plateau_tol: float = 0.001
     belly_radius: float = 0.003
-    # ASSUMPTION: the palmar centerline (psi_f of Eq. 2) follows the outermost front-facing pad samples (along the
-    # palmar direction) within 3 mm of the plane spanned by the long axis and the palmar direction, in 3 mm axial
-    # bins, and is stored as a polyline of `centerline_nodes` nodes uniform in u.
     centerline_band: float = 0.003
     centerline_nodes: int = 17
-    # ASSUMPTION: capsule radius = 95th percentile of the lateral half-width of the link's
-    # surface samples about the PCA axis (see pad_geometry.derive_hand_geometry).
     capsule_radius_percentile: float = 95.0
     seed: int = 0
 
 
 @dataclass(frozen=True)
 class RobotConfig:
-    """A robot hand config; see ``configs/robots/sharpa_wave.json`` for the documented example."""
+    """A robot hand config; see ``configs/robots/sharpa_wave.json`` for the documented example.
+
+    ``flexion_sign``: +1 when positive joint angles flex (Eq. 5). ``palm_keypoint_links``: the links
+    whose origins are the palm keypoints of Eq. 7. ``palm_test_segments``: the segments the palm-finger
+    hard test (App. D) checks; ``palm_test_exclude``: links of those segments left out of it because
+    they rest against the palm by construction. ``palm_hull_max_planes``: cap on the palm hull's planes
+    for that test (None: every facet); a capped hull is an outer approximation that contains the hull.
+    ``joint_coupling``: passive joints whose law is given here instead of by the URDF, follower ->
+    :class:`JointCoupling`.
+    """
 
     name: str
     urdf: str
     side: str
     palm_link: str
-    # Sign of the robot's flexion convention (Eq. 5): +1 when positive joint angles flex.
     flexion_sign: float
     fingers: dict[str, FingerConfig]
     semantic_map: dict[str, str | None]
     pad_geometry: dict[str, tuple[str, ...]]
     palm_group_links: tuple[str, ...]
-    # ASSUMPTION: the robot "hand centre" of Eq. 7 is the origin of the link named here for
-    # "hand_centre" (SHARPA: the palm frame at the wrist mount), the knuckles the origins of
-    # the MCP_FE joint frames (the paper names the points, not the robot frames).
     palm_keypoint_links: dict[str, str]
     capsule_segments: tuple[str, ...]
-    # ASSUMPTION: segments tested by the palm-finger hard test (App. D); links attached to
-    # the palm (the proximal segments) touch it by construction and are excluded.
     palm_test_segments: tuple[str, ...]
-    # Links left out of the palm-finger hard test although their segment is tested: a link that
-    # rests against the palm body by construction (Dex5-1: the thumb's Link_13R, which touches the
-    # palm housing in the zero pose) would reject every pose.
     palm_test_exclude: tuple[str, ...] = ()
-    # Cap on the palm hull's planes for the palm-finger test (None: every hull facet). A capped hull is
-    # an outer approximation (the most spread normals, each offset to the farthest hull vertex), so it
-    # contains the true hull. Dex5-1's slab-union palm has a 3,126-facet hull, which 512 planes
-    # approximate closely at a fraction of the cost.
     palm_hull_max_planes: int | None = None
-    # Passive joints whose law is given here instead of by the URDF (follower -> coupling); the
-    # kinematics, solvers and evaluator then move them with their source (RobotHand.joint_coupling).
     joint_coupling: dict[str, JointCoupling] = field(default_factory=dict)
     geometry: GeometryParams = field(default_factory=GeometryParams)
     description: str = ""

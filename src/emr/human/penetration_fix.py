@@ -278,7 +278,7 @@ def _numpy_mano_torch_verts(model: Any, dtype: Any) -> Any:
     lbs_w = torch.as_tensor(np.asarray(model.lbs_weights), dtype=dtype)
     pose_mean = torch.as_tensor(np.asarray(model.pose_mean), dtype=dtype)
     parents = [int(p) for p in model.parents]
-    j_rest = j_reg @ v_tmpl  # [16, 3]
+    j_rest = j_reg @ v_tmpl
     rel_j = [j_rest[0]] + [j_rest[i] - j_rest[parents[i]] for i in range(1, len(parents))]
     ident = torch.eye(3, dtype=dtype)
 
@@ -294,7 +294,7 @@ def _numpy_mano_torch_verts(model: Any, dtype: Any) -> Any:
             p = parents[i]
             rots.append(rots[p] @ rot_mats[:, i])
             poss.append(torch.einsum("bij,j->bi", rots[p], rel_j[i]) + poss[p])
-        R_all = torch.stack(rots, dim=1)  # [B, 16, 3, 3]
+        R_all = torch.stack(rots, dim=1)
         t_all = torch.stack(poss, dim=1) - torch.einsum("bnij,nj->bni", R_all, j_rest)
         T_rot = torch.einsum("vn,bnij->bvij", lbs_w, R_all)
         T_tr = torch.einsum("vn,bni->bvi", lbs_w, t_all)
@@ -324,33 +324,33 @@ def fix_penetration(
     )
     np_mano_fwd = _numpy_mano_torch_verts(model, dtype) if is_np_mano else None
 
-    def verts(dg, dh, dt):  # posed MANO vertices in the object frame; dt in mm
+    def verts(dg, dh, dt_mm):
         if np_mano_fwd is not None:
-            v = np_mano_fwd(go + dg, hp + dh, tr + dt / 1000.0)
+            v = np_mano_fwd(go + dg, hp + dh, tr + dt_mm / 1000.0)
         else:
-            v = model(betas=betas, global_orient=go + dg, hand_pose=hp + dh, transl=tr + dt / 1000.0).vertices
+            v = model(betas=betas, global_orient=go + dg, hand_pose=hp + dh, transl=tr + dt_mm / 1000.0).vertices
         return torch.einsum("tij,tvi->tvj", Rt, v - to[:, None])
 
     with torch.no_grad():
         sd0 = f_sdf(verts(torch.zeros_like(go), torch.zeros_like(hp), torch.zeros_like(tr))) * 1000.0
     keep_mask = (sd0 <= st.keep_m * 1000.0).to(dtype)
-    d_go, d_hp, d_tr = (torch.zeros_like(x, requires_grad=True) for x in (go, hp, tr))
-    opt, tol, keep = torch.optim.Adam([d_go, d_hp, d_tr], lr=st.lr), st.tolerance_m * 1000.0, st.keep_m * 1000.0
+    d_go, d_hp, d_tr_mm = (torch.zeros_like(x, requires_grad=True) for x in (go, hp, tr))
+    opt, tol, keep = torch.optim.Adam([d_go, d_hp, d_tr_mm], lr=st.lr), st.tolerance_m * 1000.0, st.keep_m * 1000.0
     d2 = lambda x: x[2:] - 2 * x[1:-1] + x[:-2] if len(x) > 2 else x[:0]  # noqa: E731
     for _ in range(int(st.iters)):
         opt.zero_grad()
-        sd = f_sdf(verts(d_go, d_hp, d_tr)) * 1000.0
+        sd = f_sdf(verts(d_go, d_hp, d_tr_mm)) * 1000.0
         loss = (
             st.w_pen * (torch.relu(-sd - tol) ** 2).sum()
             + st.w_keep * ((torch.relu(sd - keep) * keep_mask) ** 2).sum()
             + st.w_rot * ((d_go**2).sum() + (d_hp**2).sum())
-            + st.w_transl * (d_tr**2).sum()
-            + st.w_smooth * ((d2(d_go) ** 2).sum() + (d2(d_hp) ** 2).sum() + (d2(d_tr) ** 2).sum())
+            + st.w_transl * (d_tr_mm**2).sum()
+            + st.w_smooth * ((d2(d_go) ** 2).sum() + (d2(d_hp) ** 2).sum() + (d2(d_tr_mm) ** 2).sum())
         ) / T
         loss.backward()
         opt.step()
     with torch.no_grad():
-        sd = f_sdf(verts(d_go, d_hp, d_tr)) * 1000.0
+        sd = f_sdf(verts(d_go, d_hp, d_tr_mm)) * 1000.0
     dep0, dep1 = (-sd0).clamp(min=0).amax(1).numpy(), (-sd).clamp(min=0).amax(1).numpy()
     report = {
         "frames": T,
@@ -361,13 +361,13 @@ def fix_penetration(
         "max_depth_mm_p95_after": float(np.percentile(dep1, 95)),
         "rotation_offset_deg_median": float(np.degrees(np.median(d_go.detach().norm(dim=1).numpy()))),
         "finger_offset_deg_median": float(np.degrees(np.median(d_hp.detach().abs().amax(1).numpy()))),
-        "translation_offset_mm_median": float(np.median(d_tr.detach().norm(dim=1).numpy())),
+        "translation_offset_mm_median": float(np.median(d_tr_mm.detach().norm(dim=1).numpy())),
     }
     return {
         **mano_inputs,
         "global_orient": (go + d_go).detach().double().numpy(),
         "hand_pose": (hp + d_hp).detach().double().numpy(),
-        "transl": (tr + d_tr / 1000.0).detach().double().numpy(),
+        "transl": (tr + d_tr_mm / 1000.0).detach().double().numpy(),
     }, report
 
 

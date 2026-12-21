@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,13 +17,6 @@ _spec = importlib.util.spec_from_file_location(
 )
 _ud = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_ud)
-convex_shell, fixed_link_xml, load_mesh, slab_union, tip_offset_vertices = (
-    _ud.convex_shell,
-    _ud.fixed_link_xml,
-    _ud.load_mesh,
-    _ud.slab_union,
-    _ud.tip_offset_vertices,
-)
 
 FINGERS: tuple[str, ...] = ("thumb", "index", "middle", "ring", "pinky")
 TIP_BAND_M, PALM_SLAB_M, DIP_FRACTION, THUMB_IP_FRACTION, L20_WRIST_Z = 0.002, 0.005, 0.48, 0.44, 0.034
@@ -66,7 +58,7 @@ def _visual_mesh(urdf_dir: Path, link: ET.Element):
     files = [m.get("filename") for v in link.findall("visual") for m in v.iter("mesh")]
     if len(files) != 1:
         raise ValueError(f"link {link.get('name')}: expected one visual mesh, got {files}")
-    return load_mesh(urdf_dir / files[0])
+    return _ud.load_mesh(urdf_dir / files[0])
 
 
 def derive(model: str, side: str, assets: Path = ASSETS_DIR) -> dict:
@@ -82,40 +74,32 @@ def derive(model: str, side: str, assets: Path = ASSETS_DIR) -> dict:
         distal = f"{prefix}{finger}_distal"
         if distal not in links:
             raise ValueError(f"{m.stem}_{side}.urdf: no link {distal}")
-        xyz = tip_offset_vertices(_visual_mesh(src, links[distal]).vertices, axis=2, band_m=TIP_BAND_M)
+        xyz = _ud.tip_offset_vertices(_visual_mesh(src, links[distal]).vertices, axis=2, band_m=TIP_BAND_M)
         tips[finger] = {"parent": distal, "xyz_m": [round(float(x), 6) for x in xyz]}
-        extra.append(fixed_link_xml(f"{prefix}{finger}_tip", distal, xyz))
+        extra.append(_ud.fixed_link_xml(f"{prefix}{finger}_tip", distal, xyz))
         if m.fused:
             site, frac = ("ip", THUMB_IP_FRACTION) if finger == "thumb" else ("dip", DIP_FRACTION)
             tips[finger][f"{site}_xyz_m"] = [round(float(x), 6) for x in frac * xyz]
-            extra.append(fixed_link_xml(f"{prefix}{finger}_{site}_site", distal, frac * xyz))
+            extra.append(_ud.fixed_link_xml(f"{prefix}{finger}_{site}_site", distal, frac * xyz))
     wrist = None
     if m.wrist_z is not None:
         wrist = {"name": f"{prefix}wrist_site", "parent": palm, "xyz_m": [0.0, 0.0, m.wrist_z]}
-        extra.append(fixed_link_xml(wrist["name"], palm, (0.0, 0.0, m.wrist_z)))
+        extra.append(_ud.fixed_link_xml(wrist["name"], palm, (0.0, 0.0, m.wrist_z)))
     for name, link in links.items():
         if link.find("collision") is not None:
             mesh = _visual_mesh(src, link)
-            hull = slab_union(mesh, axis=2, slab=PALM_SLAB_M, use_shell=True) if name == palm else convex_shell(mesh)
+            hull = (
+                _ud.slab_union(mesh, axis=2, slab=PALM_SLAB_M, use_shell=True)
+                if name == palm
+                else _ud.convex_shell(mesh)
+            )
             if not hull.is_watertight:
                 raise ValueError(f"{name}: collision shell is not watertight")
             hull.export(dst / "collision" / f"{name}.stl")
             hulls[name] = {"faces": int(len(hull.faces)), "kind": "z-slab union" if name == palm else "convex hull"}
-    out = re.sub(
-        r'<link\s+name="([^"]+)"\s*>.*?</link>',
-        lambda match: re.sub(
-            r'(<collision>.*?<mesh\s+filename=")[^"]+(")',
-            lambda c: f"{c.group(1)}collision/{match.group(1)}.stl{c.group(2)}",
-            match.group(0),
-            flags=re.S,
-        ),
-        text,
-        flags=re.S,
-    )
-    if (n_coll := len(re.findall(r'<collision>.*?filename="collision/', out, flags=re.S))) != len(hulls):
-        raise ValueError(f"{m.stem}_{side}: replaced {n_coll} of {len(hulls)} collision meshes")
+    out = _ud.point_collisions_at_link_shells(text, len(hulls), f"{m.stem}_{side}")
     urdf = dst / f"{m.stem}_{side}_emr.urdf"
-    urdf.write_text(re.sub(r"</robot>\s*$", "".join(extra) + "</robot>\n", out), encoding="utf-8")
+    urdf.write_text(_ud.append_links(out, extra), encoding="utf-8")
     link_or_copy(src / "meshes", dst / "meshes", force=True)
     return {"urdf": urdf.relative_to(assets).as_posix(), "tips": tips, "wrist": wrist, "collision": hulls}
 

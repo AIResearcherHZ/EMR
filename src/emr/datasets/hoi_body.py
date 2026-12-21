@@ -56,7 +56,6 @@ class BodyQualityFilter:
 
 
 DEFAULT_QUALITY_FILTER = BodyQualityFilter()
-# Calibrated against 100STYLE (95.6%) and BONES-SEED (93.3%) to avoid rejecting normal brisk walking.
 CALIBRATED_QUALITY_FILTER = BodyQualityFilter(
     min_frames=60,
     max_root_vel=3.0,
@@ -269,7 +268,6 @@ def simple_filter_body_params(
     trans = np.asarray(params.trans, dtype=np.float64)
     T = len(poses)
 
-    # Position: 3-frame median + SavGol
     pm = trans.copy()
     if T >= 3:
         pm[1:-1] = np.median(np.stack([trans[:-2], trans[1:-1], trans[2:]], axis=0), axis=0)
@@ -277,7 +275,6 @@ def simple_filter_body_params(
     tf = savgol_filter(pm, window_length=win, polyorder=polyorder, axis=0) if win >= polyorder + 2 else pm
     pos_err_mm = np.linalg.norm(tf - trans, axis=-1) * 1e3
 
-    # Body rotations (0:22): hemisphere-continuous quaternions -> 3-frame median -> SavGol
     rv = poses[:, :_BODY_JOINTS, :]
     R = Rotation.from_rotvec(rv.reshape(-1, 3)).as_matrix().reshape(T, _BODY_JOINTS, 3, 3)
     q = Rotation.from_matrix(R.reshape(-1, 3, 3)).as_quat().reshape(T, _BODY_JOINTS, 4)
@@ -482,6 +479,28 @@ def save_smplx_npz(
     )
 
 
+def saved_clip_record(out_path: str | os.PathLike[str], name: str, **extra: Any) -> dict[str, Any] | None:
+    """Manifest record of an intact :func:`save_smplx_npz` output (a resumed clip), or None when it must be
+    converted again."""
+    from emr.io import is_valid_npz
+
+    if not is_valid_npz(out_path, required_keys=("poses", "fps", "gender")):
+        return None
+    try:
+        with np.load(out_path, allow_pickle=False) as z:
+            return {
+                "status": "ok",
+                "name": name,
+                **extra,
+                "frames": int(z["poses"].shape[0]),
+                "fps": float(z["fps"]),
+                "gender": str(z["gender"]),
+                "resumed": True,
+            }
+    except (OSError, EOFError, zipfile.BadZipFile, KeyError, ValueError):
+        return None
+
+
 __all__ = [
     "BodyQualityFilter",
     "CALIBRATED_QUALITY_FILTER",
@@ -500,5 +519,6 @@ __all__ = [
     "read_tier_clip_ids",
     "resolve_hoi_dataset_root",
     "save_smplx_npz",
+    "saved_clip_record",
     "simple_filter_body_params",
 ]

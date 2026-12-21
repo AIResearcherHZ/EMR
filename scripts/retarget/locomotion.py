@@ -234,7 +234,6 @@ def main(argv: list[str] | None = None) -> int:
     paths.use_relative_warning_paths()
     files: list[Path] = []
     for item in args.motion:
-        # as given, else relative to the repository, else relative to the data root (task layout included)
         p = next(
             (c for c in (Path(item), paths.resolve_repo_path(item), paths.resolve_data_path(item)) if c.exists()), None
         )
@@ -303,7 +302,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    # JAX: CPU, float64, single-threaded XLA, N CPU devices; before JAX initialises.
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     from emr.solvers import configure_jax_env, set_cpu_device_count
 
@@ -402,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"{expected_human_model!r}"
                 )
             build_s = time.perf_counter() - t0
-            if args.config is not None:  # keep the IK config next to the results (scripts/eval/locomotion.py reads it)
+            if args.config is not None:
                 atomic_write_bytes(out_dir / "config.json", resolve_locomotion_config(args.config).read_bytes())
             for name, res in resumed.items():
                 if "sanity" not in summary_clips[name]:
@@ -411,11 +409,11 @@ def main(argv: list[str] | None = None) -> int:
         t0 = time.perf_counter()
         results = eng.retarget_many(motions, devices=devices, bucket=args.bucket)
         total_s += time.perf_counter() - t0
-        batches = {r.timing["batch_index"]: r.timing for r in results}  # one batch per frame rate in this chunk
+        batches = {r.timing["batch_index"]: r.timing for r in results}
         solve_s += sum(t["batch_solve_s"] for t in batches.values())
         compile_s += sum(t["batch_compile_s"] for t in batches.values())
 
-        if args.window_repair:  # after the solve, before --smooth-output; not in the solve time
+        if args.window_repair:
             from emr.tasks.locomotion.window_repair import window_repair
 
             t0 = time.perf_counter()
@@ -423,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
             repair_s += time.perf_counter() - t0
             repair_solve_s += sum(r.timing["window_repair_s"] for r in results)
             repair_compile_s += sum(r.timing["window_repair_compile_s"] for r in results)
-        if args.smooth_output:  # after the solve; not in the solve time
+        if args.smooth_output:
             t0 = time.perf_counter()
             results = [eng.smooth(r, window=args.smooth_window) for r in results]
             smooth_s += time.perf_counter() - t0

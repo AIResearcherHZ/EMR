@@ -1041,7 +1041,7 @@ class DirectParkourOptimizer:
                 p_steps = 4 if vmax > 0.005 else (3 if vmax > 0.0018 else 1)
                 p_rho = (6.0e6 if vmax > 0.0055 else 4.0e6) if p_round == 0 else 8.0e6
                 p_sched = [(p_rho, p_steps, True, use_s4, 1.0, min(float(sp.step_max), 0.12), 0.25)]
-                local = _polish_spans(bad | q_bad[:n], fixed, n, int(sp.direct_polish_span))
+                local = _polish_spans(bad, fixed, n, int(sp.direct_polish_span))
                 if local is None:
                     qs, lam_j, cm_j, csm_j = self._solve_window(win, qs, sub_p, q_bad, cush_cur, p_sched, lam_j, log)
                     cm_np = np.asarray(cm_j)[:n]

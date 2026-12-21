@@ -199,7 +199,7 @@ def test_jacobian_matches_jvp(frax, data):
         E = model.robot.velocity_to_qdot_map(x)
         _, jvp = jax.linearize(rows, x)
         J_ref = np.asarray(jax.vmap(jvp, out_axes=1)(E.T))
-        jac = jax.jit(lambda x, ref=ref, sel=sel: fm.jacobian(x, ref, cfg, sel, st.margin_mm))
+        jac = jax.jit(lambda x, ref=ref, sel=sel: fm.jacobian(x, ref, cfg, sel))
         J = np.asarray(jnp.concatenate(jac(x)))
         worst = max(worst, np.abs(J - J_ref).max() / max(1.0, np.abs(J_ref).max()))
     assert worst < 1e-8

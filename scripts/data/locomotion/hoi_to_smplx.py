@@ -103,32 +103,15 @@ def _process_one(job: dict[str, Any]) -> dict[str, Any]:
         ground_smplx_params,
         read_hoi_body,
         save_smplx_npz,
+        saved_clip_record,
     )
 
     fcfg = CALIBRATED_QUALITY_FILTER if job["filter_preset"] == "calibrated" else DEFAULT_QUALITY_FILTER
 
     src = Path(job["src"])
     out_path = Path(job["out_path"])
-    if job["skip_existing"] and not job["audit_only"] and out_path.is_file():
-        import zipfile
-
-        import numpy as np
-
-        from emr.io import is_valid_npz
-
-        if is_valid_npz(out_path, required_keys=("poses", "fps", "gender")):
-            try:
-                with np.load(out_path, allow_pickle=False) as z:
-                    return {
-                        "status": "ok",
-                        "name": src.stem,
-                        "frames": int(z["poses"].shape[0]),
-                        "fps": float(z["fps"]),
-                        "gender": str(z["gender"]),
-                        "resumed": True,
-                    }
-            except (OSError, EOFError, zipfile.BadZipFile, KeyError, ValueError):
-                pass
+    if job["skip_existing"] and not job["audit_only"] and (rec := saved_clip_record(out_path, src.stem)):
+        return rec
     try:
         params = read_hoi_body(
             src,
@@ -152,7 +135,6 @@ def _process_one(job: dict[str, Any]) -> dict[str, Any]:
         else:
             floor_info = {}
         if not job["audit_only"]:
-            # Store source relative to hoi_dataset root (never absolute).
             src_rel = f"hoi_dataset/original/motions/{job['dataset']}/{src.name}"
             params.meta = {**(params.meta or {}), "source": src_rel, "source_root": "data"}
             save_smplx_npz(

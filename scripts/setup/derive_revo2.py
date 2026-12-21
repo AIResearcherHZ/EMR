@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -25,12 +24,6 @@ _spec = importlib.util.spec_from_file_location(
 )
 _ud = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_ud)
-convex_shell, fixed_link_xml, load_mesh, slab_union = (
-    _ud.convex_shell,
-    _ud.fixed_link_xml,
-    _ud.load_mesh,
-    _ud.slab_union,
-)
 
 FINGERS: tuple[str, ...] = ("thumb", "index", "middle", "ring", "pinky")
 PACKAGE, PALM_SLAB_M, DIP_FRACTION, THUMB_IP_FRACTION = "package://revo2_description/", 0.005, 0.48, 0.44
@@ -57,7 +50,7 @@ def derive(side: str, src: Path, dst: Path) -> dict:
         site, frac = ("ip", THUMB_IP_FRACTION) if finger == "thumb" else ("dip", DIP_FRACTION)
         xyz = [frac * float(v) for v in tip.find("origin").get("xyz").split()]
         sites[f"{side}_{finger}_{site}_site"] = {"parent": distal, "xyz_m": [round(v, 6) for v in xyz]}
-        extra.append(fixed_link_xml(f"{side}_{finger}_{site}_site", distal, xyz))
+        extra.append(_ud.fixed_link_xml(f"{side}_{finger}_{site}_site", distal, xyz))
     for name, link in links.items():
         if link.find("collision") is None:
             continue
@@ -68,8 +61,10 @@ def derive(side: str, src: Path, dst: Path) -> dict:
         ):
             raise ValueError(f"{name}: expected identity visual and collision origins")
         files = sorted({m.get("filename") for e in elements for m in e.iter("mesh")})
-        mesh = trimesh.util.concatenate([load_mesh(src / f) for f in files])
-        hull = slab_union(mesh, axis=2, slab=PALM_SLAB_M, use_shell=True) if name == palm else convex_shell(mesh)
+        mesh = trimesh.util.concatenate([_ud.load_mesh(src / f) for f in files])
+        hull = (
+            _ud.slab_union(mesh, axis=2, slab=PALM_SLAB_M, use_shell=True) if name == palm else _ud.convex_shell(mesh)
+        )
         if not hull.is_watertight:
             raise ValueError(f"{name}: collision shell is not watertight")
         hull.export(dst / "collision" / f"{name}.stl")
@@ -78,21 +73,9 @@ def derive(side: str, src: Path, dst: Path) -> dict:
             "faces": int(len(hull.faces)),
             "kind": "z-slab union" if name == palm else "convex hull",
         }
-    out = re.sub(
-        r'<link\s+name="([^"]+)"\s*>.*?</link>',
-        lambda m: re.sub(
-            r'(<collision>.*?<mesh\s+filename=")[^"]+(")',
-            lambda c: f"{c.group(1)}collision/{m.group(1)}.stl{c.group(2)}",
-            m.group(0),
-            flags=re.S,
-        ),
-        text,
-        flags=re.S,
-    )
-    if (n_coll := len(re.findall(r'<collision>.*?filename="collision/', out, flags=re.S))) != len(hulls):
-        raise ValueError(f"revo2_{side}_hand: replaced {n_coll} of {len(hulls)} collision meshes")
+    out = _ud.point_collisions_at_link_shells(text, len(hulls), f"revo2_{side}_hand")
     urdf = dst / f"revo2_{side}_hand_emr.urdf"
-    urdf.write_text(re.sub(r"</robot>\s*$", "".join(extra) + "</robot>\n", out), encoding="utf-8")
+    urdf.write_text(_ud.append_links(out, extra), encoding="utf-8")
     link_or_copy(src / "meshes", dst / "meshes", force=True)
     return {"urdf": urdf.relative_to(ASSETS_DIR).as_posix(), "sites": sites, "collision": hulls}
 

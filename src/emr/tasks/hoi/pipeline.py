@@ -55,7 +55,6 @@ _HF_TO_TS = {
     **{hf: ts for ts, hf in TWO_STAGE_TO_HAND_FIRST.items()},
     "smooth_elbow_hold_iters": "refine_elbow_hold_iters",
 }
-# hand_first settings the body solver always takes from the hand_first config (its own defaults are two_stage's)
 _HF_BODY_KEYS = (
     "stance_lock_frames",
     "stance_lock_settle",
@@ -320,8 +319,6 @@ class _BaseHOIPipeline:
         near_limit = (maps := map_count()) is not None and maps > max((map_limit() or 65_530) - 8_000, 8_000)
         if not fast_prep() or near_limit:
             self.hands.release_programs()
-            if (fl := getattr(self, "_floating", None)) is not None and fl is not self.hands.solver:
-                fl.release_programs()
             gc.collect()
             trim_heap()
 

@@ -40,6 +40,7 @@ class FakePipeline(DexterousPipeline):
     def __init__(self):
         self.task = SimpleNamespace(settings=lambda n: SETTINGS[n])
         self.robot = SimpleNamespace(capsule_radius=np.zeros(3))
+        self._keypoints, self._keypoints_variants = None, {}
         self.last_prior = None
         self.calls = []
 

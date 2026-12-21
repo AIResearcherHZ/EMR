@@ -226,7 +226,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             mapper = Anchor1SparseMapper(scaler_cfg)
             traj = mapper.map_motion(motion, target_fps=float(args.fps))
             if motion.num_frames >= 2:
-                # Compute unit-PDV at native motion frame count before any fps change.
                 native_traj = mapper.map_motion(motion, target_fps=None)
                 unit_pdv_metrics = _evaluate_unit_pdv(motion, native_traj.h_prime_position)
             sparse = Anchor1SparseTeleop(

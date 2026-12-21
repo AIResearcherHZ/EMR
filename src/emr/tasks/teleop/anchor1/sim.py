@@ -1,21 +1,5 @@
 """Pure-Python CPU MuJoCo Sim-Deploy runtime for Archon Robotics Anchor 1 (Unitree G1 + BrainCo Revo2).
 
-Provides:
-- :class:`Anchor1RobotFK`: pure-NumPy port of Archon's ``fk.cpp`` over ``g1_29dof_validated_v1.xml``
-  (matches MuJoCo FK to ``< 1e-15 m``; requires neither ``mujoco`` nor ``onnxruntime``).
-- :class:`Anchor1PolicyRuntime`: exact 50 Hz ONNX encoder (327D -> 64D token) + decoder (1319D ->
-  29D action with 10-frame state history) supporting ``global`` and ``relocate`` frames plus a safe
-  managed lifecycle state machine (``STAND_HOLD`` -> smooth ``BLEND_IN`` -> ``TELEOP`` -> automatic
-  ``STAND_HOLD`` fallback on live source timeout).
-- :func:`build_anchor1_articulated_revo2_scene`: builds an articulated 22-joint BrainCo Revo2 G1
-  display scene when EMR's ``brainco_revo2_emr`` URDF assets are present, falling back gracefully to
-  static hands otherwise (physics always runs on the official ``brainco_matched.xml``).
-- :func:`draw_anchor1_reference_ghost`: renders the translucent 14-link ``H'`` reference ghost
-  skeleton, echo afterimages, and fading 5-point trajectory ribbons directly into a MuJoCo scene.
-- :class:`Anchor1MuJoCoSim`: closed-loop 200 Hz MuJoCo PD physics / 50 Hz policy simulator for live
-  ZMQ Protocol-v5 streaming, offline ``hprime.npz`` replay, interactive viewer, and MP4 recording
-  (with optional ghost overlay and occlusion-free hand close-up PiP).
-
 All optional dependencies (``mujoco``, ``onnxruntime``, ``PIL``, ``imageio_ffmpeg``) are imported
 lazily inside constructors/methods so importing this module pulls in only ``numpy`` and stdlib.
 """
@@ -43,8 +27,6 @@ from emr.tasks.teleop.anchor1.common import (
     quat_rotate_wxyz,
 )
 from emr.tasks.teleop.anchor1.protocol import Anchor1ZMQSubscriber
-
-# --------------------------------------------------------------------------- exact Anchor 1 G1 constants
 
 _ARMATURE_5020 = 0.003609725
 _ARMATURE_7520_14 = 0.010177520
@@ -231,9 +213,6 @@ def resolve_anchor1_sim_dir(assets_dir: Path | str | None = None) -> Path:
     )
 
 
-# --------------------------------------------------------------------------- pure-NumPy math helpers
-
-
 def _quat_unit(q: np.ndarray) -> np.ndarray:
     arr = np.asarray(q, dtype=np.float64)
     n = float(np.linalg.norm(arr))
@@ -291,9 +270,6 @@ def _quat_to_rot6d_rows(q: np.ndarray) -> np.ndarray:
 def _quat_angle_deg(q_a: np.ndarray, q_b: np.ndarray) -> float:
     dot = min(1.0, abs(float(np.dot(_quat_unit(q_a), _quat_unit(q_b)))))
     return math.degrees(2.0 * math.acos(dot))
-
-
-# --------------------------------------------------------------------------- Anchor1RobotFK & PolicyRuntime
 
 
 class Anchor1RobotFK:
@@ -447,7 +423,6 @@ class Anchor1PolicyRuntime:
         self.stand_to_pos: np.ndarray | None = None
         self.stand_to_quat: np.ndarray | None = None
         self.stand_tick = 0
-        # Managed live lifecycle state
         self.lifecycle_state: PolicyLifecycleState = "STAND_HOLD"
         self._blend_tick = 0
         self._blend_from_pos: np.ndarray | None = None
@@ -623,7 +598,6 @@ class Anchor1PolicyRuntime:
             if blend_from_window is not None:
                 from_p, from_q, alpha = blend_from_window
                 alpha = max(0.0, min(1.0, float(alpha)))
-                # Blend in robot-aligned frame then pass identity alignment
                 aligned_p = np.empty((4, 5, 3), dtype=np.float64)
                 aligned_q = np.empty((4, 5, 4), dtype=np.float64)
                 f0 = window_pos.shape[0] - 4
@@ -775,9 +749,6 @@ class Anchor1PolicyRuntime:
         )
         res["lifecycle_state"] = self.lifecycle_state
         return res
-
-
-# --------------------------------------------------------------------------- Articulated Revo2 display & Ghost overlay
 
 
 def _rpy_to_quat_wxyz_str(rpy_str: str) -> str:
@@ -1098,9 +1069,6 @@ def draw_anchor1_reference_ghost(
             add_sphere(vr5_world[pt_i], 0.026 if pt_i == 0 else 0.022, vr5_colors_5[pt_i])
 
 
-# --------------------------------------------------------------------------- Anchor1MuJoCoSim
-
-
 @dataclass
 class Anchor1SimMetrics:
     """Summary telemetry from an :class:`Anchor1MuJoCoSim` rollout."""
@@ -1306,7 +1274,6 @@ class Anchor1MuJoCoSim:
         }
 
     def _render_hand_pip(self, pip_renderer: Any, side: str) -> np.ndarray:
-        """Render an occlusion-free close-up of the articulated left or right BrainCo Revo2 hand."""
         assert self._hand_geom_mask is not None
         orig_rgba = self.disp_model.geom_rgba.copy()
         try:
@@ -1515,7 +1482,6 @@ class Anchor1MuJoCoSim:
 
         total_ticks = 0
         try:
-            # 1. Canonical standing warmup ticks
             w0_p = np.repeat(vp[0:1], 5, axis=0)
             w0_q = np.repeat(vq[0:1], 5, axis=0)
             for k in range(max(0, int(warmup_ticks))):
@@ -1530,7 +1496,6 @@ class Anchor1MuJoCoSim:
                     viewer_ctx.sync()
                     time.sleep(ANCHOR1_DT)
 
-            # 2. Causal 5-frame streaming ticks
             for t in range(4, n_frames):
                 if viewer_ctx is not None and not viewer_ctx.is_running():
                     break

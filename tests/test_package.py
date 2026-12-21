@@ -201,7 +201,11 @@ def test_resolve_data_path_finds_the_task_layout(tmp_path, monkeypatch):
 
 def test_agent_skill_copies_match_and_name_existing_files():
     """The project skill ships twice, for Codex (.agents/skills) and Claude Code (.claude/skills): the two
-    copies are identical, SKILL.md has its frontmatter, and every script / doc path it names exists."""
+    copies are identical, SKILL.md has its frontmatter, and every file, folder and class it names exists.
+
+    A backticked path resolves against the repository, ``src/`` (``emr/...``), ``scripts/`` or a package its
+    section heading names; a bare module name against any file of ``src/`` or ``scripts/``. The run-time roots
+    (``assets/``, ``cache/``, ``outputs/``) and ``<placeholder>`` paths are not checked."""
     import re
 
     codex, claude = paths.REPO_ROOT / ".agents" / "skills" / "emr", paths.REPO_ROOT / ".claude" / "skills" / "emr"
@@ -211,9 +215,41 @@ def test_agent_skill_copies_match_and_name_existing_files():
         assert (codex / rel).read_bytes() == (claude / rel).read_bytes(), rel
     skill = (codex / "SKILL.md").read_text(encoding="utf-8")
     assert re.match(r"---\nname: emr\ndescription: .+\n---\n", skill)
-    text = "\n".join((codex / rel).read_text(encoding="utf-8") for rel in files)
-    named = set(re.findall(r"(?:scripts|docs)/[\w./-]+\.(?:py|md)", text))
-    assert named and not [p for p in named if not (paths.REPO_ROOT / p).is_file()]
+
+    repo, src, scripts = paths.REPO_ROOT, paths.REPO_ROOT / "src", paths.REPO_ROOT / "scripts"
+    sources = [*src.rglob("*.py"), *scripts.rglob("*.py")]
+    defined = re.compile(r"(?m)^(?:class (\w+)|(\w+) = )")
+    classes = {name for p in sources for match in defined.findall(p.read_text("utf-8")) for name in match}
+
+    def expand(token: str) -> list[str]:
+        if not (m := re.search(r"\{([^{}]*)\}", token)):
+            return [token]
+        return [x for alt in m.group(1).split(",") for x in expand(token[: m.start()] + alt + token[m.end() :])]
+
+    def exists(base, rel: str) -> bool:
+        return any(base.glob(rel.rstrip("/"))) if "*" in rel else (base / rel).exists()
+
+    missing, checked = [], 0
+    for rel in files:
+        text = re.sub(r"```.*?```", "", (codex / rel).read_text(encoding="utf-8"), flags=re.S)
+        sections: list = []
+        for line in text.splitlines():
+            if line.startswith("#"):
+                sections = [src / t for t in re.findall(r"`(emr/[\w/]+/)`", line)]
+            for token in re.findall(r"`([^`\s<]+)`", line):
+                if re.fullmatch(r"[A-Z][a-z0-9]+[A-Z]\w*", token):
+                    checked += 1
+                    missing += [] if token in classes else [f"{rel}: class {token}"]
+                    continue
+                runtime = token.startswith(("assets/", "cache/", "outputs/"))
+                if runtime or not re.search(r"\.py$" if "/" not in token else r"\.(py|md|json|yml)$|/$", token):
+                    continue
+                for name in expand(token):
+                    checked += 1
+                    bases = [repo, src, src / "emr", scripts, *sections] if "/" in name else sections
+                    bare = "/" not in name and any(p.match(name) for p in sources)
+                    missing += [] if bare or any(exists(b, name) for b in bases) else [f"{rel}: {name}"]
+    assert checked > 100 and not missing, "\n".join(missing)
 
 
 def test_source_file_naming_conventions():

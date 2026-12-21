@@ -11,16 +11,10 @@ from scipy import ndimage
 
 from emr.geometry.mesh import surface_cover_batches
 
-# Version of the filled solids kept on disk: an entry of another version is rebuilt. 1 = 0.1.9; 2 = 0.2.0 development
-# builds, whose coarser surface sampling moved cavity depths by up to 0.4 mm; 3 = the 0.1.9 solids again (see
-# CAVITY_SUBDIVIDE_BUDGET), so no version-2 entry is reused.
 CAVITY_FILL_VERSION = 3
 DEFAULT_PITCH = 1e-3
 DEFAULT_MIN_CAVITY_RATIO = 1.0
 _MARGIN_VOXELS = 2
-# Subdivision budget (triangles) of the shell sampling. 0.1.9's value: dense meshes (GRAB mug, 61k faces at 0.5 mm
-# edges) keep the exact uniform subdivision instead of geometry.mesh's coarser grid sampling (1.5M default), so the
-# filled solids, and every cavity depth, equal 0.1.9's. The cost is a few seconds once per mesh (cached).
 CAVITY_SUBDIVIDE_BUDGET = 50_000_000
 _SHELL_MEMO = _WALL_MEMO = None
 

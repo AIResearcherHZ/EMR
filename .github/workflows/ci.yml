@@ -66,6 +66,7 @@ jobs:
           tests/test_human_mano.py
           tests/test_human_penetration_fix.py
           tests/test_human_smplx.py
+          tests/test_humanml3d.py
           tests/test_contact_anchors.py
           tests/test_contact_force_balance.py
           tests/test_contact_keypoint_anchors.py

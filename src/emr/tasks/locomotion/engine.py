@@ -109,7 +109,7 @@ def contact_weights(
                 w = np.concatenate([inside, down])
             else:
                 g = np.array(gate[a:b, f], dtype=np.float64)
-                g[: int(np.argmax(g))] = 1.0  # the landing side (before the slowest frame) keeps its weight
+                g[: int(np.argmax(g))] = 1.0
                 inside = inside * g
                 w = np.concatenate([inside, inside[-1] * down])
             out[a:e, f] = np.maximum(out[a:e, f], w[: e - a])
@@ -160,8 +160,6 @@ class LocomotionRetargeter:
         extra = config.self_collision.extra_pairs if self_collision else ()
         if isinstance(robot, HumanoidModel):
             have = {tuple(sorted(p)) for p in robot.config.pairs_for(robot.spheres)}
-            # A built model without the config's extra pairs is rebuilt from its config and sphere set (no
-            # collision model: the check in _build raises).
             self.model = (
                 load_humanoid(robot.config, robot.spheres, extra_pairs=extra)
                 if (robot.spheres is not None and any(tuple(sorted(p)) not in have for p in extra))
@@ -176,7 +174,6 @@ class LocomotionRetargeter:
         self._packed_compiled: CompiledCache = CompiledCache(4)
         self._build()
 
-    # ------------------------------------------------------------------ setup
     def _build(self) -> None:
         from frax.ik import DiffIKSolver, FloorConstraint, FrameTask, JointLimits, Retargeter, SelfCollisionConstraint
         from frax.utils.rotation_utils import quat_wxyz_to_rmat, rmat_to_quat_wxyz
@@ -202,7 +199,6 @@ class LocomotionRetargeter:
             raise ValueError(
                 f"the 'root' frame tracks {frames[root].robot}, not the root link {model.config.root_link}"
             )
-        # Human joints of the pose array: the tracked frames, then hip-center joints not tracked.
         pos_names = [f.human for f in frames]
         rot_names = [f.rot_joint for f in frames]
         aux = [h for h in cfg.scaling.hip_center if h not in pos_names]
@@ -255,22 +251,17 @@ class LocomotionRetargeter:
         q_min, q_max, v_max_raw, reg = resolve_humanoid_limits_and_damping(model, cfg, warn_limits=True)
         self.q_min = q_min
         self.q_max = q_max
-        self.v_max = v_max_raw / cfg.solver.steps_per_frame  # per IK step: each of the steps integrates the frame time
+        self.v_max = v_max_raw / cfg.solver.steps_per_frame
         self._reg_diag = reg
-        self.sc_offset = None  # zero-pose overlap of each sphere pair (zero_pose_clearance)
-        # selection "capsules": the sanity check measures the capsules (the geometry the CBF holds apart), as
-        # h + sc_caps_shift = distance - radii - zero-pose overlap of each capsule pair
+        self.sc_offset = None
         self.sc_caps = None
         self.sc_caps_shift = 0.0
-        self._sc_correction = None  # the self-collision correction steps (SelfCollisionSpec.correction_steps)
+        self._sc_correction = None
         constraints: list[Any] = [
             JointLimits(robot, q_min=q_min, q_max=q_max, v_max=self.v_max, gain=cfg.joint_limit_gain)
         ]
 
-        # Links with floor points in the sphere set (mesh feet): the points replace their spheres in
-        # the floor constraint and the sanity checks.
         link_points = model.floor_points() if cfg.floor.link_points and robot.has_collision_data else {}
-        # Other links with floor points (floor.constraint.body_points): likewise, a fixed number of rows per link.
         body_points = self.body_floor_points(link_points) if robot.has_collision_data else {}
         self.floor_point_links = tuple(link_points)
         self.body_point_links = tuple(body_points)
@@ -288,7 +279,6 @@ class LocomotionRetargeter:
             else np.zeros(0, dtype=np.int64)
         )
         self.floor_points = np.concatenate(list(link_points.values())) if link_points else np.zeros((0, 3))
-        # every floor point (feet and other links), for the sanity checks
         self.sanity_point_joints = np.concatenate(
             [self.floor_point_joints, *(np.full(len(p), model.link_joint_index(k)) for k, p in body_points.items())]
         ).astype(np.int64)
@@ -319,7 +309,7 @@ class LocomotionRetargeter:
         if self.floor:
             if not robot.has_collision_data:
                 raise ValueError("the floor constraint needs a collision sphere set")
-            if self.floor_sphere_idxs is None or len(self.floor_sphere_idxs):  # every link may have floor points
+            if self.floor_sphere_idxs is None or len(self.floor_sphere_idxs):
                 constraints.append(
                     FloorConstraint(
                         robot,
@@ -360,7 +350,6 @@ class LocomotionRetargeter:
             if sc.selection == "capsules":
                 self.sc_caps = caps = self.capsule_self_collision()
                 constraints.append(caps)
-                # per-pair margin (min(margin, d0) under zero_pose_clearance, whose zero-pose overlap is min(d0, 0))
                 pm = caps.offset - caps.radius[caps.pairs[:, 0]] - caps.radius[caps.pairs[:, 1]]
                 self.sc_caps_shift = pm - np.minimum(pm, 0.0) if sc.zero_pose_clearance else pm
                 if sc.correction_steps > 0:
@@ -372,7 +361,6 @@ class LocomotionRetargeter:
                         "dt": 1.0 / float(sc.gain),
                     }
             elif sc.selection == "links":
-                # frax's self_collision_distances at the default pose
                 d0 = model.zero_pose_sc_distances() if sc.zero_pose_clearance else None
                 self.sc_offset = None if d0 is None else np.minimum(d0, 0.0)
                 constraints.append(
@@ -400,7 +388,6 @@ class LocomotionRetargeter:
             )
         ]
         cl = cfg.contact_lock
-        # the stance task: no-slip rows (no_slip_weight) and / or plant rows (plant_weight); either alone builds it
         self.no_slip = bool(cl.enabled and (cl.no_slip_weight > 0 or cl.plant_weight > 0))
         self._noslip_task = None
         foot_points = model.floor_points() if self.no_slip else {}
@@ -418,9 +405,6 @@ class LocomotionRetargeter:
                 )
             self._noslip_task = build_noslip_task(model, foot_points, cl, cfg.gain, cfg.floor.margin)
             tasks.append(self._noslip_task)
-        # stance feet of each tracked frame [n, F]: under solver.lag_keep the frames of a stance leg (the foot and the
-        # tracked links between it and the root) and the root keep no lag while the foot's contact weight is up (the
-        # stance rows, not the catch-up of an earlier lag, then move them)
         feet = list(foot_points) if self.no_slip else []
         parents = np.asarray(robot.parent_idxs)
         self._lag_feet = np.zeros((n, len(feet)))
@@ -435,8 +419,6 @@ class LocomotionRetargeter:
 
         so = cfg.solver
         kwargs = {"converge_max_iters": cfg.solver.converge_max_iters, "converge_tol": cfg.solver.converge_tol}
-        # SCA-local smoothing acts on the capsule self-collision pairs: none without them (self-collision off or
-        # another selection), so it is then left out
         use_sca = so.sca_smooth_weight > 0 and self.sc_caps is not None
         use_cap = so.cap_smooth_weight > 0 or so.cap_smooth_root_weight > 0
         self._sca_spec = self._vcap_spec = None
@@ -446,9 +428,6 @@ class LocomotionRetargeter:
             else None
         )
         if so.root_smooth_weight > 0 or use_sca or use_cap or lag_spec is not None:
-            # velocity reference terms: root_smooth_weight on the root translation (frax's v[:3], world frame; its
-            # reference: see SolverSpec.root_smooth_weight), sca_smooth_* on the joints of nearly touching capsule
-            # pairs, cap_smooth_* on the joints near their speed cap, their chains and the root translation
             self.solver = AccelSmoothSolver(
                 robot,
                 tasks,
@@ -457,13 +436,12 @@ class LocomotionRetargeter:
                 solver_tol=so.solver_tol,
                 accel_weight=np.where(np.arange(robot.nv) < 3, so.root_smooth_weight, 0.0),
             )
-            vm = np.asarray(robot.velocity_mask, dtype=bool)  # [joint, v]; joint i moves coordinate i
+            vm = np.asarray(robot.velocity_mask, dtype=bool)
             nf = robot.nv_floating
             if use_sca:
-                # [P, 2] frax joint of each capsule
                 owners = np.asarray(self.sc_caps.joint_idx)[np.asarray(self.sc_caps.pairs)]
                 mask = (vm[owners[:, 0]] | vm[owners[:, 1]]).astype(np.float64)
-                mask[:, :nf] = 0.0  # actuated joints only
+                mask[:, :nf] = 0.0
                 self._sca_spec = {
                     "caps": self.sc_caps,
                     "pair_mask": mask,
@@ -472,7 +450,7 @@ class LocomotionRetargeter:
                     "decay": so.sca_smooth_decay,
                 }
             if use_cap:
-                chain = (vm | vm.T).astype(np.float64)  # coordinate i: its ancestors and descendants
+                chain = (vm | vm.T).astype(np.float64)
                 chain[:nf, :], chain[:, :nf] = 0.0, 0.0
                 self._vcap_spec = {
                     "v_max": np.concatenate([np.full(nf, np.inf), self.v_max]),
@@ -534,7 +512,6 @@ class LocomotionRetargeter:
         except ValueError as exc:
             raise ValueError(f"{self.config.name}: {exc}") from exc
 
-    # ------------------------------------------------------------------ inputs
     def clip_params(self, motion: HumanMotion) -> ClipParams:
         """Uniform scale and floor drop of a motion (see the config docstring): ``leg_scale =
         upper_scale`` = robot (leg + upper) over human (leg + upper) chain length."""
@@ -615,7 +592,6 @@ class LocomotionRetargeter:
         t_len = len(poses)
         k = cl.target_lock_frames
         m = cl.target_lock_settle
-        # quintic smoothstep: no jump in acceleration
         r_k, r_m = (
             x**3 * (10 - 15 * x + 6 * x**2) for x in (np.arange(1, k + 1) / (k + 1), np.arange(1, m + 1) / (m + 1))
         )
@@ -632,8 +608,8 @@ class LocomotionRetargeter:
                 n = min(m, b - a)
                 offset[s0:a] += r_k[k - (a - s0) :, None] * (anchor - xy[a])
                 offset[b:e] += r_k[::-1][: e - b, None] * (anchor - xy[b - 1])
-                fin = np.zeros(b - a)  # the follow-in weight: 1 - fade of the motion since touch-down
-                fout = np.zeros(b - a)  # the follow-out weight: fade-in of the motion up to lift-off
+                fin = np.zeros(b - a)
+                fout = np.zeros(b - a)
                 fin[:n], fout[b - a - n :] = 1.0 - r_m[:n], 1.0 - r_m[:n][::-1]
                 offset[a:b] += (
                     (anchor - xy[a:b]) + fin[:, None] * (xy[a:b] - xy[a]) + fout[:, None] * (xy[a:b] - xy[b - 1])
@@ -700,23 +676,21 @@ class LocomotionRetargeter:
         cfg, poses, cl = self.config, np.asarray(poses, dtype=np.float64), self.config.contact_lock
         if cfg.sigma_rot > 0 or cfg.sigma_pos > 0:
             poses = smooth_poses(poses, 1.0 / fps, sigma_pos=cfg.sigma_pos, sigma_rot=cfg.sigma_rot)
-        if contact is not None and cl.target_lock_frames > 0:  # contact_lock.target_lock_frames
+        if contact is not None and cl.target_lock_frames > 0:
             poses = self.lock_stance_targets(poses, contact)
         out = {"poses": poses, "params": np.broadcast_to(params.vector(), (len(poses), 3)).copy()}
-        if self.no_slip:  # the task's per-step contact weights (none in contact without labels)
+        if self.no_slip:
             out["contact"] = (
                 contact_weights(contact, cl.min_frames, cl.blend_frames, cl.ramp_in_frames, contact_gate)
                 if contact is not None
                 else np.zeros((len(poses), len(cl.ankles)))
             )
         if cfg.solver.root_smooth_weight > 0:
-            # root target velocity (m/s; frame t moves the root from the target of t-1 to t)
             out["root_vel"] = np.concatenate(
                 [np.zeros((1, 3)), np.diff(self.root_targets(out["poses"], params), axis=0) * fps], axis=0
             )
         return out
 
-    # ------------------------------------------------------------------ solve
     def offline(self, fps: float, devices: int = 1, bucket: int | None = None) -> Any:
         """frax ``OfflineRetargeter`` on the first ``devices`` CPU devices (cached)."""
         from frax.ik import OfflineRetargeter
@@ -847,7 +821,6 @@ class LocomotionRetargeter:
             track: bool = True,
             pre: tuple[jax.Array, ...] | None = None,
         ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-            # pre: sc_pre(q_cur) when the caller has it (the frame's first step after the correction check)
             tfs = robot.joint_to_world_transforms(q_cur) if pre is None else pre[0]
             jv, jw = robot._joint_jacobians(tfs)
             q_act = q_cur[robot.nq_floating :]
@@ -894,7 +867,6 @@ class LocomotionRetargeter:
             ).reshape(-1)
             wj = wf[:, None] * jnp.concatenate([jv[frame_joints], jw[frame_joints]], axis=1).reshape(6 * n_fr, nv)
             d_add = jnp.asarray(reg_diag) + lam_local
-            # track False (the self-collision correction step): the tracked links are held where they are
             c = (-(wj.T @ (wf * v_des_f)) if track else 0.0) - lam_local * v_ref_local
             if add_root_sm and root_sm_w > 0.0:
                 d_add, c = d_add.at[:3].add(root_sm_w), c.at[:3].add(-root_sm_w * v_ref_root)
@@ -1008,7 +980,7 @@ class LocomotionRetargeter:
                 def on_cont(_: None) -> tuple[Any, jax.Array]:
                     ref = self.preprocess(fr)
                     ref_track = ref
-                    if lag_keep > 0.0:  # the targets keep lag_keep of the error left at the end of the last frame
+                    if lag_keep > 0.0:
                         tfs_s = pre_c[0] if pre_c is not None else robot.joint_to_world_transforms(q_c)
                         keep = lag_keep_frames(lag_keep, lag_feet, ref.get("contact"))
                         lp, lr = lag_targets(tfs_s[frame_joints], *carry[-1], ref["frame_pos"], ref["frame_rmat"], keep)
@@ -1280,7 +1252,7 @@ class LocomotionRetargeter:
             self.q_max,
             lowest,
             self_distance,
-            max_step=self.v_max * self.config.solver.steps_per_frame / result.fps,  # v_max is per solver step
+            max_step=self.v_max * self.config.solver.steps_per_frame / result.fps,
             window=postfilter.DEFAULT_WINDOW if window is None else window,
             order=postfilter.DEFAULT_ORDER if order is None else order,
             envelope_sigma=postfilter.DEFAULT_ENVELOPE_SIGMA if envelope_sigma is None else envelope_sigma,
@@ -1329,7 +1301,7 @@ class LocomotionRetargeter:
         if "self_dist" in pf:
             out["self_collision_min_dist"], out["frames_self_collision"] = (
                 float(pf["self_dist"].min()),
-                float(np.mean(pf["self_dist"] < -1e-9)),  # 1 nm: round-off at the zero pose
+                float(np.mean(pf["self_dist"] < -1e-9)),
             )
         return out
 
@@ -1386,7 +1358,6 @@ class LocomotionRetargeter:
         robot = self.model.robot
         if self.floor_sphere_idxs is None:
             return (robot._link_collision_positions(tfs)[..., 2] - jnp.asarray(robot.flat_collision_radii)).min()
-        # mesh feet (other links): their floor points, not their spheres
         tfs_u = tfs[self._sanity_u_joints]
         pts_min = jnp.min(
             jnp.where(

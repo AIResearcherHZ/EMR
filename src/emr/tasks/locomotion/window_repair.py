@@ -107,10 +107,8 @@ def bspline_basis(n: int, spacing: int) -> np.ndarray:
         return np.where(u < 1, 2 / 3 - u**2 + u**3 / 2, np.where(u < 2, (2 - u) ** 3 / 6, 0.0))
 
     t = np.arange(n, dtype=np.float64)
-    first, last = -1.0, float(n)  # the fixed frames just outside the window
+    first, last = -1.0, float(n)
     knots = np.arange(first + spacing, last - spacing / 2, spacing, dtype=np.float64)
-    # a cubic B-spline centred at k is C2 and vanishes for |t - k| >= 2 spacing; keep those that vanish with their
-    # first derivative at the fixed frames (k - 2 s >= first and k + 2 s <= last), which leaves room at the ends
     keep = (knots - 2 * spacing >= first - 1e-9) & (knots + 2 * spacing <= last + 1e-9)
     knots = knots[keep]
     if not len(knots):
@@ -162,8 +160,8 @@ def _window_start(
     start = _smooth_start(q_win, s)
     m_j = min(s.joints, k.n_act)
     moved = np.abs(start[:, 7:] - q_win[:, 7:]).max(axis=0)
-    chain = (k.chain_of_link * pop_score[:, None]).max(axis=0)  # [n_act]: score of the most-popping link above it
-    order = np.lexsort((-moved, -chain))  # by chain score, then by how much smoothing moves it
+    chain = (k.chain_of_link * pop_score[:, None]).max(axis=0)
+    order = np.lexsort((-moved, -chain))
     j_sel = np.sort(order[:m_j])
     keep = np.setdiff1d(np.arange(k.n_act), j_sel)
     start[:, 7 + keep] = q_win[:, 7 + keep]
@@ -183,7 +181,7 @@ class _Kernels:
         self.n_act = robot.nv - robot.nv_floating
         cfg = eng.config
         self.steps = int(cfg.solver.steps_per_frame)
-        self.v_cap = np.asarray(eng.v_max, dtype=np.float64) * self.steps  # rad/s per actuated joint
+        self.v_cap = np.asarray(eng.v_max, dtype=np.float64) * self.steps
         self.q_min, self.q_max = np.asarray(eng.q_min, dtype=np.float64), np.asarray(eng.q_max, dtype=np.float64)
         self.free = (self.q_max - self.q_min) > 0.01
         self.frame_joints = np.asarray(eng._frame_joints, dtype=np.int64)
@@ -199,8 +197,6 @@ class _Kernels:
         self.bcon = eng._body_floor_con if eng.floor else None
         self.sc = eng.sc_caps if eng.self_collision else None
         self.noslip = eng._noslip_task
-        # links of the detector: the root and the child link of every actuated joint, each with the tracked frame
-        # nearest to it at the zero pose among itself, its ancestors and its descendants
         self.link_joints = np.array([self.nf - 1, *range(self.nf, self.nv)], dtype=np.int64)
         parents = np.asarray(robot.parent_idxs)
         anc: dict[int, set[int]] = {}
@@ -217,7 +213,6 @@ class _Kernels:
             cands = [k for k in tracked if k == j or k in anc[int(j)] or int(j) in anc[k]] or [self.nf - 1]
             ref.append(tracked[min(cands, key=lambda k: np.linalg.norm(z[k] - z[j]))])
         self.ref_frame = np.asarray(ref, dtype=np.int64)
-        # chain_of_link [links, n_act]: the actuated joints between the root and each detector link
         self.chain_of_link = np.zeros((len(self.link_joints), self.n_act))
         for li, j in enumerate(self.link_joints):
             for a in {int(j), *anc[int(j)]}:
@@ -225,11 +220,10 @@ class _Kernels:
                     self.chain_of_link[li, a - self.nf] = 1.0
         self._poses = jax.jit(jax.vmap(self._poses_frame))
         self._targets = jax.jit(jax.vmap(eng.preprocess))
-        # the constraint geometry on the detector links (numpy, from link poses): capsules, sole points, body points
         col = {int(j): i for i, j in enumerate(self.link_joints)}
         if self.sc is not None:
             self.sc_col = np.array([col[int(j)] for j in self.sc.joint_idx])
-            self.sc_half = 0.5 * np.linalg.norm(self.sc.p1 - self.sc.p0, axis=1)  # [C] half segment lengths
+            self.sc_half = 0.5 * np.linalg.norm(self.sc.p1 - self.sc.p0, axis=1)
             self.sc_offset = np.broadcast_to(np.asarray(self.sc.offset, dtype=np.float64), (len(self.sc.pairs),))
             self.sc_pairs = min(int(settings.sc_pairs), len(self.sc.pairs))
         self.foot_np = [
@@ -240,13 +234,12 @@ class _Kernels:
             self.body_col = np.array([col[int(j)] for j in self.bcon.joint_idx])
             pts, ok = np.asarray(self.bcon.points), np.asarray(self.bcon.valid)
             self.body_pts, self.body_ok = pts, ok
-            self.body_rad = np.where(ok, np.linalg.norm(pts, axis=-1), 0.0).max(axis=1)  # [Lb] reach of the points
+            self.body_rad = np.where(ok, np.linalg.norm(pts, axis=-1), 0.0).max(axis=1)
         self.keys = (["sc"] if self.sc is not None else []) + (
             ["floor"] if (self.foot_specs or self.bcon is not None) else []
         )
         self._sqp: CompiledCache = CompiledCache(4)
 
-    # ---- per-frame pieces -------------------------------------------------------------------------------------
     def _poses_frame(self, q: jax.Array) -> jax.Array:
         return self.robot.joint_to_world_transforms(q)[self.link_joints]
 
@@ -366,9 +359,9 @@ class _Kernels:
             low = np.min(np.concatenate(lows, axis=1), axis=1) if lows else np.full(len(tf), np.inf)
             if self.bcon is not None:
                 z = tf[:, self.body_col, 2, 3]
-                bound = z - self.body_rad  # [T, Lb] no body point of the link is lower
+                bound = z - self.body_rad
                 ti, li = np.nonzero(bound - self.floor_margin < exact_below)
-                low = np.minimum(low, np.maximum(bound.min(axis=1), self.floor_margin + exact_below))  # unmeasured
+                low = np.minimum(low, np.maximum(bound.min(axis=1), self.floor_margin + exact_below))
                 if len(ti):
                     zz = z[ti, li][:, None] + np.einsum(
                         "kpb,kb->kp", self.body_pts[li], tf[ti, self.body_col[li], 2, :3]
@@ -407,7 +400,6 @@ class _Kernels:
         out = _chunked(lambda c: {k: v for k, v in self._targets(c).items() if k in ("frame_pos", "frame_rmat")}, f)
         return out["frame_pos"], out["frame_rmat"]
 
-    # ---- the window SQP ---------------------------------------------------------------------------------------
     def sqp(self, length: int, args: tuple) -> tuple[Any, float]:
         """The compiled batched window SQP for these arguments (one compile per window length and batch size) and
         the compile time it took now (0 when cached)."""
@@ -426,17 +418,17 @@ class _Kernels:
         s, robot, eng = self.s, self.robot, self.eng
         ctx, nv, nf, n_act = s.context, self.nv, self.nf, self.n_act
         m_j = min(s.joints, n_act)
-        m = nf + m_j  # optimised degrees of freedom: the floating base and m_j joints
-        w_len = length - 2 * ctx  # free frames
-        basis = bspline_basis(w_len, s.knot_spacing)  # [W, K]
+        m = nf + m_j
+        w_len = length - 2 * ctx
+        basis = bspline_basis(w_len, s.knot_spacing)
         k_b = basis.shape[1]
         sel = np.zeros((length, w_len))
         sel[ctx : ctx + w_len] = np.eye(w_len)
-        xb = sel @ basis  # [L, K]: correction x_t = sum_k xb[t, k] c_k (context frames fixed)
-        d1 = xb[1:] - xb[:-1]  # [L-1, K]: its step from frame t to t+1
+        xb = sel @ basis
+        d1 = xb[1:] - xb[:-1]
         d2 = d1[1:] - d1[:-1]
         d3 = d2[1:] - d2[:-1]
-        m_smooth = s.accel_weight * (d2.T @ d2) + s.jerk_weight * (d3.T @ d3)  # [K, K]
+        m_smooth = s.accel_weight * (d2.T @ d2) + s.jerk_weight * (d3.T @ d3)
         n_steps, n = length - 1, k_b * m
         frame_joints, wf, reg, root_w = (
             self.frame_joints,
@@ -471,8 +463,6 @@ class _Kernels:
             ).reshape(-1)
             wj = (wf[:, None] * jnp.concatenate([jv[frame_joints], jw[frame_joints]], axis=1).reshape(-1, nv)) @ e_sel.T
             out = {"H": wj.T @ wj, "g": wj.T @ (wf * e), "track": jnp.sum((wf * e) ** 2)}
-            # velocity-level costs of the frame on its step from the previous frame (damping, root velocity, no-slip
-            # and plant rows), on all degrees of freedom: 0.5 d' Qv d - bv' d
             qv, bv = jnp.diag(reg), jnp.zeros(nv, dtype=q.dtype)
             if root_w > 0:
                 rv = ref["root_vel"] if "root_vel" in ref else jnp.zeros(3, dtype=q.dtype)
@@ -492,7 +482,6 @@ class _Kernels:
                 g, h = self._sc_rows(tfs, jv, jw, k_sc, pidx)
                 gs.append(g @ e_sel.T)
                 hs.append(h - 1e-3 * s.qp_margin_mm)
-            # joint limits of the tightest selected joints
             qa, lo, hi, fr = q[robot.nq_floating :][j_sel], q_min[j_sel], q_max[j_sel], free[j_sel]
             _, il = jax.lax.top_k(-jnp.where(fr, jnp.minimum(hi - qa, qa - lo), jnp.inf), k_lim)
             eye = jnp.eye(m, dtype=q.dtype)[nf + il]
@@ -514,7 +503,7 @@ class _Kernels:
             """q_win [L, nq] (context frames fixed), refs: the frames dict [L, ...], slack_*: [L] how far the solved
             frame already violates the constraint (>= 0), v_cap_step: [L-1, n_act] allowed |joint step|, j_sel
             [m_j]: the actuated joints (0-based) the window may change, pidx [P]: the capsule pairs it sees."""
-            e_sel = jnp.eye(nv, dtype=q_win.dtype)[jnp.concatenate([jnp.arange(nf), nf + j_sel])]  # [m, nv]
+            e_sel = jnp.eye(nv, dtype=q_win.dtype)[jnp.concatenate([jnp.arange(nf), nf + j_sel])]
 
             def violation(qs: jax.Array) -> jax.Array:
                 """The worst self-collision / floor violation (m) of the free frames beyond the solved frames'."""
@@ -529,11 +518,9 @@ class _Kernels:
             def one_iter(carry: Any, _: Any) -> tuple[Any, dict[str, jax.Array]]:
                 q_cur, ws, v_cur = carry
                 ft = jax.vmap(frame_terms, in_axes=(0, 0, None, None, None, None))(q_cur, refs, dt, e_sel, j_sel, pidx)
-                dbar = jax.vmap(robot.difference)(q_cur[:-1], q_cur[1:])  # [L-1, nv]
-                # cost in the coefficients c [K, m] (flattened k-major); tracking: sum_t xb[t,k] xb[t,l] H_t
+                dbar = jax.vmap(robot.difference)(q_cur[:-1], q_cur[1:])
                 P = jnp.einsum("tk,tl,tij->kilj", xb_j, xb_j, ft["H"])
                 g = jnp.einsum("tk,ti->ki", xb_j, ft["g"])
-                # velocity-level costs of step t -> t+1 (the arriving frame's terms)
                 qv = ft["Qv"][1:]
                 qv_s = jnp.einsum("ai,tij,bj->tab", e_sel, qv, e_sel)
                 P = P + jnp.einsum("tk,tl,tij->kilj", d1_j, d1_j, qv_s)
@@ -542,7 +529,6 @@ class _Kernels:
                     + jnp.einsum("tk,ai,tij,tj->ka", d1_j, e_sel, qv, dbar)
                     - jnp.einsum("tk,ai,ti->ka", d1_j, e_sel, ft["bv"][1:])
                 )
-                # acceleration and jerk of every selected degree of freedom over the window
                 a_bar = (dbar[1:] - dbar[:-1]) @ e_sel.T
                 j_bar = a_bar[1:] - a_bar[:-1]
                 P = P + m_smooth_j[:, None, :, None] * jnp.eye(m, dtype=P.dtype)[None, :, None, :]
@@ -554,7 +540,6 @@ class _Kernels:
                     * jnp.eye(m, dtype=P.dtype)[None, :, None, :]
                 )
                 P, g = P.reshape(n, n), g.reshape(n)
-                # constraints at the free frames: G_t x_t <= h_t + slack_t
                 Gf, hf = ft["G"][sel_free], ft["h"][sel_free]
                 slack_rows = jnp.concatenate(
                     [
@@ -564,9 +549,8 @@ class _Kernels:
                     ],
                     axis=1,
                 )
-                G1 = jnp.einsum("trv,tk->trkv", Gf, basis_j)  # [W, r, K, m]
+                G1 = jnp.einsum("trv,tk->trkv", Gf, basis_j)
                 h1 = hf + slack_rows
-                # keep the tightest rows of each kind over the whole window (the QP's dual grows with its rows)
                 gsel, hsel = [], []
                 for lo, hi, r_win in (
                     (0, k_fl, s.window_floor_rows),
@@ -576,14 +560,13 @@ class _Kernels:
                     if hi <= lo or r_win <= 0:
                         continue
                     gk, hk = G1[:, lo:hi].reshape(-1, n), h1[:, lo:hi].reshape(-1)
-                    if r_win >= len(hk):  # all of them (the per-frame closest rows)
+                    if r_win >= len(hk):
                         gsel.append(gk)
                         hsel.append(hk)
                         continue
                     _, ik = jax.lax.top_k(-hk, r_win)
                     gsel.append(gk[ik])
                     hsel.append(hk[ik])
-                # joint speed: |dbar + d1 c| <= cap for the tightest selected joints and steps of the window
                 d_act, caps = dbar[:, nf + j_sel], v_cap_step[:, j_sel]
                 sl_sp = jnp.minimum(caps - d_act, caps + d_act).reshape(-1)
                 _, isp = jax.lax.top_k(-sl_sp, min(s.window_speed_rows, len(sl_sp)))
@@ -605,9 +588,7 @@ class _Kernels:
                     max_iter=s.qp_max_iter or None,
                     warm_start=(jnp.zeros_like(g), jnp.zeros(0, dtype=g.dtype), ws) if s.qp_method != "ipm" else None,
                 )
-                x = (xb_j @ res.x.reshape(k_b, m)) @ e_sel  # [L, nv]
-                # backtracking: the largest step (1, 1/2, 1/4, 1/8) that does not deepen the worst self-collision /
-                # floor violation of the window (beyond the solved frames' own), so a step cannot jump through
+                x = (xb_j @ res.x.reshape(k_b, m)) @ e_sel
                 v_ok = jnp.maximum(v_cur, 0.5 * GUARD_TOL)
                 step = lambda alpha: jax.vmap(lambda qq, xx: robot.integrate(qq, xx, alpha))(q_cur, x)  # noqa: E731
 
@@ -667,7 +648,7 @@ def _kernels(eng: Any, settings: WindowRepairSettings) -> _Kernels:
 def _rot_log(r: np.ndarray) -> np.ndarray:
     """Rotation vectors of rotation matrices ``[..., 3, 3]`` (angles below pi)."""
     v = np.stack([r[..., 2, 1] - r[..., 1, 2], r[..., 0, 2] - r[..., 2, 0], r[..., 1, 0] - r[..., 0, 1]], axis=-1)
-    sin2 = np.linalg.norm(v, axis=-1)  # 2 sin(angle)
+    sin2 = np.linalg.norm(v, axis=-1)
     ang = np.arctan2(sin2, r[..., 0, 0] + r[..., 1, 1] + r[..., 2, 2] - 1.0)
     f = np.where(sin2 > 1e-12, ang / np.maximum(sin2, 1e-300), 0.5)
     return v * f[..., None]
@@ -681,7 +662,7 @@ def link_jerks(p: np.ndarray, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     if t < 5:
         return jp, jr
     jp[1:-2] = 1e3 * np.linalg.norm(p[3:] - 3 * p[2:-1] + 3 * p[1:-2] - p[:-3], axis=-1)
-    w = _rot_log(np.matmul(np.swapaxes(r[:-1], -1, -2), r[1:]))  # [T-1, L, 3] per-frame rotation in the link frame
+    w = _rot_log(np.matmul(np.swapaxes(r[:-1], -1, -2), r[1:]))
     jr[1:-2] = np.degrees(np.linalg.norm(w[2:] - 2 * w[1:-1] + w[:-2], axis=-1))
     return jp, jr
 
@@ -695,7 +676,7 @@ class _ClipState:
         from scipy.ndimage import maximum_filter1d
 
         self.k, self.q_sol = k, q_sol
-        self.tf = k.link_poses(q_sol)  # [T, links, 4, 4] of the current trajectory
+        self.tf = k.link_poses(q_sol)
         self.jp, self.jr = link_jerks(self.tf[..., :3, 3], self.tf[..., :3, :3])
         tp, tr = k.targets(frames)
         hp, hr = link_jerks(tp[:, k.ref_frame], tr[:, k.ref_frame])
@@ -707,8 +688,8 @@ class _ClipState:
         )
         n = len(q_sol)
         self.keys = list(k.keys)
-        self.base = {kk: np.full(n, np.nan) for kk in self.keys}  # of the solve
-        self.cur = {kk: np.full(n, np.nan) for kk in self.keys}  # of the current trajectory
+        self.base = {kk: np.full(n, np.nan) for kk in self.keys}
+        self.cur = {kk: np.full(n, np.nan) for kk in self.keys}
         self.have_base, self.have_cur = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
 
     def base_at(self, idx: np.ndarray) -> dict[str, np.ndarray]:
@@ -721,7 +702,7 @@ class _ClipState:
         return {kk: self.base[kk][idx] for kk in self.keys}
 
     def cur_at(self, idx: np.ndarray) -> dict[str, np.ndarray]:
-        need = idx[~self.have_cur[idx]]  # never repaired: the solve's values
+        need = idx[~self.have_cur[idx]]
         if len(need):
             v = self.base_at(need)
             for kk in self.keys:
@@ -736,7 +717,7 @@ class _ClipState:
             self.cur[kk][a:b] = vals[kk]
         self.have_cur[a:b] = True
         n = len(self.tf)
-        s0, s1 = max(a - 3, 0), min(b + 3, n)  # the jerks of frames a - 2 .. b see the changed frames
+        s0, s1 = max(a - 3, 0), min(b + 3, n)
         jp, jr = link_jerks(self.tf[s0:s1, :, :3, 3], self.tf[s0:s1, :, :3, :3])
         self.jp[s0 + 1 : s1 - 2], self.jr[s0 + 1 : s1 - 2] = jp[1:-2], jr[1:-2]
 
@@ -829,7 +810,7 @@ def window_repair(
     v_step = k.v_cap / fps
     steps_sol = np.abs(np.diff(q_sol[:, 7:], axis=0))
     stats["sqp_s"], stats["compile_s"] = 0.0, 0.0
-    cpu = {"detect": 0.0, "start": 0.0, "sqp": 0.0, "guard": 0.0}  # process CPU time per step (s)
+    cpu = {"detect": 0.0, "start": 0.0, "sqp": 0.0, "guard": 0.0}
     done = np.zeros(n, dtype=bool)
     for _ in range(s.max_rounds):
         pops, link_score = _detect(k, s, q, st, fps)
@@ -840,7 +821,6 @@ def window_repair(
         wins = plan_windows(pops, n, s)
         if not wins:
             break
-        # windows of one batch must not share frames (free or context); the others wait for the next round
         batch, last_end = [], -(10**9)
         for a, b, p0, p1 in wins:
             if a - s.context >= last_end:
@@ -922,7 +902,7 @@ def _guard(
     a: int,
     b: int,
     fps: float,
-    base_vals: dict[str, np.ndarray],  # of frames a..b-1
+    base_vals: dict[str, np.ndarray],
     s: WindowRepairSettings,
     tf_cur: np.ndarray,
 ) -> tuple[str, dict[str, Any]]:
@@ -947,7 +927,6 @@ def _guard(
         worse = np.minimum(base_vals[key], 0.0) - np.minimum(v, 0.0)
         if np.any(worse > GUARD_TOL):
             return f"{key}:{1e3 * worse.max():.2f}mm@{a + int(np.argmax(worse))}", {}
-    # the window must be smoother than the current trajectory: its largest link jerk (over the threshold) went down
     tf_old = tf_cur[lo:hi]
     jn = np.maximum(
         *(

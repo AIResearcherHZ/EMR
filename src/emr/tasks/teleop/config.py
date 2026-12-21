@@ -163,11 +163,11 @@ SHIPPED_LOCOMOTION_ROBOTS: tuple[str, ...] = (
     "unitree_r1",
     "unitree_r1_air",
 )
+_FULL_MODE_FOOT_POS_WEIGHT_SCALE = 2.0
 LOCOMOTION_SUBSTEPS: dict[str, int] = {"booster_t1": 6, "booster_k1": 6}
 LOCOMOTION_FOOT_ROT_CUTOFF_HZ: dict[str, float | None] = {"roboparty_rp1": None}
 """Foot orientation filter cutoff (``input_foot_rot_min_cutoff_hz``) of the humanoids that differ from the default
-4 Hz; None turns the filter off. RoboParty RP1 keeps it off: in ``five_point`` / ``four_point`` the lagging foot
-orientation straightened its knees by about 15 deg in walking (limb error 8.7 -> 11.9 deg at 4 Hz)."""
+4 Hz; None turns the filter off."""
 SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
     "sharpa_wave",
     "unitree_dex5",
@@ -246,10 +246,10 @@ class TeleopFrameSpec:
         return self.human_rot if self.human_rot is not None else self.human
 
     def rot_offset_matrix(self) -> np.ndarray:
-        return FrameSpec.rot_offset_matrix(self)  # type: ignore[arg-type]
+        return FrameSpec.rot_offset_matrix(self)
 
     def local_transform(self) -> np.ndarray:
-        return FrameSpec.local_transform(self)  # type: ignore[arg-type]
+        return FrameSpec.local_transform(self)
 
 
 def _derive_teleop_frames(
@@ -287,10 +287,8 @@ def _derive_teleop_frames(
             pw = ee_pos_weight if f.pos_weight > 0.0 else 0.0
             rw = ee_rot_weight if f.rot_weight > 0.0 else 0.0
         elif role in ("left_foot", "right_foot"):
-            # full mode tracks the thighs and shins too: feet at twice the hands' weight, so those orientation
-            # targets bend the knees without pulling the feet off their targets
             fpw = (
-                max((2.0 if mode == "full" else 1.0) * ee_pos_weight, f.pos_weight)
+                max((_FULL_MODE_FOOT_POS_WEIGHT_SCALE if mode == "full" else 1.0) * ee_pos_weight, f.pos_weight)
                 if foot_pos_weight is None
                 else foot_pos_weight
             )
@@ -344,11 +342,9 @@ class LocomotionTeleopConfig:
 
     Smoothing and weight fields: ``joint_accel_weight`` / ``root_accel_weight`` weight the change of the frame's
     joint / root velocity from the previous frame's (a frame-level reference shared by all substeps; scaled by
-    ``30 dt`` below 30 Hz so a slow stream is not held back); ``limb_rot_weight_scale``
-    scales the base config's arm and chest-limb orientation weights, ``leg_limb_rot_weight_scale`` its thigh and shin
-    orientation weights (strong enough that a trunk-root robot follows the human knee bend instead of standing on a
-    straight knee); ``foot_pos_weight`` is the foot position weight, None: ``ee_pos_weight`` in the sparse modes and
-    twice it in full mode, so the leg orientation targets do not pull the feet off their targets.
+    ``30 dt`` below 30 Hz); ``limb_rot_weight_scale`` scales the base config's arm and chest-limb orientation
+    weights, ``leg_limb_rot_weight_scale`` its thigh and shin orientation weights; ``foot_pos_weight`` is the foot
+    position weight, None: ``ee_pos_weight`` in the sparse modes and twice it in full mode.
 
     Input-filter options, all off by default: ``input_pos_isotropic`` gives the One-Euro position filter one
     cutoff per tracked point from its 3-D speed; ``input_pos_gate_m`` (None off) replaces a tracked position further
@@ -363,24 +359,16 @@ class LocomotionTeleopConfig:
 
     Foot orientation: ``input_foot_rot_min_cutoff_hz`` (default 4 Hz; :meth:`from_robot` takes the robot's entry in
     :data:`LOCOMOTION_FOOT_ROT_CUTOFF_HZ` when it is not given; None: the foot trackers' orientation goes through the
-    shared input filter, the earlier behaviour) filters the orientation of the two foot trackers with their own
+    shared input filter) filters the orientation of the two foot trackers with their own
     causal One-Euro SO(3) filter (cutoff ``input_foot_rot_min_cutoff_hz + input_foot_rot_beta * speed``) in place of
-    the shared one. A human foot turns flat within one or two frames at touch-down and lift-off; followed at the
-    end-effector gain, that is a one-frame jerk of the robot foot. 4 Hz cuts large spikes in walking from 5.6 to 3.2
-    per 100 frames (12 humanoids x 3 modes) with hand / foot / limb error unchanged; 2 Hz cuts them to 1.6 but
-    lags enough to bend the knees differently in sparse modes and to tip fast side kicks into another hip solution.
+    the shared one.
 
     Pelvis height: ``root_z_weight_scale`` (default 1) multiplies the pelvis position weight along the vertical only.
-    5 holds the pelvis at its target when the hands pull the torso up (overhead reaches), which halves the knee
-    dips that follow on a straight stance leg, but adds large joint jerks in fast fight / dance moves (opt-in).
 
     Hip gimbal: each leg's three hip joints form a gimbal whose first and third axes line up at one value of the
     middle joint (hip roll: +-90 deg on Unitree G1, -60 deg on the right leg of Unitree H2, whose hip yaw axis is
-    tilted). Past that value the hip is on its other, twisted branch: the same foot pose with hip pitch and yaw turned
-    by about 180 deg. A fast side kick can carry the leg there, and the step-by-step solve then stays twisted until
-    the leg comes down. ``hip_gimbal_margin_deg`` (default 10) keeps the middle hip joint that far on the near side
-    of its singular value (a narrower joint range in teleop only); None: the full joint range, the earlier
-    behaviour."""
+    tilted). ``hip_gimbal_margin_deg`` (default 10) keeps the middle hip joint that far on the near side
+    of its singular value (a narrower joint range in teleop only); None: the full joint range."""
 
     robot: str
     mode: TeleopMode
@@ -674,8 +662,6 @@ class DexterousTeleopConfig:
         task_config: TaskConfig | str | Path | None = None,
         **kwargs: Any,
     ) -> DexterousTeleopConfig:
-        """``substeps`` None: the robot's entry in :data:`LOCOMOTION_SUBSTEPS`, else 3. ``input_foot_rot_min_cutoff_hz``
-        not given: the robot's entry in :data:`LOCOMOTION_FOOT_ROT_CUTOFF_HZ`, else 4 Hz."""
         from emr.robots.config import RobotConfig
 
         rcfg = RobotConfig.load(robot)

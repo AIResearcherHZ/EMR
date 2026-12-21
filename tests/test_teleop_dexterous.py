@@ -1,5 +1,3 @@
-"""Behavioral tests for streaming dexterous hand teleoperation."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -27,9 +25,6 @@ from emr.tasks.teleop import (
     load_dexterous_teleop_config,
 )
 
-# Pinches a robot cannot close: (robot, finger) -> the closest its thumb pad gets to that finger's pad
-# over the joint ranges, meters. The Linker Hand O6's thumb (a rotation and one flexion) reaches the
-# index pad but passes 9.4 mm from the middle one (400k random poses).
 PINCH_REACH_FLOOR_M = {("linker_hand_o6", 2): 0.0094}
 
 
@@ -288,12 +283,9 @@ def test_left_hand_mirror_symmetry_and_bimanual_clearance(
 
 
 def test_zero_recompilation_and_palm_clearance_across_modes(
-    synthetic_hand: SyntheticHand,
     tmp_path: object,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Object-mesh-free streaming keeps a single compiled JAX kernel across right/left/MANO/bimanual frames
-    and maintains palm-finger clearance throughout a power grasp."""
     _require_hand_asset("sharpa_wave")
     ep = make_episode("power_cylinder", seed=0)
     ret = DexterousTeleopRetargeter("sharpa_wave", sqp_iters=3, first_frame_iters=10)
@@ -388,8 +380,6 @@ def _pad_gap_mm(res: DexterousStepResult, finger: int = 1) -> float:
 
 @pytest.mark.parametrize("robot", SHIPPED_DEXTEROUS_ROBOTS)
 def test_noisy_pinch_hold_is_not_amplified(synthetic_hand: SyntheticHand, robot: str) -> None:
-    """A 2 mm keypoint tip pinch closes the robot pads, and 3 mm tracker noise on the fingertips is not
-    amplified: the speed/acceleration caps act inside the solver, not after it."""
     _require_hand_asset(robot)
     approach = _pinch_stream_keypoints(synthetic_hand, finger_idx=1, num_frames=30, hold_frames=8)
     hold = approach[-1].keypoints
@@ -413,8 +403,6 @@ def test_noisy_pinch_hold_is_not_amplified(synthetic_hand: SyntheticHand, robot:
 
 @pytest.mark.parametrize("robot", SHIPPED_DEXTEROUS_ROBOTS)
 def test_fast_wrist_spin_is_continuous(synthetic_hand: SyntheticHand, robot: str) -> None:
-    """A 3 rev/s spin about the forearm through +-180 deg: the wrist command is continuous (no 2 pi jump in
-    the rotation vector, no cold restart from a misread wrist jump) and is the rotation it reports."""
     _require_hand_asset(robot)
     _, kp0 = synthetic_hand.pose(np.zeros((5, 4), dtype=np.float64))
     axis = (kp0[9] - kp0[0]) / np.linalg.norm(kp0[9] - kp0[0])
@@ -474,8 +462,6 @@ def test_timestamps_give_dt_and_bad_frames_change_nothing(synthetic_hand: Synthe
 
 @pytest.mark.parametrize("robot", SHIPPED_DEXTEROUS_ROBOTS)
 def test_joint_caps_hold_at_limits_with_jittered_dt(synthetic_hand: SyntheticHand, robot: str) -> None:
-    """Fingers snapping open/closed at 120 Hz with +-30 % dt jitter: joint speed and acceleration stay
-    within the caps, also where joints run into their limits (they brake before them)."""
     _require_hand_asset(robot)
     cfg = load_dexterous_teleop_config(robot, sqp_iters=2)
     ret = DexterousTeleopRetargeter(config=cfg)
@@ -502,8 +488,6 @@ def test_joint_caps_hold_at_limits_with_jittered_dt(synthetic_hand: SyntheticHan
 
 @pytest.mark.parametrize("robot", SHIPPED_DEXTEROUS_ROBOTS)
 def test_keypoint_pads_match_mesh_pads(robot: str) -> None:
-    """21 keypoints alone put the robot pads near where the MANO mesh puts them (pad centres are synthesized
-    from the distal phalanx; the bare keypoint tip is the nail end, 8-16 mm away)."""
     _require_hand_asset(robot)
     ep = make_episode("tripod_sphere", seed=0)
     kp_only = DexterousTeleopRetargeter(robot, sqp_iters=3)
@@ -524,8 +508,6 @@ def test_keypoint_pads_match_mesh_pads(robot: str) -> None:
 
 @pytest.mark.parametrize("robot", SHIPPED_DEXTEROUS_ROBOTS)
 def test_large_teleport_respects_isotropic_wrist_caps_and_recovers(synthetic_hand: SyntheticHand, robot: str) -> None:
-    """A 0.33 m + 90 deg teleport obeys isotropic wrist translation and angular velocity caps and recovers
-    to the fresh-solve wrist pose and fingertip accuracy (including Dex5-1)."""
     _require_hand_asset(robot)
     frames = _pinch_stream_keypoints(synthetic_hand, finger_idx=1, num_frames=24, hold_frames=8)
     kp0 = frames[-1].keypoints
@@ -561,7 +543,6 @@ def test_large_teleport_respects_isotropic_wrist_caps_and_recovers(synthetic_han
 
 
 def test_low_rate_fast_reach_does_not_false_trigger_jump_reset(synthetic_hand: SyntheticHand) -> None:
-    """At 15 Hz, a 2.2 m/s reach moves 0.147 m per frame; the dt-scaled jump threshold must not falsely reset."""
     _require_hand_asset("sharpa_wave")
     _, kp0 = synthetic_hand.pose(np.zeros((5, 4), dtype=np.float64))
     kp0 = kp0 + np.array([0.1, 0.0, 0.25])
@@ -584,8 +565,6 @@ def test_low_rate_fast_reach_does_not_false_trigger_jump_reset(synthetic_hand: S
 def test_noisy_input_filters_reject_fingertip_spikes(
     synthetic_hand: SyntheticHand, name: str, overrides: dict[str, object]
 ) -> None:
-    """Single-frame 5 cm fingertip spikes barely disturb the robot fingertips under the robust, Kalman or hybrid
-    filter."""
     _require_hand_asset("sharpa_wave")
     frames = _pinch_stream_keypoints(synthetic_hand, finger_idx=1, num_frames=48, hold_frames=20)
     spikes = {24: (8, [0.05, 0.0, 0.0]), 32: (4, [0.0, -0.05, 0.0]), 40: (12, [0.0, 0.0, 0.05])}
@@ -609,9 +588,6 @@ def test_noisy_input_filters_reject_fingertip_spikes(
 
 
 def test_polynomial_coupling_fk_jacobian_and_initializer_rp_hand() -> None:
-    """RP Hand quadratic follower couplings: streaming FK matches torch kinematics, analytic Jacobians match
-    central differences, the inline Gauss-Newton flexion initializer recovers robot-generated finger angles,
-    and palm clearance / single-kernel compilation hold across modes."""
     import jax
     import jax.numpy as jnp
 
@@ -658,7 +634,6 @@ def test_polynomial_coupling_fk_jacobian_and_initializer_rp_hand() -> None:
             w_fd = np.stack([dr_mat[:, 2, 1], dr_mat[:, 0, 2], dr_mat[:, 1, 0]], axis=-1)
             np.testing.assert_allclose(jw[:, :, col], w_fd, atol=1e-7)
 
-    # Inline polynomial Gauss-Newton flexion initializer matches robot-generated fused fingers.
     init_only = DexterousTeleopRetargeter(
         "rp_hand",
         tip_pos_weight=0.0,
@@ -678,7 +653,6 @@ def test_polynomial_coupling_fk_jacobian_and_initializer_rp_hand() -> None:
         res_i = init_only.step(HandTeleopFrame(side="right", keypoints=seq.keypoints[i]), dt=1.0 / 60.0)
         assert float(np.degrees(np.max(np.abs(res_i.joint_pos[cols] - th_samples[i, cols])))) < 0.6
 
-    # Single compiled kernel and palm-finger clearance across modes.
     ep = make_episode("power_cylinder", seed=0)
     ret.warmup()
     assert ret.compiled_cache_size == 1

@@ -1,11 +1,3 @@
-"""Fused single-frame JAX/XLA kernel stages for :mod:`emr.tasks.teleop.dexterous`.
-
-Separated from :class:`~emr.tasks.teleop.dexterous.DexterousTeleopRetargeter` so each stage
-(kinematics/Jacobian, input filtering, geometric init + targets, limiter bounds + warm-start,
-1-hand/2-hand SQP solve, and post-solve limiting + output packing) is small, testable, and
-independently readable while still compiling into one fused ``jax.jit(step_body)`` XLA kernel.
-"""
-
 from __future__ import annotations
 
 import math
@@ -38,11 +30,6 @@ from emr.tasks.teleop.filters import (  # noqa: E402
     flat_so3_euro_step_xp,
     joint_limiter_step_xp,
     pos_gate_step_xp,
-    quat_conj_xp,
-    quat_exp_xp,
-    quat_log_xp,
-    quat_mul_xp,
-    quat_norm_xp,
 )
 
 _MM = 1000.0
@@ -113,7 +100,6 @@ def _pulp_from_kp_xp(kp: Any, normals: Any, xp: Any = np) -> Any:
 
 
 def _horner_jnp(coef: jax.Array, x: jax.Array) -> jax.Array:
-    """Evaluate ascending-power polynomials ``sum_k coef[:, k] * x**k`` via Horner's rule."""
     out = coef[:, -1] + 0.0 * x
     for k in range(coef.shape[1] - 2, -1, -1):
         out = out * x + coef[:, k]
@@ -130,7 +116,6 @@ def _fit_poly_flex_jnp(
     q_hi_flex: jax.Array,
     iters: int = 10,
 ) -> jax.Array:
-    """Refine initial flexion angles for nonlinearly coupled columns via projected 1-D Gauss-Newton."""
     th = jnp.clip(th_flex, q_lo_flex, q_hi_flex)
     for _ in range(iters):
         xc = th[pf_col]
@@ -157,16 +142,16 @@ def _rodrigues(w: jax.Array) -> jax.Array:
 
 
 def _q_to_rmat(q: jax.Array) -> jax.Array:
-    return quat_wxyz_to_rmat(quat_norm_xp(q, jnp))
+    return quat_wxyz_to_rmat(so3.quat_norm(q, jnp))
 
 
 def _rmat_to_q(rm: jax.Array) -> jax.Array:
-    q = quat_norm_xp(rmat_to_quat_wxyz(rm), jnp)
+    q = so3.quat_norm(rmat_to_quat_wxyz(rm), jnp)
     return jnp.where(q[0] < 0.0, -q, q)
 
 
 def _q_to_aa(q: jax.Array) -> jax.Array:
-    return quat_log_xp(quat_norm_xp(q, jnp), jnp)
+    return so3.quat_log(so3.quat_norm(q, jnp), jnp)
 
 
 def _aa_nearest(w: jax.Array, w_ref: jax.Array) -> jax.Array:
@@ -189,7 +174,6 @@ def _palm_frame(kp_c: jax.Array) -> jax.Array:
 
 
 def make_hand_fk_and_jac(s: SimpleNamespace) -> tuple[Any, Any]:
-    """Build JAX forward kinematics ``fk_rp`` and analytical link Jacobians ``fk_and_jac``."""
     orig_r_j = jnp.asarray(s.orig_r_np)
     orig_p_j = jnp.asarray(s.orig_p_np)
     axis_j = jnp.asarray(s.axis_np)
@@ -263,7 +247,6 @@ def make_hand_fk_and_jac(s: SimpleNamespace) -> tuple[Any, Any]:
 
 
 def _filter_hand_inputs(sv: jax.Array, raw_in: jax.Array, s: SimpleNamespace) -> tuple[jax.Array, SimpleNamespace]:
-    """Unpack ``raw_in``, run causal jump detection + filtering + mirroring into canonical right-hand space."""
     sl, put, lay, cfg, kf = s.sl, s.put, s.lay, s.cfg, s.kf
     mirror_x = jnp.asarray(s.mirror_x_np)
     n_caps = s.n_caps
@@ -424,7 +407,6 @@ def _filter_hand_inputs(sv: jax.Array, raw_in: jax.Array, s: SimpleNamespace) ->
 
 
 def _init_hand_and_targets(sv: jax.Array, filt: SimpleNamespace, fk_rp: Any, s: SimpleNamespace) -> SimpleNamespace:
-    """Compute EMA finger scale, geometric initial pose, pinch blend, and per-frame SQP weights."""
     kp, n_h, pulp_h = filt.kp, filt.n_h, filt.pulp_h
     q_lo_j, q_hi_j = jnp.asarray(s.q_lo_np), jnp.asarray(s.q_hi_np)
     w_h = _palm_frame(kp)
@@ -598,7 +580,6 @@ def _init_hand_and_targets(sv: jax.Array, filt: SimpleNamespace, fk_rp: Any, s: 
 def _limiter_bounds_and_warmstart(
     sv: jax.Array, filt: SimpleNamespace, tgt: SimpleNamespace, s: SimpleNamespace
 ) -> SimpleNamespace:
-    """Compute velocity/acceleration box bounds, reset detection, constant-velocity prediction, and QP warm start."""
     sl, cfg, nj = s.sl, s.cfg, s.nj
     q_lo_j, q_hi_j = jnp.asarray(s.q_lo_np), jnp.asarray(s.q_hi_np)
     c_lim_t, c_lim_vt = sl(sv, "lim_t"), sl(sv, "lim_vt")
@@ -708,7 +689,6 @@ def _solve_hand_sqp(
     ws: SimpleNamespace,
     s: SimpleNamespace,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Run 1-hand or 2-hand SQP iterations with ElastiQP."""
     nv, nj, n_caps = s.nv, s.nj, s.n_caps
     n_palm_rows, n_hh_rows = s.n_palm_rows, s.n_hh_rows
     tr_step = jnp.concatenate([jnp.full(3, 0.025), jnp.full(3, 0.15), jnp.full(nj, 0.20)])
@@ -836,7 +816,7 @@ def _solve_hand_sqp(
         return jnp.concatenate(
             [
                 jnp.clip(x_cur[:3] + vs[:3], ws.lo_t, ws.hi_t),
-                quat_norm_xp(quat_mul_xp(x_cur[3:7], quat_exp_xp(vs[3:6], jnp), jnp), jnp),
+                so3.quat_norm(so3.quat_mul(x_cur[3:7], so3.quat_exp(vs[3:6], jnp), jnp), jnp),
                 jnp.clip(x_cur[7:] + vs[6:], ws.lo_th, ws.hi_th),
             ]
         ), done
@@ -959,7 +939,6 @@ def _postlimit_and_pack(
     fk_rp: Any,
     s: SimpleNamespace,
 ) -> tuple[jax.Array, jax.Array]:
-    """Apply causal joint/wrist limiters, update recovery state, run final FK, and pack state + outputs."""
     sl, put, cfg = s.sl, s.put, s.cfg
     q_lo_j, q_hi_j = jnp.asarray(s.q_lo_np), jnp.asarray(s.q_hi_np)
     mirror_x = jnp.asarray(s.mirror_x_np)
@@ -997,14 +976,14 @@ def _postlimit_and_pack(
         ang_w = 2.0 * jnp.arccos(jnp.clip(jnp.abs(jnp.dot(prev_wq, quat_sol)), 0.0, 1.0))
         max_ang = float(cfg.vel_cap_wrist_rad_s) * filt.dt_in
         need_sl = wq_ready & (ang_w > max_ang) & (ang_w > 1e-12)
-        q_sl = quat_norm_xp(
-            quat_mul_xp(
+        q_sl = so3.quat_norm(
+            so3.quat_mul(
                 prev_wq,
-                quat_exp_xp(
+                so3.quat_exp(
                     (max_ang / jnp.maximum(ang_w, 1e-12))
-                    * quat_log_xp(
-                        quat_mul_xp(
-                            quat_conj_xp(prev_wq, jnp),
+                    * so3.quat_log(
+                        so3.quat_mul(
+                            so3.quat_conj(prev_wq, jnp),
                             jnp.where(jnp.dot(prev_wq, quat_sol) < 0.0, -quat_sol, quat_sol),
                             jnp,
                         ),
@@ -1096,7 +1075,6 @@ def _postlimit_and_pack(
 
 
 def build_dexterous_kernel(spec: SimpleNamespace) -> tuple[Any, Any, Any, Any, Any]:
-    """Assemble ``(fk_and_jac, step_body, step_jit, bimanual_body, bimanual_scan_step)`` from ``spec``."""
     fk_rp, fk_and_jac = make_hand_fk_and_jac(spec)
 
     def step_body(sv: jax.Array, raw_in: jax.Array) -> tuple[jax.Array, jax.Array]:

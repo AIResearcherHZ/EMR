@@ -129,7 +129,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def generate_synthetic_locomotion_motion(num_frames: int = 60, fps: float = 60.0):
-    """A short synthetic SMPL-X-like walk (no body model or dataset needed)."""
     import numpy as np
     from scipy.spatial.transform import Rotation
 
@@ -252,7 +251,6 @@ def _load_human_motion_archive(path: Path):
 
 
 def load_input_motion(args: argparse.Namespace):
-    """The motion of the CLI arguments (synthetic, GRAB, LAFAN1 or a motion file) and its clip name."""
     if args.synthetic:
         return generate_synthetic_locomotion_motion(
             num_frames=args.max_frames if args.max_frames is not None else 60,
@@ -295,7 +293,6 @@ def load_input_motion(args: argparse.Namespace):
 
 
 def build_stream_frames(motion, *, mode: str, omit_root_pos: bool):
-    """Per-frame teleop inputs of a motion for ``mode`` (full body, five, four, or Anchor 1 5-pose trackers)."""
     from emr.tasks.teleop.types import Anchor5Frame, FivePointFrame, FourPointFrame, FullBodyFrame
 
     if mode == "full":
@@ -303,7 +300,6 @@ def build_stream_frames(motion, *, mode: str, omit_root_pos: bool):
     if mode == "anchor5":
         return [Anchor5Frame.from_motion(motion, t) for t in range(motion.num_frames)]
     if mode == "four_point":
-        # Pure 4-point teleop has no pelvis/chest tracker: hands and feet only.
         return [
             FourPointFrame.from_motion(motion, t, include_root_rot=False, include_root_pos=False)
             for t in range(motion.num_frames)
@@ -312,7 +308,6 @@ def build_stream_frames(motion, *, mode: str, omit_root_pos: bool):
 
 
 def build_teleop_config(args: argparse.Namespace, human_model: str):
-    """The teleop config of the CLI arguments."""
     from emr.tasks.teleop import LocomotionTeleopConfig
 
     overrides: dict[str, Any] = {
@@ -330,8 +325,6 @@ def build_teleop_config(args: argparse.Namespace, human_model: str):
 
 
 def build_offline_weights_config(teleop_cfg):
-    """The offline locomotion config with the frames and weights of a teleop config (for
-    the ``--offline`` comparison)."""
     from emr.tasks.teleop import TeleopFrameSpec, classify_frame_role
 
     base = teleop_cfg.base_config
@@ -395,8 +388,6 @@ def build_offline_weights_config(teleop_cfg):
 
 
 def summarize_ee_errors(steps: Sequence[Any], cfg) -> dict[str, Any]:
-    """Mean and max end-effector position (mm) and rotation (deg) errors of the steps, per
-    link and per hand / foot group. Untracked groups report ``None``."""
     import numpy as np
 
     link_to_role = {f.robot: f.role for f in cfg.frames}

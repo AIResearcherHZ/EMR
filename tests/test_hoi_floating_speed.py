@@ -105,7 +105,7 @@ def test_closed_form_so3_and_unwrap_match_scipy():
 
     Re_fast = im_mod._euler_xyz_to_matrix(eulers)
     np.testing.assert_allclose(Re_fast, Re_ref, atol=1e-14)
-    rv_fast = im_mod._unwrap_rotvec(im_mod._matrix_to_rotvec(R_in @ Re_fast))
+    rv_fast = im_mod.unwrap_rotvec(im_mod._matrix_to_rotvec(R_in @ Re_fast))
     np.testing.assert_allclose(rv_fast, rv_ref, atol=1e-12)
 
 

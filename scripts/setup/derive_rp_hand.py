@@ -16,12 +16,6 @@ _spec = importlib.util.spec_from_file_location(
 )
 _ud = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_ud)
-fixed_link_xml, load_mesh, slab_union, tip_offset_vertices = (
-    _ud.fixed_link_xml,
-    _ud.load_mesh,
-    _ud.slab_union,
-    _ud.tip_offset_vertices,
-)
 
 FINGER_DISTAL: dict[str, tuple[str, str]] = {
     "thumb": ("finger13_link", "finger14_link"),
@@ -36,9 +30,12 @@ TIP_BAND_M, PALM_SLAB_M, DIP_FRACTION = 0.002, 0.005, 0.48
 def tip_offset(meshes_dir: Path, distal_link: str, pad_link: str):
     import numpy as np
 
-    return tip_offset_vertices(
+    return _ud.tip_offset_vertices(
         np.concatenate(
-            [np.asarray(load_mesh(meshes_dir / f"{lk}.STL").vertices, np.float64) for lk in (distal_link, pad_link)],
+            [
+                np.asarray(_ud.load_mesh(meshes_dir / f"{lk}.STL").vertices, np.float64)
+                for lk in (distal_link, pad_link)
+            ],
             axis=0,
         ),
         axis=2,
@@ -60,17 +57,17 @@ def derive(side: str, src_root: Path, dst_root: Path) -> dict:
             raise ValueError(f"{pkg}: no link {distal_link}")
         xyz = tip_offset(src / "meshes", distal_link, pad_link)
         tips[finger] = {"parent": distal_link, "xyz_m": [round(float(x), 6) for x in xyz]}
-        extra.append(fixed_link_xml(f"{finger}_tip_{s}", distal_link, xyz))
+        extra.append(_ud.fixed_link_xml(f"{finger}_tip_{s}", distal_link, xyz))
         if finger != "thumb":
             tips[finger]["dip_xyz_m"] = [round(float(x), 6) for x in DIP_FRACTION * xyz]
-            extra.append(fixed_link_xml(f"{finger}_dip_{s}", distal_link, DIP_FRACTION * xyz))
+            extra.append(_ud.fixed_link_xml(f"{finger}_dip_{s}", distal_link, DIP_FRACTION * xyz))
     n_vendor = text.count("<collision>")
 
     def collision_hull(m: re.Match) -> str:
         name = m.group(2)
         if name not in hulls:
-            mesh = load_mesh(src / "meshes" / name)
-            hull = slab_union(mesh, axis=2, slab=PALM_SLAB_M) if name.startswith("base_link") else mesh.convex_hull
+            mesh = _ud.load_mesh(src / "meshes" / name)
+            hull = _ud.slab_union(mesh, axis=2, slab=PALM_SLAB_M) if name.startswith("base_link") else mesh.convex_hull
             hull.export(dst / "collision" / (Path(name).stem + ".stl"))
             vol_ratio = float(mesh.volume / hull.volume) if mesh.is_watertight and hull.volume > 0 else None
             hulls[name] = {
@@ -82,7 +79,7 @@ def derive(side: str, src_root: Path, dst_root: Path) -> dict:
     out = re.sub(
         r'(<collision>\s*<origin[^>]*/>\s*<geometry>\s*)<mesh\s+filename="meshes/([^"]+)"\s*/>',
         collision_hull,
-        re.sub(r"</robot>\s*$", "".join(extra) + "</robot>\n", text),
+        _ud.append_links(text, extra),
     )
     if len(hulls) != n_vendor:
         raise ValueError(f"{pkg}: replaced {len(hulls)} of {n_vendor} collision meshes")

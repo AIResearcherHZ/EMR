@@ -432,7 +432,7 @@ class TrajOptSpec:
     direct_window: int = 1024
     direct_spike: float = 95.0
     direct_polish_tol: float = 0.0014
-    direct_polish_span: int = 24
+    direct_polish_span: int = 12
     direct_polish_rounds: int = 3
     direct_max_compiled: int = 6
 

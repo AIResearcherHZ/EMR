@@ -17,6 +17,10 @@ task:
   For OMOMO on Unitree G1, use `src/emr/configs/locomotion/smplx_to_unitree_g1_omomo.json`
   (`pelvis.rot_weight=40` so deep forward bends exceeding `+0.52 rad` waist pitch hinge naturally at the hips;
   the shipped `smplx_to_unitree_g1.json` default remains `200`).
+  HumanML3D `motion272`-derived SMPL-X files (`output_up='y'`, pelvis-joint `trans`; `$EMR_HUMANML3D_DIR`)
+  are loaded directly via `emr.datasets.humanml3d` (auto-dispatched by `load_motion_npz` /
+  `scripts/retarget/locomotion.py` / `scripts/eval/locomotion.py`) and batch-converted to grounded Z-up
+  AMASS-style SMPL-X via `humanml3d_to_smplx.py`.
 - `dexterous/`: hand-object datasets. GRAB, ARCTIC and OakInk2 need no conversion: their loaders in
   `src/emr/datasets/` read the original release. `oakink2_manifest.py` selects the
   OakInk2 benchmark subset (`configs/datasets/oakink2_sub48.json`).

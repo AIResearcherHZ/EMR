@@ -2,6 +2,30 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.2.8] - 2026-12-21
+
+**HumanML3D Y-up SMPL-X loader & converter, 1.2–1.5x faster localized parkour polish, open-cavity mesh crash fix, and repository-wide refactoring & contract cleanup.**
+
+### Added
+
+- **HumanML3D Y-up SMPL-X loader & converter (`src/emr/datasets/humanml3d.py`, `scripts/data/locomotion/humanml3d_to_smplx.py`)**:
+  - Rotates Y-up `motion272` SMPL-X `.npz` trajectories to EMR's Z-up world frame, recovers `transl = pelvis_z - J0`, supports optional grounding/filtering and crash-safe `--skip-existing` manifest preservation via `saved_clip_record`, and registers automatic dispatch in `load_motion_npz`.
+  - Registered `tests/test_humanml3d.py` in CI.
+- **Automated documentation & skill drift gates (`tests/test_package.py`, `tests/test_release_contracts.py`)**:
+  - Verifies every file path, directory, and class referenced in `.agents/skills/emr/references/code-map.md` resolves in the repository, and enforces bidirectional parity between `docs/ASSETS.md` and shipped config files.
+
+### Fixed & Improved
+
+- **Localized parkour polish (`src/emr/tasks/parkour/fast_opt.py`, `src/emr/tasks/parkour/config.py`)**:
+  - Seeds `_polish_spans` strictly from frames violating clearance tolerance (`bad` instead of `bad | q_bad`) with `direct_polish_span = 12`, preventing non-violating stance frames from forcing whole-window polish fallbacks (**1.23–1.47x faster** single-core parkour solving on hard vault clips with unchanged quality).
+- **Open-cavity dexterous mesh crash fix (`src/emr/tasks/dexterous/parts_collision.py`)**:
+  - Fixes a `float64` depth-grid indexing `IndexError` introduced in 0.2.7 on open-cavity objects.
+- **Hot-path cache & hidden-state cleanup (`src/emr/tasks/dexterous/`, `src/emr/tasks/hoi/`)**:
+  - Eliminated 3 `dict.setdefault` cache calls that eagerly rebuilt retargeters / cavity plugs on every hit, converted 11 dynamic `getattr/hasattr` guards into explicit dataclass fields and `cached_property`, and dropped unreachable release branches.
+- **Repository-wide refactoring & docs/skills hygiene** (-824 net lines across 90 files, verified bit-identical across real teleop, locomotion, dexterous, and HOI runs):
+  - Consolidated duplicated step-dt, chunked-scan, Revo2 slot mapping, sharded locomotion setup, converter resume, URDF derive, and collision-fit helpers across `teleop`, `locomotion`, `datasets`, `dexterous`, `hoi`, `human`, `geometry`, and `scripts/setup`.
+  - Removed dead wrappers/aliases, stale docstrings/narration comments, outdated `CalTennis` entry in `docs/ASSETS.md`, and 8 deleted HOI module references in `.agents/skills/emr/references/code-map.md` (mirrored to `.claude/skills/emr/`).
+
 ## [0.2.7] - 2026-12-19
 
 **Crash-safe atomic saves & automatic checkpoint resume across all offline retargeting tasks, 7-dataset flat-floor locomotion data pipeline & sharded driver, OMOMO Unitree G1 preset, and Parkour -> SuperVisualMimic `.npz` export.**

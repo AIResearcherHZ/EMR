@@ -10,8 +10,9 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.spatial import ConvexHull, cKDTree
 
-from emr.geometry.sphere_fit import CapsulePart, HullPart, SpherePart, fibonacci_directions
+from emr.geometry.sphere_fit import CapsulePart, HullPart, SpherePart, part_vertices
 
+ROUND_PART_DIRS = 400
 TWO_RATIO, PAIR_SAMPLES, PAIR_TREE_DISTANCE, TWO_LINKS, SPLIT_AXES, SHRINK_MM = (
     0.8,
     2000,
@@ -26,23 +27,11 @@ MIRROR_SWAPS, MIRROR_SUFFIXES = (
 )
 
 
-def part_vertices(part) -> np.ndarray:
-    """Points whose convex hull is (or, for round parts, closely contains) a part."""
-    if isinstance(part, HullPart):
-        return part.vertices
-    dirs = fibonacci_directions(400)
-    if isinstance(part, SpherePart):
-        return np.asarray(part.center) + part.radius * dirs
-    if isinstance(part, CapsulePart):
-        return np.concatenate([np.asarray(p) + part.radius * dirs for p in (part.p0, part.p1)])
-    raise TypeError(f"unsupported part {type(part).__name__}")
-
-
 def surface_sample(parts, n_per_area: float = 2e5, rng=None) -> np.ndarray:
     """Points on the surfaces of the parts' convex hulls (about ``n_per_area`` per m^2, at least 200 per part)."""
     rng, out = rng or np.random.default_rng(0), []
     for p in parts:
-        v = part_vertices(p)
+        v = part_vertices(p, ROUND_PART_DIRS)
         tri = v[ConvexHull(v).simplices]
         area = 0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
         n = max(200, int(area.sum() * n_per_area))
@@ -182,7 +171,9 @@ def coverage_report(parts, caps, sample: np.ndarray | None = None) -> dict:
     outside = np.min(np.stack([seg_dist(sample, a, b) - r for a, b, r in caps], axis=1), axis=1)
     return {
         "volume_over_hulls": round(
-            sum(volume(*cap) for cap in caps) / sum(ConvexHull(part_vertices(p)).volume for p in parts), 3
+            sum(volume(*cap) for cap in caps)
+            / sum(ConvexHull(part_vertices(p, ROUND_PART_DIRS)).volume for p in parts),
+            3,
         ),
         "sample_points": int(len(sample)),
         "max_outside_mm": round(1e3 * float(max(outside.max(), 0.0)), 4),
@@ -191,7 +182,7 @@ def coverage_report(parts, caps, sample: np.ndarray | None = None) -> dict:
 
 def fit_raw(parts, force_two: bool = False, split_axes: tuple[int, ...] = (0,)):
     """The capsules :func:`fit_link` fits to ``parts`` before any shrink, with the one- and two-capsule volumes."""
-    verts = np.concatenate([part_vertices(p) for p in parts])
+    verts = np.concatenate([part_vertices(p, ROUND_PART_DIRS) for p in parts])
     verts = verts[ConvexHull(verts).vertices] if len(parts) == 1 else verts
     sample, one = surface_sample(parts), [fit_capsule(verts)]
     v1, two = (

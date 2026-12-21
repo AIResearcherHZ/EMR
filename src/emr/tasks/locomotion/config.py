@@ -310,10 +310,6 @@ class ContactLockSpec:
     # on, its weight falls (smoothstep) from 1 to 0 as the human foot's slower contact point speeds up from
     # speed_thresh - speed_fade to speed_thresh, so a foot pushing off is let go as it starts to move instead of being
     # held to the label's end and snapping after it (see LocomotionRetargeter.contact_gate). HOI pins it to 0.
-    # push-off speed gate of the stance weights (m/s; 0: off, the v0.1.9 behaviour): from a contact's slowest frame
-    # on, its weight falls (smoothstep) from 1 to 0 as the human foot's slower contact point speeds up from
-    # speed_thresh - speed_fade to speed_thresh, so a foot pushing off is let go as it starts to move instead of being
-    # held to the label's end and snapping after it (see LocomotionRetargeter.contact_gate)
     speed_fade: float = 0.3
     no_slip_weight: float = 0.0
     no_slip_sigma: float = 0.01

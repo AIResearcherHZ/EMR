@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import os
 import pickle
-import re
 import sys
 import time
 import zipfile
@@ -36,24 +35,13 @@ from typing import Any
 
 import numpy as np
 
-# Support-dependent / terrain / non-standing HUMOTO keyword patterns.
-HUMOTO_SUPPORT_PAT = re.compile(
-    r"(sit|seat|sitting|sofa|couch|bench|bed|lie|lying|recline|squat|kneel|crouch|lean|"
-    r"stair|climb|ladder|ramp|slope|under_the_table|on_the_floor|stand_on|step_stool)",
-    re.I,
-)
+from emr.datasets.humoto import HUMOTO_SUPPORT_PAT
 
 MAX_POS_P99_MM = 30.0
 MAX_ANG_P99_DEG = 8.0
 DEFAULT_PELVIS_Z_RANGE = (0.55, 1.3)
 
-_WORKER_CHARACTER: Any = None
-_WORKER_BIND0: np.ndarray | None = None
-_WORKER_EXTRACT_DIR: Path | None = None
-_WORKER_OUT_DIR: Path | None = None
-_WORKER_AUDIT_ONLY: bool = False
-_WORKER_SKIP_EXISTING: bool = False
-_WORKER_SIMPLE_FILTER: bool = True
+_WORKER: dict[str, Any] = {}
 
 
 def select_standing_from_hoi(hoi_humoto_dir: Path, *, min_frames: int = 60, min_path_len: float = 0.5) -> list[str]:
@@ -156,21 +144,21 @@ def _init_worker(
     skip_existing: bool,
     simple_filter: bool,
 ) -> None:
-    global _WORKER_CHARACTER, _WORKER_BIND0, _WORKER_EXTRACT_DIR, _WORKER_OUT_DIR
-    global _WORKER_AUDIT_ONLY, _WORKER_SKIP_EXISTING, _WORKER_SIMPLE_FILTER
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     os.environ.setdefault("MKL_NUM_THREADS", "1")
     import torch
 
     torch.set_num_threads(1)
-    _WORKER_CHARACTER = pickle.loads(character_bytes)
-    _WORKER_BIND0 = bind0
-    _WORKER_EXTRACT_DIR = Path(extract_dir)
-    _WORKER_OUT_DIR = Path(out_dir)
-    _WORKER_AUDIT_ONLY = audit_only
-    _WORKER_SKIP_EXISTING = skip_existing
-    _WORKER_SIMPLE_FILTER = simple_filter
+    _WORKER.update(
+        character=pickle.loads(character_bytes),
+        bind0=bind0,
+        extract_dir=Path(extract_dir),
+        out_dir=Path(out_dir),
+        audit_only=audit_only,
+        skip_existing=skip_existing,
+        simple_filter=simple_filter,
+    )
 
 
 def _convert_one(seq_name: str) -> dict[str, Any]:
@@ -180,38 +168,28 @@ def _convert_one(seq_name: str) -> dict[str, Any]:
         audit_body_params,
         ground_smplx_params,
         save_smplx_npz,
+        saved_clip_record,
         simple_filter_body_params,
     )
     from emr.human.smplx import SMPLXParams
 
-    assert _WORKER_OUT_DIR is not None and _WORKER_EXTRACT_DIR is not None and _WORKER_BIND0 is not None
-    out_path = _WORKER_OUT_DIR / f"humoto__{seq_name}.npz"
-    if _WORKER_SKIP_EXISTING and not _WORKER_AUDIT_ONLY and out_path.is_file():
-        from emr.io import is_valid_npz
-
-        if is_valid_npz(out_path, required_keys=("poses", "fps", "gender")):
-            try:
-                with np.load(out_path, allow_pickle=False) as z:
-                    return {
-                        "status": "ok",
-                        "name": f"humoto__{seq_name}",
-                        "seq_name": seq_name,
-                        "frames": int(z["poses"].shape[0]),
-                        "fps": float(z["fps"]),
-                        "gender": str(z["gender"]),
-                        "resumed": True,
-                    }
-            except (OSError, EOFError, zipfile.BadZipFile, KeyError, ValueError):
-                pass
+    w = _WORKER
+    out_path = w["out_dir"] / f"humoto__{seq_name}.npz"
+    if (
+        w["skip_existing"]
+        and not w["audit_only"]
+        and (resumed := saved_clip_record(out_path, f"humoto__{seq_name}", seq_name=seq_name))
+    ):
+        return resumed
     try:
-        clip = humoto.read_humoto(seq_name, root=_WORKER_EXTRACT_DIR, fps=humoto.HUMOTO_FPS)
-        if clip.joint_bind.shape != _WORKER_BIND0.shape or float(np.abs(clip.joint_bind - _WORKER_BIND0).max()) > 1e-5:
+        clip = humoto.read_humoto(seq_name, root=w["extract_dir"], fps=humoto.HUMOTO_FPS)
+        if clip.joint_bind.shape != w["bind0"].shape or float(np.abs(clip.joint_bind - w["bind0"]).max()) > 1e-5:
             return {"status": "drop_bind", "name": seq_name}
         data, rec = humoto.convert_humoto(
             seq_name,
-            root=_WORKER_EXTRACT_DIR,
+            root=w["extract_dir"],
             fps=humoto.HUMOTO_FPS,
-            character=_WORKER_CHARACTER,
+            character=w["character"],
             arm_ik_to_mano=False,
         )
         params = SMPLXParams(
@@ -230,7 +208,7 @@ def _convert_one(seq_name: str) -> dict[str, Any]:
         )
         fcfg = replace(CALIBRATED_QUALITY_FILTER, pelvis_z_range=DEFAULT_PELVIS_Z_RANGE)
         raw_audit = audit_body_params(params, fcfg)
-        if _WORKER_SIMPLE_FILTER:
+        if w["simple_filter"]:
             work_params, dist = simple_filter_body_params(params, window=7, polyorder=2)
         else:
             work_params, dist = params, {"pos_p99_mm": 0.0, "ang_p99_deg": 0.0}
@@ -243,7 +221,7 @@ def _convert_one(seq_name: str) -> dict[str, Any]:
             g_params, finfo = ground_smplx_params(work_params, filter_cfg=fcfg, strict=True)
         except ValueError as e:
             return {"status": "drop_floor", "name": seq_name, "err": str(e)}
-        if not _WORKER_AUDIT_ONLY:
+        if not w["audit_only"]:
             save_smplx_npz(
                 g_params,
                 out_path,
@@ -251,7 +229,7 @@ def _convert_one(seq_name: str) -> dict[str, Any]:
                     "tool": "scripts/data/locomotion/humoto_to_smplx.py",
                     "arm_ik_to_mano": False,
                     "raw_passed_calibrated": bool(raw_audit["passed"]),
-                    "simple_filter_applied": _WORKER_SIMPLE_FILTER,
+                    "simple_filter_applied": w["simple_filter"],
                     "body_joint_err_mean_mm": rec.get("body_joint_err_mean_mm"),
                 },
             )

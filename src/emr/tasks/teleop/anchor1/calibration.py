@@ -1,21 +1,4 @@
-"""Anchor 1 skeletal calibration (L1/L2/L3 unknown-skeleton + exact v6 parity) and pointwise mappers.
-
-Supports three calibration regimes (all saving to the same version-in-content scaler JSON):
-
-- **L1 (14-joint rigid skeleton with rotations)**: exact Anchor 1 v6 calibration from rest pose,
-  :class:`HumanMotion`, or arbitrary non-T-pose :class:`FullBodyFrame` streams
-  (``median_t(R_parent^T (p_child - p_parent))``) with automatic preset/custom ``joint_map``
-  resolution, world up-axis normalization (Y-up -> Z-up), right-handedness verification, and
-  optional strap/tracker mounting orientation offset recovery.
-- **L2 (14-joint 3D positions only, no rotations)**: recovers bone lengths from pairwise medians
-  ``median_t(||p_child - p_parent||)`` and standing pelvis height from stance frames, then builds a
-  standard v6 scaler config.
-- **L3 (5-point sparse VR-only: Hips + 2 Wrists + 2 Feet)**: estimates standing pelvis/leg scale
-  and elbow-bend-aware outer-envelope arm reach (:class:`Anchor1VR5Calibrator`), enforces an
-  automatic arm-extension observability gate, calibrates optional tracker mounting offsets from a
-  brief natural pose (N-pose / T-pose / forward-reach), and builds :class:`Anchor1VR5Mapper` with
-  soft Unitree G1 arm-reach workspace clamping.
-"""
+"""Anchor 1 skeletal calibration (L1/L2/L3 unknown-skeleton + exact v6 parity) and pointwise mappers."""
 
 from __future__ import annotations
 
@@ -72,22 +55,19 @@ if TYPE_CHECKING:
 
 ReferencePoseKind = Literal["t_pose", "n_pose", "forward_reach", "forward_reach_palms_down"]
 
-# Exact Unitree G1 reference dimensions derived from ANCHOR1_G1_TPOSE.
 _G1_PELVIS_POS = _g1_tpose_pos("Hips")
-_G1_PELVIS_H: float = float(_G1_PELVIS_POS[2])  # 0.793 m
-_G1_ANKLE_Z: float = float(min(_g1_tpose_pos("LeftFoot")[2], _g1_tpose_pos("RightFoot")[2]))  # 0.0361 m
+_G1_PELVIS_H: float = float(_G1_PELVIS_POS[2])
 _G1_UARM: float = float(np.linalg.norm(_g1_tpose_pos("LeftForeArm") - _g1_tpose_pos("LeftArm")))
 _G1_FARM: float = float(np.linalg.norm(_g1_tpose_pos("LeftHand") - _g1_tpose_pos("LeftForeArm")))
-_G1_ARM_TOTAL: float = _G1_UARM + _G1_FARM  # ~0.464 m
+_G1_ARM_TOTAL: float = _G1_UARM + _G1_FARM
 _G1_THIGH: float = float(np.linalg.norm(_g1_tpose_pos("LeftShin") - _g1_tpose_pos("LeftLeg")))
 _G1_SHIN: float = float(np.linalg.norm(_g1_tpose_pos("LeftFoot") - _g1_tpose_pos("LeftShin")))
-_G1_LEG_TOTAL: float = _G1_THIGH + _G1_SHIN  # ~0.680 m
+_G1_LEG_TOTAL: float = _G1_THIGH + _G1_SHIN
 _G1_SH_LOCAL_L: np.ndarray = _g1_tpose_pos("LeftArm") - _G1_PELVIS_POS
 _G1_SH_LOCAL_R: np.ndarray = _g1_tpose_pos("RightArm") - _G1_PELVIS_POS
 
 _SQRT_HALF = math.sqrt(0.5)
 
-# Exact canonical G1 VR-5 world quaternions (wxyz) verified via MuJoCo FK on brainco_matched.xml.
 ANCHOR1_G1_REFERENCE_QUATS_WXYZ: dict[ReferencePoseKind, dict[str, np.ndarray]] = {
     "t_pose": {name: _g1_tpose_quat_wxyz(name) for name in ANCHOR1_VR5_LINKS},
     "n_pose": {
@@ -108,9 +88,6 @@ ANCHOR1_G1_REFERENCE_QUATS_WXYZ: dict[ReferencePoseKind, dict[str, np.ndarray]] 
         "RightFoot": np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64),
     },
 }
-
-
-# --------------------------------------------------------------------------- world-axis & strap alignment
 
 
 def validate_right_handed_rotations(rotations: np.ndarray, *, label: str = "input") -> None:
@@ -179,7 +156,6 @@ def detect_world_up_transform(
     if source_up == "+z":
         return np.eye(3, dtype=np.float64), np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64), "+z"
 
-    # Canonical right-handed axis-swap rotations mapping source_up -> +Z.
     canonical_rotations: dict[str, np.ndarray] = {
         # Standard OpenXR / Unity / Mixamo / Maya Y-up (+Y up, -Z or +Z forward) -> Z-up (+Z up, +X fwd, +Y left)
         "+y": np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64),
@@ -190,7 +166,6 @@ def detect_world_up_transform(
     }
     rot_mat = canonical_rotations[source_up].copy()
 
-    # If lateral left-right evidence is given, snap yaw by a multiple of 90 deg so left aligns near +Y.
     if left_minus_right_vectors is not None:
         lat = np.asarray(left_minus_right_vectors, dtype=np.float64).reshape(-1, 3)
         lat_norms = np.linalg.norm(lat, axis=-1)
@@ -217,7 +192,6 @@ def detect_world_up_transform(
 
 
 def _mean_quaternion_wxyz(quats_wxyz: np.ndarray) -> np.ndarray:
-    """Hemisphere-aligned Markley mean quaternion over ``(N, 4)`` wxyz unit quaternions."""
     arr = normalize_quat_wxyz(np.asarray(quats_wxyz, dtype=np.float64).reshape(-1, 4))
     if len(arr) == 1:
         return arr[0]
@@ -235,6 +209,10 @@ def _mean_quaternion_wxyz(quats_wxyz: np.ndarray) -> np.ndarray:
 def _heading_yaw_from_quat_wxyz(quat_wxyz: np.ndarray) -> float:
     x_dir = quat_rotate_wxyz(normalize_quat_wxyz(quat_wxyz), np.array([1.0, 0.0, 0.0], dtype=np.float64))
     return math.atan2(float(x_dir[1]), float(x_dir[0]))
+
+
+def _yaw_from_lateral(left_vec: np.ndarray) -> float:
+    return math.atan2(-float(left_vec[0]), float(left_vec[1]))
 
 
 def _yaw_quat_wxyz(yaw_rad: float) -> np.ndarray:
@@ -256,8 +234,7 @@ def calibrate_anchor1_mount_offsets(
     ``"forward_reach_palms_down"``), removes the operator's world heading yaw and solves the exact
     per-tracker mounting quaternion ``q_offset`` such that ``q_measured * q_offset == q_g1_ref``.
     When ``vr5_pos`` is supplied, the operator's heading yaw is inferred from the strap-invariant
-    lateral vector ``(LeftFoot - RightFoot)`` / ``(LeftHand - RightHand)`` so even an arbitrary
-    mounting angle on the Hips tracker cancels to ``0.000 deg``.
+    lateral vector ``(LeftFoot - RightFoot)`` / ``(LeftHand - RightHand)``.
     """
     if reference_pose not in ANCHOR1_G1_REFERENCE_QUATS_WXYZ:
         raise ValueError(
@@ -279,13 +256,7 @@ def calibrate_anchor1_mount_offsets(
         lat_feet = np.median(pts[:, 3, :2] - pts[:, 4, :2], axis=0)
         lat_hands = np.median(pts[:, 1, :2] - pts[:, 2, :2], axis=0)
         lat = lat_hands if float(np.linalg.norm(lat_hands)) > float(np.linalg.norm(lat_feet)) else lat_feet
-        # In Z-up right-handed coordinates: forward (+X) rotated +90 deg around +Z is left (+Y),
-        # so left = (-sin(yaw), cos(yaw)) => yaw = atan2(-lat_x, lat_y).
-        yaw = (
-            math.atan2(-float(lat[0]), float(lat[1]))
-            if float(np.linalg.norm(lat)) > 0.05
-            else _heading_yaw_from_quat_wxyz(mean_q[0])
-        )
+        yaw = _yaw_from_lateral(lat) if float(np.linalg.norm(lat)) > 0.05 else _heading_yaw_from_quat_wxyz(mean_q[0])
     else:
         yaw = _heading_yaw_from_quat_wxyz(mean_q[0])
     q_yaw_inv = _yaw_quat_wxyz(-yaw)
@@ -297,9 +268,6 @@ def calibrate_anchor1_mount_offsets(
         q_target = ref_table[name]
         offsets[idx] = normalize_quat_wxyz(quat_mul(quat_conj(q_local_measured), q_target))
     return offsets
-
-
-# --------------------------------------------------------------------------- exact v6 calibration (L1 & L2)
 
 
 def calibrate_anchor1_from_rest_pose(
@@ -640,7 +608,6 @@ def calibrate_anchor1_from_frames(
         local_offsets[j_idx] = seg_offset
         offset_stds[j_idx] = seg_std
 
-    # Reconstruct canonical T-pose world positions using recovered parent-local offsets.
     rest_world = np.zeros((len(ANCHOR1_H_PRIME_LINKS), 3), dtype=np.float64)
     for j_idx in range(1, len(ANCHOR1_H_PRIME_LINKS)):
         p_idx = _H_PRIME_PARENT_INDICES[j_idx]
@@ -675,7 +642,6 @@ def calibrate_anchor1_from_frames(
         joint_map=table if joint_map is not None else None,
     )
 
-    # Optional strap/tracker mounting orientation override from a brief natural reference pose.
     if reference_pose_frames:
         vr5_ref_p = np.empty((len(reference_pose_frames), 5, 3), dtype=np.float64)
         vr5_ref_q = np.empty((len(reference_pose_frames), 5, 4), dtype=np.float64)
@@ -768,7 +734,6 @@ def calibrate_anchor1_from_positions(
     hips_to_ankle = float(np.percentile(pos_14[:, 0, 2] - foot_z, 92))
     pelvis_z = max(0.35, hips_to_ankle)
 
-    # Construct canonical Z-up facing-+X T-pose using recovered segment lengths.
     human_pos: dict[str, np.ndarray] = {
         "Hips": np.array([0.0, 0.0, pelvis_z], dtype=np.float64),
         "Chest": np.array([0.0, 0.0, pelvis_z + chest_h], dtype=np.float64),
@@ -785,7 +750,6 @@ def calibrate_anchor1_from_positions(
         "RightShin": np.array([0.0, -0.5 * hip_w, pelvis_z - hip_below_hips - thigh_r], dtype=np.float64),
         "RightFoot": np.array([0.0, -0.5 * hip_w, pelvis_z - hip_below_hips - thigh_r - shin_r], dtype=np.float64),
     }
-    # Shift vertical coordinates so ankles sit at z=0 before applying eff_ground.
     min_foot = min(float(human_pos["LeftFoot"][2]), float(human_pos["RightFoot"][2]))
     for vec in human_pos.values():
         vec[2] -= min_foot
@@ -837,24 +801,12 @@ def load_anchor1_scaler_json(path: Path | str) -> dict[str, Any]:
     return data
 
 
-# --------------------------------------------------------------------------- L3 5-point VR-only calibrator & mapper
-
-
 def _fit_arm_outer_envelope(
     wrist_in_hips: np.ndarray,
     prior_sh_center: np.ndarray,
     prior_arm_len: float,
     side_sign: float,
 ) -> tuple[np.ndarray, float, float, float]:
-    """Elbow-bend-aware outer-envelope reach fit for 5-point VR-only calibration.
-
-    Because the elbow can only bend inward, every valid wrist sample satisfies
-    ``||p(t) - c_sh|| <= R_arm``. Uses asymmetric ``soft_l1`` least squares over the outermost
-    35% of wrist positions (penalizing points outside the sphere 4x harder than bent-elbow points
-    inside) lightly regularized toward the anthropometric shoulder prior.
-
-    Returns ``(shoulder_center_hips, arm_length_m, angular_spread_deg, fit_residual_m)``.
-    """
     vecs = wrist_in_hips - prior_sh_center[None, :]
     norms = np.linalg.norm(vecs, axis=1)
     unit_v = vecs / np.maximum(norms[:, None], 1e-6)
@@ -906,7 +858,7 @@ class Anchor1VR5Calibrator:
     Recovers standing pelvis/leg scale and elbow-bend-aware outer-envelope arm reach from natural
     movements (standing + walking 2 steps + extending arms wide / drawing a circle) without requiring
     a full-body skeleton or physical T-pose. Enforces an automatic arm-extension observability gate
-    (``half_span / pelvis_h >= min_span_ratio``) so under-excited recordings are caught explicitly.
+    (``half_span / pelvis_h >= min_span_ratio``).
     """
 
     def __init__(
@@ -964,7 +916,6 @@ class Anchor1VR5Calibrator:
                 vr5_pos = np.einsum("ij,tnj->tni", rot_align, vr5_pos)
                 vr5_quat = normalize_quat_wxyz(quat_mul(q_world_align[None, None, :], vr5_quat))
 
-        # 1. Pelvis / leg height from upright standing envelope.
         foot_z = np.minimum(vr5_pos[:, 3, 2], vr5_pos[:, 4, 2])
         floor_ankle_z = max(0.0, float(np.percentile(foot_z, 5)))
         hips_above_foot = vr5_pos[:, 0, 2] - foot_z
@@ -972,8 +923,6 @@ class Anchor1VR5Calibrator:
 
         hips_rmat = np.asarray(quat_to_matrix(vr5_quat[:, 0, :]), dtype=np.float64)
         cos_tilt = math.cos(math.radians(self.upright_tilt_deg))
-        # Use upright-pelvis mask when tracker Z axis is approximately vertical; fallback cleanly if
-        # hips tracker has a non-canonical mounting angle.
         z_up_frac = float(np.mean(hips_rmat[:, 2, 2] > cos_tilt))
         if z_up_frac > 0.25:
             upright_mask = (hips_rmat[:, 2, 2] > cos_tilt) & (hips_above_foot >= 0.90 * h_p92)
@@ -992,8 +941,6 @@ class Anchor1VR5Calibrator:
         root_scale = float(_G1_PELVIS_H / pelvis_h)
         leg_scale = root_scale
 
-        # 2. Express wrists in upright Hips-heading frame so spine lean does not corrupt shoulder height.
-        # Derive heading yaw robustly from feet lateral axis if hips orientation has an unknown strap offset.
         lw_body = np.empty((n_frames, 3), dtype=np.float64)
         rw_body = np.empty((n_frames, 3), dtype=np.float64)
         for t in range(n_frames):
@@ -1001,7 +948,7 @@ class Anchor1VR5Calibrator:
                 yaw = _heading_yaw_from_quat_wxyz(vr5_quat[t, 0])
             else:
                 lr = vr5_pos[t, 1] - vr5_pos[t, 2]
-                yaw = math.atan2(-float(lr[0]), float(lr[1])) if float(np.hypot(lr[0], lr[1])) > 0.1 else 0.0
+                yaw = _yaw_from_lateral(lr) if float(np.hypot(lr[0], lr[1])) > 0.1 else 0.0
             q_inv_yaw = _yaw_quat_wxyz(-yaw)
             lw_body[t] = quat_rotate_wxyz(q_inv_yaw, vr5_pos[t, 1] - vr5_pos[t, 0])
             rw_body[t] = quat_rotate_wxyz(q_inv_yaw, vr5_pos[t, 2] - vr5_pos[t, 0])
@@ -1013,7 +960,6 @@ class Anchor1VR5Calibrator:
         prior_l = np.array([0.0, +0.17 * pelvis_h, 0.45 * pelvis_h], dtype=np.float64)
         prior_r = np.array([0.0, -0.17 * pelvis_h, 0.45 * pelvis_h], dtype=np.float64)
 
-        # Wingspan observability check on upright frames.
         wrist_spans = np.linalg.norm(vr5_pos[upright_mask, 1] - vr5_pos[upright_mask, 2], axis=-1)
         half_span_p98 = 0.5 * float(np.percentile(wrist_spans, 98))
         span_ratio = half_span_p98 / pelvis_h
@@ -1043,7 +989,6 @@ class Anchor1VR5Calibrator:
 
         arm_scale = float(_G1_ARM_TOTAL / max(0.20, arm_len))
 
-        # 3. Optional tracker mounting rotation offsets from a brief natural reference pose.
         mount_offsets = np.tile(np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64), (5, 1))
         mount_pose_used: str | None = None
         if reference_pose_frames:
@@ -1177,17 +1122,14 @@ class Anchor1VR5Mapper:
 
         out_quat = normalize_quat_wxyz(quat_mul(quat, self.mount_offset_quats_wxyz))
 
-        # Ground-referenced pelvis scaling: map operator floor level to G1 ground (z=0).
         floor_shift = self.floor_ankle_z_m - self.root_ground_offset_m
         hips_in = pos[0].copy()
         hips_in[2] = hips_in[2] - floor_shift
         hips_out = hips_in * self.root_scale
 
-        # Pelvis-relative feet scaling.
         lfoot_out = hips_out + (pos[3] - pos[0]) * self.leg_scale
         rfoot_out = hips_out + (pos[4] - pos[0]) * self.leg_scale
 
-        # Shoulder-anchored arm scaling in upright Hips-yaw frame + soft workspace reach clamp.
         yaw = _heading_yaw_from_quat_wxyz(out_quat[0])
         q_yaw = _yaw_quat_wxyz(yaw)
 
@@ -1215,9 +1157,6 @@ class Anchor1VR5Mapper:
         """Map one raw :class:`Anchor5Frame` into G1-scaled ``(vr5_pos [5,3], vr5_quat_wxyz [5,4])``."""
         pos, quat = frame.to_vr5_arrays()
         return self.map_vr5_arrays(pos, quat)
-
-
-# --------------------------------------------------------------------------- unified auto-detect entry point
 
 
 @dataclass(frozen=True)
@@ -1267,13 +1206,14 @@ def calibrate_anchor1_operator(
 ) -> tuple[dict[str, Any], Anchor1CalibrationReport]:
     """Unified auto-detecting unknown-skeleton calibrator (dispatches L1 / L2 / L3 automatically).
 
-    - ``Sequence[FullBodyFrame]`` -> **L1** pose-independent rigid skeleton calibration (``0.0%`` bone error).
+    - ``Sequence[FullBodyFrame]`` -> **L1** pose-independent rigid skeleton calibration.
     - ``np.ndarray (T,14,3)`` or ``Sequence[Mapping[str, np.ndarray]]`` -> **L2** 14-joint position-only calibration.
     - ``Sequence[Anchor5Frame]`` -> **L3** 5-point sparse VR-only outer-envelope calibration with observability gate.
     """
-    if isinstance(samples, np.ndarray):
+    if isinstance(samples, np.ndarray) or (samples and isinstance(samples[0], Mapping)):
+        pos_samples = samples if isinstance(samples, np.ndarray) else list(samples)
         config = calibrate_anchor1_from_positions(
-            samples,
+            pos_samples,
             human_model=human_model,
             joint_map=joint_map,
             root_ground_offset_m=root_ground_offset_m,
@@ -1283,7 +1223,7 @@ def calibrate_anchor1_operator(
         report = Anchor1CalibrationReport(
             level="L2_positions",
             source_up_axis=str(src.get("source_up_axis", "+z")),
-            sample_count=int(src.get("sample_count", len(samples))),
+            sample_count=int(src.get("sample_count", len(pos_samples))),
             root_scale=float(config["root_scale"]),
             estimated_pelvis_height_m=float(src.get("estimated_pelvis_height_m", _G1_PELVIS_H / config["root_scale"])),
             estimated_arm_length_m=float(src.get("estimated_arm_length_m", _G1_ARM_TOTAL / config["root_scale"])),
@@ -1298,7 +1238,7 @@ def calibrate_anchor1_operator(
 
     first = samples[0]
     if isinstance(first, FullBodyFrame):
-        fb_frames = list(samples)  # type: ignore[arg-type]
+        fb_frames = list(samples)
         eff_ground = 0.0 if root_ground_offset_m is None else float(root_ground_offset_m)
         config = calibrate_anchor1_from_frames(
             fb_frames,
@@ -1327,7 +1267,7 @@ def calibrate_anchor1_operator(
         return config, report
 
     if isinstance(first, Anchor5Frame):
-        vr5_frames = list(samples)  # type: ignore[arg-type]
+        vr5_frames = list(samples)
         config = calibrate_anchor1_from_vr5(
             vr5_frames,
             min_span_ratio=min_span_ratio,
@@ -1353,36 +1293,10 @@ def calibrate_anchor1_operator(
         )
         return config, report
 
-    if isinstance(first, Mapping):
-        pos_frames = list(samples)  # type: ignore[arg-type]
-        config = calibrate_anchor1_from_positions(
-            pos_frames,
-            human_model=human_model,
-            joint_map=joint_map,
-            root_ground_offset_m=root_ground_offset_m,
-            auto_align_world=auto_align_world,
-        )
-        src = config["source_skeleton"]
-        report = Anchor1CalibrationReport(
-            level="L2_positions",
-            source_up_axis=str(src.get("source_up_axis", "+z")),
-            sample_count=int(src.get("sample_count", len(pos_frames))),
-            root_scale=float(config["root_scale"]),
-            estimated_pelvis_height_m=float(src.get("estimated_pelvis_height_m", _G1_PELVIS_H / config["root_scale"])),
-            estimated_arm_length_m=float(src.get("estimated_arm_length_m", _G1_ARM_TOTAL / config["root_scale"])),
-            estimated_leg_length_m=float(src.get("estimated_leg_length_m", _G1_LEG_TOTAL / config["root_scale"])),
-            observability_ok=True,
-            fit_residual_m=0.0,
-        )
-        return config, report
-
     raise TypeError(
         "calibrate_anchor1_operator expects FullBodyFrame, Anchor5Frame, position dicts, or (T,14,3) ndarray; "
         f"got {type(first).__name__}"
     )
-
-
-# --------------------------------------------------------------------------- pointwise H -> H' mapper
 
 
 class Anchor1SparseMapper:
@@ -1506,7 +1420,6 @@ class Anchor1SparseMapper:
             dict(self.config["joint_map"]) if isinstance(self.config.get("joint_map"), Mapping) else None
         )
 
-        # Precompute 3x3 rotation matrices and vectorized masks for the fast v6 segment path.
         self._seg_align_rmat = np.asarray(quat_to_matrix(self._seg_align_wxyz), dtype=np.float64)
         self._pelvis_align_rmat = np.asarray(quat_to_matrix(self._pelvis_align_wxyz), dtype=np.float64)
         self._seg_align_idx = np.flatnonzero((self._pelvis_mode == 0) & (self._seg_mode == 0) & (np.arange(14) > 0))

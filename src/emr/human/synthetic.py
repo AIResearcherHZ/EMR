@@ -191,7 +191,7 @@ class SyntheticHand:
         theta, lengths = np.asarray(theta, dtype=np.float64), np.asarray(self.shape.lengths)
         lead = theta.shape[:-2]
 
-        def child(par, ln, ang):  # next phalanx frame: bend by ang about y, then move ln along x
+        def child(par, ln, ang):
             offset = np.pad(
                 np.broadcast_to(ln, (*lead, NUM_FINGERS))[..., None], ((0, 0),) * (len(lead) + 1) + ((0, 2),)
             )
@@ -545,18 +545,18 @@ def _seat_object(hand: SyntheticHand, plan: GraspPlan, n_bisect: int = 40) -> No
     )
     inv = np.linalg.inv(plan.object_in_hand)
 
-    def gap(lam):  # palm-object gap minus the target, with the object moved lam along the approach
+    def gap_error(lam):
         return (
             plan.obj.sdf(_apply(inv, palm[None] + np.asarray(lam)[:, None, None] * plan.approach)).min(axis=1)
             - plan.palm_target
         )
 
     grid = np.linspace(-0.05, 0.15, 201)
-    g = gap(grid)
+    g = gap_error(grid)
     if (cross := np.nonzero((g[:-1] > 0.0) & (g[1:] <= 0.0))[0]).size == 0:
         raise ValueError("cannot seat the object against the palm along the approach")
     plan.object_in_hand = plan.object_in_hand.copy()
-    plan.object_in_hand[:3, 3] -= _bisect_zero(gap, grid[cross[0]], grid[cross[0] + 1], n_bisect) * plan.approach
+    plan.object_in_hand[:3, 3] -= _bisect_zero(gap_error, grid[cross[0]], grid[cross[0] + 1], n_bisect) * plan.approach
 
 
 def _plan_power_cylinder(hand: SyntheticHand, rng: np.random.Generator, jitter: float) -> GraspPlan:

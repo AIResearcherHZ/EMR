@@ -5,7 +5,7 @@ from __future__ import annotations
 import gc
 import math
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import jax
@@ -320,7 +320,7 @@ class FastModel:
             jnp.sum(cand),
         )
 
-    def jacobian(self, x, ref, cfg, sel, margin):
+    def jacobian(self, x, ref, cfg, sel):
         """d(rows)/dv in the order of :func:`emr.tasks.dexterous.model.merged_rows` (r_main,
         r_obj, hard rows).
         """
@@ -386,7 +386,7 @@ class FastModel:
                 .set(jnp.diag(jnp.broadcast_to(wj, (nv - 6,))))
             )
 
-        gate = ref.get("prior_gate", hp)  # has_prev, or 1 under FraxSettings.prior_first
+        gate = ref.get("prior_gate", hp)
         J_smooth, J_prior = (
             hp * block(cfg["w_t"] * MM, cfg["w_omega"], ref["q_prev"][3:6], cfg["w_theta"]),
             gate * block(ref["prior_wt"] * MM, ref["prior_wr"], ref["prior_q"][3:6], ref["prior_wj"]),
@@ -602,7 +602,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
 
     def linearize(x, ref, sel, cost, cfg_d=cfg):
         r_main, r_obj, h = model_mod.merged_rows(model, x, ref, cfg_d, sel, margin)
-        Jm, Jo, Jh = fm.jacobian(x, ref, cfg_d, sel, margin)
+        Jm, Jo, Jh = fm.jacobian(x, ref, cfg_d, sel)
         r, Jr, xs = jnp.concatenate([r_main, r_obj]), jnp.concatenate([Jm, Jo]), x[x_idx]
         Q = s * (Jr.T @ Jr) + jnp.diag(jnp.full(nv, st.regularization) + st.damping * s * cost)
         return (
@@ -758,7 +758,7 @@ def make_engine(fm: FastModel, cfg: dict, st: FraxSettings, *, parts_per_frame: 
             prior_wj=a * st.free_wj + (1.0 - a) * fr["prior_wj_c"],
             dq_ref=st.smooth_follow * has_prev * dq,
         )
-        if st.prior_first:  # the priors act on the first frame too (no q^- there: they are its only pull)
+        if st.prior_first:
             ref.update(prior_gate=jnp.ones(()))
         start, max_it = (
             jnp.where(has_prev > 0, q_prev + dq, fr["q_init"]),
@@ -869,6 +869,9 @@ class _Compiled:
     step: Any
     polish: Any = None
     ppf: int = 0
+    last_cfg: dict = field(default_factory=dict)
+    warm: bool = False
+    warm_score: bool = False
 
 
 def _build(fm, cfg, st):
@@ -890,7 +893,7 @@ def _build(fm, cfg, st):
     return _Compiled(jax.jit(chunk), jax.jit(score), step, jax.jit(step.polish_chunk) if st.polish else None, ppf=ppf)
 
 
-def solve_clip(fm: FastModel, cfg: dict, st: FraxSettings, fr: dict, comp: _Compiled) -> tuple[dict, dict]:
+def solve_clip(fm: FastModel, cfg: dict, fr: dict, comp: _Compiled) -> tuple[dict, dict]:
     """The forward pass over the clip, chunk by chunk. Returns the per-frame records and the pass time."""
     T, carry, cfg_d, recs, t0 = len(fr["q_init"]), init_carry(fm.m), _cfg_jax(cfg), [], time.perf_counter()
     for a in range(0, T, CHUNK):
@@ -926,7 +929,7 @@ def solve_window(
     wf, stats, cfg_d, t0, i = (
         np.flatnonzero(np.asarray(window, bool)),
         {"frames_solved": 0, "segments": 0, "unsettled": 0},
-        _cfg_jax(cfg or getattr(comp, "_last_cfg", {})),
+        _cfg_jax(cfg or comp.last_cfg),
         time.perf_counter(),
         0,
     )
@@ -986,7 +989,7 @@ def solve_window(
 def polish_clip(model, fr: dict, q_ref: np.ndarray, comp: _Compiled, cfg: dict | None = None) -> np.ndarray:
     """Polish pass (``FraxSettings.polish``): every frame re-solved in order from ``q_ref``."""
     T, fr2 = len(q_ref), dict(fr, q_ref=np.asarray(q_ref, np.float64))
-    carry, cfg_d, out = init_carry(model), _cfg_jax(cfg or getattr(comp, "_last_cfg", {})), []
+    carry, cfg_d, out = init_carry(model), _cfg_jax(cfg or comp.last_cfg), []
     for a in range(0, T, CHUNK):
         frs, mask = pad_chunk(fr2, np.arange(a, min(a + CHUNK, T)))
         carry, rec = comp.polish(carry, frs, mask, cfg_d)
@@ -1186,7 +1189,7 @@ class FraxRetargeter:
         """The compiled engine for this cost layout (built on first use); returns it and the seconds spent compiling."""
         key = (int(cfg.get("parts_per_frame", 0)), "w_hh" in cfg, H, n_parts)
         if (comp := self._compiled.lookup(key)) is not None:
-            comp._last_cfg = cfg
+            comp.last_cfg = cfg
             return comp, 0.0
         t0 = time.perf_counter()
         from emr.prep import fast_prep
@@ -1200,26 +1203,26 @@ class FraxRetargeter:
             trim_heap()
         self._compiled.make_room()
         comp = self._compiled[key] = _build(self.fm, cfg, self.settings)
-        comp._last_cfg = cfg
+        comp.last_cfg = cfg
         return comp, time.perf_counter() - t0
 
     def warmup(self, data: dict, *, log_costs: bool = True) -> float:
         """Compile everything the clip will use (excluded from the solve time); returns seconds."""
         fr, cfg = data["fr"], data["cfg"]
         comp, _ = self.compiled(cfg, fr["obj_n"].shape[1], fr["obj_parts"].shape[1])
-        need_score = log_costs and not getattr(comp, "_warm_score", False)
-        if getattr(comp, "_warm", False) and not need_score:
+        need_score = log_costs and not comp.warm_score
+        if comp.warm and not need_score:
             return 0.0
         t0, model, cfg_d = time.perf_counter(), self.model, _cfg_jax(cfg)
         frs, mask = pad_chunk(fr, np.arange(min(CHUNK, len(fr["q_init"]))))
-        if not getattr(comp, "_warm", False):
+        if not comp.warm:
             jax.block_until_ready(comp.chunk(init_carry(model), frs, mask, cfg_d))
             if comp.polish is not None:
                 jax.block_until_ready(comp.polish(init_carry(model), dict(frs, q_ref=frs["q_init"]), mask, cfg_d))
-            comp._warm = True
+            comp.warm = True
         if need_score:
             score_trajectory(model, cfg, fr, fr["q_init"][: min(CHUNK, len(fr["q_init"]))].copy(), comp)
-            comp._warm_score = True
+            comp.warm_score = True
         return time.perf_counter() - t0
 
     def pipeline_steps(self) -> list[str]:
@@ -1296,7 +1299,7 @@ class FraxRetargeter:
             R, wstats = solve_window(self.fm, fr, comp, resume["R"], window, cfg=ccfg, **(window_opts or {}))
             timing["window"] = {k: v for k, v in wstats.items() if k != "pass1_s"}
         else:
-            R, _ = solve_clip(self.fm, ccfg, st, fr, comp)
+            R, _ = solve_clip(self.fm, ccfg, fr, comp)
         timing["solve_s"], q_raw, lower, upper = time.perf_counter() - t2, R["q"], robot._q_lo_np, robot._q_hi_np
         t3, frame, held = time.perf_counter(), None, None
         if (

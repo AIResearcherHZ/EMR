@@ -1,5 +1,3 @@
-"""Tests for the streaming teleoperation foundation: types, causal filters, and config derivation."""
-
 from __future__ import annotations
 
 import subprocess
@@ -299,12 +297,7 @@ def test_causal_joint_limiter_bounds() -> None:
     np.testing.assert_allclose(q_prev, np.array([1.0, -2.0, 0.8]), atol=1e-6)
 
 
-# Humanoids whose offline config tracks no hand frame (Booster K1, EngineAI PM01/T800: no wrist link;
-# Fourier N1: its one wrist joint sits mid-forearm; Unitree R1 Air: forearm and hand are one link): teleop puts a
-# position-only hand target on the end effector's parent link at the end-effector offset.
-_NO_WRIST_ROBOTS = ("booster_k1", "fourier_n1", "engineai_pm01", "engineai_t800", "unitree_r1_air")
-# Humanoids whose only wrist joint is a roll (Unitree R1): the offline config tracks the human wrist position on the
-# wrist link without its rotation, and teleop keeps that frame as a position-only hand target.
+_HAND_ROT_UNTRACKED_ROBOTS = ("booster_k1", "fourier_n1", "engineai_pm01", "engineai_t800", "unitree_r1_air")
 _ROLL_WRIST_ROBOTS = ("unitree_r1",)
 
 
@@ -324,8 +317,6 @@ def test_locomotion_teleop_config_derivation_all_humanoids(robot: str, human_mod
         assert "chest" not in roles
         assert "limb" not in roles
     else:
-        # Booster K1 and T1 have no waist pitch / roll and the Unitree R1 Air no waist at all: the trunk is the root
-        # frame and follows the human spine (``human_rot``), so they have no separate chest frame.
         root = cfg.frames_by_role("root")[0]
         waistless = {"booster_k1": "trunk", "booster_t1": "trunk", "unitree_r1_air": "pelvis_link"}
         if robot in waistless:
@@ -340,7 +331,7 @@ def test_locomotion_teleop_config_derivation_all_humanoids(robot: str, human_mod
     for hand_role in ("left_hand", "right_hand"):
         hand_frames = cfg.frames_by_role(hand_role)
         assert any(f.pos_weight == pytest.approx(cfg.ee_pos_weight) for f in hand_frames)
-        if robot in _NO_WRIST_ROBOTS:  # no wrist / mid-forearm wrist: one position-only hand frame at the hand EE
+        if robot in _HAND_ROT_UNTRACKED_ROBOTS:
             ee = cfg.robot_config.end_effectors[hand_role]
             assert len(hand_frames) == 1
             assert hand_frames[0].robot == cfg.robot_config.joint_to_child[ee.parent_joint]
@@ -348,7 +339,7 @@ def test_locomotion_teleop_config_derivation_all_humanoids(robot: str, human_mod
             assert hand_frames[0].rot_weight == 0.0
             if robot == "booster_k1":
                 assert np.linalg.norm(hand_frames[0].local_offset) == pytest.approx(0.17)
-        elif robot in _ROLL_WRIST_ROBOTS:  # roll-only wrist: the wrist link tracks the human wrist position only
+        elif robot in _ROLL_WRIST_ROBOTS:
             ee = cfg.robot_config.end_effectors[hand_role]
             assert len(hand_frames) == 1 and hand_frames[0].rot_weight == 0.0
             assert hand_frames[0].robot == cfg.robot_config.joint_to_child[ee.parent_joint]
@@ -627,7 +618,6 @@ def test_kalman_rejects_spikes_and_flips_resyncs_and_supports_deadzone() -> None
     assert np.linalg.norm(out[10:, :3] - p_true[10:], axis=-1).max() < 0.02
     assert max(_geodesic_deg(out[t, 3:], q_true[t]) for t in range(10, n)) < 3.0
 
-    # Persistent teleport triggers resync and reports resynced=True.
     jump = p_true + rng.normal(0.0, 0.003, size=p_true.shape)
     jump[80:] += np.array([0.5, 0.0, 0.0])
     kf = CausalCVKalmanFilter()
@@ -642,7 +632,6 @@ def test_kalman_rejects_spikes_and_flips_resyncs_and_supports_deadzone() -> None
     assert saw_resync
     assert np.linalg.norm(o[90:] - truth[90:], axis=-1).max() < 0.015
 
-    # Hybrid deadzone on Kalman holds stationary micro-tremor without biasing internal velocity.
     still = np.array([0.2, 0.1, 0.9]) + rng.uniform(-0.0005, 0.0005, size=(60, 3))
     kf_dz = CausalCVKalmanFilter(deadzone=(0.001, 0.003))
     out_still = np.stack([kf_dz.step(x, dt) for x in still])

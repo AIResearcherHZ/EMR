@@ -15,12 +15,12 @@ below). Every module starts with a docstring that explains it in detail.
 | `emr/prep.py` | in-process memos of the dexterous clip preparation, used with `scripts/retarget/dexterous.py --fast-prep` (`EMR_FAST_PREP=1`): per-object work done once per process, identical results |
 | `emr/solvers/` | JAX set-up (CPU, float64, threads, CPU devices); block programs that serve every clip length |
 | `emr/geometry/` | `so3.py` (zero-dependency NumPy/JAX `SO(3)` & unit quaternions), `rotations.py` (torch), meshes, terrain heightfields, convex-hull signed distances, certified distance shortcuts, cavity filling, collision-sphere fitting |
-| `emr/human/` | `body.py` (`HumanMotion`), `smplx.py`, `soma.py` (body motion loaders and forward kinematics), `hand.py`, `mano.py`, `regions.py` (MANO hand sequences and semantic hand regions) |
+| `emr/human/` | `body.py` (`HumanMotion`), `smplx.py`, `soma.py`, `parc.py` (body motion loaders and forward kinematics; PARC: the parkour humanoid), `hand.py`, `mano.py`, `regions.py` (MANO hand sequences and semantic hand regions), `penetration_fix.py` (hand-object penetration fix), `synthetic.py` (procedural hand and grasps, no data needed) |
 | `emr/robots/` | `config.py` + `hand_model.py` + `pad_geometry.py` (robot hands, `RobotHand`), `urdf_fk.py`, `humanoid.py` (frax humanoids from robot configs), `hoi_robot.py` (humanoid + hand on each wrist) |
 | `emr/configs/robots/` | one JSON per robot (links, joints, end effectors, evaluation model, sphere sets); `collision/<robot>.yml` fitted spheres and foot floor points, `collision/<robot>_capsules.yml` self-collision capsules and `exclude_pairs`, `collision/<robot>_floor_points.yml` floor points of the other links |
-| `emr/eval/` | `formats.py` (`RetargetResult`, the method-agnostic result format), `metrics.py` (hand-object contact and penetration metrics), `robot_model.py` (MuJoCo evaluation model), `locomotion.py`, `hoi.py`, `bench.py` / `grab_bench.py` (dexterous benchmark clips and scoring) |
-| `emr/vis/` | CPU rasterizer, MP4 / GIF writers, humanoid renderer |
-| `emr/datasets/` | dataset loaders: `grab.py`, `arctic.py`, `oakink2.py` (hands and objects), `*_hoi.py` + `hoi_clips.py` (whole-body HOI clips), `hoi_body.py` (whole-body OMOMO/ParaHome/GRAB/ARCTIC screening & grounding), `humoto.py` |
+| `emr/eval/` | `formats.py` (`RetargetResult`, the method-agnostic result format), `metrics.py` (hand-object contact and penetration metrics), `robot_model.py` (MuJoCo evaluation model), `locomotion.py`, `hoi.py`, `bench.py` / `grab_bench.py` (dexterous benchmark clips and scoring), `parkour.py` |
+| `emr/vis/` | CPU rasterizer, MP4 / GIF writers, humanoid and parkour renderers |
+| `emr/datasets/` | dataset loaders: `grab.py`, `arctic.py`, `oakink2.py` (hands and objects), `*_hoi.py` + `hoi_clips.py` (whole-body HOI clips), `hoi_body.py` (whole-body OMOMO/ParaHome/GRAB/ARCTIC screening & grounding), `humoto.py`, `humanml3d.py` (HumanML3D Y-up SMPL-X), `parc_ms.py` (parkour clips with terrain) |
 
 ## Locomotion (`emr/tasks/locomotion/`)
 
@@ -31,11 +31,12 @@ below). Every module starts with a docstring that explains it in detail.
 | `offsets.py`, `arms.py` | rotation offsets from a matching pose; arm frames and rest calibration |
 | `constraints.py` | self-collision rows (`CapsuleSelfCollision`, `LinkPairSelfCollision`), floor constraints on foot points and on the body floor points of every link (`PointFloorConstraint`, `LinkPointFloorConstraint`), no-slip task, multi-step frames |
 | `result.py` | `LocomotionResult` (`q [T, 7 + n]`, `root_pos`, `root_quat_wxyz`, `dof_pos`, `fps`, `meta`) |
+| `postfilter.py`, `window_repair.py` | optional output smoothing and one-frame pop repair after the solve (off by default) |
 
 Scripts: `retarget/locomotion.py`, `retarget/locomotion_sharded.py`, `eval/locomotion.py`, `visualize/locomotion.py`,
 `setup/fit_collision_spheres.py` (spheres and foot floor points), `setup/fit_collision_capsules.py`
 (self-collision capsules), `setup/fit_floor_points.py` (floor points of the other links),
-`data/locomotion/*` (LAFAN1, 100STYLE, BONES-SEED, HOI/HUMOTO -> SOMA / SMPL-X; flat-floor filter).
+`data/locomotion/*` (LAFAN1, 100STYLE, BONES-SEED, CalTennis, HOI/HUMOTO, HumanML3D -> SOMA / SMPL-X; flat-floor filter).
 
 ## Dexterous (`emr/tasks/dexterous/`, `emr/contact/`)
 
@@ -48,7 +49,8 @@ Scripts: `retarget/locomotion.py`, `retarget/locomotion_sharded.py`, `eval/locom
 | `init.py`, `thumb_map.py` | initializer (wrist pose, finger flexion, thumb map) |
 | `interaction_mesh.py` | Keypoints + Object mesh mode (interaction mesh on the 21 keypoints) |
 | `surface_polish.py` | SDF surface polish of the Hand mesh + Object mesh mode |
-| `pseudo_object.py`, `object_parts.py` | object field without geometry (Hand mesh only); convex parts of the real object |
+| `setup.py` | per-clip setup of the anchored solve (independent of the per-frame minimizer) |
+| `pseudo_object.py`, `object_parts.py`, `parts_collision.py` | object field without geometry (Hand mesh only); convex parts of the real object; their collision hulls and SDF grids |
 | `filter.py`, `bimanual.py`, `result.py` | output smoothing; mirroring the left hand; per-clip metrics |
 
 Scripts: `retarget/dexterous.py`, `eval/compare_dexterous_runs.py`, `visualize/dexterous*.py`,
@@ -59,18 +61,26 @@ Scripts: `retarget/dexterous.py`, `eval/compare_dexterous_runs.py`, `visualize/d
 
 | File | What |
 |---|---|
-| `__init__.py`, `types.py` | method registry (`METHODS`), `HOIRetargeter`, `HOIInput`, `HOIResult` |
-| `pipeline.py`, `config.py`, `object_stage.py`, `body_stage.py`, `head_avoidance.py` | the HOI cascade (`HOIPipeline`, registered as `hand_first`; `HOIFastPipeline` with `HOIConfig.fast()`, as `hand_first_fast`): typed `HOIConfig` / `DEFAULTS`, scene and object placement, floating dexterous hands (`floating.py`), whole-body QP and smoothing (`BodyStage`), head clearance and object feedback |
-| `two_stage.py`, `hand_stage.py`, `body_solver.py`, `held_object.py` | Two-stage HOI (`TwoStagePipeline`, registered as `two_stage`, alias `arch_b`, settings `TwoStageConfig` in `config.py`, per-robot body overrides `two_stage_body` in the HOI robot JSON; the names up to 0.1.8, `pipeline_b.py`, `ArchBPipeline`, `ArchBConfig`, `arch_b_body`, still work): the hand plan (`HandStage`), one finger-free body solve with a held object as a link of its hand (`BodySolver`, `ObjectModel`), fingers refit at the achieved palms |
-| `elbow_rows.py`, `leg_rows.py`, `head_still.py`, `head_fit.py` | posture rows of the smoothing; the robot head model |
-| `scene.py` | `SceneMap` (human world -> robot world), palm frames, mirroring |
-| `decoupled.py` | body and hands solved independently |
+| `__init__.py`, `types.py` | method registry (`METHODS`), `HOIRetargeter`, `HOIInput`, `HOIResult` and their stored format, `SceneMap` (human world -> robot world) |
+| `config.py` | `HOIConfig` / `DEFAULTS` (`hand_first`, `HOIConfig.fast()`), `TwoStageConfig` (`two_stage`), robot settings from the body's locomotion config |
+| `pipeline.py` | every method: `HOIPipeline` (`hand_first`), `HOIFastPipeline` (`hand_first_fast`), `TwoStagePipeline` (`two_stage`, alias `arch_b`; per-robot body overrides `two_stage_body` in the HOI robot JSON) and `DecoupledMethod` (`decoupled`) |
+| `hand_stage.py` | `FloatingHandSolver` (one floating robot hand per side), `HandStage` (the hand plan the body tracks) |
+| `body_solver.py`, `posture_rows.py` | `BodySolver`: the finger-free body solve with the held object as a link of its hand; the elbow, knee and hip-centre rows |
+| `object_model.py` | object placement, rest hold and blends, the robot head, `ObjectModel` (the held object of one clip) |
+
+The other modules there keep the import paths of earlier releases.
 
 Scripts: `retarget/hoi.py`, `eval/hoi.py` (metric groups and gates in
 `configs/benchmarks/hoi_metrics.json`), `visualize/hoi.py`, `visualize/hoi_compare.py`,
 `tools/profile_hoi.py` (pinned single-core profile, metric budget against a stored report, wrist-bound
-diagnostic), `tools/hand_stage_bench.py` / `tools/body_solver_bench.py` (the `two_stage` stages alone), `setup/build_hoi_robot.py`, `data/hoi/*` (HUMOTO conversion and object parts). Clip lists:
+diagnostic), `setup/build_hoi_robot.py`, `data/hoi/*` (HUMOTO conversion and object parts). Clip lists:
 `configs/datasets/hoi_*.json`; clip ids look like `grab:s1/cup_drink_1@132-1018`.
+
+## Parkour (`emr/tasks/parkour/`, experimental)
+
+`ParkourRetargeter`: interaction mesh, semantic contacts and hard terrain collision rows (guide: `docs/PARKOUR.md`).
+Scripts: `retarget/parkour.py`, `eval/parkour.py`, `visualize/parkour.py`, `data/parkour/download_parkour_mocap.py`,
+`tools/export_supervisualmimic.py` (parkour or locomotion results -> a SuperVisualMimic clip set).
 
 ## Streaming teleoperation (`emr/tasks/teleop/`)
 
@@ -79,9 +89,9 @@ diagnostic), `tools/hand_stage_bench.py` / `tools/body_solver_bench.py` (the `tw
 | `types.py` | `Pose`, `FullBodyFrame`, `FivePointFrame`, `FourPointFrame`, `Anchor5Frame`, `HandTeleopFrame`, `CalibrationData`, `LatencyStats`, `LocomotionStepResult`, `DexterousStepResult` |
 | `filters.py` | causal filters: `OneEuroFilter` (isotropic + deadzone), `CausalSO3Filter`, `CausalPoseFilter`, `CausalPositionGate`, `CausalCVKalmanFilter`, `CausalSO3ESKF`, `CausalSE3KalmanFilter`, `CausalJointLimiter` (per-axis or isotropic) |
 | `config.py` | `LocomotionTeleopConfig`, `DexterousTeleopConfig`, `ROBUST_*` / `HYBRID_*` / `ANCHOR1_*` presets, `anchor1_hprime_teleop_config`, `TeleopFrameSpec`, `HAND_KEYPOINT_SPECS` |
-| `anchor1/` | Archon Robotics Anchor 1 package (`common.py`, `calibration.py`, `protocol.py`, `archive.py`, `runtime.py`, `sim.py`): L1/L2/L3 unknown-skeleton calibration (`calibrate_anchor1_operator`, `Anchor1VR5Calibrator`/`Anchor1VR5Mapper`, `ANCHOR1_JOINT_PRESETS`, `detect_world_up_transform`, `calibrate_anchor1_mount_offsets`), v6 `Anchor1SparseMapper`, Protocol-v5 ZMQ PUB/SUB (`Anchor1ZMQPublisher`/`Anchor1ZMQSubscriber`), `Anchor1SparseTeleop`, dual-thread `Anchor1AsyncHandWorker` + `Anchor1WholeBodyTeleop`, and pure-Python CPU MuJoCo Sim-Deploy (`Anchor1RobotFK`, `Anchor1PolicyRuntime`, `Anchor1MuJoCoSim`, `draw_anchor1_reference_ghost`) |
-| `locomotion.py` | `LocomotionTeleopRetargeter`, `NullspacePostureTask` (`full`, `five_point`, `four_point`, and `anchor5` modes, pelvis inference without `root_pos`/`root_rot`, single-frame calibration, offset hand frames, soft joint-acceleration band, floor and self-collision barriers scaled by `dt`) |
-| `dexterous.py` | `DexterousTeleopRetargeter` (object-mesh-free 21-keypoint and MANO single-frame SQP, pads synthesized from keypoints, proximity-gated pinch rows, isotropic wrist translation + SLERP angular velocity caps, joint speed/acceleration bounds inside the QP, left and two-hand mirroring) |
+| `anchor1/` | Archon Robotics Anchor 1: shared tables (`common.py`), L1/L2/L3 unknown-skeleton calibration and mappers (`calibration.py`), Protocol-v5 ZMQ PUB/SUB (`protocol.py`), H' archives and exporters (`archive.py`), the body and dual-thread G1 + `brainco_revo2` teleop loops (`runtime.py`), CPU MuJoCo Sim-Deploy (`sim.py`) |
+| `locomotion.py` | `LocomotionTeleopRetargeter`: `full`, `five_point`, `four_point` and `anchor5` modes, single-frame calibration, floor and self-collision barriers |
+| `dexterous.py` | `DexterousTeleopRetargeter`: object-mesh-free 21-keypoint or MANO single-frame SQP, one hand or two |
 
 Scripts: `scripts/teleop/locomotion.py`, `scripts/teleop/dexterous.py`, `scripts/teleop/anchor1.py`, `scripts/teleop/calibrate_operator.py`, `scripts/teleop/anchor1_sim.py`, `scripts/setup/fetch_anchor1.py`. Guide: `docs/TELEOP.md`.
 

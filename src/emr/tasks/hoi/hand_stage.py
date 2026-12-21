@@ -14,6 +14,7 @@ import dataclasses
 import time
 import warnings
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -59,21 +60,12 @@ DEFAULTS: dict[str, Any] = {
     "free_sigma_frames": 6.0,
     "object_max_planes": 32,
     "delta_max_mm_with_parts": 4.5,
-    # a hand that never comes near the object: True keeps the free-hand prior (palm and fingers) without a solve;
-    # False keeps the prior's palm and solves the fingers on it, on keyframes every idle_keyframe_stride frames, and
-    # keeps them where their thumb-to-fingertip distances are nearer the human's than the prior's (SHARPA Wave and
-    # Dex5-1: 16-17 -> 4 mm off; RP Hand's prior is the nearer, 6 mm); a full solve (the palm too) shakes the fingers
-    # (idle finger acceleration RMS 2.95 vs 1.05 on G1 hoi_smoke6). None (auto): True for the keypoints_fast preset
-    # (hand_first_fast), else False
     "idle_bypass": None,
     "topology_stride": 4,
     "topology_span": 0,
     "topology_disp_tol": 0.015,
     "hold_keyframe_stride": 4,
     "free_keyframe_stride": 2,
-    # keyframe stride of an idle hand's finger solve (idle_bypass False): its fingers move slowly and are filtered
-    # after; 4 instead of 2 halves the keyframes for at most 0.3 mm more pinch error and a little more finger
-    # acceleration (RMS 1.05 -> 1.34 on G1 hoi_smoke6, full solve 2.95)
     "idle_keyframe_stride": 4,
     "keyframe_tol_mm": 2.0,
     "resolve_depth_mm": 0.5,
@@ -840,16 +832,18 @@ class HandStage:
         self._inputs[key] = (clip, out)
         return out
 
-    def _free_hand(self, clip: Any, side: str) -> tuple[np.ndarray, dict[str, float]]:
+    @cached_property
+    def _thumb_map_path(self) -> str | None:
         from emr import params
         from emr.tasks.dexterous.config import load_task_config
 
-        dex, kp = clip.dexterous[side], self.retargeter
+        return load_task_config(
+            params.task_config_path("dexterous", "mano", self.solver.hand_name)
+        ).objective.init_thumb_map
+
+    def _free_hand(self, clip: Any, side: str) -> tuple[np.ndarray, dict[str, float]]:
+        dex, kp, thumb_map_path = clip.dexterous[side], self.retargeter, self._thumb_map_path
         st = kp.settings
-        if not hasattr(self, "_thumb_map_path"):
-            self._thumb_map_path = load_task_config(
-                params.task_config_path("dexterous", "mano", self.solver.hand_name)
-            ).objective.init_thumb_map
         t0 = time.perf_counter()
         f_win = max(int(st.output_sg_window), 13) if st.output_sg_window > 1 else st.output_sg_window
         with warnings.catch_warnings():
@@ -859,7 +853,7 @@ class HandStage:
                 hand=dex.hand,
                 sg_window=f_win,
                 sg_order=st.output_sg_order,
-                thumb_map_path=self._thumb_map_path,
+                thumb_map_path=thumb_map_path,
             )[0]
         return np.asarray(q_card, np.float64), {"solve_s": time.perf_counter() - t0, "compile_s": 0.0}
 
@@ -1291,7 +1285,6 @@ class HandStage:
         return kp.frame_depths(
             kp.part_planes(inp["parts"], palms[:, :3, :3], palms[:, :3, 3], frames),
             np.concatenate([np.zeros((len(frames), 6)), fingers], 1),
-            sum(len(loc) for loc, _ in inp["samples"]),
         )[0]
 
     @staticmethod

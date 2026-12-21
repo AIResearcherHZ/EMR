@@ -173,16 +173,6 @@ def _smplx_rodrigues_np(rot_vecs: np.ndarray) -> np.ndarray:
     return np.eye(3, dtype=np.float64)[None] + sin * K + (1.0 - cos) * (K @ K)
 
 
-def _global_rotations(pose: np.ndarray, parents: np.ndarray) -> np.ndarray:
-    from scipy.spatial.transform import Rotation
-
-    local = Rotation.from_rotvec(pose.reshape(-1, 3)).as_matrix().reshape(*pose.shape[:2], 3, 3)
-    out = np.empty_like(local)
-    for k in range(pose.shape[1]):
-        out[:, k] = local[:, k] if parents[k] < 0 else out[:, parents[k]] @ local[:, k]
-    return out
-
-
 def smplx_forward_kinematics(
     params: SMPLXParams, model_dir: str | os.PathLike[str] | None = None, batch: int = 2048
 ) -> dict[str, Any]:

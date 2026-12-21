@@ -34,7 +34,7 @@ from scipy.signal import savgol_filter
 DEFAULT_WINDOW = 9
 DEFAULT_ORDER = 2
 DEFAULT_ENVELOPE_SIGMA = 2.0
-GUARD_TOL = 1e-9  # m / rad: a pose counts as deeper in self-collision, a step as faster, beyond this
+GUARD_TOL = 1e-9
 GUARD_PASSES = 50
 
 FrameFn = Callable[[np.ndarray], np.ndarray]
@@ -53,7 +53,7 @@ def _blend(solved: np.ndarray, smoothed: np.ndarray, weight: np.ndarray) -> np.n
     """``solved`` where ``weight`` is 1, ``smoothed`` where it is 0 (both exactly), a mix in between
     (quaternions sign-aligned, renormalised)."""
     out = smoothed.copy()
-    full = weight >= 1.0 - 1e-9  # the envelope of a run of ones is 1 up to round-off
+    full = weight >= 1.0 - 1e-9
     out[full] = solved[full]
     mix = (weight > 0.0) & ~full
     out[mix] = solved[mix] + (1.0 - weight[mix, None]) * (smoothed[mix] - solved[mix])
@@ -111,16 +111,13 @@ def smooth_trajectory(
     lower, upper = np.asarray(lower, dtype=np.float64), np.asarray(upper, dtype=np.float64)
     sign = np.concatenate([[1.0], np.cumprod(np.where((q[1:, 3:7] * q[:-1, 3:7]).sum(axis=1) < 0, -1.0, 1.0))])
     solved = q.copy()
-    solved[:, 3:7] *= sign[:, None]  # one continuous quaternion track
+    solved[:, 3:7] *= sign[:, None]
     smoothed = savgol_filter(solved, window, order, axis=0)
     smoothed[:, 3:7] /= np.linalg.norm(smoothed[:, 3:7], axis=1, keepdims=True)
     smoothed[:, 7:] = np.clip(smoothed[:, 7:], lower, upper)
     out = smoothed
 
-    # Guards: the frames where the filter does something the solve would not have (two links closer than
-    # allowed, a joint faster than allowed) keep the solved pose, blended in around them. Blended frames are
-    # checked again, so the set only grows and the loop ends (at the latest with the solved clip).
-    allowed = np.full(len(q), np.nan)  # min(solved self-distance, 0), computed where it is needed
+    allowed = np.full(len(q), np.nan)
 
     def colliding(frames: np.ndarray, poses: np.ndarray) -> np.ndarray:
         """The frames (of ``frames``, poses ``poses``) deeper in self-collision than the solved trajectory."""
@@ -157,11 +154,11 @@ def smooth_trajectory(
         keep[bad] = True
         weight = _envelope(keep.astype(np.float64), envelope_sigma)
         out = _blend(solved, smoothed, weight)
-        partly = np.flatnonzero((weight > 0.0) & ~keep)  # blended frames: neither solved nor filtered
+        partly = np.flatnonzero((weight > 0.0) & ~keep)
         bad = np.union1d(colliding(partly, out[partly]), speeding(out))
         bad = bad[~keep[bad]]
     else:
-        if len(bad):  # not settled: give the clip back as solved
+        if len(bad):
             keep[:] = True
             out = solved.copy()
     guard["solved_frames_kept"] = int(keep.sum())
@@ -169,13 +166,13 @@ def smooth_trajectory(
     lift = np.zeros(len(q))
     below = 0.0
     if lowest is not None:
-        floor = np.minimum(np.asarray(lowest(solved), dtype=np.float64), 0.0)  # the height the lowest point keeps
+        floor = np.minimum(np.asarray(lowest(solved), dtype=np.float64), 0.0)
         z = np.asarray(lowest(out), dtype=np.float64)
         need = np.maximum(0.0, floor - z)
         if need.max() > 0.0:
             lift = _envelope(need, envelope_sigma)
             out[:, 2] += lift
-        below = float(np.maximum(0.0, floor - (z + lift)).max())  # the lift moves every point by the same height
+        below = float(np.maximum(0.0, floor - (z + lift)).max())
     stats = {
         **settings,
         "frames": int(len(q)),

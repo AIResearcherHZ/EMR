@@ -1,5 +1,3 @@
-"""Tests for Archon Robotics Anchor 1 sparse H'_5 teleop, Protocol v5, Revo2 bridge, and mode='anchor5'."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -178,12 +176,10 @@ def test_v6_calibration_mapper_and_pose_independent_recovery(tmp_path: Path) -> 
         assert cfg["robot_type"] == "unitree_g1"
         assert set(cfg["joint_offsets"]) == set(ANCHOR1_H_PRIME_LINKS)
 
-        # Scaler JSON interoperability round-trip.
         json_path = save_anchor1_scaler_json(cfg, tmp_path / f"{motion.human_model}_scaler.json")
         loaded = load_anchor1_scaler_json(json_path)
         mapper = Anchor1SparseMapper(loaded)
 
-        # Exact G1 T-pose recovery at human rest pose (up to shared root-z translation).
         rest_world = motion.rest_positions @ SMPLX_TO_WORLD.T - np.array([0.0, 0.0, motion.rest_ground])
         if motion.human_model == "soma":
             table = {nm: nm for nm in ANCHOR1_H_PRIME_LINKS}
@@ -205,7 +201,6 @@ def test_v6_calibration_mapper_and_pose_independent_recovery(tmp_path: Path) -> 
             g1_q_wxyz /= np.linalg.norm(g1_q_wxyz)
             assert abs(float(np.dot(hp_quat[i], g1_q_wxyz))) > 1.0 - 1e-6
 
-        # Pose-independent multi-frame calibration (NO T-pose frame included: frames 5..25 are bent/squatting!).
         bent_frames = [FullBodyFrame.from_motion(motion, t) for t in range(5, 25)]
         cfg_pi = calibrate_anchor1_from_frames(bent_frames, human_model=motion.human_model)
         assert cfg_pi["source_skeleton"]["max_bone_offset_std_m"] < 1e-5
@@ -224,7 +219,6 @@ def test_protocol_v5_wire_format_command_and_publisher() -> None:
     quat_w /= np.linalg.norm(quat_w, axis=-1, keepdims=True)
     fidx = np.arange(5, 5 + ANCHOR1_WINDOW_FRAMES, dtype=np.int64)
 
-    # Minimal 3-field packet.
     pkt_min = pack_anchor1_v5_window(pos_w, quat_w, fidx, topic="pose")
     assert pkt_min.startswith(b"pose")
     raw_hdr = pkt_min[4 : 4 + ANCHOR1_HEADER_SIZE].rstrip(b"\x00")
@@ -236,7 +230,6 @@ def test_protocol_v5_wire_format_command_and_publisher() -> None:
     np.testing.assert_allclose(unpacked["sparse_orientation"], quat_w, atol=1e-6)
     np.testing.assert_array_equal(unpacked["frame_index"], fidx)
 
-    # Full packet with v5 timing + triggers + Revo2 hands.
     clock = Anchor1SampleClock()
     sids, stimes = [], []
     for k in range(ANCHOR1_WINDOW_FRAMES):
@@ -272,7 +265,6 @@ def test_protocol_v5_wire_format_command_and_publisher() -> None:
     np.testing.assert_allclose(full_u["right_trigger"], [0.8], atol=1e-6)
     np.testing.assert_array_equal(full_u["sparse_sample_id"], sids)
 
-    # Validation guards.
     with pytest.raises(ValueError, match="consecutive"):
         pack_anchor1_v5_window(pos_w, quat_w, np.array([0, 1, 2, 4, 5], dtype=np.int64))
     with pytest.raises(ValueError, match="together"):
@@ -280,7 +272,6 @@ def test_protocol_v5_wire_format_command_and_publisher() -> None:
     with pytest.raises(ValueError, match=r"\[0, 1\]"):
         pack_anchor1_v5_window(pos_w, quat_w, fidx, left_hand_revo2=lh + 1.5, right_hand_revo2=rh)
 
-    # Command wire message round-trip.
     cmd_pkt = build_anchor1_command_message(start=True, stop=False, planner=False, pause=True, delta_heading=0.25)
     cmd_hdr, cmd_fields = unpack_anchor1_pose_message(cmd_pkt, topic="command")
     assert cmd_hdr["v"] == 1
@@ -289,7 +280,6 @@ def test_protocol_v5_wire_format_command_and_publisher() -> None:
 
 
 def test_causal_window_relocate_and_unit_pdv() -> None:
-    # Causal window + hemisphere continuity + repeat sample preservation.
     win = Anchor1CausalWindow(enforce_hemisphere=True)
     q_base = np.tile(np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32), (5, 1))
     for k in range(6):
@@ -300,22 +290,18 @@ def test_causal_window_relocate_and_unit_pdv() -> None:
     pw, qw, ids = win.arrays()
     assert pw.shape == (5, 5, 3) and qw.shape == (5, 5, 4)
     np.testing.assert_array_equal(ids, [1, 2, 3, 4, 5])
-    # All consecutive quaternions stay in the same hemisphere despite alternating input signs.
     dots = np.sum(qw[1:] * qw[:-1], axis=-1)
     assert np.all(dots > 0.999)
-    # Repeat source_sequence=4 preserved sample_id & sample_time on the last two slots.
     t_meta = win.timing()
     assert t_meta["sparse_sample_id"][-1] == t_meta["sparse_sample_id"][-2]
     assert t_meta["sparse_sample_time"][-1] == t_meta["sparse_sample_time"][-2]
 
-    # Re-locate (Eq. 5): anchor root moves to robot_root_pos while preserving inter-body deltas and velocity.
     robot_root = np.array([1.25, -0.40, 0.78], dtype=np.float32)
     reloc = relocate_sparse_window(pw, robot_root, anchor_index=0)
     np.testing.assert_allclose(reloc[0, 0], robot_root, atol=1e-6)
     np.testing.assert_allclose(reloc - reloc[:, :1, :], pw - pw[:, :1, :], atol=1e-6)
     np.testing.assert_allclose(np.diff(reloc, axis=0), np.diff(pw, axis=0), atol=1e-6)
 
-    # Unit-PDV (Eq. 9-12): exact match gives 0, calibrated H' preserves wrist directionality much better than noise.
     motion = _LOCO_CLI.generate_synthetic_locomotion_motion(num_frames=40, fps=50.0)
     mapper = Anchor1SparseMapper.from_motion(motion)
     traj = mapper.map_motion(motion, target_fps=None)
@@ -366,7 +352,6 @@ def test_hprime_npz_and_training_sidecar_round_trip(tmp_path: Path) -> None:
 
 def test_revo2_slot_mapping_and_bounds() -> None:
     assert ANCHOR1_REVO2_SLOT_NAMES == ("thumb_flex", "thumb_rot", "index", "middle", "ring", "pinky")
-    # EMR order: [thumb_metacarpal, thumb_proximal, index, middle, ring, pinky]
     emr_q = np.array([0.77667, 0.5236, 0.705, 0.668101815, 0.67610623, 0.665999215], dtype=np.float64)
     slots = revo2_joints_to_anchor1_slots(emr_q)
     assert slots.dtype == np.float32 and slots.shape == (6,)
@@ -374,12 +359,10 @@ def test_revo2_slot_mapping_and_bounds() -> None:
     back = anchor1_slots_to_revo2_joints(slots)
     np.testing.assert_allclose(back, emr_q, atol=1e-5)
 
-    # Verify thumb_flex / thumb_rot swap explicitly: thumb_proximal=max, thumb_metacarpal=0 -> slot[0]=1, slot[1]=0.
     thumb_curl = np.array([0.0, ANCHOR1_REVO2_UPPER_LIMITS[0], 0.0, 0.0, 0.0, 0.0])
     s_curl = revo2_joints_to_anchor1_slots(thumb_curl)
     np.testing.assert_allclose(s_curl, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], atol=1e-6)
 
-    # Clamping guard.
     clipped = revo2_joints_to_anchor1_slots(np.array([-0.5, 9.9, -0.1, 5.0, 0.0, 10.0]))
     assert np.all((clipped >= 0.0) & (clipped <= 1.0))
 
@@ -394,7 +377,7 @@ def test_sparse_teleop_strict_causality_and_denoising(denoise: str) -> None:
         shifted = {nm: Pose(p.pos + np.array([0.3, -0.2, 0.1]), p.quat_wxyz) for nm, p in frames_b[t].joints.items()}
         frames_b[t] = FullBodyFrame(shifted, timestamp=frames_b[t].timestamp)
 
-    teleop = Anchor1SparseTeleop.from_motion(motion, fps=50.0, denoise=denoise)  # type: ignore[arg-type]
+    teleop = Anchor1SparseTeleop.from_motion(motion, fps=50.0, denoise=denoise)
     out_a = [teleop.step(f, dt=0.02, sample_time=0.02 * i) for i, f in enumerate(frames_a)]
     teleop.reset()
     out_b = [teleop.step(f, dt=0.02, sample_time=0.02 * i) for i, f in enumerate(frames_b)]
@@ -402,7 +385,6 @@ def test_sparse_teleop_strict_causality_and_denoising(denoise: str) -> None:
         np.testing.assert_array_equal(out_a[t].vr5_pos, out_b[t].vr5_pos)
         np.testing.assert_array_equal(out_a[t].vr5_quat_wxyz, out_b[t].vr5_quat_wxyz)
 
-    # Ready from frame 4 (5th frame) onward.
     assert [r.window_ready for r in out_a[:4]] == [False, False, False, False]
     assert all(r.window_ready and r.packet is not None for r in out_a[4:])
     stats = teleop.latency_stats()
@@ -421,17 +403,14 @@ def test_anchor1_cli_and_locomotion_anchor5_cli(tmp_path: Path) -> None:
     assert summary["frames"] == 16 and summary["packets_emitted"] == 12
     assert summary["unit_pdv"]["mean_wrist_unit_pdv"] < 0.05
 
-    # Replay the exported hprime.npz directly via --hprime.
     replay_dir = tmp_path / "anchor1_replay"
     rc2 = _A1_CLI.main(["--hprime", str(out_dir / "synthetic_hprime.npz"), "--out-dir", str(replay_dir)])
     assert rc2 == 0
     assert json.loads((replay_dir / "summary.json").read_text(encoding="utf-8"))["packets_emitted"] == 12
 
-    # scripts/teleop/anchor1.py rejects --async-hands without --with-revo2.
     with pytest.raises(SystemExit):
         _A1_CLI.parse_args(["--synthetic", "--async-hands"])
 
-    # scripts/teleop/locomotion.py accepts --mode anchor5.
     loco_args = _LOCO_CLI.parse_args(["--synthetic", "--robot", "unitree_g1", "--mode", "anchor5", "--max-frames", "8"])
     assert loco_args.mode == "anchor5"
     motion = _LOCO_CLI.generate_synthetic_locomotion_motion(num_frames=8, fps=50.0)
@@ -497,7 +476,6 @@ def test_dual_thread_hand_worker_nonblocking_and_fault_isolation() -> None:
         rh = HandTeleopFrame(side="right", keypoints=valid_kp)
         lh = HandTeleopFrame(side="left", keypoints=valid_kp)
 
-        # 1. Slow hand solve (35 ms) must NOT block the 50 Hz body thread.
         fake.delay_s = 0.035
         body_times_ms: list[float] = []
         for idx in range(6):
@@ -510,7 +488,6 @@ def test_dual_thread_hand_worker_nonblocking_and_fault_isolation() -> None:
         assert diag["mode"] == "async" and diag["solve_count"] >= 1 and diag["overwritten_count"] >= 1
         assert all(tid == fake.warmup_tid for tid in fake.step_tids)
 
-        # 2. Fault isolation: collapsed palm ValueError holds last valid slots without crashing.
         fake.delay_s = 0.0
         wb.step(body_frames[6], right_hand=rh, left_hand=lh, dt=0.02, sample_time=0.12)
         assert wb.flush_hands(timeout_s=2.0)
@@ -525,13 +502,11 @@ def test_dual_thread_hand_worker_nonblocking_and_fault_isolation() -> None:
         np.testing.assert_allclose(held.right_hand_revo2, good_synced.right_hand_revo2)
         assert wb.hand_diagnostics()["drop_count"] == 1
 
-        # 3. Reset clears state cleanly on worker thread.
         wb.reset()
         assert wb.hand_diagnostics()["solve_count"] == 0 and fake.reset_count >= 1
 
     assert wb.hand_worker is not None and not wb.hand_worker.is_running
 
-    # Single-thread hold_on_hand_error=True vs False.
     fake_sync = _FakeBimanualRetargeter()
     wb_sync = Anchor1WholeBodyTeleop(
         Anchor1SparseTeleop.from_motion(motion, fps=50.0),
@@ -554,7 +529,6 @@ def test_anchor5_g1_retargeting_and_direct_hprime_tracking() -> None:
     from emr.tasks.teleop import LocomotionTeleopRetargeter
 
     motion = _LOCO_CLI.generate_synthetic_locomotion_motion(num_frames=20, fps=50.0)
-    # 1. Human Anchor5Frame -> Unitree G1 (no chest tracker!).
     rt = LocomotionTeleopRetargeter(
         "unitree_g1", mode="anchor5", human_model="smplx", **ANCHOR1_LOCOMOTION_TELEOP_PRESET
     )
@@ -573,7 +547,6 @@ def test_anchor5_g1_retargeting_and_direct_hprime_tracking() -> None:
     assert mean_foot_mm < 15.0, f"anchor5 mean foot error too high: {mean_foot_mm:.2f} mm"
     assert all(np.isfinite(s.q).all() for s in steps)
 
-    # 2. Calibrated Anchor 1 H'_5 -> Unitree G1 29-DoF R via anchor1_hprime_teleop_config().
     mapper = Anchor1SparseMapper.from_motion(motion)
     traj = mapper.map_motion(motion, target_fps=50.0)
     hp_cfg = anchor1_hprime_teleop_config("unitree_g1", fps=50.0)
@@ -650,7 +623,6 @@ def test_anchor1_dual_thread_with_real_bimanual_revo2() -> None:
         wb.reset()
         packets: list[bytes] = []
         for idx, (bf, hmap) in enumerate(zip(body_frames, hand_items, strict=True)):
-            # Inject a dropped/collapsed hand tracker frame mid-stream; body must keep streaming cleanly.
             if idx == 6:
                 res = wb.step(bf, right_hand=collapsed_r, left_hand=collapsed_l, dt=0.02, sample_time=0.02 * idx)
             else:
@@ -669,9 +641,6 @@ def test_anchor1_dual_thread_with_real_bimanual_revo2() -> None:
         assert float(np.max(parsed["right_hand_revo2"])) > 0.0
 
 
-# --------------------------------------------------------------------------- unknown-skeleton & sim-deploy tests
-
-
 def test_unknown_skeleton_presets_joint_map_and_world_axes() -> None:
     from emr.geometry.so3 import matrix_to_quat, quat_mul
     from emr.tasks.teleop.anchor1 import (
@@ -684,18 +653,15 @@ def test_unknown_skeleton_presets_joint_map_and_world_axes() -> None:
     )
     from emr.tasks.teleop.types import Pose
 
-    # Reject left-handed coordinate systems explicitly.
     bad_mat = np.diag([-1.0, 1.0, 1.0])
     with pytest.raises(ValueError, match="left-handed"):
         validate_right_handed_rotations(bad_mat)
     validate_right_handed_rotations(np.eye(3))
 
-    # Build a synthetic moving motion (SMPL-X) and convert it to Y-up + custom Xsens joint names.
     motion = _LOCO_CLI.generate_synthetic_locomotion_motion(num_frames=30, fps=50.0)
     base_frames = [FullBodyFrame.from_motion(motion, t) for t in range(motion.num_frames)]
     ref_cfg = calibrate_anchor1_from_frames(base_frames, human_model=motion.human_model)
 
-    # Right-handed rotation Z-up -> Y-up: +Z -> +Y, +X -> +Z, +Y -> +X
     rot_z_to_y = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]], dtype=np.float64)
     q_z_to_y = np.asarray(matrix_to_quat(rot_z_to_y), dtype=np.float64)
 
@@ -717,20 +683,17 @@ def test_unknown_skeleton_presets_joint_map_and_world_axes() -> None:
         xsens_yup_frames.append(FullBodyFrame(joints=xsens_j, timestamp=fb.timestamp))
         custom_frames.append(FullBodyFrame(joints=custom_j, timestamp=fb.timestamp))
 
-    # Auto-detect Y-up transform directly
     rot_back, _, up_axis = detect_world_up_transform(np.array([[0.0, 0.9, 0.0], [0.0, 0.88, 0.0]]))
     assert up_axis == "+y"
     assert float(np.linalg.det(rot_back)) == pytest.approx(1.0, abs=1e-6)
     np.testing.assert_allclose(rot_back @ np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0]), atol=1e-6)
 
-    # Auto-detect Xsens preset + Y-up normalization matches Z-up SOMA calibration closely
     cfg_xsens = calibrate_anchor1_from_frames(xsens_yup_frames)
     assert cfg_xsens["source_skeleton"]["source_up_axis"] == "+y"
     assert abs(cfg_xsens["root_scale"] - ref_cfg["root_scale"]) / ref_cfg["root_scale"] < 0.01
     for seg in ("LeftForeArm", "LeftHand", "LeftShin", "LeftFoot"):
         assert abs(cfg_xsens["joint_scales"][seg] - ref_cfg["joint_scales"][seg]) / ref_cfg["joint_scales"][seg] < 0.01
 
-    # Custom joint_map calibration + live mapping
     cfg_custom = calibrate_anchor1_from_frames(custom_frames, joint_map=custom_map)
     mapper_custom = Anchor1SparseMapper(cfg_custom)
     hp_pos, hp_quat = mapper_custom.map_full_body_frame(custom_frames[5])
@@ -748,17 +711,14 @@ def test_anchor1_mount_offset_calibration_zero_relative_rot_error() -> None:
 
     rng = np.random.default_rng(7)
     for pose_kind in ("n_pose", "forward_reach_palms_down", "t_pose"):
-        # Arbitrary 5 strap mounting rotations + random operator world yaw (37 deg)
         strap_errs = np.stack([np.asarray(quat_exp(rng.uniform(-1.0, 1.0, size=3))) for _ in range(5)], axis=0)
         yaw = 0.65
         q_yaw = np.array([np.cos(0.5 * yaw), 0.0, 0.0, np.sin(0.5 * yaw)], dtype=np.float64)
 
         g1_ref = np.stack([ANCHOR1_G1_REFERENCE_QUATS_WXYZ[pose_kind][nm] for nm in ANCHOR1_VR5_LINKS], axis=0)
-        # Simulated measured tracker orientations: q_meas = q_yaw * q_g1_ref * strap_err
         q_meas = np.stack(
             [np.asarray(quat_mul(quat_mul(q_yaw, g1_ref[i]), strap_errs[i])) for i in range(5)], axis=0
         )
-        # Build operator VR-5 positions rotated by yaw so heading yaw is inferred positionally (strap-invariant!).
         rz = np.array([[np.cos(yaw), -np.sin(yaw), 0.0], [np.sin(yaw), np.cos(yaw), 0.0], [0.0, 0.0, 1.0]])
         base_vr5 = np.array(
             [[0.0, 0.0, 0.9], [0.3, 0.25, 1.1], [0.3, -0.25, 1.1], [0.0, 0.12, 0.05], [0.0, -0.12, 0.05]]
@@ -767,7 +727,6 @@ def test_anchor1_mount_offset_calibration_zero_relative_rot_error() -> None:
         offsets = calibrate_anchor1_mount_offsets(
             np.repeat(q_meas[None, :, :], 10, axis=0), vr5_pos=vr5_pos, reference_pose=pose_kind
         )
-        # Verify q_meas * offsets == q_yaw * g1_ref (0.000 deg relative orientation error!)
         for i in range(5):
             aligned = np.asarray(quat_mul(q_meas[i], offsets[i]), dtype=np.float64)
             expected = np.asarray(quat_mul(q_yaw, g1_ref[i]), dtype=np.float64)
@@ -800,7 +759,6 @@ def test_anchor1_l2_position_only_calibration_multi_stature() -> None:
             exp_seg = oracle["joint_scales"][seg] / scale
             assert abs(cfg["joint_scales"][seg] - exp_seg) / exp_seg < 0.02
 
-    # Dict-frame L2 input with Y-up axis normalization
     rot_z_to_y = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]], dtype=np.float64)
     pos_y_dicts = [
         {nm: rot_z_to_y @ pos_14[t, i] for i, nm in enumerate(ANCHOR1_H_PRIME_LINKS)} for t in range(len(pos_14))
@@ -832,7 +790,6 @@ def test_anchor1_l3_vr5_calibrator_observability_gate_and_mapper(tmp_path: Path)
             lf = np.array([0.0, 0.12 * pelvis_h, 0.05], dtype=np.float64)
             rf = np.array([0.0, -0.12 * pelvis_h, 0.05], dtype=np.float64)
             if extend_arms:
-                # Sweep arms across lateral/forward/overhead outer reach envelope
                 ext = 0.85 + 0.15 * np.sin(2.0 * ang)
                 dir_l = np.array([0.55 * np.sin(ang), 0.85 * np.cos(0.5 * ang) + 0.35, 0.45 * np.cos(ang)])
                 dir_l /= np.linalg.norm(dir_l)
@@ -841,14 +798,12 @@ def test_anchor1_l3_vr5_calibrator_observability_gate_and_mapper(tmp_path: Path)
                 lh = hips + np.array([0.0, +sh_y, sh_z]) + (arm_len * ext) * dir_l
                 rh = hips + np.array([0.0, -sh_y, sh_z]) + (arm_len * ext) * dir_r
             else:
-                # Arms held tightly near chest (fails arm-extension observability!)
                 lh = hips + np.array([0.15, +0.12 * pelvis_h, sh_z - 0.15])
                 rh = hips + np.array([0.15, -0.12 * pelvis_h, sh_z - 0.15])
             pts = np.stack([hips, lh, rh, lf, rf], axis=0)
             frames.append(Anchor5Frame.from_vr5_arrays(pts, q_id, timestamp=t * 0.02))
         return frames
 
-    # 1. Under-excited arms must be flagged by observability gate (and raise when strict).
     narrow_frames = make_vr5_clip(0.92, 0.56, extend_arms=False)
     cfg_narrow, rep_narrow = calibrate_anchor1_operator(narrow_frames)
     assert rep_narrow.level == "L3_vr5"
@@ -857,7 +812,6 @@ def test_anchor1_l3_vr5_calibrator_observability_gate_and_mapper(tmp_path: Path)
     with pytest.raises(ValueError, match="observability"):
         Anchor1VR5Calibrator(strict_observability=True).calibrate(narrow_frames)
 
-    # 2. Properly excited 145 cm and 199 cm actors calibrate accurately & round-trip through scaler JSON + Teleop.
     for pelvis_h, arm_len in ((0.76, 0.44), (1.06, 0.62)):
         wide_frames = make_vr5_clip(pelvis_h, arm_len, extend_arms=True)
         cfg, rep = calibrate_anchor1_operator(wide_frames, strict_observability=True)
@@ -869,7 +823,6 @@ def test_anchor1_l3_vr5_calibrator_observability_gate_and_mapper(tmp_path: Path)
         teleop = Anchor1SparseTeleop.from_scaler_json(json_path, fps=50.0)
         assert isinstance(teleop.mapper, Anchor1VR5Mapper)
 
-        # Workspace clamp: extreme 3 m wrist reach is clamped within max_arm_reach_m
         extreme = Anchor5Frame.from_vr5_arrays(
             np.array(
                 [
@@ -935,7 +888,6 @@ def test_anchor1_robot_fk_and_policy_runtime_managed_watchdog() -> None:
         Anchor1RobotFK,
     )
 
-    # Minimal 30-body valid G1 kinematic tree XML (29 hinge joints + pelvis root) for asset-free CI.
     body_names = [
         "left_hip_pitch_link", "left_hip_roll_link", "left_hip_yaw_link", "left_knee_link",
         "left_ankle_pitch_link", "left_ankle_roll_link",
@@ -987,13 +939,11 @@ def test_anchor1_robot_fk_and_policy_runtime_managed_watchdog() -> None:
         q = ANCHOR1_G1_DEFAULT_ANGLES.copy()
         dq = np.zeros(29)
 
-        # 1) No live packet -> STAND_HOLD
         r0 = rt.step_managed(root_p, root_q, ang_v, q, dq, packet=None, now_s=1.00)
         assert r0["lifecycle_state"] == "STAND_HOLD"
         assert r0["sparse_obs"].shape == (324,)
         assert r0["q_target"].shape == (29,)
 
-        # 2) Valid packet arrives -> BLEND_IN for 3 ticks -> TELEOP
         pkt = {
             "sparse_position": np.zeros((5, 5, 3), dtype=np.float32),
             "sparse_orientation": np.tile(np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32), (5, 5, 1)),
@@ -1005,7 +955,6 @@ def test_anchor1_robot_fk_and_policy_runtime_managed_watchdog() -> None:
         r3 = rt.step_managed(root_p, root_q, ang_v, q, dq, packet=pkt, now_s=1.06)
         assert r3["lifecycle_state"] == "TELEOP"
 
-        # 3) Source stalls > source_timeout_s -> automatic STAND_HOLD fallback
         r4 = rt.step_managed(root_p, root_q, ang_v, q, dq, packet=None, now_s=1.40)
         assert r4["lifecycle_state"] == "STAND_HOLD"
 

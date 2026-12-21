@@ -7,22 +7,6 @@ import hashlib
 from pathlib import Path
 
 
-def part_vertices(part):
-    """Points whose convex hull is (or, for round parts, closely contains) a part."""
-    import numpy as np
-
-    from emr.geometry.sphere_fit import CapsulePart, HullPart, SpherePart, fibonacci_directions
-
-    if isinstance(part, HullPart):
-        return part.vertices
-    dirs = fibonacci_directions(2000)
-    if isinstance(part, SpherePart):
-        return np.asarray(part.center) + part.radius * dirs
-    if isinstance(part, CapsulePart):
-        return np.concatenate([np.asarray(p) + part.radius * dirs for p in (part.p0, part.p1)])
-    raise TypeError(f"unsupported part {type(part).__name__}")
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--robot", required=True, help="registered humanoid (unitree_g1, unitree_h2) or config path")
@@ -44,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from emr import paths
     from emr.eval.robot_model import MjRobotModel, collision_parts, evaluation_model_path
-    from emr.geometry.sphere_fit import support_points
+    from emr.geometry.sphere_fit import part_vertices, support_points
     from emr.robots.humanoid import HumanoidConfig
 
     cfg = HumanoidConfig.load(args.robot)
@@ -58,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     points, report = {}, {}
     for link in cfg.link_names:
         if link in parts and link not in robot.foot_links:
-            verts = np.concatenate([part_vertices(p) for p in parts[link]])
+            verts = np.concatenate([part_vertices(p, 2000) for p in parts[link]])
             idx, rep = support_points(verts, args.tol)
             points[link] = verts[idx]
             report[link] = {

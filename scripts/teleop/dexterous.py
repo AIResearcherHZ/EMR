@@ -49,8 +49,6 @@ SHIPPED_DEXTEROUS_ROBOTS: tuple[str, ...] = (
 
 
 def _unsupported_robot(robot: str) -> str:
-    """The message for a ``--robot`` outside :data:`SHIPPED_DEXTEROUS_ROBOTS`: why a known hand cannot be
-    teleoperated, else the list of choices."""
     from emr.tasks.teleop.dexterous import teleop_unsupported_reason
 
     try:
@@ -143,7 +141,6 @@ def _right_hand_keypoints_at_phase(phase: float, *, wrist_origin, wrist_rot):
 def generate_synthetic_dexterous_stream(
     *, num_frames: int = 40, fps: float = 60.0, side: str = "right", bimanual: bool = False
 ):
-    """A synthetic pinch (close and open) hand keypoint stream (no MANO model or dataset)."""
     import numpy as np
     from scipy.spatial.transform import Rotation
 
@@ -194,10 +191,6 @@ def generate_synthetic_dexterous_stream(
 
 
 def _episode_to_frames(ep: Any, *, side: str, input_mode: str):
-    """The frames of one hand of a dataset episode: its 21 keypoints (``input_mode="keypoints"``), or its MANO
-    parameters (``"mano"``: global orient + hand pose relative to the flat hand, translation, shape when the
-    dataset has one). A left hand loaded mirrored has MANO parameters of the mirrored scene only and sends its
-    keypoints (in the world) in both modes."""
     import numpy as np
 
     from emr.tasks.teleop.types import HandTeleopFrame
@@ -367,7 +360,6 @@ def _load_npz_stream(args: argparse.Namespace):
 
 
 def load_dexterous_stream(args: argparse.Namespace):
-    """Frames, fps and clip name of the CLI arguments (synthetic, ``--npz`` or a dataset clip)."""
     if args.synthetic:
         items, stream_fps = generate_synthetic_dexterous_stream(
             num_frames=args.max_frames if args.max_frames is not None else 40,
@@ -380,7 +372,6 @@ def load_dexterous_stream(args: argparse.Namespace):
 
 
 def build_dexterous_config(args: argparse.Namespace, fps: float):
-    """The dexterous teleop config of the CLI arguments."""
     from emr.tasks.teleop import DexterousTeleopConfig
 
     overrides: dict[str, Any] = {
@@ -394,7 +385,6 @@ def build_dexterous_config(args: argparse.Namespace, fps: float):
 
 
 def summarize_dexterous_steps(steps: Sequence[Any]) -> dict[str, Any]:
-    """Tip and pinch error statistics (mm) and non-finite counts of the steps."""
     import numpy as np
 
     tip_mm = np.asarray([float(s.tip_pos_error_m) * 1000.0 for s in steps], dtype=np.float64)
@@ -438,7 +428,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths.use_relative_warning_paths()
     items, fps, clip_name = load_dexterous_stream(args)
     cfg = build_dexterous_config(args, fps)
-    # the datasets' MANO hand poses are relative to the flat hand
     rt = DexterousTeleopRetargeter(
         cfg.robot, config=cfg, mano_flat_hand_mean=args.dataset is not None or bool(args.mano_flat_hand_mean)
     )

@@ -322,7 +322,8 @@ class MjRobotModel:
         self.mujoco.mj_collision(m, self.data)
         for c in self.data.contact[: self.data.ncon]:
             if c.geom1 in geoms and c.geom2 in geoms:
-                excluded.add(tuple(sorted((int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])))))  # type: ignore[arg-type]
+                a, b = sorted((int(m.geom_bodyid[c.geom1]), int(m.geom_bodyid[c.geom2])))
+                excluded.add((a, b))
         return excluded
 
     def excluded_pair_names(self, bench: bool = False) -> list[tuple[str, str]]:

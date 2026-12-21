@@ -39,6 +39,7 @@ from emr.tasks.teleop.types import (
     FullBodyFrame,
     HandTeleopFrame,
     LatencyStats,
+    resolve_step_dt,
 )
 
 if TYPE_CHECKING:
@@ -65,6 +66,21 @@ class Anchor1StepResult:
 
 
 DenoiseMode = Literal["none", "kalman", "one_euro"]
+
+
+def _revo2_slots(
+    retargeter: Any,
+    right: HandTeleopFrame,
+    left: HandTeleopFrame,
+    dt: float | None,
+    upper_limits: Sequence[float],
+) -> tuple[np.ndarray, np.ndarray]:
+    dex_res = retargeter.step_bimanual(right, left, dt=dt)
+    assert dex_res.left_joint_pos is not None
+    return (
+        revo2_joints_to_anchor1_slots(dex_res.joint_pos, upper_limits=upper_limits),
+        revo2_joints_to_anchor1_slots(dex_res.left_joint_pos, upper_limits=upper_limits),
+    )
 
 
 def _coerce_mapper(
@@ -157,19 +173,6 @@ class Anchor1SparseTeleop:
         if self._pose_filter is not None:
             self._pose_filter.reset()
 
-    def _resolve_dt(self, timestamp: float | None, dt: float | None) -> float:
-        if dt is not None:
-            if dt <= 0.0 or not math.isfinite(dt):
-                raise ValueError(f"dt must be finite and > 0, got {dt}")
-            step_dt = float(dt)
-        elif timestamp is not None and self._prev_timestamp is not None and timestamp > self._prev_timestamp:
-            step_dt = float(timestamp - self._prev_timestamp)
-        else:
-            step_dt = 1.0 / self.fps
-        if timestamp is not None and (self._prev_timestamp is None or float(timestamp) > self._prev_timestamp):
-            self._prev_timestamp = float(timestamp)
-        return min(step_dt, 0.1)
-
     def step(
         self,
         frame: FullBodyFrame | Anchor5Frame,
@@ -185,7 +188,7 @@ class Anchor1SparseTeleop:
     ) -> Anchor1StepResult:
         """Process one causal frame into calibrated ``H'_5`` and an optional Protocol-v5 packet."""
         t0 = time.perf_counter()
-        step_dt = self._resolve_dt(frame.timestamp, dt)
+        step_dt, self._prev_timestamp = resolve_step_dt(frame.timestamp, self._prev_timestamp, dt, self.fps, 0.1)
         h_pos: np.ndarray | None = None
         h_quat: np.ndarray | None = None
         if isinstance(frame, FullBodyFrame):
@@ -261,10 +264,8 @@ class Anchor1SparseTeleop:
 class Anchor1AsyncHandWorker:
     """Dedicated background worker thread for bimanual Revo2 hand retargeting.
 
-    Owns the JAX :class:`DexterousTeleopRetargeter` exclusively on one worker thread so the 50 Hz
-    pure-NumPy body ``H'_5`` thread is never blocked or destabilized by hand-solver spikes, cold
-    restarts, or dropped/collapsed hand tracker frames. Uses a 1-slot latest-frame mailbox (never
-    accumulating queue lag) and holds the last valid Revo2 slots on tracker dropouts or errors.
+    Owns the JAX :class:`DexterousTeleopRetargeter` exclusively on one worker thread. Uses a 1-slot
+    latest-frame mailbox and holds the last valid Revo2 slots on tracker dropouts or errors.
     """
 
     def __init__(
@@ -479,41 +480,30 @@ class Anchor1AsyncHandWorker:
                 assert item is not None
                 right_frame, left_frame, dt, gen = item
                 t0 = time.perf_counter()
+                slots: tuple[np.ndarray, np.ndarray] | None = None
+                error: Exception | None = None
                 try:
-                    dex_res = self._retargeter.step_bimanual(right_frame, left_frame, dt=dt)
-                    assert dex_res.left_joint_pos is not None
-                    rh_slots = revo2_joints_to_anchor1_slots(
-                        dex_res.joint_pos, upper_limits=self.revo2_upper_limits
-                    )
-                    lh_slots = revo2_joints_to_anchor1_slots(
-                        dex_res.left_joint_pos, upper_limits=self.revo2_upper_limits
-                    )
-                    solve_ms = (time.perf_counter() - t0) * 1000.0
-                    now = time.monotonic()
-                    with self._lock:
-                        if gen == self._reset_gen:
-                            self._latest_left = lh_slots
-                            self._latest_right = rh_slots
+                    slots = _revo2_slots(self._retargeter, right_frame, left_frame, dt, self.revo2_upper_limits)
+                except Exception as exc:
+                    error = exc
+                solve_ms = (time.perf_counter() - t0) * 1000.0
+                now = time.monotonic()
+                with self._lock:
+                    if gen == self._reset_gen:
+                        if slots is not None:
+                            self._latest_right, self._latest_left = slots
                             self._latest_time = now
                             self._latest_seq += 1
                             self._solve_count += 1
                             self._latencies_ms.append(solve_ms)
-                        self._in_flight = False
-                        self._idle_cond.notify_all()
-                except ValueError as exc:
-                    with self._lock:
-                        if gen == self._reset_gen:
+                        elif isinstance(error, ValueError):
                             self._drop_count += 1
-                            self._last_error = f"ValueError: {exc}"
-                        self._in_flight = False
-                        self._idle_cond.notify_all()
-                except Exception as exc:
-                    with self._lock:
-                        if gen == self._reset_gen:
+                            self._last_error = f"ValueError: {error}"
+                        else:
                             self._error_count += 1
-                            self._last_error = f"{type(exc).__name__}: {exc}"
-                        self._in_flight = False
-                        self._idle_cond.notify_all()
+                            self._last_error = f"{type(error).__name__}: {error}"
+                    self._in_flight = False
+                    self._idle_cond.notify_all()
 
         with self._lock:
             self._in_flight = False
@@ -526,7 +516,7 @@ class Anchor1WholeBodyTeleop:
     Supports both execution modes:
     - **Single-thread (``async_hands=False``, default)**: strict frame-locked synchronous execution
       of bimanual Revo2 retargeting and body ``H'_5`` packing in one thread.
-    - **Dual-thread (``async_hands=True``, recommended for hardware stability)**: body ``H'_5``
+    - **Dual-thread (``async_hands=True``)**: body ``H'_5``
       runs pure-NumPy on the caller thread without ever waiting on JAX, while bimanual Revo2 runs
       on a dedicated :class:`Anchor1AsyncHandWorker` thread with a 1-slot latest-frame mailbox and
       automatic hold-last-pose fault isolation on dropped/collapsed hand tracker frames.
@@ -655,13 +645,8 @@ class Anchor1WholeBodyTeleop:
                 lh_slots, rh_slots, hand_stale, hand_seq = self._hand_worker.latest_snapshot()
             else:
                 try:
-                    dex_res = self._hand_retargeter.step_bimanual(right_hand, left_hand, dt=dt)
-                    assert dex_res.left_joint_pos is not None
-                    rh_slots = revo2_joints_to_anchor1_slots(
-                        dex_res.joint_pos, upper_limits=self.revo2_upper_limits
-                    )
-                    lh_slots = revo2_joints_to_anchor1_slots(
-                        dex_res.left_joint_pos, upper_limits=self.revo2_upper_limits
+                    rh_slots, lh_slots = _revo2_slots(
+                        self._hand_retargeter, right_hand, left_hand, dt, self.revo2_upper_limits
                     )
                     self._last_sync_left = lh_slots
                     self._last_sync_right = rh_slots

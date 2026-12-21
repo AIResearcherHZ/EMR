@@ -1,11 +1,3 @@
-"""Fused single-frame JAX/XLA kernel stages for :mod:`emr.tasks.teleop.locomotion`.
-
-Separated from :class:`~emr.tasks.teleop.locomotion.LocomotionTeleopRetargeter` so each stage
-(QP substep, position gate, input filtering + arm frames + contact EMA, leg/upper target mapping,
-and adaptive substep loop + output packing) is small and independently readable while compiling
-into one fused ``jax.jit(step_body)`` XLA kernel.
-"""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -22,6 +14,7 @@ import numpy as np  # noqa: E402
 from frax.ik.tasks import offset_transforms_and_jacobians  # noqa: E402
 from frax.utils.rotation_utils import orientation_error_quat, quat_wxyz_to_rmat, rmat_to_quat_wxyz  # noqa: E402
 
+from emr.geometry import so3  # noqa: E402
 from emr.tasks.locomotion.arms import bone_arm_rotations  # noqa: E402
 from emr.tasks.locomotion.constraints import sole_floor_rows  # noqa: E402
 from emr.tasks.teleop.filters import (  # noqa: E402
@@ -29,7 +22,6 @@ from emr.tasks.teleop.filters import (  # noqa: E402
     flat_se3_kf_step_xp,
     flat_so3_euro_step_xp,
     pos_gate_step_xp,
-    quat_norm_xp,
     quat_slerp_xp,
     rot_gate_step_xp,
 )
@@ -82,7 +74,6 @@ def _jax_proj_ball(pt: jax.Array, ctr: jax.Array, rad: jax.Array | float) -> jax
 
 
 def _make_loco_substep(s: SimpleNamespace) -> Any:
-    """Build the per-substep differential-IK QP solver ``lean_substep``."""
     robot = s.robot
     m_tr, nv = s.m_tr, s.nv
     substeps_cfg = s.substeps_cfg
@@ -270,7 +261,6 @@ def _apply_loco_pos_gate(
 
 
 def _filter_loco_inputs(sv: jax.Array, raw_in: jax.Array, s: SimpleNamespace) -> tuple[jax.Array, SimpleNamespace]:
-    """Unpack ``raw_in``, run pos/rot gates, arm-frame bone rotations, causal filters, and contact EMA."""
     sl, put, lay, cfg, base, mode = s.sl, s.put, s.lay, s.cfg, s.base, s.mode
     pose_end = 7 * s.n_raw_poses
     raw_poses = raw_in[:pose_end].reshape(s.n_raw_poses, 7)
@@ -290,7 +280,7 @@ def _filter_loco_inputs(sv: jax.Array, raw_in: jax.Array, s: SimpleNamespace) ->
             else (sv, raw_poses[s.pg_idx_in_full, :3])
         )
         p_tr = p_gated[s.spec_p_in_pg]
-        q_full_n = quat_norm_xp(raw_poses[:, 3:7], jnp)
+        q_full_n = so3.quat_norm(raw_poses[:, 3:7], jnp)
         p_chan = jnp.concatenate(
             [p_tr, jnp.where(has_hips_in, jnp.mean(p_gated[s.hip_in_pg], axis=0), p_tr[s.root_idx])[None, :]],
             axis=0,
@@ -320,7 +310,7 @@ def _filter_loco_inputs(sv: jax.Array, raw_in: jax.Array, s: SimpleNamespace) ->
         imask = jnp.full((s.n_pose, 2), f_init)
     else:
         p_chan = raw_poses[:, :3]
-        q_chan = quat_norm_xp(raw_poses[:, 3:7], jnp)
+        q_chan = so3.quat_norm(raw_poses[:, 3:7], jnp)
         if s.has_pos_gate:
             sv, p_chan = _apply_loco_pos_gate(sv, p_chan[: s.n_pg], p_chan[s.n_pg : s.n_pg + 1], dt_in, has_rp_in, s)
         imask = jnp.full((s.n_pose, 2), f_init).at[s.n_pg, 0].set(rp_init & has_rp_in)
@@ -434,7 +424,6 @@ def _filter_loco_inputs(sv: jax.Array, raw_in: jax.Array, s: SimpleNamespace) ->
 
 
 def _build_loco_targets(filt: SimpleNamespace, s: SimpleNamespace) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Map filtered human poses into robot-space frame targets, rotation matrices, and position weights."""
     s_leg, s_up, dz, z_floor = filt.cal_vec[0], filt.cal_vec[1], filt.cal_vec[2], filt.cal_vec[3]
     rmats = jax.vmap(quat_wxyz_to_rmat)(filt.quat_h) @ s.rot_offsets_j
     leg_targets = jnp.stack(
@@ -541,7 +530,6 @@ def _solve_loco_and_pack(
     lean_substep: Any,
     s: SimpleNamespace,
 ) -> tuple[jax.Array, jax.Array]:
-    """Run initial convergence (if cold), adaptive substep QP loop, EE error check, and pack output."""
     sl, put, cfg, nv, nv_fb, n_act = s.sl, s.put, s.cfg, s.nv, s.nv_fb, s.n_act
     q_cur, ws_x, ws_z, v_prev = sl(sv, "q"), sl(sv, "ws_x"), sl(sv, "ws_z"), sl(sv, "v_prev")
     was_solved = sl(sv, "solved")[0] > 0.5
@@ -614,7 +602,7 @@ def _solve_loco_and_pack(
     tfs_tr = s.robot.joint_to_world_transforms(q_cur)[s.frame_joints_j] @ s.frame_offsets_j
     ee_p = tfs_tr[s.ee_pos_idx_j, :3, 3]
     ee_r = tfs_tr[s.ee_rot_idx_j, :3, :3]
-    ee_q = quat_norm_xp(jax.vmap(rmat_to_quat_wxyz)(ee_r), jnp)
+    ee_q = so3.quat_norm(jax.vmap(rmat_to_quat_wxyz)(ee_r), jnp)
     ee_q = ee_q * jnp.where(ee_q[:, :1] < 0.0, -1.0, 1.0)
     ee_pe = jnp.linalg.norm(ee_p - cur_ee_t, axis=-1)
     rel_q = jax.vmap(rmat_to_quat_wxyz)(jnp.einsum("kab,kac->kbc", ee_r, rmats[s.ee_rot_idx_j]))
@@ -648,7 +636,6 @@ def _solve_loco_and_pack(
 
 
 def build_locomotion_kernel(spec: SimpleNamespace) -> tuple[Any, Any]:
-    """Assemble ``(step_body, compiled_step)`` from ``spec``."""
     lean_substep = _make_loco_substep(spec)
 
     def step_body(sv: jax.Array, raw_in: jax.Array) -> tuple[jax.Array, jax.Array]:

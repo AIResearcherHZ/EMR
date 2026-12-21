@@ -129,7 +129,7 @@ def rest_hold(
     n = 0
     edges = np.flatnonzero(np.diff(np.r_[0, rest.astype(int), 0]))
     runs = [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2], strict=True) if b - a >= 2]
-    if shape == "smooth":  # short gaps where the human's object barely moved: one run
+    if shape == "smooth":
         merged: list[tuple[int, int]] = []
         for a, b in runs:
             if merged and a - merged[-1][1] <= ramp and np.linalg.norm(ho[a] - ho[merged[-1][1] - 1]) < merge_m:
@@ -141,7 +141,7 @@ def rest_hold(
         n += 1
         p = obj_poses[a:b, :3, 3]
         out[a:b], w[a:b] = p.mean(0) - p, 1.0
-        for k in range(1, ramp + 1):  # ramps: the run's end offsets fade out
+        for k in range(1, ramp + 1):
             f = 1.0 - k / (ramp + 1) if shape == "linear" else 0.5 * (1.0 + np.cos(np.pi * k / (ramp + 1)))
             if a - k >= 0 and w[a - k] < f:
                 out[a - k], w[a - k] = f * out[a], f

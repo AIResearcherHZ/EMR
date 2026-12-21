@@ -265,19 +265,20 @@ class DexterousPipeline:
             **({"row_penalty": float(st.keypoint_row_penalty)} if st.keypoint_row_penalty > 0 else {}),
         }
         kp_st = dataclasses.replace(InteractionMeshSettings(), **kw)
-        return self._keypoints_variants.setdefault(kp_st, InteractionMeshRetargeter(self.robot, kp_st))
+        if kp_st not in self._keypoints_variants:
+            self._keypoints_variants[kp_st] = InteractionMeshRetargeter(self.robot, kp_st)
+        return self._keypoints_variants[kp_st]
 
     def needs_keypoints(self, names: Sequence[str]) -> bool:
         """Whether running ``names`` solves the keypoints + object mesh method (itself or as a prior)."""
         return any(n in KEYPOINT_METHODS or self.settings(n).init_source == "keypoints" for n in names)
 
+    def _keypoint_solvers(self) -> list[Any]:
+        return [*([self._keypoints] if self._keypoints is not None else []), *self._keypoints_variants.values()]
+
     def release(self) -> None:
         """Drop every compiled program (they are rebuilt on the next clip): frees their memory."""
-        for obj in (
-            *self._frax.values(),
-            *([self._keypoints] if self._keypoints is not None else []),
-            *self._keypoints_variants.values(),
-        ):
+        for obj in (*self._frax.values(), *self._keypoint_solvers()):
             obj.release()
 
     def _sdf_cache(self) -> Any:
@@ -595,7 +596,9 @@ class DexterousPipeline:
                 mm = float(self.settings(name).cavity_plug_mm)
             if mm < 0:
                 return None
-            return plugs.setdefault(mm, cavity_plug(clip, obj, mm))
+            if mm not in plugs:
+                plugs[mm] = cavity_plug(clip, obj, mm)
+            return plugs[mm]
 
         def seen(pl):
             return obj if pl is None or pl[0] is None else pl[0]
@@ -732,8 +735,7 @@ class DexterousPipeline:
         from emr.prep import fast_prep
 
         if not fast_prep() and not any(n in KEYPOINT_METHODS for n in names):
-            kp0 = getattr(self, "_keypoints", None)
-            for kp in (*([kp0] if kp0 is not None else []), *getattr(self, "_keypoints_variants", {}).values()):
+            for kp in self._keypoint_solvers():
                 kp.release()
         solve = {n: [runs_r[n].info["timing"]["solve_s"], runs_l[n].info["timing"]["solve_s"]] for n in frax}
         report: dict[str, Any] = {

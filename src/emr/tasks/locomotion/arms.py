@@ -85,7 +85,6 @@ def bone_arm_rotations(
     rs = rot[:, s]
     re = rot[:, e]
     fwd = xp.asarray(forward, dtype=rot.dtype)
-    # rest upper-arm bone in the shoulder joint's frame (constant for a rigid skeleton; median against noise)
     d0 = _unit(
         xp.median(xp.einsum("tji,tj->ti", rs, pos[:, e] - pos[:, s]), axis=0)
         if rest_d0 is None
@@ -93,10 +92,10 @@ def bone_arm_rotations(
         xp,
     )
     n0 = _unit(xp.cross(d0, fwd), xp)
-    u = xp.einsum("tij,j->ti", rs, d0)  # upper-arm direction
+    u = xp.einsum("tij,j->ti", rs, d0)
     if reference is None:
         rest = _frame(d0, n0, xp)
-        v = xp.einsum("tij,j->ti", re, d0)  # forearm direction (rest upper-arm bone carried by the elbow rotation)
+        v = xp.einsum("tij,j->ti", re, d0)
     else:
         ref = _unit(xp.asarray(reference, dtype=rot.dtype), xp)
         d0f = _unit(
@@ -106,14 +105,11 @@ def bone_arm_rotations(
             xp,
         )
         rest = _frame(ref, xp.cross(ref, fwd), xp)
-        v = xp.einsum("tij,j->ti", re, d0f)  # forearm direction (rest forearm bone carried by the elbow rotation)
-    own = xp.einsum("tij,j->ti", rs, n0)  # the hinge axis the human shoulder rotation implies
-    plane = xp.cross(u, v)  # |plane| = sin(elbow bend)
+        v = xp.einsum("tij,j->ti", re, d0f)
+    own = xp.einsum("tij,j->ti", rs, n0)
+    plane = xp.cross(u, v)
     up = _unit(plane, xp)
     k = float(np.sin(np.radians(blend_deg)))
-    # the elbow bends one way only: use the plane normal on the side of the shoulder's own axis. Where the two are
-    # close to perpendicular that side is ambiguous (a sign flip would turn the upper arm by 180 deg), so between
-    # 60 and 90 deg apart the normal fades into the shoulder's own axis
     c = xp.sum(up * own, axis=-1, keepdims=True)
     trust = xp.clip(xp.abs(c) / 0.5, 0.0, 1.0)
     plane = xp.linalg.norm(plane, axis=-1, keepdims=True) * (trust * xp.sign(c) * up + (1.0 - trust) * own)

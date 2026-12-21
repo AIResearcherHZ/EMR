@@ -49,21 +49,18 @@ from emr.tasks.dexterous.thumb_map import ThumbAffineMap, default_thumb_map, thu
 from emr.tasks.teleop._dexterous_kernel import (  # noqa: E402
     _DIP_IDS,
     _MM,
-    _fit_poly_flex_jnp,
-    _horner_jnp,
     _kinematic_normals_xp,
-    _pulp_from_kp_xp,
     _uvec_xp,
     build_dexterous_kernel,
-    quat_wxyz_to_rmat,
-    rmat_to_quat_wxyz,
-    segment_closest_points,
 )
+from emr.tasks.teleop._dexterous_kernel import _fit_poly_flex_jnp as _fit_poly_flex_jnp  # noqa: E402
+from emr.tasks.teleop._dexterous_kernel import _horner_jnp as _horner_jnp  # noqa: E402
 from emr.tasks.teleop.config import SHIPPED_DEXTEROUS_ROBOTS, DexterousTeleopConfig  # noqa: E402
 from emr.tasks.teleop.filters import (  # noqa: E402
     FlatLayout,
     SE3KalmanParams,
     make_chunked_scan,
+    scan_chunks,
 )
 from emr.tasks.teleop.types import (  # noqa: E402
     CalibrationData,
@@ -84,24 +81,11 @@ _TIP_IDS = np.asarray(TIP_KEYPOINTS)
 
 
 def _check_palm(kp: np.ndarray) -> None:
-    """Reject keypoints without a palm frame (e.g. a lost track sent as zeros) before any state changes."""
     f = kp[MIDDLE_MCP] - kp[WRIST]
     a = kp[PINKY_MCP] - kp[INDEX_MCP]
     fl = float(np.linalg.norm(f))
     if fl < 0.005 or float(np.linalg.norm(np.cross(f / max(fl, 1e-12), a))) < 0.005:
         raise ValueError("keypoints have no palm frame (wrist, index/middle/pinky knuckles collapsed); frame skipped")
-
-
-__reexported__ = (
-    _fit_poly_flex_jnp,
-    _horner_jnp,
-    _kinematic_normals_xp,
-    _pulp_from_kp_xp,
-    _uvec_xp,
-    quat_wxyz_to_rmat,
-    rmat_to_quat_wxyz,
-    segment_closest_points,
-)
 
 
 def teleop_unsupported_reason(robot: str) -> str | None:
@@ -137,7 +121,6 @@ def teleop_unsupported_reason(robot: str) -> str | None:
 
 
 class _LiteRobotHand:
-    """Zero-torch pure-NumPy robot hand container used only during teleop kernel construction."""
 
     def __init__(self, robot_name: str) -> None:
         cfg = RobotConfig.load(resolve_config_path(robot_name))
@@ -404,13 +387,6 @@ class DexterousTeleopRetargeter:
         q_lo_np = self._q_lower.copy()
         q_hi_np = self._q_upper.copy()
         flex_sign = float(rh.config.flexion_sign)
-        # Eq. 5 hinges (MCP, PIP, DIP; FUSED_HINGE: a fused finger's PIP, the chord PIP -> tip) by
-        # the theta column they drive, as GeometricInitializer groups them. With every flexion joint
-        # actuated, three hinges per finger and distinct columns (SHARPA Wave, Dex5-1) each column
-        # copies its hinge; with mimic/coupled followers (Linker Hand, Revo2, RP Hand) it fits the
-        # column by least squares under the linear terms and, when any follower is nonlinear, refines
-        # with 10 projected 1-D Gauss-Newton iterations (approximating GeometricInitializer._fit_column
-        # within <0.01 deg on RP Hand while staying inside [q_lo, q_hi] and guarding den ~ 0).
         fused_np = np.asarray([rh.config.fingers[f].segments == FUSED_SEGMENTS for f in LONG_FINGERS])
         flex_groups: dict[int, list[tuple[int, tuple[float, ...]]]] = {}
         for i, fname in enumerate(LONG_FINGERS):
@@ -453,7 +429,7 @@ class DexterousTeleopRetargeter:
             pf_coef_np = np.zeros((0, 1), dtype=np.float64)
             pf_dcoef_np = np.zeros((0, 1), dtype=np.float64)
         fused_bend_np = fused_rest_bends(rh, "decomposed") if fused_np.any() else np.zeros((len(LONG_FINGERS), 2))
-        abd_fingers = [f for f in LONG_FINGERS if rh.abduction_joint_index[f]]  # no Eq. 6 term without one
+        abd_fingers = [f for f in LONG_FINGERS if rh.abduction_joint_index[f]]
         abd_idx_np = np.asarray([rh.abduction_joint_index[f][0] for f in abd_fingers], dtype=np.int64)
         abd_sign_np = np.asarray([rh.abduction_sign[f] for f in abd_fingers], dtype=np.float64)
         thumb_idx_np = thumb_joint_indices(rh)
@@ -582,8 +558,6 @@ class DexterousTeleopRetargeter:
         w_pinch0 = float(cfg.pinch_weight)
         d_act = float(cfg.pinch_activate_m)
         d_inner = min(0.015, 0.5 * d_act)
-        # capped by the task config's finger-finger margin: a clearance wider than the hand's fingers stand apart
-        # at rest keeps the self rows active on every frame, and the solve then flips between finger pairs
         m_self_mm = min(float(cfg.self_clearance_mm), float(cfg.task_config.objective.self_margin_mm))
         w_bone0 = float(cfg.bone_dir_weight)
         w_pad0 = float(cfg.pad_normal_weight)
@@ -911,7 +885,6 @@ class DexterousTeleopRetargeter:
     def _extract_raw_hand(
         self, frame: HandTeleopFrame, side: HandSide
     ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
-        """Keypoints plus mesh pad centres / normals when the frame has a mesh. Changes no state."""
         if frame.keypoints is not None:
             _check_palm(frame.keypoints)
             return (
@@ -985,11 +958,6 @@ class DexterousTeleopRetargeter:
         return self._unpack_out(np.asarray(flat_out), side)
 
     def _step_dt(self, frame: HandTeleopFrame, dt: float | None) -> float:
-        """``dt`` if given, else the gap to this hand's previous frame timestamp, else ``1 / fps``.
-
-        A gap longer than ``_MAX_STREAM_DT`` (a dropout) counts as that long, so the speed caps
-        still bound the first command after it.
-        """
         prev = self._last_timestamp[frame.side]
         val = float(
             min(frame.timestamp - prev, _MAX_STREAM_DT)
@@ -1028,6 +996,26 @@ class DexterousTeleopRetargeter:
             **extra,
         }
         return DexterousStepResult(**fields)
+
+    def _bimanual_result(
+        self,
+        out_r: tuple[np.ndarray, Pose, np.ndarray, float, float, Any],
+        out_l: tuple[np.ndarray, Pose, np.ndarray, float, float, Any],
+        elapsed_ms: float,
+        gap_mm: float,
+    ) -> DexterousStepResult:
+        return self._result(
+            out_r,
+            "right",
+            elapsed_ms,
+            tip_pos_error_m=0.5 * (out_r[3] + out_l[3]),
+            pinch_error_m=max(out_r[4], out_l[4]),
+            left_q=out_l[0],
+            left_wrist_pose=out_l[1],
+            left_joint_pos=out_l[0][6:].copy(),
+            left_fingertip_pos=out_l[2],
+            hand_gap_mm=gap_mm,
+        )
 
     def step(
         self,
@@ -1097,19 +1085,7 @@ class DexterousTeleopRetargeter:
             )
         self._record_ts("right", right_frame)
         self._record_ts("left", left_frame)
-        q_l, wp_l, tips_l, tip_err_l, pinch_err_l, _ = out_l
-        return self._result(
-            out_r,
-            "right",
-            (time.perf_counter() - t0) * 1000.0,
-            tip_pos_error_m=0.5 * (out_r[3] + tip_err_l),
-            pinch_error_m=max(out_r[4], pinch_err_l),
-            left_q=q_l,
-            left_wrist_pose=wp_l,
-            left_joint_pos=q_l[6:].copy(),
-            left_fingertip_pos=tips_l,
-            hand_gap_mm=gap_mm,
-        )
+        return self._bimanual_result(out_r, out_l, (time.perf_counter() - t0) * 1000.0, gap_mm)
 
     def retarget_stream(
         self, frames: Iterable[HandTeleopFrame | Mapping[HandSide, HandTeleopFrame]], dt: float | None = None
@@ -1140,8 +1116,7 @@ class DexterousTeleopRetargeter:
                 self._record_ts("left", fr_l)
                 self._pack_raw(self._extract_raw_hand(fr_r, "right"), "right", sdt, False, None, raw_rl[i, :d])
                 self._pack_raw(self._extract_raw_hand(fr_l, "left"), "left", sdt, False, None, raw_rl[i, d:])
-            if n_pad > n_f:
-                raw_rl[n_f:] = raw_rl[n_f - 1]
+            raw_rl[n_f:] = raw_rl[n_f - 1]
             pack_s = time.perf_counter() - t_p0
             lc0 = np.zeros(nc6 + 1)
             prev_l = self._last_world_caps["left"]
@@ -1152,33 +1127,20 @@ class DexterousTeleopRetargeter:
                 self._bimanual_scan = make_chunked_scan(self._bimanual_scan_step)
                 jax.block_until_ready(self._bimanual_scan(carry, raw_rl[:blk], jnp.int32(1))[1])
             t_s0 = time.perf_counter()
-            blks = []
-            for b0 in range(0, n_pad, blk):
-                carry, ob = self._bimanual_scan(carry, raw_rl[b0 : b0 + blk], jnp.int32(min(blk, n_f - b0)))
-                blks.append(ob)
-            outs_np = np.asarray(jnp.concatenate(blks, axis=0)[:n_f])
+            carry, outs = scan_chunks(self._bimanual_scan, carry, raw_rl, n_f, blk)
+            outs_np = np.asarray(outs)
             per_ms = (((time.perf_counter() - t_s0) + pack_s) * 1000.0) / n_f
             o_d = self._nv + 27 + nc6
             self._state_vec["right"], self._state_vec["left"] = carry[0], carry[1]
-            res_bi = []
-            for i in range(n_f):
-                or_i = self._unpack_out(outs_np[i, :o_d], "right")
-                ol_i = self._unpack_out(outs_np[i, o_d : 2 * o_d], "left")
-                res_bi.append(
-                    self._result(
-                        or_i,
-                        "right",
-                        per_ms,
-                        tip_pos_error_m=0.5 * (or_i[3] + ol_i[3]),
-                        pinch_error_m=max(or_i[4], ol_i[4]),
-                        left_q=ol_i[0],
-                        left_wrist_pose=ol_i[1],
-                        left_joint_pos=ol_i[0][6:].copy(),
-                        left_fingertip_pos=ol_i[2],
-                        hand_gap_mm=float(outs_np[i, 2 * o_d]),
-                    )
+            return [
+                self._bimanual_result(
+                    self._unpack_out(outs_np[i, :o_d], "right"),
+                    self._unpack_out(outs_np[i, o_d : 2 * o_d], "left"),
+                    per_ms,
+                    float(outs_np[i, 2 * o_d]),
                 )
-            return res_bi
+                for i in range(n_f)
+            ]
         if len(fr_list) < 4 or any(isinstance(f, Mapping) for f in fr_list):
             return [self.step(fr, dt=dt) for fr in fr_list]
         typed = [f for f in fr_list if isinstance(f, HandTeleopFrame)]
@@ -1196,19 +1158,14 @@ class DexterousTeleopRetargeter:
             sdt = self._step_dt(fr, dt)
             self._record_ts(side0, fr)
             self._pack_raw(self._extract_raw_hand(fr, side0), side0, sdt, False, None, raw_mat[i])
-        if n_pad > n_f:
-            raw_mat[n_f:] = raw_mat[n_f - 1]
+        raw_mat[n_f:] = raw_mat[n_f - 1]
         pack_s = time.perf_counter() - t_pack0
         if self._compiled_scan is None:
             self._compiled_scan = make_chunked_scan(self._step_body)
             jax.block_until_ready(self._compiled_scan(self._state_vec[side0], raw_mat[:blk], jnp.int32(1))[1])
         t_solve0 = time.perf_counter()
-        sv_cur = self._state_vec[side0]
-        blks = []
-        for b0 in range(0, n_pad, blk):
-            sv_cur, ob = self._compiled_scan(sv_cur, raw_mat[b0 : b0 + blk], jnp.int32(min(blk, n_f - b0)))
-            blks.append(ob)
-        outs_np = np.asarray(jnp.concatenate(blks, axis=0)[:n_f])
+        sv_cur, outs = scan_chunks(self._compiled_scan, self._state_vec[side0], raw_mat, n_f, blk)
+        outs_np = np.asarray(outs)
         per_ms = (((time.perf_counter() - t_solve0) + pack_s) * 1000.0) / n_f
         self._state_vec[side0] = sv_cur
         return [self._result(self._unpack_out(outs_np[i], side0), side0, per_ms) for i in range(n_f)]

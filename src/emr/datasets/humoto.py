@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,11 @@ HUMOTO_ENV, HUMOTO_SOURCE_FPS, HUMOTO_FPS, CONVERTED_SET, CONVERTER_VERSION, MIX
     "mixamorig:",
 )
 Y_UP_TO_Z_UP = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+HUMOTO_SUPPORT_PAT = re.compile(
+    r"(sit|seat|sitting|sofa|couch|bench|bed|lie|lying|recline|squat|kneel|crouch|lean|"
+    r"stair|climb|ladder|ramp|slope|under_the_table|on_the_floor|stand_on|step_stool)",
+    re.I,
+)
 _FINGERS = ("index", "middle", "pinky", "ring", "thumb")
 _MIX_FINGER, _SIDE = {f: f.capitalize() for f in _FINGERS}, {"left": "Left", "right": "Right"}
 MANO_TIP_VERTS = {"thumb": 744, "index": 320, "middle": 443, "ring": 554, "pinky": 671}
@@ -857,6 +863,7 @@ __all__ = [
     "CONVERTED_SET",
     "HUMOTO_ENV",
     "HUMOTO_FPS",
+    "HUMOTO_SUPPORT_PAT",
     "HUMOTO_SOURCE_FPS",
     "MixamoClip",
     "character_fit",

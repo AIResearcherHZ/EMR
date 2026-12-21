@@ -373,6 +373,18 @@ def fibonacci_directions(n: int, offset: float = 0.5) -> np.ndarray:
     return np.stack([r * np.cos(phi), r * np.sin(phi), z], axis=1)
 
 
+def part_vertices(part: Part, n_dirs: int) -> np.ndarray:
+    """Points whose convex hull is a hull part, or closely contains a round part (``n_dirs`` points per sphere)."""
+    if isinstance(part, HullPart):
+        return part.vertices
+    dirs = fibonacci_directions(n_dirs)
+    if isinstance(part, SpherePart):
+        return np.asarray(part.center) + part.radius * dirs
+    if isinstance(part, CapsulePart):
+        return np.concatenate([np.asarray(p) + part.radius * dirs for p in (part.p0, part.p1)])
+    raise TypeError(f"unsupported part {type(part).__name__}")
+
+
 def support_points(
     vertices: np.ndarray, tol: float = 0.001, n_dirs: int = 50_000, n_check: int = 400_000
 ) -> tuple[np.ndarray, dict]:
@@ -420,6 +432,7 @@ __all__ = [
     "hull_surface_samples",
     "part_depth",
     "part_surface_samples",
+    "part_vertices",
     "spheres_overlap",
     "support_points",
     "union_surface_samples",

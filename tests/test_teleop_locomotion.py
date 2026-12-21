@@ -1,5 +1,3 @@
-"""Comprehensive tests for streaming humanoid teleoperation (loco-tele)."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -569,8 +567,6 @@ def test_all_shipped_humanoids_smoke_limits_and_zero_recompilation(robot: str) -
     assert stream_res.robot == robot
     assert stream_res.num_frames == len(frames_with_root)
 
-    # Robots without a hand frame offline (K1: no wrist link; N1: its wrist yaw sits mid-forearm; R1 Air: forearm and
-    # hand are one link) track the hand at the end-effector offset of the end effector's parent link.
     hand_offset = {"booster_k1": 0.17, "fourier_n1": 0.0845, "unitree_r1_air": 0.1167154}.get(robot)
     if hand_offset is not None:
         hand_specs = [*retargeter.config.frames_by_role("left_hand"), *retargeter.config.frames_by_role("right_hand")]
@@ -995,7 +991,6 @@ def test_four_point_causality_accuracy_and_waist_regularization(
     steps = [retargeter.step(f, dt=1.0 / 60.0) for f in frames]
     q = _assert_safe(retargeter, steps, g1_checker)
 
-    # Strict causality: perturbing frames >= 20 must leave frames < 20 bit-identical.
     split = 20
     frames_b = list(frames[:split]) + [
         _edit_frame(f, right_hand_pos=f.right_hand.pos + np.array([0.25, -0.20, 0.15])) for f in frames[split:]
@@ -1011,7 +1006,6 @@ def test_four_point_causality_accuracy_and_waist_regularization(
     assert foot_err < 0.015, f"four_point mean foot error {1e3 * foot_err:.1f} mm"
     assert retargeter.compiled_cache_size == 1
 
-    # Waist joints should remain well-behaved (regularized upright by decoupled posture task).
     waist_cols = [7 + i for i, n in enumerate(retargeter._model.joint_names) if "waist" in n]
     assert waist_cols
     assert float(np.max(np.abs(q[:, waist_cols]))) < 0.55
@@ -1019,7 +1013,6 @@ def test_four_point_causality_accuracy_and_waist_regularization(
 
 @needs_g1
 def test_four_point_pure_yaw_tracking_without_pelvis_sensor(g1_checker: LocomotionRetargeter) -> None:
-    """When all 4 trackers turn 90 deg around +z with root_rot=None and root_pos=None, pelvis yaw follows."""
     motion = _articulated_smplx_motion(4, fps=60.0, squat_depth=0.0, reach_amp=0.0)
     base_frame = FourPointFrame.from_motion(motion, 0, include_root_rot=False, include_root_pos=False)
     retargeter = _g1_retargeter("four_point")
@@ -1067,8 +1060,6 @@ def test_four_point_pure_yaw_tracking_without_pelvis_sensor(g1_checker: Locomoti
 def test_robust_and_hybrid_input_filters_reject_spikes_and_flips(
     mode: TeleopMode, include_root_pos: bool, preset_name: str
 ) -> None:
-    """1-2 frame 20 cm hand jumps with a 180 deg flip barely move the robot hand under the robust (One-Euro + gate) or
-    hybrid (Kalman + deadzone) input filter, and much less than under the default filter."""
     motion = _articulated_smplx_motion(110, fps=60.0)
     frames = _stream(motion, mode, include_root_pos)
     dt = 1.0 / 60.0

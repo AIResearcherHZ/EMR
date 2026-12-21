@@ -1,8 +1,3 @@
-"""Streaming humanoid teleop: arm geometry, sparse calibration and smoothness on a real LAFAN1 walk.
-
-Guards the fixes for the shoulder anchor of leg-only / elbow-terminated scaling configs, the sparse-frame calibration
-scale, the knee flexion sign, and the joint jerk / sign-flip chatter of the streaming solver."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -22,8 +17,8 @@ from emr.tasks.teleop import (
 )
 
 _WALK = "lafan1_soma/walk1_subject1.npz"
-_CHATTER_ACC = 20.0  # rad/s^2: a velocity sign flip at least this sharp counts as one flip
-_RUN_MIN = 3  # consecutive flips of one joint that count as one chatter run
+_CHATTER_ACC_RAD_S2 = 20.0
+_RUN_MIN = 3
 
 
 def _has_urdf(robot: str) -> bool:
@@ -74,19 +69,14 @@ def _shift_right_hand(frame, delta: np.ndarray):
 
 
 def _chatter_runs_per_min(q: np.ndarray, fps: float) -> float:
-    """Runs of >= 3 consecutive sharp velocity sign flips of one joint, per minute, summed over the joints."""
     dq = np.diff(q, axis=0) * fps
     ddq = np.diff(dq, axis=0) * fps
-    flip = (np.sign(dq[1:]) * np.sign(dq[:-1]) < 0) & (np.abs(ddq) > _CHATTER_ACC)
+    flip = (np.sign(dq[1:]) * np.sign(dq[:-1]) < 0) & (np.abs(ddq) > _CHATTER_ACC_RAD_S2)
     runs = 0
     for k in range(q.shape[1]):
         edges = np.diff(np.r_[0, flip[:, k].astype(np.int8), 0])
         runs += int(np.sum(np.flatnonzero(edges == -1) - np.flatnonzero(edges == 1) >= _RUN_MIN))
     return runs / (len(q) / fps / 60.0)
-
-
-# ---------------------------------------------------------------------------------------------------------------------
-# geometry and calibration (no streaming, fast)
 
 
 @pytest.mark.parametrize("robot", ["booster_t1", "engineai_pm01", "engineai_t800", "booster_k1", "fourier_n1"])
@@ -95,13 +85,11 @@ def test_shoulder_anchor_is_the_real_shoulder_with_a_realistic_reach(robot: str)
         pytest.skip(f"{robot} assets not fetched")
     rt = LocomotionTeleopRetargeter(robot, config=LocomotionTeleopConfig.from_robot(robot, mode="five_point"))
     hip_to_ankle = rt._hip_center_z_zero - rt._robot_ankle_z
-    # the shoulders sit well above the hip center (a knee anchor put them 0.2-0.4 m below it)
     assert rt._shoulder_z_above_hc > 0.25 * hip_to_ankle, f"shoulder {rt._shoulder_z_above_hc:.3f} m above hips"
     for side in (0, 1):
         pts = rt._arm_points_zero(side)
         assert pts[0][2] - rt._hip_center_z_zero > 0.25 * hip_to_ankle
         assert (pts[0][1] > 0.0) == (side == 0), "left shoulder on the left (+y), right on the right"
-    # the arm reach is an arm's, not a leg's: between 0.4 and 1.1 of the hip-to-ankle height on every robot
     for reach in (rt._arm_max_reach_l, rt._arm_max_reach_r):
         assert 0.4 * hip_to_ankle < reach < 1.1 * hip_to_ankle, f"arm reach {reach:.3f} m, legs {hip_to_ankle:.3f} m"
 
@@ -129,16 +117,12 @@ def test_knees_flexing_negative_get_the_sparse_bend_margin_on_their_own_side(mod
     q_min, q_max = rt.joint_limits
     names = list(rt._model.joint_names)
     left, right = names.index("left_knee_joint"), names.index("right_knee_joint")
-    # RP1's left knee flexes negative, its right knee positive: both stay >= 0.05 rad away from straight
     assert q_max[left] <= -0.05 and q_min[left] < -1.0
     assert q_min[right] >= 0.05 and q_max[right] > 1.0
 
 
 @_needs("unitree_g1", "unitree_h2")
 def test_hip_gimbal_margin_keeps_the_hip_roll_off_its_twisted_branch() -> None:
-    """``hip_gimbal_margin_deg`` (10): the hip roll stops 10 deg short of the roll where the hip pitch and yaw axes
-    line up, past which a side kick lands on the twisted branch (+-90 deg on G1; on H2, whose hip yaw axis is
-    tilted, -60 deg on the right leg and +60 on the left); None keeps the full joint range."""
     for robot, (left_hi, right_lo) in (("unitree_g1", (80.0, -80.0)), ("unitree_h2", (50.0, -50.0))):
         cfg = LocomotionTeleopConfig.from_robot(robot, mode="full")
         assert cfg.hip_gimbal_margin_deg == 10.0
@@ -161,13 +145,7 @@ def test_trunk_root_booster_robots_use_six_substeps() -> None:
         assert LocomotionTeleopConfig.from_robot(robot, mode="full").substeps == 6
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# streaming on the LAFAN1 walk: safety, causality, determinism, one compilation, bounded jerk and chatter
-
 _STREAM_CASES = [
-    # robot, mode, max joint jerk RMS (rad/s^3), max chatter runs per minute. Measured on the first 240 frames
-    # (jerk / runs) before the smoothing fixes: G1 2394 / 315, RP1 3042 / 592, T1 2307 / 210, Oli 751 / 30,
-    # N1 1474 / 218; after: 681 / 0, 813 / 30, 1081 / 22, 580 / 8, 714 / 8.
     ("unitree_g1", "four_point", 1000.0, 30.0),
     ("roboparty_rp1", "four_point", 1200.0, 60.0),
     ("booster_t1", "five_point", 1500.0, 60.0),
@@ -201,7 +179,6 @@ def test_streaming_walk_is_safe_causal_deterministic_and_smooth(
     q_min, q_max = rt.joint_limits
     assert np.all(q[:, 7:] >= q_min - 1e-6) and np.all(q[:, 7:] <= q_max + 1e-6)
 
-    # strict causality: a right-hand shift from the split frame on leaves the earlier frames bit-identical
     split = 120
     shifted = frames[:split] + [_shift_right_hand(f, np.array([0.25, -0.20, 0.15])) for f in frames[split:]]
     rt.reset()
@@ -220,12 +197,7 @@ def test_streaming_walk_is_safe_causal_deterministic_and_smooth(
     assert hand_err < 0.03, f"mean hand error {1e3 * hand_err:.1f} mm"
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# foot orientation filter: a human foot turns flat within a frame or two at touch-down and lift-off
-
-
 def _foot_rot_jerk_deg(steps) -> np.ndarray:
-    """Per frame and foot: |second difference of the frame-to-frame rotation vector| (deg / frame^3)."""
     from scipy.spatial.transform import Rotation
 
     out = []
@@ -239,8 +211,7 @@ def _foot_rot_jerk_deg(steps) -> np.ndarray:
 
 def test_foot_orientation_filter_config_validation() -> None:
     cfg = LocomotionTeleopConfig.from_robot("unitree_g1", mode="five_point", human_model="soma")
-    assert cfg.input_foot_rot_min_cutoff_hz == 4.0 and cfg.input_foot_rot_beta == 0.0  # default on, 4 Hz
-    # RoboParty RP1 keeps it off (LOCOMOTION_FOOT_ROT_CUTOFF_HZ); every robot can still switch it off or retune it
+    assert cfg.input_foot_rot_min_cutoff_hz == 4.0 and cfg.input_foot_rot_beta == 0.0
     rp1 = LocomotionTeleopConfig.from_robot("roboparty_rp1", mode="five_point", human_model="soma")
     assert rp1.input_foot_rot_min_cutoff_hz is None
     off = LocomotionTeleopConfig.from_robot(
@@ -273,7 +244,7 @@ def test_foot_orientation_filter_removes_touchdown_jerks(mode: str, walk: HumanM
             fps=fps, input_foot_rot_min_cutoff_hz=cutoff
         )
         rt = LocomotionTeleopRetargeter("unitree_g1", config=cfg)
-        assert ("fr_qf" in rt._layout.idx) == (cutoff is not None)  # switched off: the shared input filter only
+        assert ("fr_qf" in rt._layout.idx) == (cutoff is not None)
         if mode == "full":
             rt.calibrate_from_motion(motion)
         else:
@@ -284,7 +255,6 @@ def test_foot_orientation_filter_removes_touchdown_jerks(mode: str, walk: HumanM
         if cutoff is not None:
             foot_err = np.mean([[s.ee_pos_error_m["left_foot"], s.ee_pos_error_m["right_foot"]] for s in steps[5:]])
             assert foot_err < 0.02, f"mean foot error {1e3 * foot_err:.1f} mm"
-    # unfiltered: about a dozen touch-downs above 10 deg / frame^3; filtered: a quarter of them at most, p99 halved
     assert peaks[None][1] >= 8, peaks
     assert peaks[2.0][1] <= peaks[None][1] // 4, peaks
     assert peaks[2.0][0] < 0.5 * peaks[None][0], peaks

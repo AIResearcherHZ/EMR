@@ -49,8 +49,8 @@ uv run python scripts/eval/locomotion.py --run mine=<out-dir> --out <eval folder
 
 Own data: convert BVH / other formats to SOMA or SMPL-X first (`scripts/data/locomotion/`, e.g.
 `lafan1_to_soma.py`; the SOMA converters run in an environment with NVIDIA's SOMA-X installed, as their
-docstrings say). An AMASS-style SMPL-X `.npz` (`poses`, `trans`, `betas`, `gender`, frame rate) is read
-directly.
+docstrings say). An AMASS-style SMPL-X `.npz` (`poses`, `trans`, `betas`, `gender`, frame rate) and a HumanML3D
+`motion272` SMPL-X `.npz` (Y-up) are read directly.
 
 ## Dexterous
 
@@ -125,13 +125,6 @@ uv run python scripts/teleop/locomotion.py --synthetic --robot unitree_g1 --mode
 
 Settings, measured accuracy and latency, known limitations and the Python API (`LocomotionTeleopRetargeter`,
 `DexterousTeleopRetargeter`): `docs/TELEOP.md`.
-
-## Tests
-
-```bash
-uv run pytest -q tests/test_locomotion*.py          # one module (minutes)
-uv run pytest -q                                    # everything (about an hour on one core)
-```
 
 ## Check that results are unchanged
 

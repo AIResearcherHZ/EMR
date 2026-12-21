@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
@@ -18,6 +19,30 @@ def fixed_link_xml(name: str, parent: str, xyz=(0.0, 0.0, 0.0), collision_mesh: 
         f'    <origin xyz="{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}" rpy="0 0 0"/>\n'
         f'    <parent link="{parent}"/>\n    <child link="{name}"/>\n  </joint>\n'
     )
+
+
+def append_links(text: str, links: list[str]) -> str:
+    """URDF ``text`` with the ``links`` snippets (:func:`fixed_link_xml`) inserted before ``</robot>``."""
+    return re.sub(r"</robot>\s*$", "".join(links) + "</robot>\n", text)
+
+
+def point_collisions_at_link_shells(text: str, n_shells: int, label: str) -> str:
+    """URDF ``text`` with every link's collision meshes pointed at ``collision/<link>.stl``; raises unless exactly
+    ``n_shells`` collisions were pointed there."""
+    out = re.sub(
+        r'<link\s+name="([^"]+)"\s*>.*?</link>',
+        lambda m: re.sub(
+            r'(<collision>.*?<mesh\s+filename=")[^"]+(")',
+            lambda c: f"{c.group(1)}collision/{m.group(1)}.stl{c.group(2)}",
+            m.group(0),
+            flags=re.S,
+        ),
+        text,
+        flags=re.S,
+    )
+    if (n_coll := len(re.findall(r'<collision>.*?filename="collision/', out, flags=re.S))) != n_shells:
+        raise ValueError(f"{label}: replaced {n_coll} of {n_shells} collision meshes")
+    return out
 
 
 def tip_offset_vertices(vertices, axis: int, band_m: float = 0.002):
