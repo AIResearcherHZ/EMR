@@ -353,6 +353,7 @@ def test_task_and_layer_dependency_dag():
         "dexterous": set(),
         "parkour": {"locomotion"},
         "hoi": {"locomotion", "dexterous"},
+        "mano_opt": {"dexterous"},
         "teleop": {"locomotion", "dexterous"},
     }
 

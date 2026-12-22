@@ -18,6 +18,7 @@ from scipy.spatial import KDTree
 from emr.geometry.certified import certified_enabled, fast_winding_soup, winding_cap
 from emr.geometry.mesh import (
     _winding_number_np,
+    closed_mesh,
     closest_point_on_triangles,
     points_inside_mesh,
     solid_union,
@@ -741,6 +742,31 @@ def penetration_per_frame(
     return pen
 
 
+def penetration_volume_per_frame(surface_world: np.ndarray, faces: np.ndarray, bodies: Sequence[Any]) -> np.ndarray:
+    """Volume (m^3) of a hand mesh ``surface_world [T, V, 3]`` inside the union of an object's rigid ``bodies``
+    (``emr.datasets.bodies.RigidBody``), per frame ``[T]``: the exact boolean intersection of the closed meshes
+    (:func:`emr.geometry.mesh.closed_mesh` closes the wrist and the holes of scanned objects).
+    """
+    import manifold3d as m3
+
+    def solid(mesh: trimesh.Trimesh) -> Any:
+        closed = closed_mesh(mesh)
+        out = m3.Manifold(m3.Mesh(np.asarray(closed.vertices, np.float32), np.asarray(closed.faces, np.uint32)))
+        if out.status() != m3.Error.NoError:
+            raise ValueError(f"the mesh bounds no volume ({out.status()})")
+        return out
+
+    objects = [solid(solid_union(b.mesh)) for b in bodies]
+    volume = np.zeros(len(surface_world))
+    for t, verts in enumerate(surface_world):
+        hand, inside = solid(trimesh.Trimesh(verts - verts.mean(0), faces, process=False)), m3.Manifold()
+        for body, obj in zip(bodies, objects, strict=True):
+            pose = np.asarray(body.poses[t], np.float64)
+            inside += hand ^ obj.transform(np.c_[pose[:3, :3], pose[:3, 3] - verts.mean(0)])
+        volume[t] = inside.volume()
+    return volume
+
+
 def _visit_bound(query: _MeshQuery, object_mesh: trimesh.Trimesh, points: np.ndarray) -> np.ndarray:
     """Distance upper bound of ``points`` that orders and prunes the Eq. 18 visit (any upper bound keeps it exact).
 
@@ -987,4 +1013,5 @@ __all__ = [
     "pad_finger_labels",
     "penetration_from_field",
     "penetration_per_frame",
+    "penetration_volume_per_frame",
 ]

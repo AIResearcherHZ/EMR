@@ -75,6 +75,7 @@ jobs:
           tests/test_contact_sources.py
           tests/test_object_bodies.py
           tests/test_dexterous_pair.py
+          tests/test_mano_opt.py
           tests/test_hoi_body.py
           tests/test_hoi_body_speed.py
           tests/test_hoi_finger_mode.py

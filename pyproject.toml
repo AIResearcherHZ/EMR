@@ -1,7 +1,7 @@
 [project]
 # The distribution / import name lives here and in the package directory only.
 name = "emr"
-version = "0.2.8"
+version = "0.2.9"
 description = "EMR: Efficient and High-Fidelity Motion Retargeting for Humanoids and Dexterous Hands"
 readme = "README.md"
 license = "Apache-2.0"
@@ -16,6 +16,7 @@ dependencies = [
     "scipy>=1.11,<2",
     "torch>=2.7,<2.12",
     "trimesh>=4.0,<6",
+    "manifold3d>=3.0,<4",
     "smplx>=0.1.28,<0.2",
     # robot collision sets and configs (YAML), rendered panels and text overlays (vis)
     "pyyaml>=6.0,<7",

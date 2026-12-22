@@ -57,6 +57,20 @@ Scripts: `retarget/dexterous.py`, `eval/compare_dexterous_runs.py`, `visualize/d
 `setup/fit_thumb_map.py`, `setup/derive_dex5.py`, `setup/derive_rp_hand.py`, `setup/derive_linker_hand.py`, `setup/derive_revo2.py`,
 `tools/check_certified_geometry.py`.
 
+## MANO clean-up (`emr/tasks/mano_opt/`, experimental)
+
+| File | What |
+|---|---|
+| `result.py` | `ManoOptSettings` (bounds, weights), `ManoOptResult` (`save` / `load`) |
+| `kinematics.py` | MANO skinning in JAX (51 DoF) with closed-form Jacobian rows |
+| `bounds.py` | the one-sided rows of a frame: penetration, palmar contact, finger and hand spacing |
+| `optimizer.py`, `smoothing.py` | `ManoOptimizer` (compiles once, any number of clips): Gauss-Newton with one solve coupled over the clip's frames, monotone acceptance; `optimize_mano`, `optimize_episode` |
+| `scene.py` | object distance grids with open containers filled, except around inserted fingers |
+| `clips.py`, `evaluate.py` | dataset clips and own files, left hands' two conventions (`own_side` / `mirrored_form`); `evaluate_mano_opt` |
+
+Scripts: `optimize/mano.py`, `visualize/mano_optimize.py`. `human/penetration_fix.py` is the older per-clip Adam
+correction (`dexterous.py --fix-penetration`) and holds `ObjectSDFGrid`.
+
 ## HOI (`emr/tasks/hoi/`)
 
 | File | What |

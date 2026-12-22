@@ -79,6 +79,24 @@ Each run folder holds `<clip>.npz` / `<clip>.json` (trajectory `q_<method>`, anc
 results table `<dataset>_results<tag>.md`. Compare folders with `scripts/eval/compare_dexterous_runs.py`;
 render with `scripts/visualize/dexterous.py --run-dir <folder> --methods <method>`.
 
+## Clean MANO motion (experimental, no robot)
+
+Removes hand-object penetration from the MANO hands themselves, keeping palmar contacts, pose and smoothness:
+
+```bash
+# the first 20 GRAB clips, 4 processes, before / after metrics (finished clips are skipped on the next run)
+uv run python scripts/optimize/mano.py --dataset grab --limit 20 --processes 4 --eval
+# both hands of an articulated ARCTIC clip, solved together, with a before / after video
+uv run python scripts/optimize/mano.py --dataset arctic --clips s01/box_use_01 --bimanual --eval --render
+# own files: global_orient, hand_pose, transl [, betas or template, flat_hand_mean, fps]; metres; poses [T, 4, 4]
+uv run python scripts/optimize/mano.py --mano-npz hand.npz --object-mesh cup.obj --object-poses poses.npy \
+    --side left --out outputs/mano_opt/cup.npz
+```
+
+From Python: `optimize_episode(episode, optimizer=ManoOptimizer())` (`emr.tasks.mano_opt`). `pen_max_mm` counts open
+containers as filled (a thumb through a mug's wall), `pen_wall_mm` does not. Fingers wider than the gap that holds them
+(scissors rings) keep some penetration.
+
 ## HOI
 
 ```bash

@@ -28,9 +28,11 @@
 - **Whole-body HOI**: whole-body + hands + object retargeting to 5 humanoid-hand pairs.
 - **Real-time streaming teleoperation**: causal frame-by-frame retargeting for 14 humanoids and 6 robot hands.
 - **Parkour (experimental / init)**: terrain-aware humanoid parkour retargeting for Unitree G1 and RoboParty RP1 ([docs/PARKOUR.md](docs/PARKOUR.md)).
+- **MANO hand-object optimization (experimental)**: fast penetration removal for GRAB / ARCTIC / OakInk2 or custom MANO clips without a robot (266–679 FPS on 1 core).
 
 ## News
 
+- **2026-12-22**: v0.2.9: experimental MANO hand-object optimization (266–679 FPS on 1 core).
 - **2026-12-21**: v0.2.8: HumanML3D loader, 1.2–1.5x faster parkour polish, bug fixes & codebase cleanup.
 - **2026-12-19**: v0.2.7: auto-resume saves, HOI/HUMOTO locomotion prep & parkour export.
 - **2026-12-14**: v0.2.6: [Anchor 1](https://github.com/ArchonRobotics/anchor) teleop, body calibration & MuJoCo sim ([docs/TELEOP.md](docs/TELEOP.md)).
@@ -71,6 +73,7 @@
 | Robot hands | SHARPA Wave, Unitree Dex5-1, Wuji Hand 2.2 (offline only), RoboParty RP Hand, Linker Hand L20 / O6, BrainCo Revo2 |
 | Whole-body HOI | G1 or H2 with SHARPA Wave / Dex5-1, RoboParty RP1 with RP Hand |
 | Parkour (experimental) | Unitree G1, RoboParty RP1 |
+| MANO clean-up (experimental) | GRAB, ARCTIC, OakInk2, or custom MANO `.npz` + object mesh (no robot) |
 
 <sub>Model sources, DoF details and upstream licences (including unspecified-licence vendor assets): [docs/ASSETS.md](docs/ASSETS.md). Pull requests adding new robots are welcome.</sub>
 

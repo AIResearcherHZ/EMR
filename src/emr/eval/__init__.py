@@ -19,6 +19,7 @@ _LAZY = {
     "link_visual_watertight": "emr.eval.metrics",
     "penetration_from_field": "emr.eval.metrics",
     "penetration_per_frame": "emr.eval.metrics",
+    "penetration_volume_per_frame": "emr.eval.metrics",
 }
 
 

@@ -2,6 +2,23 @@
 
 All notable changes to EMR are documented in this file.
 
+## [0.2.9] - 2026-12-22
+
+**Experimental standalone MANO hand-object penetration removal (`emr.tasks.mano_opt`, 266–679 FPS on 1 core) and exact boolean penetration-volume metric.**
+
+### Added
+
+- **MANO hand-object optimization (experimental) (`src/emr/tasks/mano_opt/`, `scripts/optimize/mano.py`, `scripts/visualize/mano_optimize.py`)**:
+  - Moves a MANO hand out of the object it holds while keeping palmar contacts, pose and smoothness: a Gauss-Newton solve over the whole clip in the 51 MANO parameters, for GRAB, ARCTIC and OakInk2 clips (one hand, or both solved together with `--bimanual`) and for your own MANO `.npz` + object mesh. Open containers are filled, so a finger through a thin wall leaves the way it came, while fingers that reach in through the opening stay inside.
+  - Python API `ManoOptimizer`, `optimize_mano`, `optimize_episode`, `evaluate_mano_opt`; resumable CLI with `--processes`, `--eval` and `--render`; side-by-side before / after videos.
+  - `emr.human.penetration_fix` is unchanged.
+- **Exact penetration volume (`emr.eval.penetration_volume_per_frame`, `emr.geometry.mesh.closed_mesh`)**: the volume shared by a hand and an object per frame, from a boolean intersection of the two meshes.
+
+### Fixed & Changed
+
+- Declared `manifold3d>=3.0,<4` explicitly in `pyproject.toml` dependencies (used by exact penetration volume calculation) and updated `uv.lock`.
+- Hardened non-manifold rim handling in `closed_mesh`, Python-saved `.npz` resume checks in `scripts/optimize/mano.py`, visualizer caching, and atomic cleanup of partial `.mp4` files on interrupted renders.
+
 ## [0.2.8] - 2026-12-21
 
 **HumanML3D Y-up SMPL-X loader & converter, 1.2–1.5x faster localized parkour polish, open-cavity mesh crash fix, and repository-wide refactoring & contract cleanup.**

@@ -110,6 +110,18 @@ API = {
         "DECOUPLED_ROBOTS",
         "DEFAULT_ROBOT",
     ),
+    "emr.tasks.mano_opt": (
+        "ManoOptSettings",
+        "ManoOptResult",
+        "ManoOptimizer",
+        "optimize_mano",
+        "optimize_episode",
+        "evaluate_mano_opt",
+        "load_clip",
+        "load_generic",
+        "own_side",
+        "mirrored_form",
+    ),
     "emr.robots": ("RobotConfig", "RobotHand"),
     "emr.robots.humanoid": ("HumanoidConfig",),
     "emr.params": ("ROBOTS", "RobotEntry", "implemented", "robot", "task_config_path"),
@@ -402,6 +414,14 @@ FROZEN_CLIS: dict[str, dict[str, set[str] | None]] = {
             "--overwrite",
         )
     ),
+    "optimize/mano.py": {
+        "--dataset": {"grab", "arctic", "oakink2"},
+        **dict.fromkeys(("--clips", "--limit", "--root", "--manifest", "--bimanual", "--fps")),
+        "--crop": {"contact", "none"},
+        **dict.fromkeys(("--mano-npz", "--object-mesh", "--object-poses", "--out")),
+        "--side": {"right", "left"},
+        **dict.fromkeys(("--mano-dir", "--out-dir", "--set", "--processes", "--eval", "--render", "--overwrite")),
+    },
     "setup/check_env.py": {"--json": None},
     "setup/fetch_assets.py": {
         "--groups": ALL_GROUPS,

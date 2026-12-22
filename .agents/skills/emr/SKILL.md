@@ -13,6 +13,7 @@ optimization runs on frax (JAX kinematics, QPs solved by ElastiQP) on the CPU in
 | Locomotion | SOMA or SMPL-X body motion, one `.npz` per clip | `unitree_g1`, `unitree_h2`, `tienkung`, `agibot_x2`, `agibot_a3`, `booster_k1`, `booster_t1`, `roboparty_rp1`, `limx_oli`, `fourier_n1`, `engineai_pm01`, `engineai_t800`, `unitree_r1`, `unitree_r1_air` | `scripts/retarget/locomotion.py` |
 | Dexterous | MANO hand + object mesh and poses: GRAB, ARCTIC, OakInk2; one or two hands | `sharpa_wave`, `unitree_dex5`, `wuji_hand2`, `rp_hand`, `linker_hand_l20`, `linker_hand_o6`, `brainco_revo2` | `scripts/retarget/dexterous.py` |
 | HOI | SMPL-X body + both MANO hands + object: GRAB, ARCTIC, HUMOTO | `unitree_g1_sharpa_wave`, `unitree_g1_dex5`, `unitree_h2_sharpa_wave`, `unitree_h2_dex5`, `roboparty_rp1_rp_hand` | `scripts/retarget/hoi.py` |
+| MANO clean-up (experimental, no robot) | MANO hand(s) + object mesh and poses: GRAB, ARCTIC, OakInk2, or own `.npz` + mesh | none: writes corrected MANO parameters | `scripts/optimize/mano.py` |
 | Parkour (experimental) | PARC motion on terrain (hhtools parkour mocap) | `unitree_g1`, `roboparty_rp1` | `scripts/retarget/parkour.py` |
 | Teleop (locomotion) | Causal frame-by-frame `FullBodyFrame`, `FivePointFrame`, `FourPointFrame`, or `Anchor5Frame` | the fourteen locomotion humanoids (`SHIPPED_LOCOMOTION_ROBOTS`) | `scripts/teleop/locomotion.py` |
 | Teleop (Anchor 1) | Zero-IK 50 Hz sparse `H'_5` (Protocol v5, `hprime.npz`), L1/L2/L3 unknown-skeleton calibration, dual-thread `brainco_revo2` hands, and CPU MuJoCo Sim-Deploy | `unitree_g1` (+ `brainco_revo2`) | `scripts/teleop/anchor1.py`, `scripts/teleop/calibrate_operator.py`, `scripts/teleop/anchor1_sim.py` |
@@ -62,6 +63,7 @@ flag.
 - **Settings.** Defaults are in code and configs; change them from the command line:
   `hoi.py --set key=value` (keys: the fields of `HOIConfig` in `tasks/hoi/config.py`), `dexterous.py --frax-set
   KEY=VALUE` (fields of `FraxSettings` in `tasks/dexterous/config.py`) and `--methods`,
+  `optimize/mano.py --set KEY=VALUE` (fields of `ManoOptSettings` in `tasks/mano_opt/result.py`),
   `locomotion.py --config <json>` (a copy of `configs/locomotion/<human>_to_<robot>.json`) and
   `--no-self-collision` (self-collision avoidance is on by default).
 - **Dexterous methods**: `contact_surface` (Hand mesh + Object mesh, the main mode),

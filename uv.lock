@@ -282,13 +282,14 @@ wheels = [
 
 [[package]]
 name = "emr"
-version = "0.2.8"
+version = "0.2.9"
 source = { editable = "." }
 dependencies = [
     { name = "elastiqp", extra = ["jax"] },
     { name = "frax" },
     { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "jax", version = "0.12.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "manifold3d" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pillow" },
@@ -329,6 +330,7 @@ requires-dist = [
     { name = "frax", git = "https://github.com/StanfordASL/frax?rev=f5e87ab59a0b82ba43095e882c1b88c9b0dacf07" },
     { name = "imageio-ffmpeg", marker = "extra == 'vis'", specifier = ">=0.8.1,<1" },
     { name = "jax", specifier = ">=0.9.1,<0.13" },
+    { name = "manifold3d", specifier = ">=3.0,<4" },
     { name = "mujoco", marker = "extra == 'eval'", specifier = ">=3.11,<4" },
     { name = "mujoco", marker = "extra == 'sim-deploy'", specifier = ">=3.11,<4" },
     { name = "numpy", specifier = ">=1.26,<3" },

@@ -67,6 +67,26 @@ robot = RobotHand.from_config("sharpa_wave")
 run = DexterousPipeline(robot).retarget_clip(clip, "surface", clip_object(clip, parts_folder))  # run.q: [T, 6 + joints]
 ```
 
+### Clean MANO motion without a robot (experimental)
+
+> **Experimental**: APIs and default weights may evolve as we gather broader dataset feedback.
+
+`scripts/optimize/mano.py` removes hand-object penetration from the MANO hands themselves and keeps palmar contacts, pose and smoothness:
+
+```bash
+uv run python scripts/optimize/mano.py --dataset grab --limit 20 --processes 4 --eval
+uv run python scripts/optimize/mano.py --dataset arctic --clips s01/box_use_01 --bimanual --eval --render
+uv run python scripts/optimize/mano.py --mano-npz hand.npz --object-mesh cup.obj --object-poses poses.npy --side right --out outputs/mano_opt/cup.npz
+```
+
+```python
+from emr.tasks.mano_opt import ManoOptimizer, evaluate_mano_opt, load_clip, optimize_episode
+
+[episode] = load_clip("grab", "s1/mug_pass_1.npz")
+[(fixed, result)] = optimize_episode(episode, optimizer=ManoOptimizer())  # reuse the optimizer for more clips
+print(evaluate_mano_opt(episode, fixed))
+```
+
 ---
 
 ## 3. Whole-body HOI (SMPL-X + Hands + Object -> 5 humanoid-hand pairs)

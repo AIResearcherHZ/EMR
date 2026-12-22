@@ -273,6 +273,34 @@ def points_inside_mesh(
     return out
 
 
+def closed_mesh(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    """``mesh`` with every hole closed by a fan from the middle of its rim (MANO's wrist, the missing patches of scanned
+    objects), so that it bounds a volume; duplicate vertices are merged first.
+    """
+    mesh = trimesh.Trimesh(mesh.vertices, mesh.faces, process=True)
+    v, f = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    edges = f[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    rim = edges[~np.isin(edges @ (len(v), 1), edges[:, ::-1] @ (len(v), 1))]
+    after: dict[int, list[int]] = {}
+    for a, b in rim:
+        after.setdefault(int(b), []).append(int(a))
+    points, faces = [v], [f]
+    while after:
+        loop = [next(iter(after))]
+        while not (loop[1:] and loop[-1] == loop[0]):
+            follow = after.get(loop[-1])
+            if not follow:
+                break
+            loop.append(follow.pop())
+            if not follow:
+                del after[loop[-2]]
+        if len(loop) >= 4 and loop[-1] == loop[0]:
+            hub = len(v) + len(points) - 1
+            points.append(v[loop[1:]].mean(0, keepdims=True))
+            faces.append(np.array([(a, b, hub) for a, b in zip(loop[:-1], loop[1:], strict=True)]))
+    return trimesh.Trimesh(np.concatenate(points), np.concatenate(faces), process=False)
+
+
 def solid_union(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
     """Boundary of the solid union of a watertight multi-shell mesh; other meshes unchanged."""
     if (bodies := watertight_bodies(mesh)) is None:
@@ -322,6 +350,7 @@ def voxel_downsample_indices(points: np.ndarray, voxel: float) -> np.ndarray:
 
 
 __all__ = [
+    "closed_mesh",
     "closest_point_on_triangles",
     "point_mesh_distance_torch",
     "point_mesh_distance",
