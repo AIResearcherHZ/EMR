@@ -27,7 +27,7 @@
 - **Dexterous manipulation**: human hand-object interaction to 7 robot hands (MANO).
 - **Whole-body HOI**: whole-body + hands + object retargeting to 5 humanoid-hand pairs.
 - **Real-time streaming teleoperation**: causal frame-by-frame retargeting for 14 humanoids and 6 robot hands.
-- **Parkour (experimental / init)**: terrain-aware humanoid parkour retargeting for Unitree G1 and RoboParty RP1 ([docs/PARKOUR.md](docs/PARKOUR.md)).
+- **Parkour (experimental)**: terrain-aware parkour for Unitree G1 and RoboParty RP1 ([docs/PARKOUR.md](docs/PARKOUR.md)).
 - **MANO hand-object optimization (experimental)**: fast penetration removal for GRAB / ARCTIC / OakInk2 or custom MANO clips without a robot (266–679 FPS on 1 core).
 
 ## News
@@ -127,7 +127,7 @@ uv run python scripts/teleop/anchor1_sim.py --zmq-sub tcp://127.0.0.1:5556 --fra
 | [docs/INSTALL.md](docs/INSTALL.md) | Installation per OS, derived hand models, datasets |
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Offline retargeting, evaluation, rendering, Python API |
 | [docs/TELEOP.md](docs/TELEOP.md) | Causal streaming teleoperation (14 humanoids, 6 hands) |
-| [docs/PARKOUR.md](docs/PARKOUR.md) | Terrain-aware parkour retargeting (experimental / init) |
+| [docs/PARKOUR.md](docs/PARKOUR.md) | Terrain-aware parkour (experimental) |
 | [docs/benchmarks/](docs/benchmarks/README.md) | Datasets, splits, metrics, speed protocol, baselines |
 | [docs/ASSETS.md](docs/ASSETS.md) | Robot assets, pinned commits, licences, shipped configs |
 
